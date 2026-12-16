@@ -1,0 +1,281 @@
+package cmd
+
+import (
+	"fmt"
+	"regexp"
+	"strings"
+	"time"
+
+	_ "ferratica/algebraic"
+	"ferratica/polynomial"
+
+	"github.com/spf13/cobra"
+)
+
+var traceFlag string
+var stepsFlag bool
+var algebraicLogDisplayFlag string
+var outputSyntaxFlag string
+var evalPointsFlag string
+var timeLimitFlag time.Duration
+
+// defaultIntegrateTimeLimit is the default of --time-limit.
+const defaultIntegrateTimeLimit = 20 * time.Second
+
+var integrateCmd = &cobra.Command{
+	Use:   "integrate [expression] [variable]",
+	Short: "Compute the indefinite integral of an expression",
+	Long: `Compute the indefinite integral of a mathematical expression.
+
+Supports the int(expr, var) syntax for convenience:
+  ferratica integrate "int(x*sin(x), x)"
+
+Or separate expression and variable:
+  ferratica integrate "x^2" x
+
+Use --trace to see step-by-step integration details, and --trace=debug to also
+see progress lines and simplification stages that changed nothing.
+Use --steps to see how Bronstein's (or Trager's) algorithm decides the integral,
+with the theorems.
+
+Examples:
+  ferratica integrate "x^2" x
+  ferratica integrate "sin(x)" x
+  ferratica integrate "int(x*sin(x), x)"
+  ferratica integrate "1/(x^2+1)" x
+  ferratica integrate "1/x" x --trace
+
+An expression that starts with a minus sign must follow "--", or it is read as a flag. Flags may
+still be given after the expression and the variable:
+  ferratica integrate -- "-x*sin(x)" x
+  ferratica integrate -- "-x*sin(x)" x --output latex
+
+Time limit. A search that has not finished after --time-limit (20s unless given; 0 means no limit) is
+stopped, and the integral is reported as undecided, with a note that says so: a stopped search is
+never a verdict. With --trace or --steps there is no limit unless the flag is given.
+  ferratica integrate "sqrt(a+a*csc(c+d*x))/csc(c+d*x)^(2/3)" x --time-limit 5m
+
+Numeric values. --eval-points FILE evaluates the antiderivative at the points of a JSON file, and
+--output json prints one JSON object (input, variable, status, answer, note, values,
+elapsed_seconds, version):
+  ferratica integrate -- "1/(a+b*cos(x)^5)" x --eval-points points.json --output json
+The file is a list of points. A point binds the variable and every parameter to a number, written
+as a [re, im] pair or as a bare real number:
+  [{"x": [0.21, 0.0], "a": 1.7, "b": 0.6}, {"x": [0.57, 0.125], "a": 1.7, "b": 0.6}]
+Each value is {"re": "...", "im": "..."} with 25 significant digits, or {"error": "..."} for a
+point where the answer has no value (a pole, an unbound symbol); the other points keep theirs.
+The values are computed in 256-bit complex arithmetic; the roots of a sum over roots are isolated
+once per set of parameter values. The elliptic integrals, polylog, HypergeometricPFQ and the gamma
+function of a complex argument are in general evaluated in float64 arithmetic (about 15 digits).
+
+Conventions of the evaluator, the ones the integrator's answers are written in:
+  sqrt, log, powers   principal branch, -pi < arg z <= pi (the value on a cut is the one from above)
+  cbrt(z)             the principal z^(1/3); for a negative real z it is NOT the real cube root
+  arcsin, arctan, ... principal branch; on a cut the counter-clockwise limit, so
+                      arctanh(2) = 0.5493 - i*pi/2 and arcsin(2) = pi/2 - 1.3170*i
+  elliptic_f(phi, m), elliptic_e(phi, m), elliptic_pi(n, phi, m)
+                      the amplitude phi and the parameter m = k^2; the root of 1 - m*sin(t)^2 is
+                      +i*sqrt(...) where it is negative; elliptic_pi is the Cauchy principal value
+                      past a pole 1 - n*sin(t)^2 = 0 of its integrand on the real axis
+  FresnelS, FresnelC  the integrals of sin(pi*t^2/2) and cos(pi*t^2/2)
+  Ei, li, Ci, Chi     principal branch, closed on top: Ei(-1) = -0.2194 + i*pi
+  polylog(s, z)       principal branch, cut [1, oo)
+  Hypergeometric2F1, HypergeometricPFQ, AppellF1
+                      principal branch, cut [1, oo) in each argument; ON the cut polylog and these
+                      three take the limit from below (Im z -> 0-). AppellF1(a, b, b', c, x, y) is
+                      evaluated only for c = a + 1, the form the integrator prints
+  floor, ceiling      of the real part of the argument
+  GAMMA(s, z), GammaInc(s, z)  the upper incomplete gamma function; gamma(s, z) the lower one
+  lambert_w(z)        the principal branch W_0
+  omega(n, k)         exp(2*pi*i*k/n)
+  e, i, pi            Euler's number, the imaginary unit and pi`,
+	Args: func(cmd *cobra.Command, args []string) error {
+		if cmd.ArgsLenAtDash() >= 0 && len(args) >= 1 {
+			return nil // flags may follow the expression after "--": RunE reads them (flagsAfterDash)
+		}
+		return cobra.RangeArgs(1, 2)(cmd, args)
+	},
+	RunE: func(cmd *cobra.Command, args []string) error {
+		args, err := flagsAfterDash(cmd, args)
+		if err != nil {
+			return err
+		}
+		expr, varName, err := parseIntegralArgs(args)
+		if err != nil {
+			return err
+		}
+		// The arguments are well formed: a failure from here on is about the integrand, and is
+		// reported as one line without the usage text.
+		cmd.SilenceUsage = true
+
+		jsonOutput := strings.EqualFold(strings.TrimSpace(outputSyntaxFlag), "json")
+		if jsonOutput && (traceFlag != "" || stepsFlag) {
+			return fmt.Errorf("--output json cannot be combined with --trace or --steps")
+		}
+		var evalPoints []map[string]complex128
+		if evalPointsFlag != "" {
+			if evalPoints, err = readEvalPoints(evalPointsFlag); err != nil {
+				return err
+			}
+		}
+		started := time.Now()
+		if jsonOutput {
+			out := integrateJSON{Input: expr, Variable: varName, Version: buildVersion()}
+			mode, err := polynomial.ParseAlgebraicLogDisplayMode(algebraicLogDisplayFlag)
+			if err != nil {
+				return err
+			}
+			text, note, intErr := answerWithinTimeLimit(integrateTimeLimit(cmd), func() (string, string, error) {
+				return integrationAnswer(nil, expr, varName, mode, polynomial.OutputSyntaxText, false, nil)
+			})
+			if intErr != nil {
+				out.Status, out.Error = "error", intErr.Error()
+				out.ElapsedSeconds = time.Since(started).Seconds()
+				if err := printIntegrateJSON(out); err != nil {
+					return err
+				}
+				cmd.SilenceErrors = true
+				return fmt.Errorf("integration failed: %w", intErr)
+			}
+			out.Status, out.Answer, out.Note = integrationStatus(text), text, strings.TrimSpace(note)
+			if evalPointsFlag != "" {
+				out.Values = evalAnswerAt(text, varName, evalPoints)
+				if out.Values == nil {
+					out.Values = []evalValueJSON{}
+				}
+			}
+			out.ElapsedSeconds = time.Since(started).Seconds()
+			return printIntegrateJSON(out)
+		}
+
+		tracer, err := consoleTracerForLevel(traceFlag)
+		if err != nil {
+			return err
+		}
+		if tracer != nil {
+			fmt.Println()
+		}
+
+		mode, err := polynomial.ParseAlgebraicLogDisplayMode(algebraicLogDisplayFlag)
+		if err != nil {
+			return err
+		}
+
+		outputSyntax, err := polynomial.ParseOutputSyntax(outputSyntaxFlag)
+		if err != nil {
+			return err
+		}
+
+		var stepsRep *polynomial.StepsReport
+		if stepsFlag {
+			if stepsRep, err = printIntegrationSteps(expr, varName, mode); err != nil {
+				return fmt.Errorf("steps failed: %w", err)
+			}
+		}
+
+		result, note, err := answerWithinTimeLimit(integrateTimeLimit(cmd), func() (string, string, error) {
+			return integrationAnswer(stepsRep, expr, varName, mode, outputSyntax, traceFlag != "", tracer)
+		})
+		if err != nil {
+			return fmt.Errorf("integration failed: %w", err)
+		}
+		noteText := noteLine(note, outputSyntax)
+
+		if outputSyntax == polynomial.OutputSyntaxLaTeX {
+			exprLaTeX := polynomial.FormatExpressionInlineLaTeX(expr)
+			varLaTeX := polynomial.FormatExpressionInlineLaTeX(varName)
+			fmt.Printf("$\\int %s\\,d%s = %s$\n%s", exprLaTeX, varLaTeX, result, noteText)
+			return nil
+		}
+		if outputSyntax == polynomial.OutputSyntaxPNG {
+			fmt.Printf("PNG saved: %s\n%s", result, noteText)
+			return nil
+		}
+
+		fmt.Printf("∫ %s d%s = %s\n%s", expr, varName, result, noteText)
+		if evalPointsFlag != "" {
+			for i, v := range evalAnswerAt(result, varName, evalPoints) {
+				if v.Error != "" {
+					fmt.Printf("value %d: error: %s\n", i, v.Error)
+					continue
+				}
+				fmt.Printf("value %d: %s + %s*i\n", i, v.Re, v.Im)
+			}
+		}
+		return nil
+	},
+}
+
+// flagsAfterDash lets flags follow the expression after "--", as in
+//
+//	integrate -- "-x*sin(x)" x --eval-points points.json --output json
+//
+// where "--" is needed so that an expression starting with a minus sign is not read as a flag, and cobra
+// then stops reading flags altogether. The expression is the first argument and is never read as a flag.
+// From the first later argument that starts with "--" on, the arguments are parsed as this command's
+// flags. It returns the positional arguments.
+func flagsAfterDash(cmd *cobra.Command, args []string) ([]string, error) {
+	if cmd.ArgsLenAtDash() < 0 {
+		return args, nil
+	}
+	for i := 1; i < len(args); i++ {
+		if !strings.HasPrefix(args[i], "--") {
+			continue
+		}
+		positional := args[:i]
+		if err := cmd.Flags().Parse(args[i:]); err != nil {
+			return nil, err
+		}
+		if extra := cmd.Flags().Args(); len(extra) > 0 {
+			return nil, fmt.Errorf("unexpected argument %q after the flags", extra[0])
+		}
+		return positional, cobra.RangeArgs(1, 2)(cmd, positional)
+	}
+	return args, cobra.RangeArgs(1, 2)(cmd, args)
+}
+
+// consoleTracerForLevel returns the console tracer for a --trace level: none for "" (no flag), the
+// default trace for a bare --trace, and the debug trace for --trace=debug.
+func consoleTracerForLevel(level string) (polynomial.Tracer, error) {
+	switch strings.ToLower(strings.TrimSpace(level)) {
+	case "", "off", "false":
+		return nil, nil
+	case "on", "true":
+		return polynomial.NewConsoleTracer(), nil
+	case "debug":
+		return polynomial.NewDebugConsoleTracer(), nil
+	}
+	return nil, fmt.Errorf("--trace takes no value or =debug, got %q", level)
+}
+
+// parseIntegralArgs handles both:
+//
+//	integrate "expr" var
+//	integrate "int(expr, var)"
+func parseIntegralArgs(args []string) (expr, varName string, err error) {
+	if len(args) == 2 {
+		return args[0], args[1], nil
+	}
+
+	// Try to parse int(expr, var) syntax
+	input := strings.TrimSpace(args[0])
+	re := regexp.MustCompile(`^int\s*\(\s*(.+)\s*,\s*([a-zA-Z_][a-zA-Z0-9_]*)\s*\)$`)
+	matches := re.FindStringSubmatch(input)
+	if matches != nil {
+		return strings.TrimSpace(matches[1]), matches[2], nil
+	}
+
+	// Default to x if only expression given
+	return input, "x", nil
+}
+
+func init() {
+	integrateCmd.Flags().StringVar(&traceFlag, "trace", "", "Show step-by-step integration details (--trace=debug adds progress lines and unchanged stages)")
+	integrateCmd.Flags().Lookup("trace").NoOptDefVal = "on"
+	integrateCmd.Flags().BoolVar(&stepsFlag, "steps", false, "Show how Bronstein's/Trager's algorithm decides the integral (steps mode)")
+	integrateCmd.Flags().StringVar(&algebraicLogDisplayFlag, "algebraic-log-display", "explicit", "Algebraic log rendering: explicit|canonical|both")
+	integrateCmd.Flags().StringVar(&outputSyntaxFlag, "output", "text", "Output syntax: text|latex|png|json")
+	integrateCmd.Flags().StringVar(&evalPointsFlag, "eval-points", "", "JSON file of points at which to evaluate the antiderivative (see the long help)")
+	integrateCmd.Flags().DurationVar(&timeLimitFlag, "time-limit", defaultIntegrateTimeLimit, "Stop the search after this long and report the integral as undecided (0: no limit)")
+	rootCmd.AddCommand(integrateCmd)
+}

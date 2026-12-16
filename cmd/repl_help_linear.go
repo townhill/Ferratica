@@ -1,0 +1,63 @@
+package cmd
+
+// replCommandHelpLinear contains educational help entries for linear algebra commands.
+var replCommandHelpLinear = map[string]replCommandHelpEntry{
+	"gaussian_elimination": {Name: "gaussian_elimination", Usage: "gaussian_elimination(A, b)", Description: "Naive Gaussian elimination",
+		Theory: "Reduces [A|b] to row echelon form then back-substitutes. No pivoting — may fail or be inaccurate when small pivots are encountered.",
+		Example: "gaussian_elimination([[1,2],[3,4]], [5,6])", Output: "x = [-4, 4.5]",
+		Interpret: "Solves x₁+2x₂=5, 3x₁+4x₂=6 giving x₁=-4, x₂=4.5. Verify: 1(-4)+2(4.5)=5 ✓", Topic: "linear"},
+	"gaussian_elimination_pp": {Name: "gaussian_elimination_pp", Usage: "gaussian_elimination_pp(A, b)", Description: "Gaussian elimination with partial pivoting",
+		Theory: "At each step, swaps in the row with the largest absolute pivot element. Prevents division by small numbers and improves numerical stability.",
+		Example: "gaussian_elimination_pp([[0.001,1],[1,1]], [1,2])", Output: "x ≈ [1.001, 0.999]",
+		Interpret: "Partial pivoting prevents the tiny pivot 0.001 from amplifying rounding errors.", Topic: "linear"},
+	"gaussian_elimination_spp": {Name: "gaussian_elimination_spp", Usage: "gaussian_elimination_spp(A, b)", Description: "Gaussian elimination with scaled partial pivoting",
+		Theory: "Selects pivots based on the ratio |aᵢₖ|/sᵢ where sᵢ = max|aᵢⱼ|. Handles badly scaled systems better than partial pivoting alone.",
+		Example: "gaussian_elimination_spp([[2,100000],[1,1]], [100000,2])", Output: "x ≈ [1, 1]",
+		Interpret: "Scaled pivoting correctly handles the large coefficient imbalance.", Topic: "linear"},
+	"lu_factorization": {Name: "lu_factorization", Usage: "lu_factorization(A)", Description: "LU factorization with partial pivoting",
+		Theory: "Factors PA = LU where L is lower triangular, U is upper triangular, and P is a permutation. Once factored, solving Ax=b for multiple b vectors only requires O(n²) forward/back substitution each time.",
+		Example: "lu_factorization([[2,1],[4,3]])", Output: "L = [[1,0],[0.5,1]], U = [[4,3],[0,-0.5]]",
+		Interpret: "The factorization lets you solve Ax=b for any b cheaply by solving Ly=Pb then Ux=y.", Topic: "linear"},
+	"ldlt_factorization": {Name: "ldlt_factorization", Usage: "ldlt_factorization(A)", Description: "LDLᵀ factorization for symmetric matrices",
+		Theory: "For symmetric positive definite A, factors A = LDLᵀ where L is unit lower triangular and D is diagonal. Uses half the storage and operations of general LU.",
+		Example: "ldlt_factorization([[4,2],[2,5]])", Output: "L = [[1,0],[0.5,1]], D = diag(4, 4)",
+		Interpret: "The symmetric structure of A is exploited, halving the work compared to general LU.", Topic: "linear"},
+	"cholesky_factorization": {Name: "cholesky_factorization", Usage: "cholesky_factorization(A)", Description: "Cholesky factorization A = LLᵀ",
+		Theory: "For symmetric positive definite A, factors A = LLᵀ where L is lower triangular. The most efficient direct solver for SPD systems — uses n³/6 operations vs n³/3 for LU.",
+		Example: "cholesky_factorization([[4,2],[2,5]])", Output: "L = [[2,0],[1,2]]",
+		Interpret: "Verify: LLᵀ = [[2,0],[1,2]]·[[2,1],[0,2]] = [[4,2],[2,5]] = A ✓", Topic: "linear"},
+	"crout_tridiagonal": {Name: "crout_tridiagonal", Usage: "crout_tridiagonal(a, b, c, d)", Description: "Crout reduction for tridiagonal systems",
+		Theory: "Solves tridiagonal systems in O(n) operations using specialized LU without fill-in. Tridiagonal systems arise from spline interpolation, BVPs, and PDE discretizations.",
+		Example: "crout_tridiagonal([[2,-1,0],[-1,2,-1],[0,-1,2]], [1,2,3])", Output: "x = [-0.25, 1.5, 0.75]",
+		Interpret: "A tridiagonal system solved in O(n) instead of the O(n³) cost of general Gaussian elimination.", Topic: "linear"},
+	"iterative_refinement": {Name: "iterative_refinement", Usage: "iterative_refinement(A, b[, tol, N])", Description: "Iterative refinement of linear system solution",
+		Theory: "After an initial solve x̃, computes residual r = b - Ax̃, solves Aδ = r, and updates x̃ ← x̃ + δ. Each refinement step typically recovers one digit of accuracy lost to rounding.",
+		Example: "iterative_refinement([[1,2],[3,4]], [5,6], 1e-12, 3)", Output: "x = [-4, 4.5]",
+		Interpret: "Refinement can restore full working precision from a crude initial solution.", Topic: "linear"},
+	"jacobi_iteration": {Name: "jacobi_iteration", Usage: "jacobi_iteration(A, b, x0[, tol[, N]])", Description: "Jacobi iterative method",
+		Theory: "Splits A = D - (L+U) and iterates x⁽ᵏ⁺¹⁾ = D⁻¹(b + (L+U)x⁽ᵏ⁾). Each component is updated using only old values. Converges when A is strictly diagonally dominant.",
+		Example: "jacobi_iteration([[4,1],[1,3]], [1,2], [0,0], 1e-6, 25)", Output: "x ≈ [0.0909, 0.6364]",
+		Interpret: "Jacobi converges because the matrix is diagonally dominant (|4|>|1| and |3|>|1|).", Topic: "linear"},
+	"gauss_seidel": {Name: "gauss_seidel", Usage: "gauss_seidel(A, b, x0[, tol[, N]])", Description: "Gauss-Seidel iterative method",
+		Theory: "Like Jacobi but uses updated components immediately: x⁽ᵏ⁺¹⁾ᵢ uses the latest values. Typically converges ~2× faster than Jacobi. Converges for SPD and diagonally dominant matrices.",
+		Example: "gauss_seidel([[4,1],[1,3]], [1,2], [0,0], 1e-6, 25)", Output: "x ≈ [0.0909, 0.6364]",
+		Interpret: "Converges faster than Jacobi by using each updated component as soon as it's computed.", Topic: "linear"},
+	"sor": {Name: "sor", Usage: "sor(A, b, x0, omega[, tol[, N]])", Description: "Successive Over-Relaxation method",
+		Theory: "Accelerates Gauss-Seidel by applying a relaxation factor ω ∈ (0,2): x ← (1-ω)x_old + ω·x_GS. Optimal ω depends on the spectral radius. ω=1 gives Gauss-Seidel; ω>1 is over-relaxation.",
+		Example: "sor([[4,1],[1,3]], [1,2], [0,0], 1.25, 1e-6, 25)", Output: "x ≈ [0.0909, 0.6364]",
+		Interpret: "With ω=1.25, SOR converges faster than Gauss-Seidel. Finding the optimal ω is the key challenge.", Topic: "linear"},
+	"conjugate_gradient": {Name: "conjugate_gradient", Usage: "conjugate_gradient(A, b, x0[, tol[, N]])", Description: "Conjugate gradient method for SPD systems",
+		Theory: "The premier Krylov method for symmetric positive definite systems. Minimizes ‖x-x*‖_A over a growing Krylov subspace. Theoretically converges in n steps; practically converges much faster when eigenvalues are clustered.",
+		Example: "conjugate_gradient([[4,1],[1,3]], [1,2], [0,0], 1e-10, 50)", Output: "x = [1/11, 7/11]",
+		Interpret: "CG converges in at most 2 steps for a 2×2 system. For large sparse SPD systems, CG is the method of choice.", Topic: "linear"},
+	"preconditioned_conjugate_gradient": {Name: "preconditioned_conjugate_gradient", Usage: "preconditioned_conjugate_gradient(A, b, M, x0[, tol[, N]])", Description: "Preconditioned conjugate gradient",
+		Theory: "Applies CG to the preconditioned system M⁻¹Ax = M⁻¹b. A good preconditioner M ≈ A clusters the eigenvalues, dramatically speeding convergence. Common choices: incomplete Cholesky, SSOR.",
+		Example: "preconditioned_conjugate_gradient([[4,1],[1,3]], [1,2], [[4,0],[0,3]], [0,0])", Output: "x = [1/11, 7/11]",
+		Interpret: "Diagonal preconditioning (M = diag(A)) is simple but effective for many problems.", Topic: "linear"},
+}
+
+func init() {
+	for k, v := range replCommandHelpLinear {
+		replCommandHelpRegistry[k] = v
+	}
+}

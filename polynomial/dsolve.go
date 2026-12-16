@@ -1,0 +1,1893 @@
+package polynomial
+
+import (
+	"ferratica/ast"
+	"fmt"
+	"math/big"
+	"strings"
+)
+
+const (
+	dsolveConst       = "C1"
+	dsolveConstTwo    = "C2"
+	dsolveAuxVar      = "_v"
+	dsolveConvVar     = "_tau"
+	dsolveMaxLinOrder = 6
+)
+
+// DSolveString classifies and solves supported symbolic ODE families.
+func DSolveString(odeExpr, depVarRaw, variable string, extras ...string) (string, error) {
+	if len(extras) > 0 {
+		return "", fmt.Errorf("usage: dsolve(ode, y, x)")
+	}
+	classification, solution, err := dsolveInternal(odeExpr, depVarRaw, variable, false)
+	if err != nil {
+		return "", err
+	}
+	if solution != "" {
+		return solution, nil
+	}
+	return classification, nil
+}
+
+// ODEClassifyString returns classification data without suppressing unsupported
+// families. It intentionally does not invent a solution for unrecognized ODEs.
+func ODEClassifyString(odeExpr, depVarRaw, variable string) (string, error) {
+	out, _, err := dsolveInternal(odeExpr, depVarRaw, variable, true)
+	return out, err
+}
+
+type dsolveContext struct {
+	Raw      string
+	Prepared string
+	DepName  string
+	Variable string
+	Residual ast.Expr
+}
+
+func dsolveInternal(odeExpr, depVarRaw, variable string, classifyOnly bool) (string, string, error) {
+	variable = normalizeStandaloneVariable(variable, "x")
+	depName, err := parseDependentFunctionName(depVarRaw, variable)
+	if err != nil {
+		return "", "", err
+	}
+	prepared := dsolvePreprocessPrimeNotation(odeExpr, depName, variable)
+	residual, err := parseODEEquationToResidualAST(prepared, variable)
+	if err != nil {
+		return "", "", err
+	}
+	ctx := dsolveContext{
+		Raw:      odeExpr,
+		Prepared: prepared,
+		DepName:  depName,
+		Variable: variable,
+		Residual: residual,
+	}
+
+	if out, ok := dsolveTryLinear(ctx, classifyOnly); ok {
+		return out, out, nil
+	}
+	if out, ok := dsolveTryFirstOrderNonlinear(ctx, classifyOnly); ok {
+		return out, out, nil
+	}
+
+	classification := formatBlumFields(
+		"type = unsupported",
+		"order = unknown",
+		"linear = unknown",
+		"solution = unsupported",
+		"reason = no implemented symbolic ODE family matched this equation",
+	)
+	return classification, "", nil
+}
+
+func dsolveTryLinear(ctx dsolveContext, classifyOnly bool) (string, bool) {
+	part, err := dsolveDecomposeLinearODEExpr(ctx.Residual, ctx.DepName, ctx.Variable)
+	if err != nil {
+		return "", false
+	}
+	order := dsolveLinearOrder(part)
+	if order == 0 {
+		return formatBlumFields(
+			"type = algebraic_or_zero_order",
+			"order = 0",
+			"linear = true",
+			"solution = unsupported",
+			"reason = no derivative of "+ctx.DepName+" appears",
+		), true
+	}
+
+	if order == 1 {
+		if out, ok := dsolveSolveFirstOrderLinear(ctx, part, classifyOnly); ok {
+			return out, true
+		}
+	}
+
+	if dsolveLinearCoefficientsAreConstant(part, ctx.Variable) {
+		if out, ok := dsolveSolveConstantCoefficientLinear(ctx, part, order, classifyOnly); ok {
+			return out, true
+		}
+	}
+
+	if order == 2 {
+		if out, ok := dsolveTrySpecialSecondOrder(ctx, part, classifyOnly); ok {
+			return out, true
+		}
+		a2 := dsolveComponentCoeffText(part, 2, ctx.Variable)
+		a1 := dsolveComponentCoeffText(part, 1, ctx.Variable)
+		a0 := dsolveComponentCoeffText(part, 0, ctx.Variable)
+		free := dsolveFreeText(part, ctx.Variable)
+		seriesCommand := dsolveSeriesCommand(part, ctx.DepName, ctx.Variable)
+		homogeneousSeriesCommand := dsolveHomogeneousSeriesCommand(part, ctx.DepName, ctx.Variable)
+		return formatBlumFields(
+			"type = second_order_linear_variable_coefficients",
+			"order = 2",
+			"linear = true",
+			"a2 = "+a2,
+			"a1 = "+a1,
+			"a0 = "+a0,
+			"forcing = "+dsolveNegText(free, ctx.Variable),
+			"solution = unsupported_by_dsolve",
+			"fallback = ode_series can compute local series for supported second-order linear equations; inhomogeneous ordinary-point forcing is supported",
+			"suggested_series_command = "+seriesCommand,
+			"suggested_homogeneous_series_command = "+homogeneousSeriesCommand,
+		), true
+	}
+
+	return formatBlumFields(
+		"type = linear_variable_coefficients",
+		"order = "+fmt.Sprint(order),
+		"linear = true",
+		"solution = unsupported",
+		"reason = variable-coefficient symbolic closed-form solver is not implemented for this order",
+	), true
+}
+
+func dsolveSolveFirstOrderLinear(ctx dsolveContext, part dsolveLinearComponent, classifyOnly bool) (string, bool) {
+	a1 := dsolveComponentCoeffText(part, 1, ctx.Variable)
+	if symbolicIsZero(a1) {
+		return "", false
+	}
+	a0 := dsolveComponentCoeffText(part, 0, ctx.Variable)
+	free := dsolveFreeText(part, ctx.Variable)
+	P, err := symbolicDiv(a0, a1)
+	if err != nil {
+		return "", false
+	}
+	Q, err := symbolicDiv(dsolveNegText(free, ctx.Variable), a1)
+	if err != nil {
+		return "", false
+	}
+	P = dsolveClean(P, ctx.Variable)
+	Q = dsolveClean(Q, ctx.Variable)
+	fields := []string{
+		"type = first_order_linear",
+		"order = 1",
+		"linear = true",
+		"normal_form = " + ctx.DepName + "' + (" + P + ")*" + ctx.DepName + " = " + Q,
+	}
+	if classifyOnly {
+		fields = append(fields, "solution = not_requested")
+		return formatBlumFields(fields...), true
+	}
+	intP, err := integrateStringSentinel(P, ctx.Variable)
+	if err != nil {
+		fields = append(fields, "solution = unsupported", "reason = integrating factor integral failed: "+err.Error())
+		return formatBlumFields(fields...), true
+	}
+	intP = dsolveStripConstant(intP, ctx.Variable)
+	mu := "1"
+	if !symbolicIsZero(intP) {
+		mu = "exp(" + intP + ")"
+	}
+	muQ, err := symbolicMul(mu, Q)
+	if err != nil {
+		return "", false
+	}
+	particularIntegral, err := integrateStringSentinel(muQ, ctx.Variable)
+	if err != nil {
+		fields = append(fields,
+			"integrating_factor = "+mu,
+			"solution = ("+dsolveConst+" + int(("+mu+")*("+Q+"), "+ctx.Variable+"))/("+mu+")",
+			"status = formal_integral_particular_solution",
+		)
+		return formatBlumFields(fields...), true
+	}
+	particularIntegral = dsolveStripConstant(particularIntegral, ctx.Variable)
+	solutionExpr := "(" + particularIntegral + " + " + dsolveConst + ")/(" + mu + ")"
+	solution := dsolveClean(solutionExpr, ctx.Variable)
+	fields = append(fields,
+		"integrating_factor = "+mu,
+		"general_solution = "+ctx.DepName+" = "+solution,
+		"certificate = integrating factor mu = exp(int(P dx))",
+	)
+	return formatBlumFields(fields...), true
+}
+
+func dsolveTryFirstOrderNonlinear(ctx dsolveContext, classifyOnly bool) (string, bool) {
+	first, err := dsolveDecomposeFirstDerivative(ctx.Residual, ctx.DepName, ctx.Variable)
+	if err != nil {
+		return "", false
+	}
+	if symbolicIsZero(first.Coeff) {
+		return "", false
+	}
+	M := dsolveReplaceDependentCallString(first.Free, ctx.DepName, ctx.Variable)
+	N := dsolveReplaceDependentCallString(first.Coeff, ctx.DepName, ctx.Variable)
+
+	if out, ok := dsolveTryExact(ctx, M, N, classifyOnly); ok {
+		return out, true
+	}
+	if out, ok := dsolveTryBernoulli(ctx, M, N, classifyOnly); ok {
+		return out, true
+	}
+	if out, ok := dsolveTrySeparable(ctx, M, N, classifyOnly); ok {
+		return out, true
+	}
+	if out, ok := dsolveTryHomogeneousFirstOrder(ctx, M, N, classifyOnly); ok {
+		return out, true
+	}
+	return formatBlumFields(
+		"type = first_order_nonlinear_unclassified",
+		"order = 1",
+		"linear = false",
+		"M = "+M,
+		"N = "+N,
+		"normal_form = "+ctx.DepName+"' = "+dsolveDerivativeRatio(M, N, ctx.Variable),
+		"solution = unsupported",
+	), true
+}
+
+func dsolveTryExact(ctx dsolveContext, M, N string, classifyOnly bool) (string, bool) {
+	dMdy, err := DifferentiateString(M, ctx.DepName)
+	if err != nil {
+		return "", false
+	}
+	dNdx, err := DifferentiateString(N, ctx.Variable)
+	if err != nil {
+		return "", false
+	}
+	diff, err := symbolicSub(dMdy, dNdx)
+	if err != nil || !symbolicIsZero(diff) {
+		return "", false
+	}
+	fields := []string{
+		"type = exact_first_order",
+		"order = 1",
+		"linear = false",
+		"M = " + M,
+		"N = " + N,
+		"exactness = dM/d" + ctx.DepName + " - dN/d" + ctx.Variable + " = 0",
+	}
+	if classifyOnly {
+		fields = append(fields, "solution = not_requested")
+		return formatBlumFields(fields...), true
+	}
+	F0, err := integrateStringSentinel(M, ctx.Variable)
+	if err != nil {
+		fields = append(fields, "implicit_solution = unsupported", "reason = failed to integrate M with respect to "+ctx.Variable+": "+err.Error())
+		return formatBlumFields(fields...), true
+	}
+	F0 = dsolveStripConstant(F0, ctx.Variable)
+	dF0dy, err := DifferentiateString(F0, ctx.DepName)
+	if err != nil {
+		return "", false
+	}
+	gyPrime, err := symbolicSub(N, dF0dy)
+	if err != nil {
+		return "", false
+	}
+	gyPrime = dsolveClean(gyPrime, ctx.Variable)
+	gy := "0"
+	if !symbolicIsZero(gyPrime) {
+		gy, err = integrateStringSentinel(gyPrime, ctx.DepName)
+		if err != nil {
+			fields = append(fields, "implicit_solution = "+F0+" + int("+gyPrime+", "+ctx.DepName+") = "+dsolveConst)
+			return formatBlumFields(fields...), true
+		}
+		gy = dsolveStripConstant(gy, ctx.DepName)
+	}
+	potential, err := symbolicAdd(F0, gy)
+	if err != nil {
+		return "", false
+	}
+	fields = append(fields,
+		"potential = "+potential,
+		"implicit_solution = "+potential+" = "+dsolveConst,
+		"certificate = dF = M d"+ctx.Variable+" + N d"+ctx.DepName,
+	)
+	return formatBlumFields(fields...), true
+}
+
+func dsolveTrySeparable(ctx dsolveContext, M, N string, classifyOnly bool) (string, bool) {
+	rhs := dsolveDerivativeRatio(M, N, ctx.Variable)
+	parsed, err := parseStandaloneExpr(rhs)
+	if err != nil {
+		return "", false
+	}
+	parsed = normalizeStandaloneExpr(parsed, ctx.Variable)
+	gx, hy, ok := dsolveSplitSeparable(parsed, ctx.Variable, ctx.DepName)
+	if !ok {
+		return "", false
+	}
+	fields := []string{
+		"type = separable_first_order",
+		"order = 1",
+		"linear = false",
+		"normal_form = " + ctx.DepName + "' = (" + gx + ")*(" + hy + ")",
+	}
+	if classifyOnly {
+		fields = append(fields, "solution = not_requested")
+		return formatBlumFields(fields...), true
+	}
+	leftIntegrand, err := symbolicDiv("1", hy)
+	if err != nil {
+		return "", false
+	}
+	left, leftErr := integrateStringSentinel(leftIntegrand, ctx.DepName)
+	right, rightErr := integrateStringSentinel(gx, ctx.Variable)
+	if leftErr != nil || rightErr != nil {
+		fields = append(fields, "implicit_solution = int(1/("+hy+"), "+ctx.DepName+") = int("+gx+", "+ctx.Variable+") + "+dsolveConst)
+		return formatBlumFields(fields...), true
+	}
+	left = dsolveStripConstant(left, ctx.DepName)
+	right = dsolveStripConstant(right, ctx.Variable)
+	fields = append(fields,
+		"implicit_solution = "+left+" = "+right+" + "+dsolveConst,
+		"certificate = variables separated as d"+ctx.DepName+"/("+hy+") = ("+gx+") d"+ctx.Variable,
+	)
+	return formatBlumFields(fields...), true
+}
+
+func dsolveTryBernoulli(ctx dsolveContext, M, N string, classifyOnly bool) (string, bool) {
+	if !symbolicIsOne(N) {
+		return "", false
+	}
+	terms := dsolveAdditiveTerms(M)
+	var linearCoeff string
+	var nonlinearCoeff string
+	var nText string
+	for _, term := range terms {
+		coeff, ok := dsolveMatchCoeffTimesYPower(term, ctx.DepName, ctx.Variable)
+		if !ok {
+			return "", false
+		}
+		switch coeff.Power {
+		case "1":
+			if linearCoeff != "" {
+				return "", false
+			}
+			linearCoeff = coeff.Coeff
+		default:
+			if nonlinearCoeff != "" {
+				return "", false
+			}
+			nonlinearCoeff = coeff.Coeff
+			nText = coeff.Power
+		}
+	}
+	if linearCoeff == "" || nonlinearCoeff == "" {
+		return "", false
+	}
+	nRat, ok := dsolveParseRat(nText)
+	if !ok || nRat.Cmp(big.NewRat(0, 1)) == 0 || nRat.Cmp(big.NewRat(1, 1)) == 0 {
+		return "", false
+	}
+	P := dsolveClean(linearCoeff, ctx.Variable)
+	Q := dsolveNegText(nonlinearCoeff, ctx.Variable)
+	oneMinusN := new(big.Rat).Sub(big.NewRat(1, 1), nRat)
+	factorText := formatRat(oneMinusN)
+	vP, err := symbolicMul(factorText, P)
+	if err != nil {
+		return "", false
+	}
+	vQ, err := symbolicMul(factorText, Q)
+	if err != nil {
+		return "", false
+	}
+	fields := []string{
+		"type = bernoulli_first_order",
+		"order = 1",
+		"linear = false",
+		"n = " + nText,
+		"substitution = v = " + ctx.DepName + "^(1-n)",
+		"linearized = v' + (" + vP + ")*v = " + vQ,
+	}
+	if classifyOnly {
+		fields = append(fields, "solution = not_requested")
+		return formatBlumFields(fields...), true
+	}
+	vSol, err := dsolveSolveLinearNormalFormForUnknown(vP, vQ, ctx.Variable, "v")
+	if err != nil {
+		fields = append(fields, "solution = unsupported", "reason = linearized Bernoulli solve failed: "+err.Error())
+		return formatBlumFields(fields...), true
+	}
+	expRat := new(big.Rat).Inv(oneMinusN)
+	fields = append(fields,
+		"v_solution = "+vSol,
+		"general_solution = "+ctx.DepName+" = ("+vSol+")^("+formatRat(expRat)+")",
+	)
+	return formatBlumFields(fields...), true
+}
+
+func dsolveTryHomogeneousFirstOrder(ctx dsolveContext, M, N string, classifyOnly bool) (string, bool) {
+	rhs := dsolveDerivativeRatio(M, N, ctx.Variable)
+	v := dsolveFreshSymbol(rhs, dsolveAuxVar)
+	repl := ctx.Variable + "*" + v
+	rhsV, err := dsolveSubstituteSymbolString(rhs, ctx.DepName, repl, ctx.Variable)
+	if err != nil {
+		return "", false
+	}
+	if strings.Contains(rhsV, ctx.Variable) {
+		parsed, perr := parseStandaloneExpr(rhsV)
+		if perr != nil || containsVariable(parsed, ctx.Variable) {
+			return "", false
+		}
+	}
+	denom, err := symbolicSub(rhsV, v)
+	if err != nil || symbolicIsZero(denom) {
+		return "", false
+	}
+	fields := []string{
+		"type = homogeneous_first_order",
+		"order = 1",
+		"linear = false",
+		"substitution = " + ctx.DepName + " = " + ctx.Variable + "*" + v,
+		"separated = d" + v + "/(" + denom + ") = d" + ctx.Variable + "/" + ctx.Variable,
+	}
+	if classifyOnly {
+		fields = append(fields, "solution = not_requested")
+		return formatBlumFields(fields...), true
+	}
+	leftIntegrand, err := symbolicDiv("1", denom)
+	if err != nil {
+		return "", false
+	}
+	left, leftErr := integrateStringSentinel(leftIntegrand, v)
+	right, rightErr := integrateStringSentinel("1/"+ctx.Variable, ctx.Variable)
+	if leftErr != nil || rightErr != nil {
+		fields = append(fields, "implicit_solution = int(1/("+denom+"), "+v+") = log("+ctx.Variable+") + "+dsolveConst+" with "+v+" = "+ctx.DepName+"/"+ctx.Variable)
+		return formatBlumFields(fields...), true
+	}
+	left = dsolveStripConstant(left, v)
+	right = dsolveStripConstant(right, ctx.Variable)
+	if strings.TrimSpace(left) == v {
+		explicit, err := symbolicMul(ctx.Variable, "("+right+" + "+dsolveConst+")")
+		if err == nil {
+			fields = append(fields, "general_solution = "+ctx.DepName+" = "+explicit)
+			return formatBlumFields(fields...), true
+		}
+	}
+	leftY, err := dsolveSubstituteSymbolString(left, v, "("+ctx.DepName+"/"+ctx.Variable+")", ctx.Variable)
+	if err != nil {
+		leftY = strings.ReplaceAll(left, v, "("+ctx.DepName+"/"+ctx.Variable+")")
+	}
+	fields = append(fields, "implicit_solution = "+leftY+" = "+right+" + "+dsolveConst)
+	return formatBlumFields(fields...), true
+}
+
+func dsolveSolveConstantCoefficientLinear(ctx dsolveContext, part dsolveLinearComponent, order int, classifyOnly bool) (string, bool) {
+	if order > 2 {
+		return formatBlumFields(
+			"type = constant_coefficient_linear",
+			"order = "+fmt.Sprint(order),
+			"linear = true",
+			"solution = unsupported",
+			"reason = exact characteristic-basis construction currently supports orders 1 and 2",
+		), true
+	}
+	coeffs := make([]*big.Rat, order+1)
+	for i := 0; i <= order; i++ {
+		r, ok := dsolveCoeffRat(part, i, ctx.Variable)
+		if !ok {
+			return "", false
+		}
+		coeffs[i] = r
+	}
+	forcing := dsolveNegText(dsolveFreeText(part, ctx.Variable), ctx.Variable)
+	fields := []string{
+		"type = constant_coefficient_linear",
+		"order = " + fmt.Sprint(order),
+		"linear = true",
+		"characteristic = " + dsolveCharacteristicText(coeffs, ctx.Variable),
+		"forcing = " + forcing,
+	}
+	if classifyOnly {
+		fields = append(fields, "solution = not_requested")
+		return formatBlumFields(fields...), true
+	}
+	basis, err := dsolveConstantCoeffBasis(coeffs, ctx.Variable)
+	if err != nil {
+		fields = append(fields, "solution = unsupported", "reason = "+err.Error())
+		return formatBlumFields(fields...), true
+	}
+	hom := dsolveLinearCombinationBasis(basis)
+	fields = append(fields, "homogeneous_basis = "+formatStringList(basis), "homogeneous_solution = "+hom)
+	if symbolicIsZero(forcing) {
+		fields = append(fields, "general_solution = "+ctx.DepName+" = "+hom)
+		return formatBlumFields(fields...), true
+	}
+	particular, viaGreen := dsolveParticularConstantCoefficient(order, coeffs, basis, forcing, ctx.Variable)
+	if particular == "" {
+		fields = append(fields,
+			"particular_solution = unsupported",
+			"general_solution = "+ctx.DepName+" = "+hom+" + y_p",
+			"variation_of_parameters = supported basis found, but forcing integral was not evaluated by the current exact integrator",
+		)
+		return formatBlumFields(fields...), true
+	}
+	general := dsolveClean("("+hom+")+("+particular+")", ctx.Variable)
+	if viaGreen && dsolveMentionsTrig(hom, particular) {
+		// The package simplifier canonicalizes sin/cos into tan(x/2)-type towers, which
+		// would bury C1*cos(x) + C2*sin(x) in a rational function of tan. The sum of
+		// the two printed parts is already exact, so print it as is.
+		general = "(" + hom + ")+(" + particular + ")"
+	}
+	fields = append(fields,
+		"particular_solution = "+particular,
+		"general_solution = "+ctx.DepName+" = "+general,
+	)
+	return formatBlumFields(fields...), true
+}
+
+// dsolveMentionsTrig reports whether any text names a circular function call.
+func dsolveMentionsTrig(texts ...string) bool {
+	for _, text := range texts {
+		for _, name := range []string{"sin(", "cos(", "tan("} {
+			if strings.Contains(text, name) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// dsolveParticularConstantCoefficient returns a particular solution of the
+// constant-coefficient equation a2*D^2(y) + a1*D(y) + a0*y = forcing, or "" when none
+// is available.
+//
+// Non-resonant exponential forcing has a closed form. Everything else goes
+// through the causal Green's function
+//
+//	g(s) = (y1(0)*y2(s) - y2(0)*y1(s)) / (a2*W(0)),    W(0) = y1(0)*D(y2)(0) - D(y1)(0)*y2(0),
+//
+// of the fundamental pair {y1, y2}: g(0) = 0 and D(g)(0) = 1/a2, so
+// y_p(x) = int_0^x g(x - tau) f(tau) dtau solves L[y_p] = f with
+// y_p(0) = D(y_p)(0) = 0. The result is the evaluated y_p when exact
+// variation of parameters yields a closed form that survives an exact
+// L[y_p] - f = 0 check, otherwise the formal convolution with the correct
+// kernel. It never guesses a kernel: any failure to establish one declines.
+func dsolveParticularConstantCoefficient(order int, coeffs []*big.Rat, basis []string, forcing, variable string) (particular string, viaGreen bool) {
+	if particular := dsolveExponentialForcingParticular(coeffs, forcing, variable); particular != "" {
+		return particular, false
+	}
+	if order != 2 || len(basis) != 2 || len(coeffs) != 3 || coeffs[2] == nil || coeffs[2].Sign() == 0 {
+		return "", false
+	}
+	pair, ok := dsolveFundamentalPairAtOrigin(basis, variable)
+	if !ok {
+		return "", false
+	}
+	kernel, ok := dsolveGreenKernel(coeffs[2], pair, variable)
+	if !ok {
+		return "", false
+	}
+	if particular, ok := dsolveEvaluateConvolution(coeffs, pair, forcing, variable); ok {
+		return particular, true
+	}
+	kernelShifted, err := dsolveSubstituteSymbolRawString(kernel, variable, "("+variable+"-"+dsolveConvVar+")")
+	if err != nil {
+		return "", false
+	}
+	forcingTau, err := dsolveSubstituteSymbolRawString(forcing, variable, dsolveConvVar)
+	if err != nil {
+		return "", false
+	}
+	integrand := "(" + kernelShifted + ")*(" + forcingTau + ")"
+	return "int((" + integrand + "), " + dsolveConvVar + ", 0, " + variable + ")", true
+}
+
+// dsolveFundamentalPair is a fundamental pair {y1, y2} of the homogeneous
+// equation together with its exact initial data at the origin.
+type dsolveFundamentalPair struct {
+	y1, y2 string
+	v1, v2 string // y_i(0)
+	d1, d2 string // y_i'(0)
+	w0     string // W(0) = v1*d2 - d1*v2, simplified and nonzero
+}
+
+// dsolveFundamentalPairAtOrigin evaluates the values and first derivatives of
+// the two basis elements at 0 exactly (differentiate, substitute, simplify).
+// Every basis element is exp/sin/cos times polynomials, so each value is an
+// exact constant. It declines when a value is not free of the variable or the
+// Wronskian at 0 is not provably nonzero.
+func dsolveFundamentalPairAtOrigin(basis []string, variable string) (dsolveFundamentalPair, bool) {
+	var pair dsolveFundamentalPair
+	if len(basis) != 2 {
+		return pair, false
+	}
+	pair.y1, pair.y2 = basis[0], basis[1]
+	var ok bool
+	if pair.v1, pair.d1, ok = dsolveInitialData(pair.y1, variable); !ok {
+		return pair, false
+	}
+	if pair.v2, pair.d2, ok = dsolveInitialData(pair.y2, variable); !ok {
+		return pair, false
+	}
+	pair.w0 = dsolveClean("("+pair.v1+")*("+pair.d2+") - ("+pair.d1+")*("+pair.v2+")", variable)
+	if strings.TrimSpace(pair.w0) == "" || symbolicIsZero(pair.w0) || !dsolveIsVariableFreeConstant(pair.w0, variable) {
+		return pair, false
+	}
+	return pair, true
+}
+
+// dsolveInitialData returns y(0) and y'(0) as exact variable-free constants.
+func dsolveInitialData(y, variable string) (string, string, bool) {
+	value, ok := dsolveValueAtOrigin(y, variable)
+	if !ok {
+		return "", "", false
+	}
+	dy, err := DifferentiateString(y, variable)
+	if err != nil {
+		return "", "", false
+	}
+	slope, ok := dsolveValueAtOrigin(dy, variable)
+	if !ok {
+		return "", "", false
+	}
+	return value, slope, true
+}
+
+// dsolveValueAtOrigin substitutes variable = 0 and simplifies; it succeeds only
+// when the result is a variable-free expression.
+func dsolveValueAtOrigin(expr, variable string) (string, bool) {
+	out, err := dsolveSubstituteSymbolString(expr, variable, "0", variable)
+	if err != nil || strings.TrimSpace(out) == "" || !dsolveIsVariableFreeConstant(out, variable) {
+		return "", false
+	}
+	return out, true
+}
+
+func dsolveIsVariableFreeConstant(expr, variable string) bool {
+	parsed, err := parseStandaloneExpr(expr)
+	return err == nil && !containsVariable(parsed, variable)
+}
+
+// dsolveGreenKernel builds the causal Green's function
+// g(s) = (y1(0)*y2(s) - y2(0)*y1(s)) / (a2*W(0)) of a2*D^2(y) + a1*D(y) + a0*y in
+// the variable s = variable, dividing by a2*W(0) once and exactly. It checks the
+// defining initial conditions g(0) = 0 and D(g)(0) = 1/a2 and declines unless both
+// are proved, so a mis-normalized kernel is never returned.
+//
+// When the basis involves circular functions the package simplifier would print
+// sin(3*s)/3 as a rational function of tan(3*s/2), so the structural form (neutral
+// elements removed, constant divisor folded exactly) is tried first; both forms are
+// held to the same two conditions.
+func dsolveGreenKernel(a2 *big.Rat, pair dsolveFundamentalPair, variable string) (string, bool) {
+	numerator := "(" + pair.v1 + ")*(" + pair.y2 + ") - (" + pair.v2 + ")*(" + pair.y1 + ")"
+	denominator := "(" + formatRat(a2) + ")*(" + pair.w0 + ")"
+	var candidates []string
+	if dsolveMentionsTrig(pair.y1, pair.y2) {
+		if scale, err := symbolicMul(formatRat(a2), pair.w0); err == nil && strings.TrimSpace(scale) != "" {
+			if parsed, err := parseStandaloneExpr("(" + numerator + ")/(" + scale + ")"); err == nil {
+				candidates = append(candidates, ast.Format(rewriteNeutralElements(parsed)))
+			}
+		}
+	}
+	if kernel, err := symbolicDiv(numerator, denominator); err == nil && strings.TrimSpace(kernel) != "" {
+		candidates = append(candidates, dsolveClean(kernel, variable))
+	}
+	for _, kernel := range candidates {
+		if dsolveKernelIsCausalGreen(kernel, a2, variable) {
+			return kernel, true
+		}
+	}
+	return "", false
+}
+
+// dsolveKernelIsCausalGreen proves g(0) = 0 and D(g)(0) = 1/a2 exactly.
+func dsolveKernelIsCausalGreen(kernel string, a2 *big.Rat, variable string) bool {
+	atOrigin, ok := dsolveValueAtOrigin(kernel, variable)
+	if !ok || !symbolicIsZero(atOrigin) {
+		return false
+	}
+	dKernel, err := DifferentiateString(kernel, variable)
+	if err != nil {
+		return false
+	}
+	slope, ok := dsolveValueAtOrigin(dKernel, variable)
+	if !ok {
+		return false
+	}
+	defect := "(" + slope + ")-1/(" + formatRat(a2) + ")"
+	return dsolveExprIsZero(defect, variable)
+}
+
+// dsolveEvaluateConvolution evaluates y_p(x) = int_0^x g(x - tau) f(tau) dtau
+// in closed form. By variation of parameters (Abel: W(t) = W(0)*exp(-(a1/a2)*t)),
+//
+//	g(x - t) = (y2(x)*y1(t) - y1(x)*y2(t)) / (a2*W(t)),
+//
+// since both sides solve the homogeneous equation in x with value 0 and slope
+// 1/a2 at x = t. Hence y_p = y2(x)*(F1(x) - F1(0)) - y1(x)*(F2(x) - F2(0)) with
+// Fi' = yi*f*exp((a1/a2)*x)/(a2*W(0)). This needs only two indefinite
+// integrals in x, never a symbolic upper bound. The result is returned only if
+// L[y_p] - f simplifies exactly to 0.
+func dsolveEvaluateConvolution(coeffs []*big.Rat, pair dsolveFundamentalPair, forcing, variable string) (string, bool) {
+	a2, a1 := coeffs[2], coeffs[1]
+	damping := new(big.Rat).Quo(a1, a2)
+	weight := dsolveExpRoot(damping, variable)
+	denominator := "(" + formatRat(a2) + ")*(" + pair.w0 + ")"
+	antiderivative := func(y string) (atX, atOrigin string, ok bool) {
+		integrand := "(" + y + ")*(" + forcing + ")*(" + weight + ")/(" + denominator + ")"
+		outcome, err := IntegrateExpr(integrand, variable, &IntegrateOptions{
+			AllowSplit:      true,
+			AllowHeuristics: true,
+			Verify:          true,
+			DisplayMode:     AlgebraicLogDisplayExplicit,
+		})
+		if err != nil || outcome == nil || outcome.Status != IntegrationStatusSuccess {
+			return "", "", false
+		}
+		formatted := normalizeRedundantSymbolParens(normalizeKeptPatternResult(outcome.Formatted))
+		formatted = dsolveStripConstant(formatted, variable)
+		if strings.TrimSpace(formatted) == "" {
+			return "", "", false
+		}
+		zero, ok := dsolveValueAtOrigin(formatted, variable)
+		if !ok {
+			return "", "", false
+		}
+		return formatted, zero, true
+	}
+	f1, f1At0, ok := antiderivative(pair.y1)
+	if !ok {
+		return "", false
+	}
+	f2, f2At0, ok := antiderivative(pair.y2)
+	if !ok {
+		return "", false
+	}
+	// y_p = y2*(F1 - F1(0)) - y1*(F2 - F2(0)).
+	subtractOrigin := func(f, atOrigin string) string {
+		if strings.TrimSpace(atOrigin) == "0" {
+			return "(" + f + ")"
+		}
+		return "((" + f + ")-(" + atOrigin + "))"
+	}
+	raw := "(" + pair.y2 + ")*" + subtractOrigin(f1, f1At0) + " - (" + pair.y1 + ")*" + subtractOrigin(f2, f2At0)
+	candidates := []string{dsolveClean(raw, variable)}
+	if dsolveMentionsTrig(pair.y1, pair.y2, forcing) {
+		// The package simplifier rewrites sin/cos into tan(x)-type rational functions,
+		// which is exact but unreadable. Prefer the assembled form in the integrator's
+		// own antiderivatives, with neutral elements removed, when it is certified.
+		readable := raw
+		if parsed, err := parseStandaloneExpr(raw); err == nil {
+			readable = ast.Format(rewriteNeutralElements(parsed))
+		}
+		candidates = []string{readable, candidates[0]}
+	}
+	// Whichever form is printed has been certified: L[y_p] - f must reduce to exactly 0.
+	for _, particular := range candidates {
+		if strings.TrimSpace(particular) != "" && dsolveParticularSatisfiesODE(coeffs, particular, forcing, variable) {
+			return particular, true
+		}
+	}
+	return "", false
+}
+
+// dsolveParticularSatisfiesODE checks a2*D^2(y) + a1*D(y) + a0*y - f == 0 exactly by
+// differentiation and simplification. A residual the simplifier cannot reduce to 0
+// is NOT accepted: this is a certificate, not a heuristic.
+func dsolveParticularSatisfiesODE(coeffs []*big.Rat, particular, forcing, variable string) bool {
+	d1, err := DifferentiateString(particular, variable)
+	if err != nil {
+		return false
+	}
+	d2, err := DifferentiateString(d1, variable)
+	if err != nil {
+		return false
+	}
+	residual := "(" + formatRat(coeffs[2]) + ")*(" + d2 + ") + (" + formatRat(coeffs[1]) + ")*(" + d1 + ") + (" +
+		formatRat(coeffs[0]) + ")*(" + particular + ") - (" + forcing + ")"
+	return dsolveExprIsZero(residual, variable)
+}
+
+// dsolveExprIsZero reports whether the package simplifier reduces expr to 0.
+func dsolveExprIsZero(expr, variable string) bool {
+	if symbolicIsZero(expr) {
+		return true
+	}
+	out, err := SimplifyString(expr, variable)
+	return err == nil && strings.TrimSpace(out) == "0"
+}
+
+func dsolveExponentialForcingParticular(coeffs []*big.Rat, forcing, variable string) string {
+	parsed, err := parseStandaloneExpr(forcing)
+	if err != nil {
+		return ""
+	}
+	scale, rate, ok := dsolveMatchRationalTimesExpLinear(parsed, variable)
+	if !ok || rate == nil {
+		return ""
+	}
+	charValue := dsolveEvaluateCharacteristic(coeffs, rate)
+	if charValue == nil || charValue.Sign() == 0 {
+		return ""
+	}
+	particularScale := new(big.Rat).Quo(scale, charValue)
+	return dsolveClean(dsolveFormatRatTimesExpr(particularScale, dsolveExpRoot(rate, variable)), variable)
+}
+
+func dsolveMatchRationalTimesExpLinear(expr ast.Expr, variable string) (*big.Rat, *big.Rat, bool) {
+	if unary, ok := expr.(*ast.UnaryExpr); ok && unary != nil && unary.Op == ast.UnaryMinus {
+		scale, rate, ok := dsolveMatchRationalTimesExpLinear(unary.Expr, variable)
+		if !ok || scale == nil {
+			return nil, nil, false
+		}
+		return new(big.Rat).Neg(scale), rate, true
+	}
+	if bin, ok := expr.(*ast.BinaryExpr); ok && bin != nil && bin.Op == ast.BinaryDiv {
+		denom, ok := evalNumericRat(bin.Right)
+		if !ok || denom == nil || denom.Sign() == 0 {
+			return nil, nil, false
+		}
+		scale, rate, ok := dsolveMatchRationalTimesExpLinear(bin.Left, variable)
+		if !ok || scale == nil {
+			return nil, nil, false
+		}
+		return new(big.Rat).Quo(scale, denom), rate, true
+	}
+	factors := dsolveMulFactors(expr)
+	scale := big.NewRat(1, 1)
+	var rate *big.Rat
+	for _, factor := range factors {
+		if a, b, ok := matchExpLinear(factor, variable); ok {
+			if b == nil || b.Sign() != 0 || rate != nil {
+				return nil, nil, false
+			}
+			rate = new(big.Rat).Set(a)
+			continue
+		}
+		c, ok := evalNumericRat(factor)
+		if !ok || c == nil {
+			return nil, nil, false
+		}
+		scale.Mul(scale, c)
+	}
+	if rate == nil {
+		return nil, nil, false
+	}
+	return scale, rate, true
+}
+
+func dsolveEvaluateCharacteristic(coeffs []*big.Rat, value *big.Rat) *big.Rat {
+	if value == nil {
+		return nil
+	}
+	sum := big.NewRat(0, 1)
+	power := big.NewRat(1, 1)
+	for _, coeff := range coeffs {
+		if coeff != nil && coeff.Sign() != 0 {
+			sum.Add(sum, new(big.Rat).Mul(coeff, power))
+		}
+		power.Mul(power, value)
+	}
+	return sum
+}
+
+func dsolveFormatRatTimesExpr(scale *big.Rat, expr string) string {
+	if scale == nil {
+		return expr
+	}
+	if scale.Sign() == 0 {
+		return "0"
+	}
+	if scale.Cmp(big.NewRat(1, 1)) == 0 {
+		return expr
+	}
+	if scale.Cmp(big.NewRat(-1, 1)) == 0 {
+		return "-(" + expr + ")"
+	}
+	return "(" + formatRat(scale) + ")*(" + expr + ")"
+}
+
+type dsolveLinearComponent struct {
+	coeffs map[int]ast.Expr
+	free   ast.Expr
+}
+
+func dsolveDecomposeLinearODEExpr(expr ast.Expr, depName, variable string) (dsolveLinearComponent, error) {
+	switch n := expr.(type) {
+	case *ast.NumberLiteral, *ast.Symbol:
+		if isDependentAtom(expr, depName, variable) {
+			return dsolveLinearComponent{coeffs: map[int]ast.Expr{0: oneExprAST()}}, nil
+		}
+		return dsolveLinearComponent{free: cloneExprAST(expr)}, nil
+	case *ast.CallExpr:
+		if isDependentAtom(n, depName, variable) {
+			return dsolveLinearComponent{coeffs: map[int]ast.Expr{0: oneExprAST()}}, nil
+		}
+		if base, order, ok := matchDiffCall(n, variable); ok && isDependentAtom(base, depName, variable) {
+			if order < 0 || order > dsolveMaxLinOrder {
+				return dsolveLinearComponent{}, fmt.Errorf("dsolve currently supports derivatives only up to order %d", dsolveMaxLinOrder)
+			}
+			return dsolveLinearComponent{coeffs: map[int]ast.Expr{order: oneExprAST()}}, nil
+		}
+		if containsDependentReference(n, depName, variable) {
+			return dsolveLinearComponent{}, fmt.Errorf("equation is nonlinear in %s or its derivatives", depName)
+		}
+		return dsolveLinearComponent{free: cloneExprAST(n)}, nil
+	case *ast.UnaryExpr:
+		part, err := dsolveDecomposeLinearODEExpr(n.Expr, depName, variable)
+		if err != nil {
+			return dsolveLinearComponent{}, err
+		}
+		if n.Op == ast.UnaryMinus {
+			return dsolveScaleLinearComponent(part, ast.NewNumberLiteral(big.NewRat(-1, 1))), nil
+		}
+		return part, nil
+	case *ast.BinaryExpr:
+		switch n.Op {
+		case ast.BinaryAdd:
+			left, err := dsolveDecomposeLinearODEExpr(n.Left, depName, variable)
+			if err != nil {
+				return dsolveLinearComponent{}, err
+			}
+			right, err := dsolveDecomposeLinearODEExpr(n.Right, depName, variable)
+			if err != nil {
+				return dsolveLinearComponent{}, err
+			}
+			return dsolveCombineLinearComponents(left, right), nil
+		case ast.BinarySub:
+			left, err := dsolveDecomposeLinearODEExpr(n.Left, depName, variable)
+			if err != nil {
+				return dsolveLinearComponent{}, err
+			}
+			right, err := dsolveDecomposeLinearODEExpr(n.Right, depName, variable)
+			if err != nil {
+				return dsolveLinearComponent{}, err
+			}
+			return dsolveCombineLinearComponents(left, dsolveScaleLinearComponent(right, ast.NewNumberLiteral(big.NewRat(-1, 1)))), nil
+		case ast.BinaryMul:
+			left, err := dsolveDecomposeLinearODEExpr(n.Left, depName, variable)
+			if err != nil {
+				return dsolveLinearComponent{}, err
+			}
+			right, err := dsolveDecomposeLinearODEExpr(n.Right, depName, variable)
+			if err != nil {
+				return dsolveLinearComponent{}, err
+			}
+			leftHasDep := dsolveComponentHasDependentTerms(left)
+			rightHasDep := dsolveComponentHasDependentTerms(right)
+			switch {
+			case leftHasDep && rightHasDep:
+				return dsolveLinearComponent{}, fmt.Errorf("equation is nonlinear in %s or its derivatives", depName)
+			case leftHasDep:
+				if right.free == nil {
+					return dsolveLinearComponent{}, fmt.Errorf("invalid coefficient in linear ODE")
+				}
+				return dsolveScaleLinearComponent(left, right.free), nil
+			case rightHasDep:
+				if left.free == nil {
+					return dsolveLinearComponent{}, fmt.Errorf("invalid coefficient in linear ODE")
+				}
+				return dsolveScaleLinearComponent(right, left.free), nil
+			default:
+				return dsolveLinearComponent{free: ast.NewMul(odeExprOrZero(left.free), odeExprOrZero(right.free))}, nil
+			}
+		case ast.BinaryDiv:
+			left, err := dsolveDecomposeLinearODEExpr(n.Left, depName, variable)
+			if err != nil {
+				return dsolveLinearComponent{}, err
+			}
+			right, err := dsolveDecomposeLinearODEExpr(n.Right, depName, variable)
+			if err != nil {
+				return dsolveLinearComponent{}, err
+			}
+			if dsolveComponentHasDependentTerms(right) {
+				return dsolveLinearComponent{}, fmt.Errorf("equation is nonlinear in %s or its derivatives", depName)
+			}
+			if right.free == nil {
+				return dsolveLinearComponent{}, fmt.Errorf("invalid denominator in ODE decomposition")
+			}
+			return dsolveDivideLinearComponent(left, right.free), nil
+		case ast.BinaryPow:
+			if containsDependentReference(n, depName, variable) {
+				return dsolveLinearComponent{}, fmt.Errorf("equation is nonlinear in %s or its derivatives", depName)
+			}
+			return dsolveLinearComponent{free: cloneExprAST(n)}, nil
+		default:
+			if containsDependentReference(n, depName, variable) {
+				return dsolveLinearComponent{}, fmt.Errorf("unsupported ODE form")
+			}
+			return dsolveLinearComponent{free: cloneExprAST(n)}, nil
+		}
+	default:
+		if containsDependentReference(expr, depName, variable) {
+			return dsolveLinearComponent{}, fmt.Errorf("unsupported ODE form")
+		}
+		return dsolveLinearComponent{free: cloneExprAST(expr)}, nil
+	}
+}
+
+func dsolveCombineLinearComponents(a, b dsolveLinearComponent) dsolveLinearComponent {
+	out := dsolveLinearComponent{coeffs: make(map[int]ast.Expr), free: odeAddExpr(a.free, b.free)}
+	for order, coeff := range a.coeffs {
+		out.coeffs[order] = cloneExprAST(coeff)
+	}
+	for order, coeff := range b.coeffs {
+		out.coeffs[order] = odeAddExpr(out.coeffs[order], coeff)
+	}
+	return out
+}
+
+func dsolveScaleLinearComponent(part dsolveLinearComponent, factor ast.Expr) dsolveLinearComponent {
+	out := dsolveLinearComponent{coeffs: make(map[int]ast.Expr, len(part.coeffs))}
+	for order, coeff := range part.coeffs {
+		out.coeffs[order] = odeMulExpr(coeff, factor)
+	}
+	out.free = odeMulExpr(part.free, factor)
+	return out
+}
+
+func dsolveDivideLinearComponent(part dsolveLinearComponent, denom ast.Expr) dsolveLinearComponent {
+	out := dsolveLinearComponent{coeffs: make(map[int]ast.Expr, len(part.coeffs))}
+	for order, coeff := range part.coeffs {
+		out.coeffs[order] = odeDivExpr(coeff, denom)
+	}
+	out.free = odeDivExpr(part.free, denom)
+	return out
+}
+
+func dsolveComponentHasDependentTerms(part dsolveLinearComponent) bool {
+	return len(part.coeffs) > 0
+}
+
+func dsolveLinearOrder(part dsolveLinearComponent) int {
+	maxOrder := 0
+	for order, coeff := range part.coeffs {
+		if coeff != nil && !odeExprIsZero(coeff) && order > maxOrder {
+			maxOrder = order
+		}
+	}
+	return maxOrder
+}
+
+func dsolveComponentCoeffText(part dsolveLinearComponent, order int, variable string) string {
+	return simplifyStandaloneFormattedExpr(odeExprOrZero(part.coeffs[order]), variable)
+}
+
+func dsolveFreeText(part dsolveLinearComponent, variable string) string {
+	return simplifyStandaloneFormattedExpr(odeExprOrZero(part.free), variable)
+}
+
+func dsolveLinearCoefficientsAreConstant(part dsolveLinearComponent, variable string) bool {
+	for _, coeff := range part.coeffs {
+		if coeff != nil && containsVariable(coeff, variable) {
+			return false
+		}
+	}
+	return true
+}
+
+func dsolveCoeffRat(part dsolveLinearComponent, order int, variable string) (*big.Rat, bool) {
+	expr := normalizeStandaloneExpr(odeExprOrZero(part.coeffs[order]), variable)
+	r, ok := evalNumericRat(expr)
+	if !ok || r == nil {
+		return nil, false
+	}
+	return new(big.Rat).Set(r), true
+}
+
+func dsolveHomogeneousSeriesCommand(part dsolveLinearComponent, depName, variable string) string {
+	homogeneous := dsolveHomogeneousLinearODEText(part, depName, variable)
+	return "ode_series(" + homogeneous + ", " + depName + ", " + variable + ", 0, 8)"
+}
+
+func dsolveSeriesCommand(part dsolveLinearComponent, depName, variable string) string {
+	equation := dsolveLinearODEText(part, depName, variable, true)
+	return "ode_series(" + equation + ", " + depName + ", " + variable + ", 0, 8)"
+}
+
+func dsolveHomogeneousLinearODEText(part dsolveLinearComponent, depName, variable string) string {
+	return dsolveLinearODEText(part, depName, variable, false)
+}
+
+func dsolveLinearODEText(part dsolveLinearComponent, depName, variable string, includeFree bool) string {
+	terms := make([]dsolveSignedTerm, 0, 3)
+	for order := 2; order >= 0; order-- {
+		coeff := dsolveComponentCoeffText(part, order, variable)
+		if strings.TrimSpace(coeff) == "" || symbolicIsZero(coeff) {
+			continue
+		}
+		sign, body := dsolveFormatCoeffTimesODEAtom(coeff, dsolveODEAtomText(order, depName, variable))
+		if body != "" {
+			terms = append(terms, dsolveSignedTerm{sign: sign, body: body})
+		}
+	}
+	if includeFree {
+		free := dsolveFreeText(part, variable)
+		if strings.TrimSpace(free) != "" && !symbolicIsZero(free) {
+			sign, body := dsolveFormatSignedRawTerm(free)
+			if body != "" {
+				terms = append(terms, dsolveSignedTerm{sign: sign, body: body})
+			}
+		}
+	}
+	if len(terms) == 0 {
+		return "0"
+	}
+	var b strings.Builder
+	for i, term := range terms {
+		if i == 0 {
+			if term.sign < 0 {
+				b.WriteString("-")
+			}
+			b.WriteString(term.body)
+			continue
+		}
+		if term.sign < 0 {
+			b.WriteString(" - ")
+		} else {
+			b.WriteString(" + ")
+		}
+		b.WriteString(term.body)
+	}
+	return b.String()
+}
+
+type dsolveSignedTerm struct {
+	sign int
+	body string
+}
+
+func dsolveFormatCoeffTimesODEAtom(coeff, atom string) (int, string) {
+	coeff = strings.TrimSpace(coeff)
+	switch coeff {
+	case "", "0":
+		return 1, ""
+	case "1":
+		return 1, atom
+	case "-1":
+		return -1, atom
+	}
+	sign := 1
+	if strings.HasPrefix(coeff, "-") {
+		sign = -1
+		coeff = strings.TrimSpace(strings.TrimPrefix(coeff, "-"))
+	}
+	return sign, dsolveWrapProductFactor(coeff) + "*" + atom
+}
+
+func dsolveFormatSignedRawTerm(term string) (int, string) {
+	term = strings.TrimSpace(term)
+	if term == "" || term == "0" {
+		return 1, ""
+	}
+	sign := 1
+	if strings.HasPrefix(term, "-") {
+		sign = -1
+		term = strings.TrimSpace(strings.TrimPrefix(term, "-"))
+	}
+	return sign, term
+}
+
+func dsolveWrapProductFactor(text string) string {
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return text
+	}
+	if strings.Contains(text, " + ") || strings.Contains(text, " - ") || strings.Contains(text, "/") {
+		return "(" + text + ")"
+	}
+	return text
+}
+
+func dsolveODEAtomText(order int, depName, variable string) string {
+	yCall := depName + "(" + variable + ")"
+	switch order {
+	case 0:
+		return yCall
+	case 1:
+		return "diff(" + yCall + "," + variable + ")"
+	default:
+		return "diff(" + yCall + "," + variable + "," + fmt.Sprint(order) + ")"
+	}
+}
+
+type dsolveFirstDerivativeParts struct {
+	Coeff string
+	Free  string
+}
+
+func dsolveDecomposeFirstDerivative(expr ast.Expr, depName, variable string) (dsolveFirstDerivativeParts, error) {
+	part, err := dsolveDecomposeDerivativeAtom(expr, depName, variable)
+	if err != nil {
+		return dsolveFirstDerivativeParts{}, err
+	}
+	return dsolveFirstDerivativeParts{
+		Coeff: dsolveClean(simplifyStandaloneFormattedExpr(odeExprOrZero(part.coeff), variable), variable),
+		Free:  dsolveClean(simplifyStandaloneFormattedExpr(odeExprOrZero(part.free), variable), variable),
+	}, nil
+}
+
+type dsolveDerivativeAtomComponent struct {
+	coeff ast.Expr
+	free  ast.Expr
+}
+
+func dsolveDecomposeDerivativeAtom(expr ast.Expr, depName, variable string) (dsolveDerivativeAtomComponent, error) {
+	if base, order, ok := matchDiffCall(expr, variable); ok && isDependentAtom(base, depName, variable) && order == 1 {
+		return dsolveDerivativeAtomComponent{coeff: oneExprAST()}, nil
+	}
+	switch n := expr.(type) {
+	case *ast.UnaryExpr:
+		part, err := dsolveDecomposeDerivativeAtom(n.Expr, depName, variable)
+		if err != nil {
+			return dsolveDerivativeAtomComponent{}, err
+		}
+		if n.Op == ast.UnaryMinus {
+			return dsolveScaleDerivativeAtomComponent(part, ast.NewNumberLiteral(big.NewRat(-1, 1))), nil
+		}
+		return part, nil
+	case *ast.BinaryExpr:
+		switch n.Op {
+		case ast.BinaryAdd:
+			left, err := dsolveDecomposeDerivativeAtom(n.Left, depName, variable)
+			if err != nil {
+				return dsolveDerivativeAtomComponent{}, err
+			}
+			right, err := dsolveDecomposeDerivativeAtom(n.Right, depName, variable)
+			if err != nil {
+				return dsolveDerivativeAtomComponent{}, err
+			}
+			return dsolveCombineDerivativeAtomComponents(left, right), nil
+		case ast.BinarySub:
+			left, err := dsolveDecomposeDerivativeAtom(n.Left, depName, variable)
+			if err != nil {
+				return dsolveDerivativeAtomComponent{}, err
+			}
+			right, err := dsolveDecomposeDerivativeAtom(n.Right, depName, variable)
+			if err != nil {
+				return dsolveDerivativeAtomComponent{}, err
+			}
+			return dsolveCombineDerivativeAtomComponents(left, dsolveScaleDerivativeAtomComponent(right, ast.NewNumberLiteral(big.NewRat(-1, 1)))), nil
+		case ast.BinaryMul:
+			left, err := dsolveDecomposeDerivativeAtom(n.Left, depName, variable)
+			if err != nil {
+				return dsolveDerivativeAtomComponent{}, err
+			}
+			right, err := dsolveDecomposeDerivativeAtom(n.Right, depName, variable)
+			if err != nil {
+				return dsolveDerivativeAtomComponent{}, err
+			}
+			leftHas := left.coeff != nil && !odeExprIsZero(left.coeff)
+			rightHas := right.coeff != nil && !odeExprIsZero(right.coeff)
+			if leftHas && rightHas {
+				return dsolveDerivativeAtomComponent{}, fmt.Errorf("ODE is nonlinear in first derivative")
+			}
+			if leftHas {
+				return dsolveScaleDerivativeAtomComponent(left, odeExprOrZero(right.free)), nil
+			}
+			if rightHas {
+				return dsolveScaleDerivativeAtomComponent(right, odeExprOrZero(left.free)), nil
+			}
+			return dsolveDerivativeAtomComponent{free: ast.NewMul(odeExprOrZero(left.free), odeExprOrZero(right.free))}, nil
+		case ast.BinaryDiv:
+			left, err := dsolveDecomposeDerivativeAtom(n.Left, depName, variable)
+			if err != nil {
+				return dsolveDerivativeAtomComponent{}, err
+			}
+			right, err := dsolveDecomposeDerivativeAtom(n.Right, depName, variable)
+			if err != nil {
+				return dsolveDerivativeAtomComponent{}, err
+			}
+			if right.coeff != nil && !odeExprIsZero(right.coeff) {
+				return dsolveDerivativeAtomComponent{}, fmt.Errorf("first derivative appears in denominator")
+			}
+			return dsolveDivideDerivativeAtomComponent(left, odeExprOrZero(right.free)), nil
+		}
+	}
+	if dsolveContainsFirstDerivative(expr, depName, variable) {
+		return dsolveDerivativeAtomComponent{}, fmt.Errorf("unsupported nonlinear first-derivative expression")
+	}
+	return dsolveDerivativeAtomComponent{free: cloneExprAST(expr)}, nil
+}
+
+func dsolveScaleDerivativeAtomComponent(part dsolveDerivativeAtomComponent, factor ast.Expr) dsolveDerivativeAtomComponent {
+	return dsolveDerivativeAtomComponent{
+		coeff: odeMulExpr(part.coeff, factor),
+		free:  odeMulExpr(part.free, factor),
+	}
+}
+
+func dsolveDivideDerivativeAtomComponent(part dsolveDerivativeAtomComponent, denom ast.Expr) dsolveDerivativeAtomComponent {
+	return dsolveDerivativeAtomComponent{
+		coeff: odeDivExpr(part.coeff, denom),
+		free:  odeDivExpr(part.free, denom),
+	}
+}
+
+func dsolveCombineDerivativeAtomComponents(a, b dsolveDerivativeAtomComponent) dsolveDerivativeAtomComponent {
+	return dsolveDerivativeAtomComponent{
+		coeff: odeAddExpr(a.coeff, b.coeff),
+		free:  odeAddExpr(a.free, b.free),
+	}
+}
+
+func dsolveContainsFirstDerivative(expr ast.Expr, depName, variable string) bool {
+	if expr == nil {
+		return false
+	}
+	if base, order, ok := matchDiffCall(expr, variable); ok && order == 1 && isDependentAtom(base, depName, variable) {
+		return true
+	}
+	switch n := expr.(type) {
+	case *ast.CallExpr:
+		for _, arg := range n.Args {
+			if dsolveContainsFirstDerivative(arg, depName, variable) {
+				return true
+			}
+		}
+	case *ast.BinaryExpr:
+		return dsolveContainsFirstDerivative(n.Left, depName, variable) || dsolveContainsFirstDerivative(n.Right, depName, variable)
+	case *ast.UnaryExpr:
+		return dsolveContainsFirstDerivative(n.Expr, depName, variable)
+	}
+	return false
+}
+
+type dsolveCoeffPower struct {
+	Coeff string
+	Power string
+}
+
+func dsolveMatchCoeffTimesYPower(term ast.Expr, depName, variable string) (dsolveCoeffPower, bool) {
+	factors := dsolveMulFactors(term)
+	coeffFactors := make([]string, 0, len(factors))
+	power := ""
+	for _, factor := range factors {
+		p, ok := dsolveYPower(factor, depName)
+		if ok {
+			if power != "" {
+				return dsolveCoeffPower{}, false
+			}
+			power = p
+			continue
+		}
+		coeffFactors = append(coeffFactors, ast.Format(factor))
+	}
+	if power == "" {
+		return dsolveCoeffPower{}, false
+	}
+	coeff := "1"
+	if len(coeffFactors) > 0 {
+		coeff = strings.Join(coeffFactors, "*")
+	}
+	coeff = dsolveClean(coeff, variable)
+	return dsolveCoeffPower{Coeff: coeff, Power: power}, true
+}
+
+func dsolveYPower(expr ast.Expr, depName string) (string, bool) {
+	if sym, ok := expr.(*ast.Symbol); ok && sym != nil && sym.Name == depName {
+		return "1", true
+	}
+	if bin, ok := expr.(*ast.BinaryExpr); ok && bin != nil && bin.Op == ast.BinaryPow {
+		if sym, ok := bin.Left.(*ast.Symbol); ok && sym != nil && sym.Name == depName {
+			r, ok := evalNumericRat(bin.Right)
+			if !ok || r == nil {
+				return "", false
+			}
+			return formatRat(r), true
+		}
+	}
+	return "", false
+}
+
+func dsolveAdditiveTerms(exprText string) []ast.Expr {
+	parsed, err := parseStandaloneExpr(exprText)
+	if err != nil {
+		return nil
+	}
+	var terms []ast.Expr
+	var walk func(ast.Expr, int)
+	walk = func(e ast.Expr, sign int) {
+		switch n := e.(type) {
+		case *ast.BinaryExpr:
+			switch n.Op {
+			case ast.BinaryAdd:
+				walk(n.Left, sign)
+				walk(n.Right, sign)
+				return
+			case ast.BinarySub:
+				walk(n.Left, sign)
+				walk(n.Right, -sign)
+				return
+			}
+		case *ast.UnaryExpr:
+			if n.Op == ast.UnaryMinus {
+				walk(n.Expr, -sign)
+				return
+			}
+		}
+		if sign < 0 {
+			terms = append(terms, ast.NewMul(ast.NewNumberLiteral(big.NewRat(-1, 1)), e))
+		} else {
+			terms = append(terms, e)
+		}
+	}
+	walk(parsed, 1)
+	return terms
+}
+
+func dsolveMulFactors(expr ast.Expr) []ast.Expr {
+	if bin, ok := expr.(*ast.BinaryExpr); ok && bin != nil && bin.Op == ast.BinaryMul {
+		out := dsolveMulFactors(bin.Left)
+		out = append(out, dsolveMulFactors(bin.Right)...)
+		return out
+	}
+	return []ast.Expr{expr}
+}
+
+func dsolveSplitSeparable(expr ast.Expr, variable, depName string) (string, string, bool) {
+	if expr == nil {
+		return "", "", false
+	}
+	if dsolveDependsOnBoth(expr, variable, depName) {
+		if bin, ok := expr.(*ast.BinaryExpr); ok && bin != nil {
+			switch bin.Op {
+			case ast.BinaryMul:
+				g1, h1, ok1 := dsolveSplitSeparable(bin.Left, variable, depName)
+				g2, h2, ok2 := dsolveSplitSeparable(bin.Right, variable, depName)
+				if ok1 && ok2 {
+					g, err := symbolicMul(g1, g2)
+					if err != nil {
+						return "", "", false
+					}
+					h, err := symbolicMul(h1, h2)
+					if err != nil {
+						return "", "", false
+					}
+					return g, h, true
+				}
+			case ast.BinaryDiv:
+				g1, h1, ok1 := dsolveSplitSeparable(bin.Left, variable, depName)
+				g2, h2, ok2 := dsolveSplitSeparable(bin.Right, variable, depName)
+				if ok1 && ok2 {
+					g, err := symbolicDiv(g1, g2)
+					if err != nil {
+						return "", "", false
+					}
+					h, err := symbolicDiv(h1, h2)
+					if err != nil {
+						return "", "", false
+					}
+					return g, h, true
+				}
+			}
+		}
+		return "", "", false
+	}
+	text := dsolveClean(ast.Format(expr), variable)
+	switch {
+	case containsVariable(expr, variable):
+		return text, "1", true
+	case containsSymbolName(expr, depName):
+		return "1", text, true
+	default:
+		return text, "1", true
+	}
+}
+
+func dsolveDependsOnBoth(expr ast.Expr, variable, depName string) bool {
+	return containsVariable(expr, variable) && containsSymbolName(expr, depName)
+}
+
+func dsolveConstantCoeffBasis(coeffs []*big.Rat, variable string) ([]string, error) {
+	order := len(coeffs) - 1
+	switch order {
+	case 1:
+		a1, a0 := coeffs[1], coeffs[0]
+		if a1.Sign() == 0 {
+			return nil, fmt.Errorf("leading coefficient is zero")
+		}
+		r := new(big.Rat).Neg(a0)
+		r.Quo(r, a1)
+		return []string{dsolveExpRoot(r, variable)}, nil
+	case 2:
+		a2, a1, a0 := coeffs[2], coeffs[1], coeffs[0]
+		if a2.Sign() == 0 {
+			return nil, fmt.Errorf("leading coefficient is zero")
+		}
+		discriminant := new(big.Rat).Mul(a1, a1)
+		discriminant.Sub(discriminant, new(big.Rat).Mul(big.NewRat(4, 1), new(big.Rat).Mul(a2, a0)))
+		denom := new(big.Rat).Mul(big.NewRat(2, 1), a2)
+		negA1 := new(big.Rat).Neg(a1)
+		if discriminant.Sign() >= 0 {
+			root, ok := perfectSquareRat(discriminant)
+			if !ok {
+				return []string{
+					dsolveExpRootExpr(dsolveQuadraticRootExpr(negA1, 1, discriminant, denom), variable),
+					dsolveExpRootExpr(dsolveQuadraticRootExpr(negA1, -1, discriminant, denom), variable),
+				}, nil
+			}
+			r1 := new(big.Rat).Add(negA1, root)
+			r1.Quo(r1, denom)
+			r2 := new(big.Rat).Sub(negA1, root)
+			r2.Quo(r2, denom)
+			if r1.Cmp(r2) == 0 {
+				e := dsolveExpRoot(r1, variable)
+				return []string{e, variable + "*(" + e + ")"}, nil
+			}
+			return []string{dsolveExpRoot(r1, variable), dsolveExpRoot(r2, variable)}, nil
+		}
+		root, ok := perfectSquareRat(new(big.Rat).Neg(discriminant))
+		if !ok {
+			alpha := new(big.Rat).Quo(negA1, denom)
+			beta := dsolveQuadraticFrequencyExpr(new(big.Rat).Neg(discriminant), denom)
+			carrier := dsolveExpRoot(alpha, variable)
+			cosTerm := "cos(" + dsolveExprTimesVar(beta, variable) + ")"
+			sinTerm := "sin(" + dsolveExprTimesVar(beta, variable) + ")"
+			if carrier == "1" {
+				return []string{cosTerm, sinTerm}, nil
+			}
+			return []string{carrier + "*" + cosTerm, carrier + "*" + sinTerm}, nil
+		}
+		alpha := new(big.Rat).Quo(negA1, denom)
+		beta := new(big.Rat).Quo(root, denom)
+		carrier := dsolveExpRoot(alpha, variable)
+		cosTerm := "cos(" + dsolveCoeffTimesVar(beta, variable) + ")"
+		sinTerm := "sin(" + dsolveCoeffTimesVar(beta, variable) + ")"
+		if carrier == "1" {
+			return []string{cosTerm, sinTerm}, nil
+		}
+		return []string{carrier + "*" + cosTerm, carrier + "*" + sinTerm}, nil
+	default:
+		return nil, fmt.Errorf("unsupported order")
+	}
+}
+
+func dsolveExpRootExpr(rootExpr, variable string) string {
+	rootExpr = strings.TrimSpace(rootExpr)
+	if rootExpr == "" || rootExpr == "0" {
+		return "1"
+	}
+	return "exp((" + rootExpr + ")*" + variable + ")"
+}
+
+func dsolveQuadraticRootExpr(rationalPart *big.Rat, radicalSign int, discriminant, denom *big.Rat) string {
+	num := new(big.Rat).Set(rationalPart)
+	den := new(big.Rat).Set(denom)
+	sign := radicalSign
+	if den.Sign() < 0 {
+		den.Neg(den)
+		num.Neg(num)
+		sign = -sign
+	}
+	radical := "sqrt(" + formatRat(discriminant) + ")"
+	numerator := ""
+	if num.Sign() != 0 {
+		numerator = formatRat(num)
+		if sign >= 0 {
+			numerator += " + " + radical
+		} else {
+			numerator += " - " + radical
+		}
+	} else if sign >= 0 {
+		numerator = radical
+	} else {
+		numerator = "-" + radical
+	}
+	if den.Cmp(big.NewRat(1, 1)) == 0 {
+		return numerator
+	}
+	return "(" + numerator + ")/" + formatRat(den)
+}
+
+func dsolveQuadraticFrequencyExpr(positiveDiscriminant, denom *big.Rat) string {
+	den := new(big.Rat).Set(denom)
+	if den.Sign() < 0 {
+		den.Neg(den)
+	}
+	radical := "sqrt(" + formatRat(positiveDiscriminant) + ")"
+	if den.Cmp(big.NewRat(1, 1)) == 0 {
+		return radical
+	}
+	return "(" + radical + ")/" + formatRat(den)
+}
+
+func dsolveExprTimesVar(expr, variable string) string {
+	expr = strings.TrimSpace(expr)
+	if expr == "" || expr == "1" {
+		return variable
+	}
+	if expr == "-1" {
+		return "-" + variable
+	}
+	if strings.ContainsAny(expr, " +-/*") {
+		return "(" + expr + ")*" + variable
+	}
+	return expr + "*" + variable
+}
+
+func dsolveLinearCombinationBasis(basis []string) string {
+	terms := make([]string, len(basis))
+	for i, b := range basis {
+		name := dsolveConst
+		if i == 1 {
+			name = dsolveConstTwo
+		} else if i > 1 {
+			name = fmt.Sprintf("C%d", i+1)
+		}
+		terms[i] = name + "*(" + b + ")"
+	}
+	return strings.Join(terms, " + ")
+}
+
+func dsolveExpRoot(r *big.Rat, variable string) string {
+	if r.Sign() == 0 {
+		return "1"
+	}
+	return "exp(" + dsolveCoeffTimesVar(r, variable) + ")"
+}
+
+func dsolveCoeffTimesVar(r *big.Rat, variable string) string {
+	if r == nil {
+		return variable
+	}
+	if r.Cmp(big.NewRat(1, 1)) == 0 {
+		return variable
+	}
+	if r.Cmp(big.NewRat(-1, 1)) == 0 {
+		return "-" + variable
+	}
+	return formatRat(r) + "*" + variable
+}
+
+func dsolveCharacteristicText(coeffs []*big.Rat, variable string) string {
+	terms := make([]string, 0, len(coeffs))
+	for order := len(coeffs) - 1; order >= 0; order-- {
+		c := coeffs[order]
+		if c == nil || c.Sign() == 0 {
+			continue
+		}
+		base := "1"
+		if order == 1 {
+			base = "r"
+		} else if order > 1 {
+			base = fmt.Sprintf("r^%d", order)
+		}
+		term := formatRat(c)
+		if base != "1" {
+			if term == "1" {
+				term = base
+			} else if term == "-1" {
+				term = "-" + base
+			} else {
+				term += "*" + base
+			}
+		}
+		terms = append(terms, term)
+	}
+	if len(terms) == 0 {
+		return "0"
+	}
+	return dsolveClean(strings.Join(terms, " + "), variable)
+}
+
+func dsolveSolveLinearNormalFormForUnknown(P, Q, variable, unknown string) (string, error) {
+	intP, err := integrateStringSentinel(P, variable)
+	if err != nil {
+		return "", err
+	}
+	intP = dsolveStripConstant(intP, variable)
+	mu := "1"
+	if !symbolicIsZero(intP) {
+		mu = "exp(" + intP + ")"
+	}
+	muQ, err := symbolicMul(mu, Q)
+	if err != nil {
+		return "", err
+	}
+	part, err := integrateStringSentinel(muQ, variable)
+	if err != nil {
+		return "", err
+	}
+	part = dsolveStripConstant(part, variable)
+	return dsolveClean("("+part+" + "+dsolveConst+")/("+mu+")", variable), nil
+}
+
+func dsolveDerivativeRatio(M, N, variable string) string {
+	negM := dsolveNegText(M, variable)
+	out, err := symbolicDiv(negM, N)
+	if err != nil {
+		return "(-(" + M + "))/(" + N + ")"
+	}
+	return dsolveClean(out, variable)
+}
+
+func dsolveNegText(expr, variable string) string {
+	out, err := symbolicNeg(expr)
+	if err != nil {
+		return "-(" + expr + ")"
+	}
+	return dsolveClean(out, variable)
+}
+
+func dsolveClean(expr, variable string) string {
+	out, err := simplifyMultivariateExpr(expr)
+	if err == nil && strings.TrimSpace(out) != "" {
+		return strings.TrimSpace(out)
+	}
+	out, err = SimplifyString(expr, variable)
+	if err == nil && strings.TrimSpace(out) != "" {
+		return strings.TrimSpace(out)
+	}
+	return strings.TrimSpace(expr)
+}
+
+func dsolveStripConstant(expr, variable string) string {
+	expr = strings.TrimSpace(expr)
+	if parsed, err := parseStandaloneExpr(expr); err == nil {
+		if stripped, changed := dsolveRemoveAdditiveIntegrationConstant(parsed); changed {
+			return dsolveClean(ast.Format(stripped), variable)
+		}
+	}
+	for _, suffix := range []string{" + C", "+ C", "+C"} {
+		expr = strings.TrimSuffix(expr, suffix)
+	}
+	return strings.TrimSpace(expr)
+}
+
+func dsolveRemoveAdditiveIntegrationConstant(expr ast.Expr) (ast.Expr, bool) {
+	switch n := expr.(type) {
+	case *ast.BinaryExpr:
+		switch n.Op {
+		case ast.BinaryAdd:
+			if dsolveIsIntegrationConstant(n.Left) {
+				return cloneExprAST(n.Right), true
+			}
+			if dsolveIsIntegrationConstant(n.Right) {
+				return cloneExprAST(n.Left), true
+			}
+			if left, changed := dsolveRemoveAdditiveIntegrationConstant(n.Left); changed {
+				return ast.NewAdd(left, cloneExprAST(n.Right)), true
+			}
+			if right, changed := dsolveRemoveAdditiveIntegrationConstant(n.Right); changed {
+				return ast.NewAdd(cloneExprAST(n.Left), right), true
+			}
+		case ast.BinarySub:
+			if dsolveIsIntegrationConstant(n.Right) {
+				return cloneExprAST(n.Left), true
+			}
+			if dsolveIsIntegrationConstant(n.Left) {
+				return odeNegExpr(n.Right), true
+			}
+			if left, changed := dsolveRemoveAdditiveIntegrationConstant(n.Left); changed {
+				return ast.NewSub(left, cloneExprAST(n.Right)), true
+			}
+			if right, changed := dsolveRemoveAdditiveIntegrationConstant(n.Right); changed {
+				return ast.NewSub(cloneExprAST(n.Left), right), true
+			}
+		}
+	}
+	return expr, false
+}
+
+func dsolveIsIntegrationConstant(expr ast.Expr) bool {
+	sym, ok := expr.(*ast.Symbol)
+	return ok && sym != nil && sym.Name == "C"
+}
+
+func dsolveReplaceDependentCallString(expr, depName, variable string) string {
+	parsed, err := parseStandaloneExpr(expr)
+	if err != nil {
+		return expr
+	}
+	replaced := dsolveReplaceDependentCallAST(parsed, depName, variable)
+	return dsolveClean(ast.Format(replaced), variable)
+}
+
+func dsolveReplaceDependentCallAST(expr ast.Expr, depName, variable string) ast.Expr {
+	if call, ok := expr.(*ast.CallExpr); ok && isDependentAtom(call, depName, variable) {
+		return ast.NewVariable(depName)
+	}
+	switch n := expr.(type) {
+	case *ast.CallExpr:
+		args := make([]ast.Expr, len(n.Args))
+		for i, arg := range n.Args {
+			args[i] = dsolveReplaceDependentCallAST(arg, depName, variable)
+		}
+		return ast.NewCall(n.Callee.Name, args...)
+	case *ast.BinaryExpr:
+		return &ast.BinaryExpr{Op: n.Op, Left: dsolveReplaceDependentCallAST(n.Left, depName, variable), Right: dsolveReplaceDependentCallAST(n.Right, depName, variable)}
+	case *ast.UnaryExpr:
+		return &ast.UnaryExpr{Op: n.Op, Expr: dsolveReplaceDependentCallAST(n.Expr, depName, variable)}
+	default:
+		return cloneExprAST(expr)
+	}
+}
+
+func dsolveSubstituteSymbolString(expr, symbol, replacement, variable string) (string, error) {
+	parsed, err := parseStandaloneExpr(expr)
+	if err != nil {
+		return "", err
+	}
+	repl, err := parseStandaloneExpr(replacement)
+	if err != nil {
+		return "", err
+	}
+	out := substituteSymbolAST(parsed, symbol, repl)
+	return dsolveClean(ast.Format(out), variable), nil
+}
+
+func dsolveSubstituteSymbolRawString(expr, symbol, replacement string) (string, error) {
+	parsed, err := parseStandaloneExpr(expr)
+	if err != nil {
+		return "", err
+	}
+	repl, err := parseStandaloneExpr(replacement)
+	if err != nil {
+		return "", err
+	}
+	return ast.Format(substituteSymbolAST(parsed, symbol, repl)), nil
+}
+
+func dsolveFreshSymbol(expr, base string) string {
+	name := base
+	for strings.Contains(expr, name) {
+		name += "_"
+	}
+	return name
+}
+
+func dsolveParseRat(raw string) (*big.Rat, bool) {
+	parsed, err := parseStandaloneExpr(raw)
+	if err != nil {
+		return nil, false
+	}
+	return evalNumericRat(parsed)
+}
+
+func dsolvePreprocessPrimeNotation(raw, depName, variable string) string {
+	var out strings.Builder
+	for i := 0; i < len(raw); {
+		if strings.HasPrefix(raw[i:], depName) && dsolveBoundaryBefore(raw, i) && dsolveIsFollowedByPrime(raw, i+len(depName)) {
+			j := i + len(depName)
+			count := 0
+			for j < len(raw) && raw[j] == '\'' {
+				count++
+				j++
+			}
+			if count > 0 {
+				if count == 1 {
+					out.WriteString("diff(" + depName + "(" + variable + "), " + variable + ")")
+				} else {
+					out.WriteString(fmt.Sprintf("diff(%s(%s), %s, %d)", depName, variable, variable, count))
+				}
+				i = j
+				continue
+			}
+		}
+		out.WriteByte(raw[i])
+		i++
+	}
+	return out.String()
+}
+
+func dsolveBoundaryBefore(s string, i int) bool {
+	if i == 0 {
+		return true
+	}
+	ch := s[i-1]
+	return !(ch == '_' || ch >= '0' && ch <= '9' || ch >= 'A' && ch <= 'Z' || ch >= 'a' && ch <= 'z')
+}
+
+func dsolveIsFollowedByPrime(s string, i int) bool {
+	if i >= len(s) {
+		return false
+	}
+	ch := s[i]
+	return ch == '\''
+}

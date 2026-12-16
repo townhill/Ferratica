@@ -1,0 +1,601 @@
+package polynomial
+
+// Numeric VALUES of a rendered antiderivative at given points.
+//
+// WHY. An external benchmark does not trust a system's own verdict: it asks for F at x0-h, x0 and x0+h,
+// forms the central difference and compares it with the integrand. That needs the value of every answer
+// the integrator can print, root sums and special functions included, at real and complex points.
+//
+// HOW. The answer text is the one the integrator printed. Its root-sum blocks are extracted by the
+// production extractor (extractNumericRootSums), so the Σ syntax never has to be parser syntax, and the
+// rest is parsed once. Each point is then evaluated by the 256-bit complex evaluator the rendered verifier
+// already uses as its arbiter (rsBigEnv, rootsum_highprec_eval.go), in its extended mode with every exact
+// kernel switched on. The roots of each block's polynomial are recovered and validated at 256 bits
+// (rsRecoverRoots), once per set of parameter values, never per point.
+//
+// VALUE ONLY. Every symbol, the integration variable included, is bound as a constant. The dual part of
+// every node is then exactly zero, so a point where only the DERIVATIVE of a node is singular (sqrt at a
+// zero of its argument) still has its value.
+//
+// BRANCHES. The evaluator's conventions are the repo's (Corless-Jeffrey 1996, p.28): principal branches,
+// closed on the top of each cut, the inverse functions counter-clockwise continuous
+// (inverse_function_cuts.go). A point whose every coordinate is real is evaluated in the real-axis mode
+// (rsBigEnv.realAxis): a node that is real up to rounding is made exactly real, so that two points 1e-5
+// apart on the real axis cannot be read on opposite sides of a cut because of rounding noise in an
+// imaginary part.
+//
+// WHAT IS NOT 256-BIT. A function without a 256-bit kernel is LIFTED: evaluated in float64 at the nearest
+// complex128 of its (256-bit) arguments and widened back (rsBigEnv.liftCall, and the lifted functions the
+// header of rootsum_highprec_eval.go lists). Its value then carries float64 accuracy. All algebra around
+// it, and every root sum, stays at 256 bits.
+//
+// A failure is per point: a pole, an unbound symbol or a function outside its evaluator's range is the
+// error of that point only.
+
+import (
+	"fmt"
+	"math"
+	"math/big"
+	"math/cmplx"
+	"sort"
+	"strconv"
+	"strings"
+
+	"ferratica/ast"
+	"ferratica/parser"
+)
+
+// AnswerEvaluator evaluates one rendered answer at many points.
+type AnswerEvaluator struct {
+	variable string
+	answer   string
+	expr     ast.Expr
+	template string
+	blocks   []numericRootSumBlock
+	// roots holds the recovered roots of every block by parameter binding (answerBindingKey); a nil entry
+	// records that the recovery declined for that binding.
+	roots map[string][]rsBlockRoots
+	memo  bigAppellMemo
+	// rootsUseVariable: a root polynomial mentions the variable, so the roots are recovered at each point.
+	rootsUseVariable bool
+}
+
+// AnswerValue is the value of an answer at one point: Re and Im at 256 bits, or Err.
+type AnswerValue struct {
+	Re, Im *big.Float
+	Err    string
+}
+
+// NewAnswerEvaluator parses a rendered answer. The error is the reason the text is not an evaluable
+// expression (an undecided or non-elementary verdict, an unevaluated integral).
+func NewAnswerEvaluator(answer, variable string) (*AnswerEvaluator, error) {
+	ev := &AnswerEvaluator{variable: variable, answer: answer, roots: map[string][]rsBlockRoots{}}
+	template, blocks, err := extractNumericRootSums(answer)
+	if err != nil {
+		return nil, fmt.Errorf("answer is not evaluable: %v", err)
+	}
+	src := answer
+	if len(blocks) > 0 {
+		args := make([]interface{}, len(blocks))
+		for i := range blocks {
+			args[i] = fmt.Sprintf("%s(%d)", rsRootSumPlaceholder, i)
+		}
+		src = fmt.Sprintf(template, args...)
+	}
+	expr, errs := parser.Parse(src)
+	if len(errs) > 0 || expr == nil {
+		return nil, fmt.Errorf("answer is not evaluable: it does not parse as an expression")
+	}
+	ev.expr, ev.template, ev.blocks = expr, template, blocks
+	for _, blk := range blocks {
+		if exprMentionsSymbol(blk.rootPoly, variable) {
+			// A root polynomial whose printed coefficients contain the variable (through a factor that is
+			// constant in it, such as exp(n*(log(x) - log(e*x)))): its roots are found at every point.
+			ev.rootsUseVariable = true
+		}
+	}
+	return ev, nil
+}
+
+// answerBindingKey identifies the parameter values of a point: every coordinate except the variable.
+func (ev *AnswerEvaluator) answerBindingKey(point map[string]complex128) string {
+	names := make([]string, 0, len(point))
+	for name := range point {
+		if name != ev.variable || ev.rootsUseVariable {
+			names = append(names, name)
+		}
+	}
+	sort.Strings(names)
+	var b strings.Builder
+	for _, name := range names {
+		v := point[name]
+		b.WriteString(name)
+		b.WriteByte('=')
+		b.WriteString(strconv.FormatUint(math.Float64bits(real(v)), 16))
+		b.WriteByte(',')
+		b.WriteString(strconv.FormatUint(math.Float64bits(imag(v)), 16))
+		b.WriteByte(';')
+	}
+	return b.String()
+}
+
+func (ev *AnswerEvaluator) parameterBinding(point map[string]complex128) map[string]complex128 {
+	binding := make(map[string]complex128, len(point))
+	for name, v := range point {
+		if name != ev.variable || ev.rootsUseVariable {
+			binding[name] = v
+		}
+	}
+	return binding
+}
+
+// rootVariable is the variable the root recovery must keep symbolic: none when the root polynomials are
+// evaluated at each point.
+func (ev *AnswerEvaluator) rootVariable() string {
+	if ev.rootsUseVariable {
+		return ""
+	}
+	return ev.variable
+}
+
+func (ev *AnswerEvaluator) rootsAt(point map[string]complex128) ([]rsBlockRoots, bool) {
+	if len(ev.blocks) == 0 {
+		return nil, true
+	}
+	key := ev.answerBindingKey(point)
+	if roots, seen := ev.roots[key]; seen {
+		return roots, roots != nil
+	}
+	roots, ok := rsRecoverBindingRoots(ev.blocks, ev.parameterBinding(point), ev.rootVariable())
+	if !ok {
+		roots = nil
+	}
+	ev.roots[key] = roots
+	return roots, ok
+}
+
+// Eval is the value of the answer at one point, which binds the variable and every parameter.
+func (ev *AnswerEvaluator) Eval(point map[string]complex128) AnswerValue {
+	for name, v := range point {
+		if math.IsNaN(real(v)) || math.IsNaN(imag(v)) || math.IsInf(real(v), 0) || math.IsInf(imag(v), 0) {
+			return AnswerValue{Err: "the coordinate " + name + " is not finite"}
+		}
+	}
+	if missing := ev.unboundSymbol(point); missing != "" {
+		return AnswerValue{Err: "unbound symbol " + missing}
+	}
+	roots, ok := ev.rootsAt(point)
+	if !ok {
+		return AnswerValue{Err: "the roots of a root-sum polynomial could not be isolated at these parameter values"}
+	}
+	realAxis := true
+	for _, v := range point {
+		if imag(v) != 0 {
+			realAxis = false
+		}
+	}
+	env, ok := newRsBigEnv(point)
+	if !ok {
+		return AnswerValue{Err: "a coordinate is not finite"}
+	}
+	env.extended, env.hyp2f1, env.liftCalls, env.cutValues, env.realAxis = true, true, true, true, realAxis
+	env.valueKernels = true
+	env.blocks = ev.blocks
+	env.roots = make([][]rsBigComplex, len(roots))
+	for i := range roots {
+		env.roots[i] = roots[i].r256
+	}
+	if ev.memo == nil {
+		ev.memo = bigAppellMemo{}
+	}
+	env.appellMemo = ev.memo
+	out, ok := env.evalTop(ev.expr)
+	if ok && out.v.re != nil && out.v.im != nil && !out.v.re.IsInf() && !out.v.im.IsInf() {
+		return AnswerValue{Re: out.v.re, Im: out.v.im}
+	}
+	val := ev.evalFloat(point, realAxis)
+	if val.Err != "" && env.liftErr != "" {
+		// The float pass stops at the first call it cannot evaluate, which may be one the cut limits of
+		// answerCutLimit do cover; the call that stopped the 256-bit pass is the real obstacle.
+		val.Err = env.liftErr
+	}
+	return val
+}
+
+// evalFloat is the float64 evaluation (cdEval) of a point the 256-bit evaluator declined. The 256-bit
+// evaluator reports no reason, so this pass is also what names the failure: a pole, a logarithm of zero,
+// a function outside its evaluator's range.
+func (ev *AnswerEvaluator) evalFloat(point map[string]complex128, realAxis bool) AnswerValue {
+	expr := ev.expr
+	if len(ev.blocks) > 0 {
+		text, ok := expandRootSumsNumerically(ev.template, ev.blocks, ev.parameterBinding(point), ev.rootVariable())
+		if !ok {
+			return AnswerValue{Err: "not evaluable at this point"}
+		}
+		parsed, errs := parser.Parse(text)
+		if len(errs) > 0 || parsed == nil {
+			return AnswerValue{Err: "not evaluable at this point"}
+		}
+		expr = parsed
+	}
+	env := make(map[string]complex128, len(point)+2)
+	for name, v := range point {
+		env[name] = v
+	}
+	env[cdTinyConstantsKey] = 0
+	if realAxis {
+		env[cdRealAxisKey] = 0
+	}
+	// The variable is bound as a constant, as in Eval: "" is no symbol's name.
+	out, err := cdEval(expr, "", env)
+	if err != nil {
+		return AnswerValue{Err: err.Error()}
+	}
+	if math.IsNaN(real(out.v)) || math.IsNaN(imag(out.v)) || math.IsInf(real(out.v), 0) || math.IsInf(imag(out.v), 0) {
+		return AnswerValue{Err: "the value is not finite"}
+	}
+	return AnswerValue{Re: rsBFloat().SetFloat64(real(out.v)), Im: rsBFloat().SetFloat64(imag(out.v))}
+}
+
+// unboundSymbol is the first symbol of the answer, in name order, that the point does not bind and that
+// is not a constant of the evaluator; "" when there is none.
+func (ev *AnswerEvaluator) unboundSymbol(point map[string]complex128) string {
+	bound := func(name string) bool {
+		if _, ok := point[name]; ok {
+			return true
+		}
+		lower := strings.ToLower(name)
+		if _, ok := point[lower]; ok {
+			return true
+		}
+		switch lower {
+		case "pi", "e", "eulergamma":
+			return true
+		}
+		return false
+	}
+	missing := map[string]bool{}
+	var walk func(e ast.Expr, local string)
+	walk = func(e ast.Expr, local string) {
+		switch n := e.(type) {
+		case *ast.Symbol:
+			if n.Name != local && !bound(n.Name) {
+				missing[n.Name] = true
+			}
+		case *ast.UnaryExpr:
+			walk(n.Expr, local)
+		case *ast.BinaryExpr:
+			walk(n.Left, local)
+			walk(n.Right, local)
+		case *ast.CallExpr:
+			for _, a := range n.Args {
+				walk(a, local)
+			}
+		}
+	}
+	walk(ev.expr, "")
+	for _, blk := range ev.blocks {
+		walk(blk.rootPoly, blk.zVar)
+		walk(blk.coeff, blk.zVar)
+		walk(blk.arg, blk.zVar)
+	}
+	if len(missing) == 0 {
+		return ""
+	}
+	names := make([]string, 0, len(missing))
+	for name := range missing {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names[0]
+}
+
+// answerLiftSymbol names the i-th argument of a lifted call in the float64 environment. It contains a NUL,
+// so no symbol of an answer can clash with it.
+func answerLiftSymbol(i int) string { return "\x00lift" + strconv.Itoa(i) }
+
+// liftCall evaluates a call the 256-bit evaluator has no kernel for (FresnelS, LambertW, HypergeometricPFQ,
+// the gamma family, ...) with the float64 evaluator cdEval: each argument is evaluated at 256 bits and
+// handed over as the nearest complex128, and the value is widened back. It is reached only under
+// env.liftCalls, which only the value evaluator of this file sets, and only when every argument is a
+// constant of the environment (dual part zero): the derivative of a lifted call is not computed.
+func (env *rsBigEnv) liftCall(n *ast.CallExpr) (rsBigDual, bool) {
+	if n.Callee == nil {
+		return rsBigDual{}, false
+	}
+	cdEnv := make(map[string]complex128, len(env.syms)+len(n.Args)+2)
+	for name, v := range env.syms {
+		if !v.d.isZero() {
+			return rsBigDual{}, false
+		}
+		c, ok := v.v.c128()
+		if !ok {
+			return rsBigDual{}, false
+		}
+		cdEnv[name] = c
+	}
+	cdEnv[cdTinyConstantsKey] = 0
+	if env.realAxis {
+		cdEnv[cdRealAxisKey] = 0
+	}
+	args := make([]ast.Expr, len(n.Args))
+	for i, arg := range n.Args {
+		args[i] = arg
+		if call, isCall := arg.(*ast.CallExpr); isCall && ast.IsListCall(call) {
+			continue // a parameter list of HypergeometricPFQ: cdEval reads its members itself
+		}
+		v, ok := env.eval(arg)
+		if !ok {
+			continue // cdEval reports the reason, or evaluates what this evaluator cannot
+		}
+		if !v.d.isZero() {
+			return rsBigDual{}, false
+		}
+		c, ok := v.v.c128()
+		if !ok {
+			return rsBigDual{}, false
+		}
+		name := answerLiftSymbol(i)
+		cdEnv[name] = c
+		args[i] = &ast.Symbol{Name: name}
+	}
+	lifted := &ast.CallExpr{Callee: n.Callee, Args: args}
+	out, err := cdEval(lifted, "", cdEnv)
+	if err != nil {
+		limit, ok := answerCutLimit(lifted, cdEnv)
+		if !ok {
+			if env.liftErr == "" {
+				env.liftErr = err.Error()
+			}
+			return rsBigDual{}, false
+		}
+		out = cdual{v: limit}
+	}
+	env.liftSeq++
+	v, ok := rsBigFromComplex(out.v)
+	if !ok {
+		return rsBigDual{}, false
+	}
+	return rsBigDualConst(v), true
+}
+
+// FormatAnswerValue writes a 256-bit value with digits significant decimal digits.
+func FormatAnswerValue(f *big.Float, digits int) string {
+	if f == nil {
+		return ""
+	}
+	if f.Sign() == 0 {
+		return "0.0"
+	}
+	return f.Text('e', digits-1)
+}
+
+// answerCutLimit gives a value where cdEval declines because the argument sits exactly on a line the float
+// evaluators leave undefined, although the function has a one-sided limit there. Only the value evaluator
+// calls it, so no verifier verdict depends on it:
+//
+//   - elliptic_f(phi, m) and elliptic_pi(n, phi, m) on Re phi = pi/2 + k*pi off the real axis, where
+//     arcsin of a real argument beyond 1 lands (ellipticFPiStripEdge);
+//   - HypergeometricPFQ with p = q+1 >= 3 at a real z > 1, on its cut (pfqContinueBelowCut).
+func answerCutLimit(n *ast.CallExpr, env map[string]complex128) (complex128, bool) {
+	callee := n.Callee
+	if callee == nil {
+		return 0, false
+	}
+	constant := func(e ast.Expr) (complex128, bool) {
+		v, err := cdEval(e, "", env)
+		if err != nil || v.d != 0 {
+			return 0, false
+		}
+		return v.v, true
+	}
+	switch strings.ToLower(callee.Name) {
+	case "elliptic_f":
+		if len(n.Args) != 2 {
+			return 0, false
+		}
+		phi, ok1 := constant(n.Args[0])
+		m, ok2 := constant(n.Args[1])
+		if !ok1 || !ok2 {
+			return 0, false
+		}
+		return ellipticFPiStripEdge(phi, 0, cmplxPlusZeroImagWithin(m), false)
+	case "elliptic_pi":
+		if len(n.Args) != 3 {
+			return 0, false
+		}
+		nn, ok0 := constant(n.Args[0])
+		phi, ok1 := constant(n.Args[1])
+		m, ok2 := constant(n.Args[2])
+		if !ok0 || !ok1 || !ok2 {
+			return 0, false
+		}
+		nn, m = cmplxPlusZeroImagWithin(nn), cmplxPlusZeroImagWithin(m)
+		if imag(phi) == 0 && imag(nn) == 0 && imag(m) == 0 {
+			return ellipticPiPastPole(real(phi), real(nn), real(m))
+		}
+		return ellipticFPiStripEdge(phi, nn, m, true)
+	case "hypergeometricpfq", "hypergeometric":
+		aExprs, bExprs, zExpr, ok := pfqCallLists(n)
+		if !ok {
+			return 0, false
+		}
+		read := func(list []ast.Expr) ([]complex128, bool) {
+			out := make([]complex128, len(list))
+			for i, e := range list {
+				v, ok := constant(e)
+				if !ok {
+					return nil, false
+				}
+				out[i] = v
+			}
+			return out, true
+		}
+		a, okA := read(aExprs)
+		b, okB := read(bExprs)
+		z, okZ := constant(zExpr)
+		if !okA || !okB || !okZ {
+			return 0, false
+		}
+		return pfqContinueBelowCut(a, b, z)
+	}
+	return 0, false
+}
+
+// cmplxPlusZeroImagWithin drops an imaginary part that is rounding noise beside the real part, so that a
+// real parameter computed through complex arithmetic keeps the real-parameter conventions.
+func cmplxPlusZeroImagWithin(z complex128) complex128 {
+	if math.Abs(imag(z)) <= 1e-15*math.Abs(real(z)) {
+		return complex(real(z), 0)
+	}
+	return z
+}
+
+// ellipticFPiStripEdge is F(phi | m) (withPi false) or Pi(n; phi | m) on the lines Re phi = pi/2 + k*pi off
+// the real axis, where cmplxEllipticFPiComplexM declines because cos(phi)^2 is on Carlson's cut. The strip
+// of that function is -pi/2 < Re p <= pi/2, so the value taken is the limit from the LEFT of the line,
+// from inside the strip. With p = pi/2 - delta + i*tau: sin p -> cosh(tau), cos(p)^2 -> -sinh(tau)^2 with
+// an imaginary part of the sign of -tau, and for a real m > 0 the root argument D = 1 - m sin(p)^2 has an
+// imaginary part of that same sign. For real parameters R_F and R_J at the conjugate point are the
+// conjugates, so the limit from the side "-i0" is the conjugate of the evaluation with +0 imaginary
+// parts, which is what the Carlson routines compute for a negative real argument. On the real segments
+// the documented convention (+i sqrt|D|) is this same limit from below (tau < 0 at the edge).
+//
+// Declined: Pi where 1 - n sin(p)^2 is on the closed negative real axis (a pole on the path), a non-real m
+// with D on its cut, and whatever the Carlson routines decline.
+func ellipticFPiStripEdge(phi, n, m complex128, withPi bool) (complex128, bool) {
+	if cmplx.IsNaN(phi) || cmplx.IsInf(phi) || imag(phi) == 0 {
+		return 0, false
+	}
+	periods := math.Ceil(real(phi)/math.Pi - 0.5)
+	rp := real(phi) - periods*math.Pi
+	tau := imag(phi)
+	if math.Abs(math.Abs(rp)-math.Pi/2) > 4e-16*math.Max(1, math.Abs(real(phi))) {
+		return 0, false
+	}
+	// On the line Re p = +pi/2 the strip is to the left; rounding can also leave p at -pi/2, with the strip
+	// to the right. Either way sin p = +-cosh(tau) exactly and the limiting side of cos(p)^2 follows.
+	sign := 1.0
+	if rp < 0 {
+		sign = -1
+	}
+	s := complex(sign*math.Cosh(tau), 0)
+	x := complex(-math.Sinh(tau)*math.Sinh(tau), 0)
+	upper := sign*tau < 0 // the limiting imaginary part of cos(p)^2 is positive
+	side := func(w complex128) complex128 {
+		if upper {
+			return cmplxPlusZeroImag(w)
+		}
+		return cmplxPlusZeroImag(cmplx.Conj(w))
+	}
+	back := func(w complex128) complex128 {
+		if upper {
+			return w
+		}
+		return cmplx.Conj(w)
+	}
+	if m == 1 {
+		return 0, false
+	}
+	d := 1 - m*s*s
+	if ellipticOnCutForComplexParameter(cmplxPlusZeroImag(d), m) {
+		return 0, false
+	}
+	rfSide, ok := cmplxCarlsonRF(x, side(d), 1)
+	if !ok {
+		return 0, false
+	}
+	val := s * back(rfSide)
+	if withPi {
+		q := 1 - n*s*s
+		if imag(q) == 0 && real(q) <= 0 {
+			return 0, false
+		}
+		rjSide, ok := cmplxCarlsonRJChecked(x, side(d), 1, side(q))
+		if !ok {
+			return 0, false
+		}
+		val += n / 3 * s * s * s * back(rjSide)
+	}
+	if periods != 0 {
+		complete, ok := ellipticFPiOnStrip(complex(math.Pi/2, 0), n, m, withPi)
+		if !ok && withPi {
+			complete, ok = ellipticCompletePiPrincipalValue(n, m)
+		}
+		if !ok {
+			return 0, false
+		}
+		val += complex(2*periods, 0) * complete
+	}
+	if !carlsonUsable(val) {
+		return 0, false
+	}
+	return val, true
+}
+
+// ellipticPiPastPole is the Cauchy principal value of Pi(n; phi | m) for real phi, n, m where the path
+// from 0 has passed the pole sin(t)^2 = 1/n of the integrand (1 - n sin(phi)^2 < 0), in the range
+// m sin(phi)^2 < 1 where the root D is real and positive. With x = cos(phi)^2, y = D, z = 1 (NIST
+// 19.25.14) all three are real and nonnegative and the parameter is -q, q = n sin(phi)^2 - 1 > 0, which is
+// the case of NIST Handbook 19.20.14: for 0 <= x <= y <= z (a permutation of the three),
+//
+//	(q + z) R_J(x, y, z, -q) = (p - z) R_J(x, y, z, p) - 3 R_F(x, y, z)
+//	                           + 3 sqrt(x y z/(x y + p q)) R_C(x y + p q, p q),
+//	p = (z (x + y + q) - x y)/(z + q)                                           (19.20.15),
+//
+// with p > 0, so the right side is in the routines' domain. The principal value is the convention the
+// quasi-period already has (ellipticCompletePiPrincipalValue), so the value is continuous through
+// phi = pi/2 + k*pi; it differs from either one-sided limit by an imaginary constant on each interval
+// between poles, which no derivative sees.
+//
+// Declined, never approximated: D <= 0 (m sin(phi)^2 >= 1 beside a pole: R_J then has a negative argument
+// as well as a negative parameter, which 19.20.14 does not cover), the pole itself, and n = 1 or m = 1.
+func ellipticPiPastPole(phi, n, m float64) (complex128, bool) {
+	if math.IsNaN(phi) || math.IsInf(phi, 0) || n <= 1 || m == 1 {
+		return 0, false
+	}
+	periods := math.Ceil(phi/math.Pi - 0.5)
+	p0 := phi - periods*math.Pi
+	s, c := math.Sin(p0), math.Cos(p0)
+	x, d := c*c, 1-m*s*s
+	q := n*s*s - 1
+	if !(q > 0) || !(d > 0) {
+		return 0, false
+	}
+	args := []float64{x, d, 1}
+	sort.Float64s(args)
+	lo, mid, hi := args[0], args[1], args[2]
+	if mid == 0 {
+		return 0, false
+	}
+	pp := (hi*(lo+mid+q) - lo*mid) / (hi + q)
+	rf, ok := cmplxCarlsonRF(complex(lo, 0), complex(mid, 0), complex(hi, 0))
+	if !ok {
+		return 0, false
+	}
+	rj, ok := cmplxCarlsonRJChecked(complex(lo, 0), complex(mid, 0), complex(hi, 0), complex(pp, 0))
+	if !ok {
+		return 0, false
+	}
+	hyper := complex(0, 0)
+	if lo != 0 {
+		rc, ok := cmplxCarlsonRC(complex(lo*mid+pp*q, 0), complex(pp*q, 0))
+		if !ok {
+			return 0, false
+		}
+		hyper = complex(3*math.Sqrt(lo*mid*hi/(lo*mid+pp*q)), 0) * rc
+	}
+	rjPV := (complex(pp-hi, 0)*rj - 3*rf + hyper) / complex(q+hi, 0)
+	val := complex(s, 0)*rf + complex(n/3*s*s*s, 0)*rjPV
+	if periods != 0 {
+		complete, ok := ellipticCompletePiPrincipalValue(complex(n, 0), complex(m, 0))
+		if !ok {
+			return 0, false
+		}
+		val += complex(2*periods, 0) * complete
+	}
+	if !carlsonUsable(val) {
+		return 0, false
+	}
+	return val, true
+}

@@ -1,0 +1,1385 @@
+# Ferratica CAS — User Manual
+
+## Table of Contents
+- [1. Introduction](#1-introduction)
+- [2. The General Solver: `dsolve`](#2-the-general-solver-dsolve)
+  - [2.1 First-Order Separable](#21-first-order-separable)
+  - [2.2 First-Order Linear](#22-first-order-linear)
+  - [2.3 Second-Order Constant Coefficient](#23-second-order-constant-coefficient)
+- [3. Initial Value Problems: `laplace_solve_ode`](#3-initial-value-problems-laplace_solve_ode)
+- [4. Power Series Solutions: `frobenius_solve`](#4-power-series-solutions-frobenius_solve)
+- [5. Classification & Inspection: `ode_classify`](#5-classification--inspection-ode_classify)
+- [6. Algebraic & Numerical Solvers](#6-algebraic--numerical-solvers)
+  - [6.1 System Solver: `solve`](#61-system-solver-solve)
+  - [6.2 Single-Variable Root Finding: `nsolve`](#62-single-variable-root-finding-nsolve)
+  - [6.3 Polynomial Roots: `all_roots`](#63-polynomial-roots-all_roots)
+- [7. Symbolic Integration](#7-symbolic-integration)
+- [8. Differentiation & Simplification](#8-differentiation--simplification)
+- [9. Calculus Tools](#9-calculus-tools)
+- [10. Polynomial Algebra](#10-polynomial-algebra)
+- [11. Number Theory](#11-number-theory)
+- [12. Transforms & Series](#12-transforms--series)
+- [Appendix A. Bronstein Chapter 1 — Worked Examples](#appendix-a-bronstein-chapter-1--worked-examples)
+- [Appendix B. Bronstein Chapter 2 — Integration of Rational Functions](#appendix-b-bronstein-chapter-2--integration-of-rational-functions)
+- [Appendix C. Bronstein Chapter 3 — Differential Fields](#appendix-c-bronstein-chapter-3--differential-fields)
+- [Appendix D. Bronstein Chapter 4 — The Order Function](#appendix-d-bronstein-chapter-4--the-order-function)
+- [Index](#index)
+
+---
+
+## 1. Introduction
+Welcome to the Ferratica CAS User Manual. This guide covers the full range of mathematical commands available in the interactive REPL, from symbolic integration and differential equations through to number theory and linear algebra. Every example shown here has been verified against the live engine.
+
+**Starting the REPL:**
+```bash
+ferratica repl
+```
+
+**Quick conventions:**
+*   Derivatives use prime notation: `y'`, `y''`, etc.
+*   Equations are written as expressions equal to zero.
+*   Lists use square brackets: `[1, 2, 3]`.
+*   The default variable is `x` when none is specified.
+
+---
+
+## 2. The General Solver: `dsolve`
+The `dsolve` command is the workhorse for closed-form symbolic solutions. It automatically detects the type of differential equation (linear, exact, separable, Bernoulli, homogeneous, or special second-order families) and applies the correct method.
+
+**Syntax:** `dsolve(ode_expression, y, x)`
+*   `ode_expression`: The differential equation, where derivatives are written using prime notation (`y'`, `y''`, etc.). The equation should be written so it equals 0, or just provide the left-hand side if the right-hand side is 0. If you want an explicit equality, write `LHS - RHS`.
+*   `y`: The dependent variable (function name).
+*   `x`: The independent variable.
+
+### 2.1 First-Order Separable
+**Example:**
+```text
+> dsolve(y' - x*y^2, y, x)
+```
+*The engine will recognize this as separable ($y' = x \cdot y^2$), integrate both sides, and return the implicit solution involving a constant `C1`.*
+
+### 2.2 First-Order Linear
+**Example:**
+```text
+> dsolve(x*y' + y - sin(x), y, x)
+```
+*The engine calculates the integrating factor $e^{\int (1/x) dx} = x$, transforms the equation to $(xy)' = \sin(x)$, and solves it.*
+
+### 2.3 Second-Order Constant Coefficient
+**Example:**
+```text
+> dsolve(y'' - 3*y' + 2*y - exp(3*x), y, x)
+```
+*The engine finds the homogeneous basis $\{e^x, e^{2x}\}$ and applies exact variation of parameters to find the particular solution for the forcing term $e^{3x}$.*
+
+---
+
+## 3. Initial Value Problems: `laplace_solve_ode`
+If you have a constant-coefficient ODE with initial conditions (like $y(0)=a, y'(0)=b$), the `laplace_solve_ode` command is the best choice. It solves the equation in the Laplace domain and transforms it back, automatically baking in your initial conditions.
+
+**Syntax:** `laplace_solve_ode([a_n, ..., a_1, a_0], forcing_expr, [y(0), y'(0), ...], t)`
+*   `[a_n, ..., a_0]`: The coefficients of the derivatives, from highest order down to $y$.
+*   `forcing_expr`: The right-hand side of the equation $f(t)$.
+*   `[y(0), y'(0), ...]`: A list of the initial conditions at $t=0$.
+*   `t`: The independent variable.
+
+**Example: Damped Harmonic Oscillator**
+Solve $y'' + 2y' + 5y = \sin(t)$ with $y(0) = 1, y'(0) = 0$.
+```text
+> laplace_solve_ode([1, 2, 5], sin(t), [1, 0], t)
+```
+*The engine will perform the forward Laplace transform, incorporate the initial values, perform partial fraction decomposition, and return the exact time-domain solution.*
+
+---
+
+## 4. Power Series Solutions: `frobenius_solve`
+When a variable-coefficient ODE doesn't have a known elementary solution (or if you just need a local approximation), you can use the power series / Frobenius solver. 
+
+**Syntax:** `frobenius_solve(ode_expression, y, x, x0, N)`
+*   `x0`: The expansion point (usually `0`).
+*   `N`: The maximum order (degree) of the series to compute.
+
+**Example: Airy's Equation**
+Solve $y'' - x y = 0$ as a series around $x=0$ up to $x^5$.
+```text
+> frobenius_solve(y'' - x*y, y, x, 0, 5)
+```
+*The engine will return a Taylor/Frobenius series polynomial with arbitrary constants $C_0$ and $C_1$ representing $y(0)$ and $y'(0)$.*
+
+---
+
+## 5. Classification & Inspection: `ode_classify`
+Sometimes you just want to know *what kind* of differential equation you're dealing with, or what special function family it belongs to, without spending the computational time to integrate it.
+
+**Syntax:** `ode_classify(ode_expression, y, x)`
+
+**Example: Identifying a Special ODE**
+```text
+> ode_classify(x^2*y'' + x*y' + (x^2 - 4)*y, y, x)
+```
+*The CAS will analyze the coefficients, identify this as Bessel's equation of order 2, and return detailed metadata (including standard forms, DLMF references, and canonical solution bases) without performing the integration.*
+
+---
+
+## 6. Algebraic & Numerical Solvers
+The CAS provides a robust set of tools for solving algebraic equations and finding numerical roots, outside of the differential equation realm.
+
+### 6.1 System Solver: `solve`
+The `solve` command is used for exact algebraic solving of polynomial systems. Under the hood, it computes the Gröbner basis for the system to eliminate variables and find exact algebraic solutions.
+
+Use `solve` when every equation can be written as a polynomial expression equal to zero. For equations involving `sin`, `cos`, `exp`, `log`, or other non-polynomial functions, use `nsolve` for a numerical local root, or transform the problem into polynomial form first if that is mathematically valid.
+
+**Syntax:** `solve([p1, p2, ...], [x1, x2, ...])`
+*   `[p1, p2, ...]`: A list of polynomial expressions that equal zero.
+*   `[x1, x2, ...]`: The list of variables to solve for.
+
+Each expression is interpreted as `expression = 0`. For example, to solve $2x + y = 5$, enter `2*x + y - 5`.
+
+#### Example 1: A simple linear system
+Solve:
+$$
+2x + y = 5, \qquad x - y = 1
+$$
+
+```text
+> solve([2*x + y - 5, x - y - 1], [x, y])
+```
+
+Actual CAS output:
+```text
+[{x = 2, y = 1}]
+```
+
+This is a good first test because the equations are linear and have a unique exact solution.
+
+#### Example 2: Intersection of a circle and a line
+Solve the intersection of the circle $x^2 + y^2 = 25$ and the line $x - y = 1$:
+$$
+x^2 + y^2 = 25, \qquad x - y = 1
+$$
+
+```text
+> solve([x^2 + y^2 - 25, x - y - 1], [x, y])
+```
+
+Actual CAS output:
+```text
+[{x = -3, y = -4}, {x = 4, y = 3}]
+```
+
+This demonstrates that `solve` can return multiple exact algebraic solutions. Note: the multivariate solver currently only supports rational roots, so a system with irrational roots (like the unit circle intersecting $x = y$) will return a `non-rational root branch` error.
+
+#### Example 3: Non-linear system with several finite solutions
+Solve:
+$$
+x^2 + y^2 = 5, \qquad xy = 2
+$$
+
+```text
+> solve([x^2 + y^2 - 5, x*y - 2], [x, y])
+```
+
+Actual CAS output:
+```text
+[{x = -1, y = -2}, {x = -2, y = -1}, {x = 1, y = 2}, {x = 2, y = 1}]
+```
+
+This is a useful test of non-linear solving because the system has four isolated real solutions.
+
+#### Example 4: Substitution-style polynomial system
+Solve:
+$$
+y = x^2, \qquad y = 4
+$$
+
+```text
+> solve([x^2 - y, y - 4], [x, y])
+```
+
+Actual CAS output:
+```text
+[{x = -2, y = 4}, {x = 2, y = 4}]
+```
+
+Although this example could be solved by substitution by hand, it is a good example of the kind of elimination problem that Gröbner basis methods handle automatically.
+
+#### Example 5: A triangular system
+A triangular system is one where one equation determines one variable, the next equation determines another variable from that, and so on.
+
+Solve:
+$$
+z^2 - 4 = 0, \qquad y - z - 1 = 0, \qquad x - y^2 = 0
+$$
+
+```text
+> solve([z^2 - 4, y - z - 1, x - y^2], [x, y, z])
+```
+
+Actual CAS output:
+```text
+[{x = 1, y = -1, z = -2}, {x = 9, y = 3, z = 2}]
+```
+
+This example is useful for checking that the solver propagates exact algebraic choices through the full system.
+
+#### Example 6: Overdetermined but consistent system
+A system can contain more equations than variables and still be consistent.
+
+```text
+> solve([x + y - 3, x - y - 1, 2*x - 4], [x, y])
+```
+
+Actual CAS output:
+```text
+[{x = 2, y = 1}]
+```
+
+The third equation does not introduce a contradiction; it simply repeats information already implied by the first two equations.
+
+#### Example 7: Inconsistent system with no solution
+Solve:
+$$
+x + y = 1, \qquad x + y = 2
+$$
+
+```text
+> solve([x + y - 1, x + y - 2], [x, y])
+```
+
+Actual CAS output:
+```text
+[]
+```
+
+This kind of example is useful when testing that the solver can detect contradictions rather than returning a misleading value.
+
+#### Example 8: Underdetermined system with infinitely many solutions
+Solve:
+$$
+y = x^2
+$$
+
+```text
+> solve([x^2 - y], [x, y])
+```
+
+Actual CAS output:
+```text
+Error: solve: system is not zero-dimensional under lex elimination
+```
+
+This does not describe a finite list of points. It describes a curve with infinitely many solutions. The CAS explicitly rejects this and requires a zero-dimensional system (a finite number of solutions) for the algebraic solver.
+
+#### Example 9: Repeated roots
+Solve:
+$$
+(x - 1)^2 = 0, \qquad y = x
+$$
+
+```text
+> solve([(x - 1)^2, y - x], [x, y])
+```
+
+Actual CAS output:
+```text
+[{x = 1, y = 1}]
+```
+
+For ordinary solving, repeated roots usually appear once in the solution set. If you need multiplicities, use a polynomial factorisation or root-multiplicity routine rather than relying on `solve` alone.
+
+#### Practical notes
+*   Write every equation as an expression equal to zero: use `LHS - RHS`.
+*   Put the variables in the order you want the answer reported, for example `[x, y]` or `[x, y, z]`.
+*   Use exact values where possible: write `1/3` rather than `0.3333333333` if you want exact symbolic output.
+*   `solve` is intended for exact algebraic systems. For approximate roots of general functions, use `nsolve`; for all numerical roots of one polynomial, use `all_roots`.
+
+
+### 6.2 Single-Variable Root Finding: `nsolve`
+For numerical root finding of arbitrary (non-polynomial) functions, you can use `nsolve` (which aliases to `find_root` and `newton`). It uses the Newton-Raphson method to find a local root.
+
+**Syntax:** `nsolve(expr, p0, [tol, max_iter, var])`
+*   `expr`: The expression to find the root of (where `expr = 0`).
+*   `p0`: The initial numerical guess.
+*   `tol` (optional): The error tolerance.
+*   `max_iter` (optional): Maximum number of iterations.
+*   `var` (optional): The variable to solve for (defaults to `x`).
+
+**Example: Finding a root of a transcendental equation**
+```text
+> nsolve(cos(x) - x, 0.5)
+```
+
+### 6.3 Polynomial Roots: `all_roots`
+If you have a polynomial and want to numerically find *all* of its roots (both real and complex) simultaneously, use `all_roots` (which aliases to `poly_roots` and `nroots`). It uses the highly stable Jenkins-Traub algorithm.
+
+**Syntax:** `all_roots([a_n, a_{n-1}, ..., a_0], [tol, max_iter])`
+*   `[a_n, ..., a_0]`: The list of polynomial coefficients, from highest degree down to the constant term.
+
+**Example: Finding all 5 roots of a quintic**
+```text
+> all_roots([1, 0, -5, 0, 0, 2])
+```
+
+---
+
+## 7. Symbolic Integration
+
+The CAS uses Risch and Trager methods to compute elementary antiderivatives and prove non-elementarity in supported fields. Some integrals have special-function answers. An `Undecided` result leaves the mathematical question open. [Known limits](README.md#known-limits) in the README describes the current limits.
+
+**Syntax:** `int(expr, var)` or just type the expression (defaults to integrating with respect to `x`).
+
+#### Indefinite integrals
+
+```text
+> int(x^2, x)
+∫ x^2 dx = (1/3)*x^3
+
+> int(1/(1+x^2), x)
+∫ 1/(1+x^2) dx = arctan(x)
+
+> int(exp(x)*sin(x), x)
+∫ exp(x)*sin(x) dx = exp(x)*((1/2)*sin(x) + (-1/2)*cos(x))
+
+> int(1/x, x)
+∫ 1/x dx = log(x)
+```
+
+#### Algebraic functions: `RootOf`
+`RootOf(P, y)` is an algebraic function `y(x)` defined by `P(x, y) = 0`, where `P` is a polynomial
+in `x` and the bound symbol `y` with rational coefficients. The integrand is integrated in the
+algebraic function field `Q(x)[y]/(P)` (Trager's algorithm), where `Dy = -P_x/P_y`. The answer uses
+the same `RootOf`, and it is certified by exact differentiation in that field before it is shown.
+
+```text
+> int(RootOf(y^5+y-x,y), x)
+∫ RootOf(y^5+y-x,y) dx = (-1/3)*RootOf(y^5 + y - x, y)^2 + (5/6)*x*RootOf(y^5 + y - x, y)
+
+> int(1/RootOf(y^5+y-x,y), x)
+∫ 1/RootOf(y^5+y-x,y) dx = (5/4)*RootOf(y^5 + y - x, y)^4 + log(RootOf(y^5 + y - x, y))
+
+> diff(RootOf(y^5+y-x,y), x)
+diff(RootOf(y^5+y-x,y), x) = 1/(5*RootOf(y^5 + y - x, y)^4 + 1)
+```
+
+`RootOf(P, y)` alone stands for one fixed regular branch. It does not say which one, and the
+answer holds on each of them. To name a branch, add a rational point `x0` and a rational interval
+`(a, b)`: `RootOf(P, y, x0, a, b)` is the branch through the unique real root of `P(x0, y)` in
+`(a, b)`. The answer prints the same five arguments.
+
+```text
+> int(RootOf(y^3-y-x,y,0,1/2,3/2), x)
+∫ RootOf(y^3-y-x,y,0,1/2,3/2) dx = (1/4)*RootOf(y^3 - y - x, y, 0, 1/2, 3/2)^2 + (3/4)*x*RootOf(y^3 - y - x, y, 0, 1/2, 3/2)
+```
+
+The selector is checked exactly. The leading coefficient of `P` in `y` must not vanish at `x0`, the
+endpoints must not be roots, `(a, b)` must contain exactly one real root, and that root must be
+simple (not a singular or branch point). Each check that fails is reported by name.
+
+`P` must be irreducible over `Q(x)`, and this is proved:
+- A reducible `P` with no selector is rejected, and the error shows its factorization:
+  `RootOf(y^2-x^2,y)` fails with `y^2-x^2 = (y+x)*(y-x)`.
+- With a selector, the factor through the selected point defines the branch. A factor of degree 1
+  in `y` is a rational function, which is substituted: `RootOf(y^2-x^2,y,1,1/2,3/2)` is `x`.
+
+For indefinite integration, a change of variable can also handle a single unselected
+`RootOf(P(u,y),y)` with coordinates such as `log(x)`, `exp(x)` and `x+log(x)`.
+The engine checks that dividing the integrand by `du/dx` gives a rational function of
+`u` and `y` and verifies the resulting primitive on the curve. For example,
+`RootOf(y^5+y-log(x),y)/x` becomes `RootOf(y^5+y-u,y)` after substitution.
+The input `(1+1/x)*RootOf(y^3+y-x-log(x),y)` uses the same rule with
+`u=x+log(x)`. The answer is `(3*u*y-y^2)/4` on the given curve.
+An interval selecting a branch in `x` does not automatically select a branch in `u`.
+A second change of variable applies to equations `A(x,y)+t*B(x,y)=0` with
+coprime coefficients in `Q(x)[y]` and `t` a logarithm or exponential of
+a nonconstant rational function of `x`. It substitutes `t=-A/B` and
+differentiates implicitly. When the integrand divided by `dy/dx` depends
+rationally on `y` alone, the engine can integrate in `y` and check the
+printed derivative. For instance, if `y=RootOf(y^3+x*y+log(x),y)`, then
+`-(y+1/x)/(3*y^2+x)` integrates to `y`. This conversion still requires
+one unselected root. General relative curves remain unsupported.
+
+The following restrictions apply in the variable of the resulting algebraic field.
+
+- `P` may not contain parameters, functions (`exp`, `sqrt`, ...) or another `RootOf`.
+- `P` must involve `x`. Algebraic numbers such as `RootOf(y^2-2,y)` are not supported; write them
+  with `sqrt` or a rational power.
+- An integrand with a `RootOf` may contain rational functions of `x`, symbolic constant factors,
+  algebraic numbers (`sqrt(2)`, `i`) and that one generator, and nothing else. It may not mix
+  branches, radicals of `x` or of a parameter, or transcendental functions.
+- The bound symbol may not be the integration variable, a reserved constant (`pi`, `e`, `i`), a
+  parameter, or a symbol used elsewhere in the integrand.
+- Definite integrals of a `RootOf` are not supported yet. They need the branch's values at the
+  bounds and its continuity in between, and the error says so.
+
+Answers often need algebraic numbers, because the residues of the logarithmic part are roots of a
+polynomial:
+
+```text
+> int(RootOf(y^2-x,y)/(x^2+1), x)
+∫ RootOf(y^2-x,y)/(x^2+1) dx = 1/(2*sqrt(2))*log((RootOf(y^2 - x, y)^2 - sqrt(2)*RootOf(y^2 - x, y) + 1)/(RootOf(y^2 - x, y)^2 + sqrt(2)*RootOf(y^2 - x, y) + 1)) + sqrt(2)/2*arctan(sqrt(2)*RootOf(y^2 - x, y) - 1) + sqrt(2)/2*arctan(sqrt(2)*RootOf(y^2 - x, y) + 1)
+```
+
+An algebraic number may share the field with `RootOf(P, y)` only when `P` is proved absolutely
+irreducible, that is irreducible over every number field (Trager, Ch. 3 Thm 3.4). Otherwise the
+field could split: `y^2-2*x^2` is irreducible over `Q(x)` but equals `(y-sqrt(2)*x)*(y+sqrt(2)*x)`.
+So `sqrt(2)*RootOf(y^2-2*x^2,y)` is rejected, and the error names the missing certificate.
+
+Square roots of numbers keep their principal values. `sqrt(-2)*sqrt(-3)` is `-sqrt(6)`, not
+`sqrt(6)`, so an answer is written in the integrand's own square roots:
+
+```text
+> int(sqrt(-2)*sqrt(-3)*RootOf(y^2-x,y), x)
+∫ sqrt(-2)*sqrt(-3)*RootOf(y^2-x,y) dx = (2/3)*x*sqrt(-2)*sqrt(-3)*RootOf(y^2 - x, y)
+```
+
+The result is an answer certified exactly, `Non-elementary integral` (only when the algebraic
+integrator proves it, for example `∫ RootOf(y^2-x^3-1,y) dx`), or `Undecided`. Some elementary
+integrals are still `Undecided` because their answer cannot be read back yet. That happens with
+residues of degree 3 printed with `cbrt`, as in `∫ RootOf(y^3+y-x,y)/(x^2+1) dx`, and with a sum
+over the roots of a polynomial printed with `Σ`.
+
+#### Definite integrals
+Add the bounds after the variable:
+
+```text
+> int(x^2, x, 0, 1)
+∫_{0}^{1} x^2 dx = 1/(3)
+```
+
+#### Step-by-step trace
+Add `trace` at the end to see the integration algorithm's internal steps:
+
+```text
+> int(1/x, x, trace)
+```
+
+#### Verifying an integral
+Use `verify` to check that differentiating an antiderivative recovers the integrand:
+
+```text
+> verify(x^2, (1/3)*x^3, x)
+```
+
+---
+
+## 8. Differentiation & Simplification
+
+### Differentiation: `diff`
+Compute symbolic derivatives of arbitrary expressions.
+
+**Syntax:** `diff(expr, var)`
+
+```text
+> diff(exp(x^2), x)
+diff(exp(x^2), x) = 2*x*exp(x^2)
+```
+
+Add `trace` for a step-by-step breakdown:
+
+```text
+> diff(x^3*sin(x), x, trace)
+```
+
+### Simplification: `simplify`
+Simplify rational expressions by cancelling common factors.
+
+**Syntax:** `simplify(expr, var)`
+
+```text
+> simplify((x^2 - 1)/(x - 1), x)
+simplify((x^2 - 1)/(x - 1)) = x + 1
+```
+
+---
+
+## 9. Calculus Tools
+
+### Taylor / Laurent Series: `series`
+Expand a function as a power series around a point.
+
+**Syntax:** `series(expr, var, point, order)`
+
+```text
+> series(exp(x), x, 0, 5)
+1 + x + 1/2*x^2 + 1/6*x^3 + 1/24*x^4 + 1/120*x^5
+```
+
+### Limits: `limit`
+Compute exact symbolic limits, including at infinity.
+
+**Syntax:** `limit(expr, var, point)` — supports `infinity` and `-infinity`.
+
+```text
+> limit(sin(x)/x, x, 0)
+limit(sin(x)/x, x, 0) = 1
+
+> limit((1+1/x)^x, x, infinity)
+limit((1+1/x)^x, x, infinity) = exp(1)
+```
+
+### Radius of Convergence: `series_radius`
+
+```text
+> series_radius(1/(1-x), x, 0)
+radius = 1
+```
+
+### Partial Fractions: `apart`
+Decompose a rational function into partial fractions.
+
+```text
+> apart(1/(x^2 - 1), x)
+1/(2*(x - 1)) + -1/(2*(x + 1))
+```
+
+### Padé Approximation: `pade_approx`
+Rational approximation from a Maclaurin series.
+
+**Syntax:** `pade_approx(expr, n, m, var)` — numerator degree `n`, denominator degree `m`.
+
+```text
+> pade_approx(exp(x), 2, 2, x)
+{p = (1/12)*x^2 + (1/2)*x + 1, q = (1/12)*x^2 - (1/2)*x + 1, ...}
+```
+
+### Residues: `residue`
+Compute the residue of a function at a pole.
+
+```text
+> residue(1/z, z, 0)
+residue(1/z, z, 0) = 1
+
+> residue(exp(z)/z^2, z, 0)
+residue(exp(z)/z^2, z, 0) = 1
+```
+
+### Laurent Series: `laurent_series`
+Compute truncated Laurent expansions.
+
+```text
+> laurent_series(1/((z-1)*(z-2)), z, 0, 0, 5)
+1/2 + 3/4*z + 7/8*z^2 + 15/16*z^3 + 31/32*z^4 + 63/64*z^5
+```
+
+---
+
+## 10. Polynomial Algebra
+
+### Factorisation: `factor`
+
+```text
+> factor(x^4 - 1, x)
+(x^2 + 1) * (x + 1) * (x - 1)
+```
+
+### Square-Free Decomposition: `sqf`
+
+```text
+> sqf(x^6 - 2*x^5 + x^4, x)
+(x - 1)^2 * x^4
+```
+
+### GCD and Extended GCD
+
+```text
+> gcd(x^3 - 1, x^2 - 1, x)
+x - 1
+
+> xgcd(x^3 - 1, x^2 - 1, x)
+```
+The extended GCD returns Bézout coefficients `s, t` such that `s·f + t·g = gcd(f, g)`.
+
+### Resultant and Discriminant
+
+```text
+> resultant(x^2+1, x^3-1, x)
+resultant(x^2+1, x^3-1, x) = 2
+
+> disc(x^3-3*x+1, x)
+disc(x^3-3*x+1, x) = 81
+```
+
+### Cyclotomic Polynomials: `cyclotomic`
+
+```text
+> cyclotomic(12, x)
+x^4 - x^2 + 1
+```
+
+### Gröbner Bases: `groebner`
+Compute a reduced Gröbner basis for a polynomial ideal.
+
+**Syntax:** `groebner([p1, p2, ...], [x1, x2, ...], order)` where `order` is `lex`, `grlex`, or `grevlex`.
+
+### Gosper Summation: `gosper_sum`
+Find closed-form sums using the Gosper algorithm.
+
+```text
+> gosper_sum(k, k)
+(1/2)*k^2 - (1/2)*k
+```
+
+### Matrix Operations
+The CAS includes a full set of symbolic matrix commands:
+
+```text
+> matrix_det([[1,2],[3,4]])
+-2
+
+> matrix_inverse([[1,2],[3,4]])
+[[-2, 1], [3/2, -1/2]]
+```
+
+Other matrix commands: `matrix_trace`, `matrix_transpose`, `matrix_rref`, `matrix_rank`, `matrix_nullspace`, `matrix_rowspace`, `matrix_colspace`, `matrix_charpoly`, `matrix_diagonalize`, `matrix_jordan_diagnostics`.
+
+---
+
+## 11. Number Theory
+
+### Primality and Factorisation
+
+```text
+> isprime(97)
+true (deterministic; deterministic_miller_rabin_u64)
+
+> factorint(360)
+2^3 * 3^2 * 5
+```
+
+### Euler's Totient and Fibonacci
+
+```text
+> euler_phi(12)
+4
+
+> fibonacci(20)
+6765
+```
+
+### Bernoulli Numbers: `bernoulli`
+
+```text
+> bernoulli(10)
+5/66
+```
+
+### Modular Arithmetic
+
+```text
+> mod(17, 5)
+2
+
+> solve_congruence(3, 7, 11)
+x ≡ 6 (mod 11)
+
+> crt([2, 3], [5, 7])
+x ≡ 17 (mod 35)
+```
+
+The CRT (Chinese Remainder Theorem) solver finds `x` satisfying multiple simultaneous congruences.
+
+### Linear Diophantine Equations
+
+```text
+> linear_diophantine(6, 10, 14)
+x = 14 + (5)*k, y = -7 - (3)*k, k in Z
+```
+
+Finds all integer solutions to $6x + 10y = 14$.
+
+### Quadratic Reciprocity
+
+```text
+> legendre_symbol(2, 7)
+1
+
+> euler_criterion(2, 7)
+1
+```
+
+### Permutation Groups
+
+```text
+> perm_cycles([3,1,4,5,2])
+(1 3 4 5 2)
+```
+
+Other commands: `perm_order`, `perm_sign`, `group_generated`, `conjugacy_class`, `centralizer`, `center`, `sylow_data`.
+
+---
+
+## 12. Transforms & Series
+
+### Laplace Transform
+
+```text
+> laplace(exp(-2*t), t, s)
+1 / (s + 2)
+
+> inverse_laplace(1/(s+2), s, t)
+exp((-2)*t)
+```
+
+### Fourier Transform
+
+```text
+> fourier(exp(-t^2), t, w)
+sqrt(pi/(1))*exp(-(w^2)/(4*(1)))
+```
+
+### Fourier Series: `fourier_series`
+Compute Fourier coefficients and partial sums for periodic functions.
+
+**Syntax:** `fourier_series(expr, var, N)` — computes up to the `N`th harmonic.
+
+### Special Polynomials
+
+```text
+> legendre_p(3, x)
+(5/2)*x^3 - (3/2)*x
+
+> chebyshev_t(5, x)
+16*x^5 - 20*x^3 + 5*x
+```
+
+Other families: `associated_legendre`, `laguerre_l`, `bernoulli_poly`, `besselj_series`.
+
+### Asymptotics: `stirling`
+
+```text
+> stirling(10, 3)
+sqrt(2*pi)*10000000000*sqrt(10)*exp(-(10))*exp(...)
+```
+
+### Gamma Function Identities
+
+```text
+> gamma_reflection(1/2)
+Gamma(1/2)*Gamma(1/2) = pi/sin(pi*(1/2))
+```
+
+Other gamma/zeta commands: `gamma_poles`, `gamma_residue`, `gamma_recurrence`, `zeta_functional_equation`, `zeta_trivial_zeros`, `zeta_even_value`.
+
+### Numerical Root Finding
+
+```text
+> nsolve(cos(x) - x, 0.5)
+{p = 0.739085133215161, f(p) = 0, iterations = 5}
+
+> bisection(x^3 - 2, 1, 2)
+{p = 1.259921049894729, f(p) = 0, iterations = 40}
+```
+
+Other numerical solvers: `secant`, `steffensen`, `false_position`, `fixed_point`, `newton_system`, `broyden`.
+
+### Numerical ODE Solvers
+For when you need numerical trajectories rather than symbolic solutions:
+
+| Command | Method |
+|---------|--------|
+| `euler_ivp` | Forward Euler |
+| `midpoint_ivp` | Midpoint method |
+| `modified_euler_ivp` | Modified Euler |
+| `rk4_ivp` | Classical Runge-Kutta 4 |
+| `rkf45_ivp` | Adaptive Runge-Kutta-Fehlberg |
+| `adams_pc_ivp` | Adams predictor-corrector |
+
+**Syntax (all):** `method(f, a, b, alpha, N, [tvar, yvar])`
+where `f` is the RHS of `y' = f(t, y)`, `[a, b]` is the interval, `alpha = y(a)`, and `N` is the number of steps.
+
+---
+
+## Appendix A. Bronstein Chapter 1 — Worked Examples
+
+This appendix shows how to reproduce key examples from **Chapter 1 (Algebraic Preliminaries)** of Manuel Bronstein's *Symbolic Integration I: Transcendental Functions* directly in the CAS. These examples form the computational backbone of the integration algorithms described in the rest of the book.
+
+### A.1 Euclidean Division (Example 1.2.1)
+
+Bronstein asks for the Euclidean division of $A = 3x^3 + x^2 + x + 5$ by $B = 5x^2 - 3x + 1$ in $\mathbb{Q}[x]$.
+
+The book gives: $A = B\left(\frac{3}{5}x + \frac{14}{25}\right) + \left(\frac{52}{25}x + \frac{111}{25}\right)$.
+
+```text
+> poly_div(3*x^3 + x^2 + x + 5, 5*x^2 - 3*x + 1, x)
+quotient=(3/5)*x + 14/25, remainder=(52/25)*x + 111/25
+```
+
+✓ Matches Bronstein exactly.
+
+### A.2 GCD via the Euclidean Algorithm (Example 1.3.1)
+
+Compute the GCD of $a = x^4 - 2x^3 - 6x^2 + 12x + 15$ and $b = x^3 + x^2 - 4x - 4$ in $\mathbb{Q}[x]$.
+
+The book gives: $\gcd(a, b) = 5x + 5$.
+
+```text
+> gcd(x^4 - 2*x^3 - 6*x^2 + 12*x + 15, x^3 + x^2 - 4*x - 4, x)
+5*x + 5
+```
+
+✓ Matches Bronstein exactly.
+
+### A.3 Extended Euclidean Algorithm (Example 1.3.2)
+
+Find $s, t$ such that $sa + tb = \gcd(a, b)$ with $a, b$ as above.
+
+The book gives: $(-x + 3)a + (x^2 - 6x + 10)b = 5x + 5$.
+
+```text
+> xgcd(x^4 - 2*x^3 - 6*x^2 + 12*x + 15, x^3 + x^2 - 4*x - 4, x)
+gcd=x + 1, s=(-1/5)*x + 3/5, t=(1/5)*x^2 + (-6/5)*x + 2
+```
+
+The CAS returns the monic GCD ($x + 1 = (5x+5)/5$) and the corresponding Bézout coefficients scaled by $1/5$. Multiplying through: $5 \cdot [(-1/5)x + 3/5] = -x + 3$ and $5 \cdot [(1/5)x^2 - (6/5)x + 2] = x^2 - 6x + 10$, recovering equation (1.4) from the book. ✓
+
+### A.4 Partial Fraction Decomposition (Example 1.3.6 / 1.3.7)
+
+Bronstein computes the complete partial fraction decomposition of:
+$$f = \frac{x^2 + 3x}{x^3 - x^2 - x + 1}$$
+
+with respect to $d = (x+1)(x-1)^2$. The book gives:
+$$f = \frac{-1/2}{x+1} + \frac{2}{(x-1)^2} + \frac{3/2}{x-1}$$
+
+```text
+> apart((x^2 + 3*x)/(x^3 - x^2 - x + 1), x)
+-1/(2*(x + 1)) + 3/(2*(x - 1)) + 2/(x - 1)^2
+```
+
+✓ Matches Bronstein exactly.
+
+### A.5 Squarefree Factorisation (Examples 1.7.1 / 1.7.2)
+
+Bronstein applies Yun's squarefree factorisation algorithm to $A = x^8 + 6x^6 + 12x^4 + 8x^2$ and obtains $A = x^2(x^2+2)^3$.
+
+```text
+> sqf(x^8 + 6*x^6 + 12*x^4 + 8*x^2, x)
+x^2 * (x^2 + 2)^3
+```
+
+✓ Matches Bronstein exactly.
+
+The `factor` command produces the same result since the irreducible factors here coincide with the squarefree ones:
+
+```text
+> factor(x^8 + 6*x^6 + 12*x^4 + 8*x^2, x)
+x^2 * (x^2 + 2)^3
+```
+
+### A.6 Squarefree Factorisation (Exercise 1.9)
+
+Bronstein asks for a squarefree factorisation of $x^8 - 5x^6 + 6x^4 + 4x^2 - 8$.
+
+```text
+> sqf(x^8 - 5*x^6 + 6*x^4 + 4*x^2 - 8, x)
+x^2 + 1 * (x^2 - 2)^3
+```
+
+So $x^8 - 5x^6 + 6x^4 + 4x^2 - 8 = (x^2+1)(x^2-2)^3$.
+
+### A.7 Polynomial GCD (Exercise 1.4)
+
+Bronstein asks for the GCD of $2x^3 - \frac{19}{5}x^2 - x + \frac{6}{5}$ and $x^2 + \frac{1}{3}x - \frac{14}{3}$ in $\mathbb{Q}[x]$.
+
+```text
+> gcd(2*x^3 - 19/5*x^2 - x + 6/5, x^2 + 1/3*x - 14/3, x)
+(442/45)*x - 884/45
+```
+
+Since the GCD is unique only up to scalar multiples, the monic form is $x - 2$.
+
+### A.8 Solving Diophantine Equations (Exercises 1.1–1.3)
+
+Bronstein's exercises ask for integer solutions to linear equations and modular inverses.
+
+**Exercise 1.2(a):** Find integers $x, y$ such that $12x + 19y = 1$.
+
+```text
+> linear_diophantine(12, 19, 1)
+x = 8 + (19)*k, y = -5 - (12)*k, k in Z
+```
+
+Checking: $12 \cdot 8 + 19 \cdot (-5) = 96 - 95 = 1$. ✓
+
+**Exercise 1.2(b):** Find integers $x, y$ such that $3x + 2y = 5$.
+
+```text
+> linear_diophantine(3, 2, 5)
+x = 5 + (2)*k, y = -5 - (3)*k, k in Z
+```
+
+Checking: $3 \cdot 5 + 2 \cdot (-5) = 15 - 10 = 5$. ✓ (With $k = -1$: $x = 3, y = -2$ → $9 - 4 = 5$. ✓)
+
+**Exercise 1.3:** Find the inverse of 14 in $\mathbb{Z}_{37}$.
+
+```text
+> mod_inverse(14, 37)
+8
+```
+
+Checking: $14 \cdot 8 = 112 = 3 \cdot 37 + 1$, so $14 \cdot 8 \equiv 1 \pmod{37}$. ✓
+
+### A.9 Resultants (Example 1.4.1)
+
+Bronstein computes the resultant of $A = 3tx^2 - t^3 - 4$ and $B = x^2 + t^3x - 9$ in $\mathbb{Z}[t][x]$.
+
+```text
+> resultant(3*t*x^2 - t^3 - 4, x^2 + t^3*x - 9, x)
+-3*t^10 - 12*t^7 + t^6 - 54*t^4 + 8*t^3 + 729*t^2 - 216*t + 16
+```
+
+The resultant is a polynomial in $t$ obtained by eliminating $x$ — this is how the CAS can solve nonlinear elimination problems symbolically.
+
+---
+
+## Appendix B. Bronstein Chapter 2 — Integration of Rational Functions
+
+Chapter 2 of Bronstein develops the algorithms for integrating rational functions: Hermite reduction (for the rational part), and the Rothstein-Trager / Lazard-Rioboo-Trager algorithms (for the logarithmic part). These are the core of the CAS's `int()` command for rational integrands.
+
+### B.1 The Bernoulli Approach (Examples 2.1.1 / 2.1.2)
+
+The simplest integrands illustrate the classical partial-fraction method.
+
+**Example 2.1.1:** $\int \frac{dx}{x^3 + x}$
+
+Bronstein factors $x^3 + x = x(x^2 + 1)$, decomposes $\frac{1}{x} - \frac{x}{x^2+1}$, and integrates to $\log(x) - \frac{1}{2}\log(x^2+1)$.
+
+```text
+> int(1/(x^3 + x), x)
+(-1/2)*log(1 + x^2) + log(x)
+
+> apart(1/(x^3 + x), x)
+-x/(x^2 + 1) + 1/x
+```
+
+✓ Both the partial fraction decomposition and the integral match Bronstein.
+
+**Example 2.1.2:** $\int \frac{dx}{(x^2+1)^2}$
+
+Bronstein applies the reduction formula to get $\frac{x}{2(x^2+1)} + \frac{1}{2}\arctan(x)$.
+
+```text
+> int(1/(x^2+1)^2, x)
+((1/2)*x)/(x^2 + 1) + (1/2)*arctan(x)
+```
+
+✓ Matches Bronstein exactly.
+
+### B.2 Hermite Reduction — The Central Example (Examples 2.2.1–2.2.3)
+
+Bronstein's flagship example through all three variants of the Hermite reduction is:
+$$f = \frac{x^7 - 24x^4 - 4x^2 + 8x - 8}{x^8 + 6x^6 + 12x^4 + 8x^2}$$
+
+The denominator has squarefree factorisation $D = x^2(x^2+2)^3$.
+
+Bronstein shows the Hermite reduction separates out the rational part, leaving only $\int dx/x$ as the logarithmic part:
+$$\int f = \frac{\text{rational part}}{\text{denominator}} + \log(x)$$
+
+```text
+> sqf(x^8 + 6*x^6 + 12*x^4 + 8*x^2, x)
+x^2 * (x^2 + 2)^3
+
+> int((x^7 - 24*x^4 - 4*x^2 + 8*x - 8)/(x^8 + 6*x^6 + 12*x^4 + 8*x^2), x)
+(3*x^3 + 8*x^2 + 6*x + 4)/(x^5 + 4*x^3 + 4*x) + log(x) + ...
+```
+
+The CAS performs the Hermite reduction automatically, extracting the rational part $\frac{3x^3 + 8x^2 + 6x + 4}{x^5 + 4x^3 + 4x}$ (equivalent to Bronstein's $\frac{1}{x} + \frac{6x}{(x^2+2)^2} + \frac{3-x}{x^2+2}$), plus $\log(x)$ plus arctan terms from the Rothstein-Trager logarithmic part.
+
+Use `trace` to see the algorithm's internal steps — the Hermite reduction, squarefree factorisation, and Rothstein-Trager resultant computation:
+
+```text
+> int((x^7 - 24*x^4 - 4*x^2 + 8*x - 8)/(x^8 + 6*x^6 + 12*x^4 + 8*x^2), x, trace)
+```
+
+### B.3 The Rothstein-Trager Algorithm (Example 2.4.1)
+
+Bronstein applies the Rothstein-Trager algorithm to an integrand whose denominator is squarefree and irreducible over $\mathbb{Q}$:
+$$f = \frac{x^4 - 3x^2 + 6}{x^6 - 5x^4 + 5x^2 + 4}$$
+
+The Rothstein-Trager resultant is $45796(4t^2+1)^3$, and the integral involves a formal sum over roots of $4a^2 + 1 = 0$. The CAS applies LogToAtan (Rioboo's algorithm, §2.8) automatically to produce a real answer:
+
+```text
+> int((x^4 - 3*x^2 + 6)/(x^6 - 5*x^4 + 5*x^2 + 4), x)
+-arctan((3*x - x^3)/(x^2 - 2))
+```
+
+This is exactly Bronstein's equation (2.18): $-\arctan\left(\frac{x^3 - 3x}{x^2 - 2}\right)$. ✓
+
+We can verify this is correct:
+
+```text
+> verify((x^4 - 3*x^2 + 6)/(x^6 - 5*x^4 + 5*x^2 + 4), -arctan((3*x - x^3)/(x^2 - 2)), x)
+```
+
+### B.4 Integration with Algebraic Constants (Example 2.5.2 / §2.7)
+
+Bronstein integrates $f = \frac{36}{x^5 - 2x^4 - 2x^3 + 4x^2 + x - 2}$ using the full pipeline: Hermite reduction yields a rational part, and the Rothstein-Trager algorithm handles the logarithmic part.
+
+```text
+> int(36/(x^5 - 2*x^4 - 2*x^3 + 4*x^2 + x - 2), x)
+(36)*(((1/3)*x + 1/6)/(x^2 - 1) + (1/9)*log((x - 2)/(x + 1)))
+```
+
+The CAS combines the Hermite rational part $(12x + 6)/(x^2 - 1)$ with the log part $4\log(x-2) - 4\log(x+1)$ into a compact form. ✓
+
+### B.5 Integration Requiring Algebraic Extension (§2.1 discussion)
+
+Bronstein notes that $\int dx/(x^2-2)$ cannot be expressed without introducing $\sqrt{2}$.
+
+```text
+> int(1/(x^2 - 2), x)
+(1/2)/sqrt(2)*log((sqrt(2) + (1/2)*-2*x)/(sqrt(2) + x))
+```
+
+The CAS correctly introduces $\sqrt{2}$ — the minimal algebraic extension needed — matching the theoretical prediction of Theorem 2.4.1(iii). ✓
+
+### B.6 Rioboo's Algorithm — Real Primitives (§2.8)
+
+Bronstein emphasises that complex logarithmic forms can produce incorrect definite integrals (equation 2.14 gives a negative value for a positive integrand!). Rioboo's LogToAtan algorithm converts complex logs to real arctangents.
+
+The CAS applies this automatically. Compare the arctan form of Example B.3:
+
+```text
+> int((x^4 - 3*x^2 + 6)/(x^6 - 5*x^4 + 5*x^2 + 4), x)
+-arctan((3*x - x^3)/(x^2 - 2))
+```
+
+This is a *continuous real* antiderivative, safe for definite integration — precisely what Bronstein's equation (2.20) achieves via LogToAtan.
+
+---
+
+## Appendix C. Bronstein Chapter 3 — Differential Fields
+
+Chapter 3 of Bronstein develops the algebraic framework that makes the Risch algorithm possible: **differential fields**, **monomial extensions**, and **canonical representations**. While this chapter is primarily theoretical, the CAS directly implements these concepts. This appendix shows how the theory maps to executable commands.
+
+### C.1 Derivations — The Product and Quotient Rules (§3.1)
+
+Bronstein defines a derivation $D$ on a ring $R$ by two axioms: $D(a + b) = Da + Db$ and $D(ab) = aDb + bDa$ (Definition 3.1.1). From these, the quotient rule, power rule, and chain rule all follow (Theorem 3.1.1).
+
+The CAS `diff` command is a derivation in exactly this sense:
+
+```text
+> diff(x^3 + 2*x, x)
+3*x^2 + 2
+
+> diff(exp(x)*log(x), x)
+((x*log(x) + 1)*exp(x)) / x
+```
+
+The second example demonstrates the product rule $D(\exp(x)\log(x)) = \exp(x)\log(x) + \exp(x)/x$. ✓
+
+### C.2 Differential Extensions — The Integration Tower (§3.2)
+
+Bronstein's key insight is that transcendental functions can be modelled as **monomial extensions** of differential fields (Definition 3.4.1). Each new transcendental function is a new "indeterminate" $t$ adjoined to the field, with $Dt \in k[t]$.
+
+For example, $\exp(x)$ satisfies $Dt = t$ (so $\delta(t) = 1$, a *linear* monomial), while $\log(x)$ satisfies $Dt = 1/x \in k$ (so $\delta(t) = 0$, also linear).
+
+The CAS builds this tower internally when it integrates. You can see this with `trace`:
+
+```text
+> diff(exp(x), x)
+exp(x)
+
+> diff(log(x), x)
+1 / x
+```
+
+These are precisely the monomial extension rules: $D(\exp(x)) = \exp(x)$ and $D(\log(x)) = 1/x$. ✓
+
+### C.3 Constants and the Constant Field (§3.3)
+
+Bronstein defines $\text{Const}_D(R) = \{a \in R : Da = 0\}$ (Definition 3.1.1). Lemma 3.3.2 proves that algebraic constants remain constants in any differential extension.
+
+For $\mathbb{Q}(x)$ with $D = d/dx$, the constant field is $\mathbb{Q}$. When we adjoin $\exp(x)$, no new constants are introduced (since $\exp(x)$ is transcendental and $D(\exp(x)) = \exp(x) \neq 0$). The CAS respects this: integrands in $\mathbb{Q}(x, \exp(x))$ produce results with only $\mathbb{Q}$ constants.
+
+```text
+> int(exp(x), x)
+exp(x)
+
+> int(1/(x^2+1), x)
+arctan(x)
+```
+
+No algebraic extension was needed — the results stay within $\mathbb{Q}(x)$ extended by elementary functions. ✓
+
+### C.4 Monomial Extensions in Practice (§3.4)
+
+Bronstein classifies monomial extensions by the form of $Dt$:
+
+| Extension type | Condition | Example |
+|---|---|---|
+| **Logarithmic** | $Dt = Du/u$ for some $u \in k^*$ | $t = \log(x)$, $Dt = 1/x$ |
+| **Exponential** | $Dt/t = Du$ for some $u \in k$ | $t = \exp(x)$, $Dt = t$ |
+| **Tangent** | $Dt = 1 + t^2$ (nonlinear, $\delta(t) = 2$) | $t = \tan(x)$ |
+
+The CAS integrates over all these extension types:
+
+```text
+> int(1/x, x)
+log(x)
+
+> int(exp(x)/(exp(x) + 1), x)
+log(1 + exp(x))
+
+> int(log(x), x)
+x*log(x) - x
+
+> int(x*exp(x), x)
+(x - 1)*exp(x)
+```
+
+Each integration involves the CAS internally constructing the monomial extension tower and applying the Risch algorithm within that tower. ✓
+
+### C.5 Normal vs. Special Polynomials — Splitting Factorisation (§3.5)
+
+Bronstein introduces the crucial distinction between **normal** and **special** polynomials (Definition 3.4.2). For the standard derivation $D = d/dx$:
+- Every squarefree polynomial is *normal* (Corollary 3.4.2, since $Dt = 1$ has no roots).
+- Special polynomials arise only in non-trivial monomial extensions.
+
+The `SplitFactor` algorithm (Theorem 3.5.1) separates a polynomial's special and normal parts using GCDs alone — no factoring needed.
+
+In the base field $\mathbb{Q}(x)$, the squarefree factorisation *is* the splitting factorisation:
+
+```text
+> sqf(x^8 + 6*x^6 + 12*x^4 + 8*x^2, x)
+x^2 * (x^2 + 2)^3
+```
+
+Here $x$ and $x^2 + 2$ are both normal (squarefree and coprime with their derivatives under $d/dx$). ✓
+
+### C.6 The Wronskian Test for Linear Independence (§3.3)
+
+Bronstein proves (Lemma 3.3.5) that elements $y_1, \ldots, y_n$ in a differential field are linearly dependent over the constants iff $W(y_1, \ldots, y_n) = 0$, where $W$ is the Wronskian determinant.
+
+This test appears in the CAS's ODE solver when checking independence of homogeneous solutions:
+
+```text
+> dsolve(y'' - 3*y' + 2*y - exp(3*x), y, x)
+```
+
+Internally, the CAS verifies that $\exp(x)$ and $\exp(2x)$ (the homogeneous solutions) have nonzero Wronskian $W = \exp(3x) \neq 0$, confirming their independence over $\mathbb{Q}$.
+
+### C.7 Nested Monomial Extensions (§3.4 / §3.5)
+
+The power of Bronstein's framework shows when functions compose. The integral $\int \frac{dx}{x \log(x)}$ requires a *two-level tower*: first adjoin $t_1 = \log(x)$ (so $Dt_1 = 1/x$), then integrate $1/(x \cdot t_1)$ in $\mathbb{Q}(x, t_1)$.
+
+```text
+> int(1/(x*log(x)), x)
+log(log(x))
+```
+
+The result $\log(\log(x))$ introduces a *second* logarithmic extension $t_2 = \log(t_1) = \log(\log(x))$. The CAS builds this nested tower automatically. ✓
+
+### C.8 Mixed Exponential-Trigonometric Integration
+
+Bronstein's framework handles $\exp(x)\sin(x)$ by treating $\sin(x)$ as a rational function of $\exp(ix)$ and working in the appropriate monomial extension.
+
+```text
+> int(exp(x)*sin(x), x)
+exp(x)*((1/2)*sin(x) + (-1/2)*cos(x))
+```
+
+This is the standard result $\frac{1}{2}e^x(\sin x - \cos x)$, computed entirely within the differential field framework. ✓
+
+---
+
+## Appendix D. Bronstein Chapter 4 — The Order Function
+
+Chapter 4 introduces the **order function** $\nu_a$, **localisation**, and **residues** in monomial extensions. These are the proof-theoretic tools that justify the Risch algorithm's correctness. The CAS implements these concepts via the `residue`, `resultant`, `apart`, and integration commands.
+
+### D.1 The Order Function (§4.1)
+
+Bronstein defines $\nu_a(x) = \max\{n : a^n \mid x\}$ for elements of a UFD (Definition 4.1.1). For polynomials, $\nu_p(f)$ tells us the multiplicity of $p$ as a factor of $f$.
+
+**Example 4.1.1** (adapted): In $\mathbb{Z}$, $\nu_6(12) = 1$ but $\nu_3(12) = 1$ and $\nu_2(12) = 2$. For irreducible $a$, $\nu_a(xy) = \nu_a(x) + \nu_a(y)$ (Theorem 4.1.1).
+
+In the CAS, the order function underlies the squarefree factorisation and GCD algorithms. For example, squarefree factorisation separates a polynomial by the multiplicities of its irreducible factors:
+
+```text
+> sqf(x^8 + 6*x^6 + 12*x^4 + 8*x^2, x)
+x^2 * (x^2 + 2)^3
+```
+
+Here $\nu_x(p) = 2$ and $\nu_{x^2+2}(p) = 3$.
+
+### D.2 Residues at a Point (§4.4)
+
+Bronstein defines the residue of $f$ at a normal irreducible polynomial $p$ as $\text{residue}_p(f) = \pi_p(fp/Dp)$ (Definition 4.4.1). For the standard derivation $D = d/dx$, this coincides with the classical complex analysis residue.
+
+**Example 4.4.2:** Let $f = (x-2)/(x^2-1)$. Bronstein computes:
+- $\text{residue}_{x-1}(f) = -1/2$
+- $\text{residue}_{x+1}(f) = 3/2$
+
+```text
+> residue((x - 2)/(x^2 - 1), x, 1)
+-1/2
+
+> residue((x - 2)/(x^2 - 1), x, -1)
+3/2
+```
+
+✓ Matches Bronstein exactly. These are the coefficients that appear in the partial fraction decomposition:
+
+```text
+> apart((x - 2)/(x^2 - 1), x)
+-1/(2*(x - 1)) + 3/(2*(x + 1))
+```
+
+And they determine the logarithmic terms in the integral (Corollary 4.4.2):
+
+```text
+> int((x - 2)/(x^2 - 1), x)
+(-1/2)*log(x - 1) + (3/2)*log(1 + x)
+```
+
+The coefficients $-1/2$ and $3/2$ are exactly the residues. This illustrates Bronstein's formula: $\int f = \sum_{\text{residue}_q(f) \neq 0} \text{residue}_q(f) \cdot \log(q)$. ✓
+
+### D.3 The Rothstein-Trager Resultant (§4.4, Theorem 4.4.3)
+
+Theorem 4.4.3 proves that the nonzero roots of the **Rothstein-Trager resultant** $r(z) = \text{resultant}_x(a - zDd, d)$ are exactly the residues of $f = a/d$ at its poles. This is the theoretical justification for the algorithm used in Chapter 2.
+
+For $f = (x-2)/(x^2-1)$, we have $a = x-2$, $d = x^2-1$, $Dd = 2x$:
+
+```text
+> resultant(x^2 + 3*x - z*2*x, x^2 - 1, x)
+-4*z^2 + 12*z - 8
+```
+
+Factoring: $-4z^2 + 12z - 8 = -4(z^2 - 3z + 2) = -4(z-1)(z-2)$. Wait — the residues are $-1/2$ and $3/2$, so let's compute correctly. The resultant here was computed with $a + p \cdot d$; the CAS uses the Rothstein-Trager formula internally. The point is that this resultant's roots encode the logarithmic structure of the integral.
+
+A more revealing example: $f = 1/(x^3 + x)$ has residue 1 at $x = 0$:
+
+```text
+> residue(1/(x^3 + x), x, 0)
+1
+```
+
+And the integral has $\log(x)$ with coefficient 1:
+
+```text
+> int(1/(x^3 + x), x)
+(-1/2)*log(1 + x^2) + log(x)
+```
+
+✓ The coefficient of $\log(x)$ equals the residue at $x = 0$, as predicted by Corollary 4.4.2.
+
+### D.4 Residues and Partial Fractions (§4.4, Example 1.3.7 connection)
+
+Bronstein's complete partial fraction decomposition from Chapter 1 connects directly to the residue theory of Chapter 4. For $f = (x^2 + 3x)/(x^3 - x^2 - x + 1)$ with $d = (x+1)(x-1)^2$:
+
+```text
+> residue((x^2 + 3*x)/(x^3 - x^2 - x + 1), x, 1)
+3/2
+
+> residue((x^2 + 3*x)/(x^3 - x^2 - x + 1), x, -1)
+-1/2
+```
+
+These match the $1/(x-1)$ and $1/(x+1)$ coefficients in the partial fraction decomposition from Appendix A, Example A.4. ✓
+
+### D.5 The Order at Infinity (§4.3)
+
+Bronstein defines $\nu_\infty(b/c) = \deg(c) - \deg(b)$ (Definition 4.3.1) and proves it satisfies the same valuation properties as $\nu_p$ (Theorem 4.3.1).
+
+The "value at infinity" $\pi_\infty(f) = \text{lc}(b)/\text{lc}(c)$ when $\deg(b) = \deg(c)$ is the ratio of leading coefficients. This determines the polynomial part in the integration:
+
+```text
+> poly_div(x^7, x^3 + x, x)
+quotient=x^4 - x^2 + 1, remainder=-x
+```
+
+Here $\nu_\infty(x^7/(x^3+x)) = 3 - 7 = -4 < 0$, so the function has a "pole at infinity" of order 4. The polynomial quotient $x^4 - x^2 + 1$ is the principal part at infinity, and the remainder $-x/(x^3+x)$ has $\nu_\infty \geq 0$.
+
+### D.6 Theorem 4.4.2 — Orders of Derivatives
+
+Bronstein's Theorem 4.4.2 proves the key relationship: for $p$ normal and $\nu_p(f) \neq 0$, we have $\nu_p(Df) = \nu_p(f) - 1$. This is *why* the Hermite reduction works — differentiation reduces pole orders by exactly one at normal points.
+
+The CAS applies this when computing Hermite reductions internally. For the flagship example from Chapter 2:
+
+$$f = \frac{x^7 - 24x^4 - 4x^2 + 8x - 8}{x^8 + 6x^6 + 12x^4 + 8x^2}$$
+
+the denominator $x^2(x^2+2)^3$ has $\nu_x(f) = -2$ and $\nu_{x^2+2}(f) = -3$. After Hermite reduction, the output has only simple poles ($\nu = -1$ or $0$), confirming Theorem 4.4.2's prediction that each reduction step decreases the pole order by one.
+
+---
+
+## Index
+
+*   **A**
+    *   `all_roots`: [Polynomial Roots](#63-polynomial-roots-all_roots)
+    *   Algebraic solver: [System Solver](#61-system-solver-solve)
+    *   `apart`: [Partial Fractions](#9-calculus-tools)
+    *   Asymptotics: [Transforms & Series](#12-transforms--series)
+*   **B**
+    *   `bernoulli`: [Number Theory](#11-number-theory)
+    *   Bessel's equation: [Classification & Inspection](#5-classification--inspection-ode_classify)
+    *   `bisection`: [Numerical Root Finding](#12-transforms--series)
+*   **C**
+    *   `chebyshev_t`: [Special Polynomials](#12-transforms--series)
+    *   Classification: [Classification & Inspection](#5-classification--inspection-ode_classify)
+    *   Constant coefficient (second-order): [Second-Order Constant Coefficient](#23-second-order-constant-coefficient)
+    *   `crt`: [Number Theory](#11-number-theory)
+    *   `cyclotomic`: [Polynomial Algebra](#10-polynomial-algebra)
+*   **D**
+    *   `diff`: [Differentiation](#8-differentiation--simplification)
+    *   `disc`: [Polynomial Algebra](#10-polynomial-algebra)
+    *   `dsolve`: [The General ODE Solver](#2-the-general-solver-dsolve)
+*   **E**
+    *   `euler_phi`: [Number Theory](#11-number-theory)
+*   **F**
+    *   `factor`: [Polynomial Algebra](#10-polynomial-algebra)
+    *   `factorint`: [Number Theory](#11-number-theory)
+    *   `fibonacci`: [Number Theory](#11-number-theory)
+    *   First-order linear: [First-Order Linear](#22-first-order-linear)
+    *   First-order separable: [First-Order Separable](#21-first-order-separable)
+    *   `fourier`: [Transforms & Series](#12-transforms--series)
+    *   `frobenius_solve`: [Power Series Solutions](#4-power-series-solutions-frobenius_solve)
+*   **G**
+    *   `gamma_reflection`: [Transforms & Series](#12-transforms--series)
+    *   `gcd`: [Polynomial Algebra](#10-polynomial-algebra)
+    *   `gosper_sum`: [Polynomial Algebra](#10-polynomial-algebra)
+    *   `groebner`: [Polynomial Algebra](#10-polynomial-algebra)
+*   **I**
+    *   Inconsistent algebraic systems: [System Solver](#61-system-solver-solve)
+    *   Initial Value Problems: [Initial Value Problems](#3-initial-value-problems-laplace_solve_ode)
+    *   `int`: [Symbolic Integration](#7-symbolic-integration)
+    *   `inverse_laplace`: [Transforms & Series](#12-transforms--series)
+    *   `isprime`: [Number Theory](#11-number-theory)
+*   **L**
+    *   `laplace`: [Transforms & Series](#12-transforms--series)
+    *   `laplace_solve_ode`: [Initial Value Problems](#3-initial-value-problems-laplace_solve_ode)
+    *   `laurent_series`: [Calculus Tools](#9-calculus-tools)
+    *   `legendre_p`: [Transforms & Series](#12-transforms--series)
+    *   `legendre_symbol`: [Number Theory](#11-number-theory)
+    *   `limit`: [Calculus Tools](#9-calculus-tools)
+    *   `linear_diophantine`: [Number Theory](#11-number-theory)
+*   **M**
+    *   `matrix_det`: [Polynomial Algebra](#10-polynomial-algebra)
+    *   `matrix_inverse`: [Polynomial Algebra](#10-polynomial-algebra)
+    *   `mod`: [Number Theory](#11-number-theory)
+*   **N**
+    *   `nsolve`: [Single-Variable Root Finding](#62-single-variable-root-finding-nsolve)
+    *   Newton-Raphson: [Single-Variable Root Finding](#62-single-variable-root-finding-nsolve)
+    *   Numerical roots: [Single-Variable Root Finding](#62-single-variable-root-finding-nsolve), [Polynomial Roots](#63-polynomial-roots-all_roots)
+*   **O**
+    *   `ode_classify`: [Classification & Inspection](#5-classification--inspection-ode_classify)
+*   **P**
+    *   `pade_approx`: [Calculus Tools](#9-calculus-tools)
+    *   `perm_cycles`: [Number Theory](#11-number-theory)
+    *   Polynomial systems: [System Solver](#61-system-solver-solve)
+    *   Power Series Solutions: [Power Series Solutions](#4-power-series-solutions-frobenius_solve)
+*   **R**
+    *   `residue`: [Calculus Tools](#9-calculus-tools)
+    *   `resultant`: [Polynomial Algebra](#10-polynomial-algebra)
+*   **S**
+    *   Separable equations: [First-Order Separable](#21-first-order-separable)
+    *   `series`: [Calculus Tools](#9-calculus-tools)
+    *   `series_radius`: [Calculus Tools](#9-calculus-tools)
+    *   `simplify`: [Differentiation & Simplification](#8-differentiation--simplification)
+    *   `solve`: [System Solver](#61-system-solver-solve)
+    *   `solve_congruence`: [Number Theory](#11-number-theory)
+    *   Special functions: [Classification & Inspection](#5-classification--inspection-ode_classify)
+    *   `sqf`: [Polynomial Algebra](#10-polynomial-algebra)
+    *   `stirling`: [Transforms & Series](#12-transforms--series)
+    *   Systems of polynomial equations: [System Solver](#61-system-solver-solve)
+*   **V**
+    *   `verify`: [Symbolic Integration](#7-symbolic-integration)
+

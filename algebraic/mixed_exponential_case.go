@@ -1,0 +1,579 @@
+package algebraic
+
+import (
+	"fmt"
+	"math/big"
+
+	"ferratica/polynomial"
+)
+
+// mixedExponentialBase certifies θ = exp(η) as a monomial over Q(x) with D(x) = 1.
+// For nonconstant rational η, Dη cannot be the logarithmic derivative of a radical of Q(x):
+// at a finite pole of η its derivative has order at least two, and if η is polynomial its
+// nonzero derivative does not decay at infinity. Logarithmic derivatives of rational functions
+// (and rational multiples of them) have only simple poles and decay at infinity. See Bronstein,
+// Symbolic Integration I §5.1, Theorem 5.1.2. Callers check that their coefficients lie in this
+// subfield, so the argument does not assume independence from other generators in the request.
+func mixedExponentialBase(ext *AlgebraicExtension, D *polynomial.DiffOperator, field *polynomial.DifferentialField) bool {
+	if ext == nil || D == nil || field == nil || field.HasAlgebraicConstants() {
+		return false
+	}
+	base := field.GetExtension(ext.BaseVar)
+	x := field.BaseVar
+	dx, dt := D.VarDeriv[x], D.VarDeriv[ext.BaseVar]
+	if base == nil || base.Type != polynomial.ExtensionExp || base.Operand == nil || dx == nil || !dx.IsOne() || dt == nil {
+		return false
+	}
+	vars, closed := splitFibreLowerFieldVars([]*polynomial.RationalFunc{base.Operand}, "", "", D)
+	if !closed || len(vars) != 1 || vars[0] != x {
+		return false
+	}
+	etaPrime := D.DerivRationalFunc(base.Operand).Simplify()
+	theta := polynomial.NewRationalFunc(polynomial.NewPolyVar(ext.BaseVar), polynomial.NewPolyConst(big.NewRat(1, 1)))
+	return !etaPrime.IsZero() && dt.Sub(theta.Mul(etaPrime)).Simplify().IsZero()
+}
+
+// For the normal-place criterion we only need θ to be an exponential
+// monomial. In K(s), s primitive or exponential, every Dv/v is regular
+// at s = infinity (D preserves polynomial degree). A pole of Dη there
+// excludes every rational multiple of such a derivative, including the
+// logarithmic derivative of a radical (Bronstein Thm 5.1.2). This does
+// not enlarge the Q(x) oracles used at special places or in Part 3.
+func mixedExponentialMonomial(ext *AlgebraicExtension, D *polynomial.DiffOperator, field *polynomial.DifferentialField) bool {
+	if mixedExponentialBase(ext, D, field) {
+		return true
+	}
+	if ext == nil || field == nil || D == nil || field.HasAlgebraicConstants() {
+		return false
+	}
+	base := field.GetExtension(ext.BaseVar)
+	if base == nil || base.Type != polynomial.ExtensionExp || base.Operand == nil {
+		return false
+	}
+	dt := D.VarDeriv[ext.BaseVar]
+	if dt == nil || rationalFuncHasVar(base.Operand, ext.BaseVar) || rationalFuncHasVar(base.Operand, ext.ExtVar) {
+		return false
+	}
+	var s string
+	for _, e := range field.Extensions {
+		if e == nil {
+			return false
+		}
+		if e == base {
+			break
+		}
+		if e.Type != polynomial.ExtensionExp && e.Type != polynomial.ExtensionLog {
+			return false
+		}
+		s = e.Var
+	}
+	if s == "" {
+		return false
+	}
+	vars, closed := splitFibreLowerFieldVars([]*polynomial.RationalFunc{base.Operand}, "", "", D)
+	if !closed {
+		return false
+	}
+	for _, v := range vars {
+		if v == field.BaseVar {
+			continue
+		}
+		lower := field.GetExtension(v)
+		if lower == nil || (lower.Type != polynomial.ExtensionExp && lower.Type != polynomial.ExtensionLog) {
+			return false
+		}
+	}
+	d := D.DerivRationalFunc(base.Operand)
+	if d == nil || !dt.Sub(mxVarRF(ext.BaseVar).Mul(d)).Simplify().IsZero() {
+		return false
+	}
+	deg, _, ok := thetaDegree(d.Simplify(), s)
+	if ok && deg > 0 {
+		return true
+	}
+	// At a finite normal prime, Dv/v has at most a simple pole.
+	// Dη having a pole of higher order excludes every rational
+	// multiple of Dv/v. At a special prime Dv/v is regular, so
+	// even a simple pole of Dη suffices. Remove cancellations first.
+	num, den, ok := thetaFraction(d, s)
+	if !ok || den.Degree() < 1 {
+		return false
+	}
+	gcd, ok := mrGCD(num, den)
+	if !ok {
+		return false
+	}
+	reduced, err := polynomial.PolyDivideExact(den, gcd)
+	if err != nil || reduced == nil || reduced.Degree() < 1 {
+		return false
+	}
+	deriv, err := D.DerivPolyOverField(reduced)
+	if err != nil || deriv == nil {
+		return false
+	}
+	if deriv.IsZero() {
+		return true
+	}
+	repeatedOrSpecial, ok := mrGCD(reduced, deriv)
+	return ok && repeatedOrSpecial.Degree() > 0
+}
+
+// mixedExponentialCaseOutcome runs the exponential mixed case of Bronstein 1990, Part 2, for a
+// radical over k(θ), θ = exp(η). Two direct routes come first: the special-fibre
+// construction, which supplies a verified logarithm, and the resultant criterion at the normal
+// places (Prop 2.9), which can prove that no elementary integral exists. Both concern f itself.
+// Then the general driver (mixedExponentialGeneralCase) runs.
+func mixedExponentialCaseOutcome(f *AlgebraicFunction, basis *IntegralBasis, D *polynomial.DiffOperator,
+	field *polynomial.DifferentialField, tracer polynomial.Tracer) (*IntegrationResult, bool) {
+	if f == nil || f.Rep == nil || basis == nil || !mixedExponentialMonomial(f.Extension, D, field) {
+		return nil, false
+	}
+	if res, ok := mixedZeroFibreLog(f, basis, D, field); ok {
+		if tracer != nil {
+			tracer.AddStep("Exponential mixed case (special fibre)",
+				"Constructed logarithms from the sheets over θ = 0 and verified the full derivative identity exactly.", "")
+		}
+		return res, true
+	}
+	if res, ok := mixedNormalFibreLog(f, basis, D, field); ok {
+		return res, true
+	}
+	if T, _ := mixedPoleDenominator(f, f.Extension.BaseVar); T != nil && T.Degree() > 0 {
+		if cert, _ := certifyMixedResultantCriterion(f, T, D, field); cert != nil {
+			zero := NewAlgebraicFunction(polynomial.NewPolyOverFieldZero(), f.Extension)
+			// This proof is about f directly. There is no extracted part or second-kind decomposition.
+			res := buildNonElementaryResultWithReason(zero, f, nil, nil, D,
+				"certified non-elementary (Bronstein 1990 Prop 2.9, exponential mixed resultant criterion): "+cert.Description)
+			res.Certificate.MixedResultantCriterion = cert
+			if tracer != nil {
+				tracer.AddStep("Exponential mixed resultant criterion", cert.Proof, cert.Description)
+			}
+			return res, true
+		}
+	}
+	return mixedExponentialGeneralCase(f, basis, D, field, tracer)
+}
+
+// mixedExponentialGeneralCase is the driver of the exponential case (Bronstein 1990, pp.148–155;
+// docs/bronstein_1990_mixed_case.md §5.4) for y^n = a(θ) over k = Q(x):
+//
+//  1. remove the poles over θ = 0 by (S_exp2) (mixed_exponential_special_poles.go), so that the
+//     special factor θ is not a repeated pole for step 2;
+//  2. Hermite reduction at the normal places (Prop 2.2, pp.132–134);
+//  3. remove the poles over θ = 0 and θ = ∞ of the normal remainder: what is left is REDUCED (p.148);
+//  4. the residues at the normal and the special places, the residue divisor, its torsion and the
+//     remainder in k (Props 2.22–2.24; mixed_exponential_residue_divisor.go).
+//
+// f = G' + (reduced remainder) is re-checked exactly before any verdict, a proof is returned only
+// from a step that proves it, and an elementary answer only after exact differentiation against f.
+//
+// CLAUDE.md §7 (partial, Ferratica-p72c5): radicals only ((S_exp) is coupled for a general
+// curve and the paper's Laurent route, Prop 2.17, is not implemented); k = Q(x); and the scope
+// limits of step 4 listed in mixed_exponential_residue_divisor.go. Outside them the driver declines.
+func mixedExponentialGeneralCase(f *AlgebraicFunction, basis *IntegralBasis, D *polynomial.DiffOperator,
+	field *polynomial.DifferentialField, tracer polynomial.Tracer) (*IntegrationResult, bool) {
+	prob, _ := newMixedExpProblem(f, D, field)
+	if prob == nil {
+		return nil, false
+	}
+	zero := NewAlgebraicFunction(polynomial.NewPolyOverFieldZero(), f.Extension)
+	first, _ := prob.reduceSpecialPoles(f, false)
+	if first == nil {
+		return nil, false
+	}
+	if first.Proof != nil {
+		return mixedExponentialNonElementary(zero, f, basis, D, first.Proof, tracer)
+	}
+	g, h, err := HermiteReduceWithField(first.Rest, basis, D, field)
+	if err != nil || h == nil {
+		return nil, false
+	}
+	if g == nil {
+		g = zero
+	}
+	hermite := first.V.Add(g)
+	if !decomposesExactly(f, hermite, h, D, field) {
+		return nil, false
+	}
+	second, _ := prob.reduceSpecialPoles(h, true)
+	if second == nil {
+		return nil, false
+	}
+	if second.Proof != nil {
+		return mixedExponentialNonElementary(hermite, h, basis, D, second.Proof, tracer)
+	}
+	G, reduced := hermite.Add(second.V), second.Rest
+	if !decomposesExactly(f, G, reduced, D, field) {
+		return nil, false
+	}
+	out, ok := prob.residueDivisorStage(reduced, basis)
+	if !ok {
+		return nil, false
+	}
+	if out.Proof != nil {
+		return mixedExponentialNonElementary(G, reduced, basis, D, out.Proof, tracer)
+	}
+	res := out.Result
+	res.RationalPart = G.Add(res.RationalPart)
+	res, ok = verifyMixedCaseResult(f, res, basis, D, field)
+	if ok && tracer != nil {
+		tracer.AddStep("Exponential mixed case",
+			fmt.Sprintf("Bronstein 1990: %d special-place term(s) removed by (S_exp2), Hermite reduction at the normal places, the residue divisor over the normal and special places, and the remainder in k; verified by exact differentiation.",
+				first.Steps+second.Steps), "")
+	}
+	return res, ok
+}
+
+// mixedExponentialNonElementary builds the non-elementary result for a proof about h. The caller
+// has checked f = g' + h exactly, so the proof transfers to f.
+func mixedExponentialNonElementary(g, h *AlgebraicFunction, basis *IntegralBasis, D *polynomial.DiffOperator,
+	cert *MixedExponentialCaseCertificate, tracer polynomial.Tracer) (*IntegrationResult, bool) {
+	res := buildNonElementaryResultWithReason(g, h, nil, basis, D, mixedExponentialProofPrefix+": "+cert.String())
+	if res == nil || res.Certificate == nil {
+		return nil, false
+	}
+	res.Certificate.MixedExponentialCase = cert
+	if tracer != nil {
+		tracer.AddStep("Exponential mixed case", cert.Reason, cert.Theorem)
+	}
+	return res, true
+}
+
+// mixedZeroFibreLog constructs a generator from a split special fibre. On y² = g
+// with g(0) = b² ≠ 0, y−b and y+b separate the two unramified places over θ = 0. Their ratio W
+// gives a principal multiple of the difference of the two sheets when g−b² is a monomial in θ. This is a
+// constructive case of the divisor step of Bronstein 1990, Prop. 2.24 (pp.154–155); Lemma 2.20
+// (p.153) accounts for the logarithmic derivative at the special places. When the factors also
+// meet other places, their log derivatives are still admissible if the full identity holds.
+//
+// In the power basis the coefficient of y in D(W)/W is (b·Dg − 2g·Db)/(g·(g−b²)), and its even
+// coefficient is zero. Comparing the odd coefficients gives the unique possible rational scale.
+// The independent field verification of both log terms with that scale is required to ship.
+func mixedZeroFibreLog(f *AlgebraicFunction, basis *IntegralBasis, D *polynomial.DiffOperator,
+	field *polynomial.DifferentialField) (*IntegrationResult, bool) {
+	ext := f.Extension
+	F := ext.MinimalPoly
+	if F == nil || F.Degree() < 2 || !isRadicalMinimalPoly(ext) || !F.LeadingCoeff().Simplify().IsOne() ||
+		F.Const == nil || f.Rep.Degree() < 1 || f.Rep.Degree() >= F.Degree() || (f.Rep.Const != nil && !f.Rep.Const.IsZero()) {
+		return nil, false
+	}
+	g := F.Const.Neg().Simplify()
+	coeff := coeffsFromPoly(f.Rep, F.Degree())
+	vars, closed := splitFibreLowerFieldVars(append(coeff, g), ext.BaseVar, "", D)
+	if !closed {
+		return nil, false
+	}
+	for _, v := range vars {
+		if mixedResultantLowerVarKnown(v, D, field) != "" {
+			return nil, false
+		}
+	}
+	if field.HasAlgebraicConstants() {
+		return nil, false
+	}
+	gPoly, ok := rationalFuncAsPolyInVar(g, ext.BaseVar, ext.ExtVar)
+	if !ok || gPoly.Degree() < 1 {
+		return nil, false
+	}
+	g0 := coeffsFromPoly(gPoly, 1)[0]
+	if F.Degree() > 2 {
+		if res, ok := mixedConjugateFibreLog(f, basis, D, field, g, g0, coeff, nil); ok {
+			return res, true
+		}
+		// A rational power may present a repeated radicand. Apply
+		// Trager App. A.2 in the existing field. A fresh principal
+		// radical could select a different branch.
+		if squarefreeInMainVar(gPoly) {
+			return nil, false
+		}
+		plan, ok := smallerRadicalModel(ext, F.Degree(), g)
+		if !ok {
+			return nil, false
+		}
+		rep, ok := plan.toNew(f.Rep)
+		if !ok {
+			return nil, false
+		}
+		g0, ok = thetaValueAtZero(plan.newRad, ext.BaseVar)
+		if !ok {
+			return nil, false
+		}
+		return mixedConjugateFibreLog(f, basis, D, field, plan.newRad, g0, coeffsFromPoly(rep, F.Degree()), plan)
+	}
+	a := coeff[1].Simplify()
+	b, ok := sqrtInLowerField(g0)
+	if !ok {
+		return mixedConjugateFibreLog(f, basis, D, field, g, g0, coeff, nil)
+	}
+	if b.IsZero() {
+		return nil, false
+	}
+	Dg, Db := D.DerivRationalFunc(g), D.DerivRationalFunc(b)
+	num := b.Mul(Dg).Sub(g.Add(g).Mul(Db)).Simplify()
+	if num.IsZero() {
+		return nil, false
+	}
+	c := a.Mul(g).Mul(g.Sub(g0)).Div(num).Simplify()
+	if c.IsZero() || !polynomial.IsConstantRational(c) || !squarefreeInMainVar(gPoly) {
+		return nil, false
+	}
+	y := polynomial.NewPolyOverFieldMonomial(ext.ExtVar, polynomial.NewRationalOne(), 1)
+	shift := polynomial.NewPolyOverFieldConst(b)
+	return verifyMixedCaseResult(f, &IntegrationResult{
+		IsElementary: true,
+		LogTerms: []LogTerm{
+			{Coeff: c, Argument: NewAlgebraicFunction(y.Sub(shift), ext)},
+			{Coeff: c.Neg(), Argument: NewAlgebraicFunction(y.Add(shift), ext)},
+		},
+	}, basis, D, field)
+}
+
+// Over a normal fibre the sheet values can be recovered from the
+// poles of the input. In the identity below, g times each nonzero
+// coefficient has denominator dividing g−g0. For a single fibre, g mod the common
+// denominator is a scalar g0. Otherwise separate the pole groups before
+// recovering the weights. No choice of an individual root is needed.
+func mixedNormalFibreLog(f *AlgebraicFunction, basis *IntegralBasis, D *polynomial.DiffOperator, field *polynomial.DifferentialField) (*IntegrationResult, bool) {
+	ext := f.Extension
+	n, g, ok := simpleRadicalRadicand(ext)
+	if !ok || n < 2 || f.Rep == nil || f.Rep.Degree() < 1 || f.Rep.Degree() >= n || field.HasAlgebraicConstants() {
+		return nil, false
+	}
+	coeff := coeffsFromPoly(f.Rep, n)
+	if !coeff[0].IsZero() {
+		return nil, false
+	}
+	P, ok := rationalFuncAsPolyInVar(g, ext.BaseVar, ext.ExtVar)
+	if !ok || P.Degree() < 1 {
+		return nil, false
+	}
+	T, why := mixedPoleDenominator(f.Scale(g), ext.BaseVar)
+	if why != "" || T == nil || T.Degree() < 1 {
+		return nil, false
+	}
+	_, rem, err := polynomial.PolyDivide(P, T)
+	if err != nil || rem == nil {
+		return nil, false
+	}
+	if rem.Degree() > 0 {
+		return mixedSeparateFibres(f, basis, D, field, g, P, T, coeff)
+	}
+	if rem.Const == nil || rem.Const.IsZero() {
+		return nil, false
+	}
+	g0 := rem.Const.Simplify()
+	if rationalFuncHasVar(g0, ext.BaseVar) || rationalFuncHasVar(g0, ext.ExtVar) {
+		return nil, false
+	}
+	if !g0.Sub(coeffsFromPoly(P, 1)[0]).Simplify().IsZero() {
+		if res, ok := mixedConjugateFibreLog(f, basis, D, field, g, g0, coeff, nil); ok {
+			return res, true
+		}
+	}
+	// Polynomial terms in g*f disappear on reduction at the poles.
+	// Recover the weights there even when the global quotient varies.
+	terms, ok := mixedFibreTerms(ext, D, field, g, g0, coeff, T)
+	if !ok {
+		return nil, false
+	}
+	return mixedCompleteFibreLogs(f, basis, D, field, terms)
+}
+
+// mixedSeparateFibres applies the partial fraction decomposition of
+// Trager, Appendix A.2, to each power coordinate. For a factor H of T
+// with g = b mod H, multiplying g*a_k by (g-b)/(Dg-g*Db/b) kills the
+// contributions regular at H. Its residue class is the required scalar
+// d_k. Distinct primes over b belong to the same trace. The global
+// derivative check also accounts for the polynomial part at infinity.
+func mixedSeparateFibres(f *AlgebraicFunction, basis *IntegralBasis, D *polynomial.DiffOperator,
+	field *polynomial.DifferentialField, g *polynomial.RationalFunc, P, T *polynomial.PolyOverField, coeff []*polynomial.RationalFunc) (*IntegrationResult, bool) {
+	factors, err := factorPolyOverKx(T, "")
+	if err != nil || len(factors) < 2 {
+		return nil, false
+	}
+	var seen []*polynomial.RationalFunc
+	var terms []LogTerm
+	for _, H := range factors {
+		_, r, err := polynomial.PolyDivide(P, H)
+		if err != nil || r == nil || r.Degree() != 0 || r.Const == nil || r.Const.IsZero() {
+			return nil, false
+		}
+		b := r.Const.Simplify()
+		duplicate := false
+		for _, prev := range seen {
+			if prev.Sub(b).Simplify().IsZero() {
+				duplicate = true
+				break
+			}
+		}
+		if duplicate {
+			continue
+		}
+		seen = append(seen, b)
+		part, ok := mixedFibreTerms(f.Extension, D, field, g, b, coeff, H)
+		if !ok {
+			return nil, false
+		}
+		terms = append(terms, part...)
+	}
+	return mixedCompleteFibreLogs(f, basis, D, field, terms)
+}
+
+// Remove the trace in the original field and solve (E3) for the
+// remainder, as in mixedLogCaseWithLogTerm. Only a positive result
+// transfers. A failed reconstruction gives no residue obstruction.
+func mixedCompleteFibreLogs(f *AlgebraicFunction, basis *IntegralBasis, D *polynomial.DiffOperator, field *polynomial.DifferentialField, terms []LogTerm) (*IntegrationResult, bool) {
+	if len(terms) == 0 {
+		return nil, false
+	}
+	if res, ok := verifyMixedCaseResult(f, &IntegrationResult{IsElementary: true, LogTerms: terms}, basis, D, field); ok {
+		return res, true
+	}
+	if _, ok := mixedLogCaseInScope(basis, D, field); !ok {
+		return nil, false
+	}
+	h := f
+	for _, term := range terms {
+		v, ok, err := logTermDerivative(term, basis, D, field)
+		if err != nil || !ok || v == nil {
+			return nil, false
+		}
+		h = h.Add(v.Scale(polynomial.NewRationalFuncFromInt(-1)))
+	}
+	alg := SolveLogarithmicGlobalAlgebraicPart(h, D, field)
+	if alg.Status != GlobalAlgebraicPartSolved {
+		return nil, false
+	}
+	zero := NewAlgebraicFunction(polynomial.NewPolyOverFieldZero(), f.Extension)
+	return mixedLogCaseElementary(f, zero, alg, basis, D, field, terms...)
+}
+
+// A regular quotient N/D represents a lower-field scalar d at H iff
+// N mod H = d (D mod H). Cancel before reduction to remove the pole.
+func mixedFibreScalar(v *polynomial.RationalFunc, H *polynomial.PolyOverField) (*polynomial.RationalFunc, bool) {
+	num, den, ok := thetaFraction(v, H.Var)
+	if !ok {
+		return nil, false
+	}
+	_, a, e1 := polynomial.PolyDivide(num, H)
+	_, b, e2 := polynomial.PolyDivide(den, H)
+	if e1 != nil || e2 != nil || a == nil || b == nil || b.IsZero() {
+		return nil, false
+	}
+	if a.IsZero() {
+		return polynomial.NewRationalZero(), true
+	}
+	if a.Degree() != b.Degree() {
+		return nil, false
+	}
+	d := a.LeadingCoeff().Div(b.LeadingCoeff()).Simplify()
+	return d, polyOverFieldVanishes(a.Sub(b.Mul(polynomial.NewPolyOverFieldConst(d))))
+}
+
+// For b^n=g0≠0 in the lower field, differentiation of log(y−b) gives, in
+// coordinate y^k, 0<k<n, the coefficient
+//
+//	b^(n−k) (Dg − g Dg0/g0) / (n g (g−g0)).
+//
+// Sum these logs with weights z=d/b^(n−k). Orthogonality of the
+// n-th roots of unity cancels every other coordinate, including the
+// scalar one. Matching the target coefficient determines d. Put
+// e=gcd(n,k), m=n/e and h=(n−k)/e. The distinct weights satisfy
+// z^m=d^m/g0^h, which must be constant. Each occurs e times, and
+// the product of the e arguments for one weight is y^e−b^e.
+// Recover b^e = z^j g0^((1+h*j)/m) / d^j with h*j ≡ −1 mod m.
+// Work orbit by orbit and check the sum of all logarithmic derivatives
+// independently in the input field (Bronstein 1990, Lemma 2.20).
+func mixedConjugateFibreLog(f *AlgebraicFunction, basis *IntegralBasis, D *polynomial.DiffOperator,
+	field *polynomial.DifferentialField, g, g0 *polynomial.RationalFunc, coeff []*polynomial.RationalFunc, plan *radicalExponentNormalization) (*IntegrationResult, bool) {
+	ext := f.Extension
+	if plan != nil {
+		ext = plan.newExt
+	}
+	terms, ok := mixedFibreTerms(ext, D, field, g, g0, coeff, nil)
+	if !ok {
+		return nil, false
+	}
+	if plan != nil {
+		for i, term := range terms {
+			old, ok := plan.mapLogTermToOld(term)
+			if !ok {
+				return nil, false
+			}
+			terms[i] = old
+		}
+	}
+	return verifyMixedCaseResult(f, &IntegrationResult{IsElementary: true, LogTerms: terms}, basis, D, field)
+}
+
+func mixedFibreTerms(ext *AlgebraicExtension, D *polynomial.DiffOperator, field *polynomial.DifferentialField,
+	g, g0 *polynomial.RationalFunc, coeff []*polynomial.RationalFunc, H *polynomial.PolyOverField) ([]LogTerm, bool) {
+	if g0 == nil || g0.IsZero() {
+		return nil, false
+	}
+	den := D.DerivRationalFunc(g).Sub(g.Mul(D.DerivRationalFunc(g0)).Div(g0)).Simplify()
+	if den.IsZero() {
+		return nil, false
+	}
+	n := ext.MinimalPoly.Degree()
+	var terms []LogTerm
+	for k, a := range coeff {
+		if k == 0 || a == nil || a.IsZero() {
+			continue
+		}
+		d := a.Mul(g).Mul(g.Sub(g0)).Div(den).Simplify()
+		if H != nil {
+			var ok bool
+			d, ok = mixedFibreScalar(d, H)
+			if !ok {
+				return nil, false
+			}
+			if d.IsZero() {
+				continue
+			}
+		}
+		if d.IsZero() {
+			return nil, false
+		}
+		e := gcdInt(n, k)
+		m, h := n/e, (n-k)/e
+		q := powRationalFunc(d, m).Div(powRationalFunc(g0, h)).Simplify()
+		if !polynomial.IsConstantRational(q) || q.IsZero() {
+			return nil, false
+		}
+		if n == 2 {
+			terms = append(terms, mixedQuadraticTrace(ext, field, q, mxVarRF(ext.ExtVar), g0.Div(d).Neg()))
+			continue
+		}
+		j := 1
+		for (1+h*j)%m != 0 {
+			j++
+		}
+		B := powRationalFunc(g0, (1+h*j)/m).Div(powRationalFunc(d, j)).Simplify()
+		z := "z"
+		for z == field.BaseVar || z == ext.ExtVar || field.GetExtension(z) != nil || rationalFuncHasVar(g, z) || rationalFuncHasVar(B, z) {
+			z += "z"
+		}
+		P := polynomial.NewPolyOverFieldMonomial(z, polynomial.NewRationalOne(), m).Sub(polynomial.NewPolyOverFieldConst(q))
+		factors, err := factorResiduePolynomial(P, field)
+		if err != nil || len(factors) == 0 {
+			return nil, false
+		}
+		arg := polynomial.NewPolyOverFieldConst(powRationalFunc(mxVarRF(ext.ExtVar), e)).Sub(polynomial.NewPolyOverFieldMonomial(z, B, j))
+		for _, factor := range factors {
+			if factor.Degree() == 1 {
+				c := factor.Const.Neg().Div(factor.LeadingCoeff()).Simplify()
+				v := polynomial.NewPolyOverFieldMonomial(ext.ExtVar, polynomial.NewRationalOne(), e).Sub(polynomial.NewPolyOverFieldConst(B.Mul(powRationalFunc(c, j))))
+				terms = append(terms, LogTerm{Coeff: c, Argument: NewAlgebraicFunction(v, ext)})
+				continue
+			}
+			_, r, err := polynomial.PolyDivide(arg, factor)
+			if err != nil || r == nil || r.IsZero() {
+				return nil, false
+			}
+			pair := factor.Degree() == 2 && coeffsFromPoly(factor, 3)[1].IsZero() && r.Degree() == 1
+			terms = append(terms, LogTerm{CoeffPoly: factor, AlgArgument: r, ExplicitRootPair: pair})
+		}
+	}
+	return terms, len(terms) > 0
+}

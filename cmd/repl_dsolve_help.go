@@ -1,0 +1,38 @@
+package cmd
+
+func init() {
+	entries := []replCommandHelpEntry{
+		{
+			Name:        "dsolve",
+			Usage:       "dsolve(ode, y, x)",
+			Description: "Classify and solve supported symbolic ODE families",
+			Theory:      "Recognizes first-order linear, separable, exact, Bernoulli, homogeneous first-order forms, plus exact constant-coefficient linear equations of order one and two. Unsupported families return an explicit classification instead of a fake closed form.",
+			Example:     "dsolve(diff(y(x), x) + y(x) = x, y, x)",
+			Output:      "general_solution = y = (C1 + (x - 1)*exp(x)) / exp(x)",
+			Topic:       "calculus",
+		},
+		{
+			Name:        "ode_classify",
+			Usage:       "ode_classify(ode, y, x)",
+			Description: "Classify supported symbolic ODE families without solving",
+			Theory:      "Runs the same conservative classifier as dsolve, reporting order, linearity, normal form, and fallback status.",
+			Example:     "ode_classify(diff(y(x), x, 2) + y(x), y, x)",
+			Output:      "type = constant_coefficient_linear",
+			Topic:       "calculus",
+		},
+		{
+			Name:        "special_ode_family",
+			Usage:       "special_ode_family(name)",
+			Description: "Advanced special ODE family metadata",
+			Theory:      "Returns NIST-backed canonical forms, parameter caveats, and solution notation for Mathieu, modified Mathieu, Hill, spheroidal, Heun, and confluent Heun equations.",
+			Example:     "special_ode_family(mathieu)",
+			Output:      "w'' + (a - 2*q*cos(2*z))*w = 0",
+			Topic:       "calculus",
+		},
+	}
+	for _, entry := range entries {
+		replCommandHelpRegistry[entry.Name] = entry
+		replStandaloneCommands[entry.Name] = true
+		replCommandTopics[entry.Name] = entry.Topic
+	}
+}

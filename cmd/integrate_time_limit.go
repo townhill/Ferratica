@@ -1,0 +1,63 @@
+package cmd
+
+import (
+	"fmt"
+	"time"
+
+	"ferratica/polynomial"
+
+	"github.com/spf13/cobra"
+)
+
+// The time limit of `integrate` (casbench benches F and H: seventeen integrals ran past the benchmark's 30 s).
+//
+// Most of the integrator's searches are bounded by structural work, not by a clock, and for some integrands that
+// work is minutes: products with five symbolic exponents, towers over several parameters. The command therefore
+// stops waiting after --time-limit and prints the undecided answer, with a note that names the limit. That is a
+// decline and never a verdict: nothing was proved about the integral, and a longer limit may answer it.
+//
+// The limit is enforced here, outside the integrator. IntegrateOptions.TimeLimit is not used: it is cooperative
+// (checked at stage boundaries, so one long exact operation overruns it), and a request that carries it is
+// routed as a nested one and skips route chains (IntegrateOptions.isNestedIntegrationRequest), so it would change
+// answers that arrive in time. The search runs in a goroutine that the process abandons at the limit; the
+// command then returns and the process exits. Under --trace and --steps the search prints as it goes, so the
+// default limit is not applied there (an explicit --time-limit is).
+
+// timeLimitNote is the note printed with the undecided answer of a stopped search.
+func timeLimitNote(limit time.Duration) string {
+	return fmt.Sprintf("Note: the search was stopped at the time limit of %s (--time-limit; 0 means no limit). This is not a verdict.", limit)
+}
+
+// integrateTimeLimit returns the limit of this run: the flag's value, or none for a traced run that did not set it.
+func integrateTimeLimit(cmd *cobra.Command) time.Duration {
+	if (traceFlag != "" || stepsFlag) && (cmd == nil || !cmd.Flags().Changed("time-limit")) {
+		return 0
+	}
+	return timeLimitFlag
+}
+
+// answerWithinTimeLimit runs answer and returns what it returns, or the undecided text with timeLimitNote when
+// answer has not returned after limit. limit <= 0 runs answer with no limit. After a stop answer keeps running in
+// its goroutine until the process exits.
+func answerWithinTimeLimit(limit time.Duration, answer func() (text, note string, err error)) (string, string, error) {
+	if limit <= 0 {
+		return answer()
+	}
+	type result struct {
+		text, note string
+		err        error
+	}
+	done := make(chan result, 1)
+	go func() {
+		text, note, err := answer()
+		done <- result{text, note, err}
+	}()
+	timer := time.NewTimer(limit)
+	defer timer.Stop()
+	select {
+	case r := <-done:
+		return r.text, r.note, r.err
+	case <-timer.C:
+		return polynomial.UndecidedIntegralText, timeLimitNote(limit), nil
+	}
+}

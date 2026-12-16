@@ -1,0 +1,413 @@
+package polynomial
+
+import (
+	"fmt"
+	"math"
+	"math/big"
+	"math/cmplx"
+	"sort"
+	"strconv"
+	"strings"
+
+	"ferratica/ast"
+	"ferratica/parser"
+)
+
+// The real line between the real roots of Q, for a radical (c*Q^q)^(1/q) (Ferratica-g9bqr). The radical is a locally
+// constant multiple of Q whose value changes at those roots only, so one interval between two of them can hold a wrong answer
+// that every other interval accepts. The fixed samples of the older real-axis checks end near 10.
+
+const (
+	// realRootSeparation: two roots nearer than this share of their size count as one. The computed copies of a multiple
+	// root lie that far apart, and close to one the floating-point derivative of a right answer is unreliable.
+	realRootSeparation = 2e-2
+)
+
+// realLineSamples returns, interval by interval, sample points between the real roots of the factors and beyond the outermost
+// ones, with the parameters at binding. Q has a fixed sign on each interval, hence R^(1/q)/Q one value. A factor whose roots
+// cannot be computed contributes none.
+func realLineSamples(factors []ast.Expr, variable string, binding map[string]complex128) [][]float64 {
+	var roots []float64
+	for _, factor := range factors {
+		roots = append(roots, realRootsOf(factor, variable, binding)...)
+	}
+	if len(roots) == 0 {
+		return nil
+	}
+	sort.Float64s(roots)
+	first, last := roots[0], roots[len(roots)-1]
+	below, above := 1+math.Abs(first), 1+math.Abs(last)
+	samples := [][]float64{{first - 0.13*below, first - 0.71*below, first - 2.3*below}}
+	for i := 1; i < len(roots); i++ {
+		if width := roots[i] - roots[i-1]; width > realRootSeparation*(1+math.Abs(roots[i])) {
+			samples = append(samples, []float64{roots[i-1] + 0.21*width, roots[i-1] + 0.52*width, roots[i-1] + 0.83*width})
+		}
+	}
+	return append(samples, []float64{last + 0.13*above, last + 0.71*above, last + 2.3*above})
+}
+
+// realRootsOf approximates the real zeros and poles of the rational function e of the variable at which a factor of it
+// changes its sign, the parameters at binding, nil when e is not one or has non-real coefficients. The factors of a spelled
+// product are read one by one and without their integer exponents, since rounding loses the roots of an expanded high power.
+func realRootsOf(e ast.Expr, variable string, binding map[string]complex128) (roots []float64) {
+	if e == nil {
+		return nil
+	}
+	leaves, _ := flattenProductChain(e)
+	for _, leaf := range leaves {
+		if power, ok := leaf.expr.(*ast.BinaryExpr); ok && power.Op == ast.BinaryPow {
+			if _, isInteger := afIntegerExponent(power.Right); isInteger {
+				roots = append(roots, realRootsOf(power.Left, variable, binding)...)
+				continue
+			}
+		}
+		roots = append(roots, signChangesOf(leaf.expr, variable, binding)...)
+	}
+	return roots
+}
+
+// signChangesOf is realRootsOf for an expression that is no product and no power.
+func signChangesOf(e ast.Expr, variable string, binding map[string]complex128) (roots []float64) {
+	defer func() {
+		if r := recover(); r != nil { // the builder panics on some inputs it cannot represent
+			roots = nil
+		}
+	}()
+	taken := map[string]bool{variable: true}
+	collectSymbolNames(e, taken)
+	image, radicals := replaceNumericRadicals(e, taken) // to the builder a numeric radical may be a function
+	values := make(map[string]complex128, len(binding)+len(radicals))
+	for name, value := range binding {
+		values[name] = value
+	}
+	for name, radical := range radicals {
+		value, ok := constantNumericValue(radical, nil)
+		if !ok {
+			return nil
+		}
+		values[name] = value
+	}
+	fb := NewFieldBuilder(variable)
+	built, err := fb.BuildNormalized(image)
+	if err != nil || built == nil || len(fb.Field.Extensions) > 0 {
+		return nil
+	}
+	for _, part := range []*PolyMV{built.Num, built.Den} {
+		polynomial, err := polyMVToPolyOverFieldInVar(part, variable)
+		if err != nil || polynomial == nil || polynomial.Degree() < 1 {
+			continue
+		}
+		coefficients := make([]float64, polynomial.Degree()+1) // the constant one first
+		store := func(exponent int, c *RationalFunc) bool {
+			value, ok := numericCoefficient(c, fb, values)
+			coefficients[exponent] = value
+			return ok
+		}
+		ok := store(0, polynomial.Const)
+		for term := polynomial.Head; term != nil && ok; term = term.Next {
+			ok = store(term.Exp, term.Coeff)
+		}
+		if !ok {
+			return nil
+		}
+		roots = append(roots, realSignChanges(coefficients)...)
+	}
+	return roots
+}
+
+// realSignChanges returns the real points at which the polynomial changes its sign, in increasing order; the constant
+// coefficient comes first. Between two neighbouring sign changes of the derivative the polynomial is monotone (Rolle), so one
+// bisection finds its only sign change there. No tolerance is involved: an iteration that asks for a small residual fails on
+// rounded coefficients.
+func realSignChanges(coefficients []float64) []float64 {
+	for len(coefficients) > 0 && coefficients[len(coefficients)-1] == 0 {
+		coefficients = coefficients[:len(coefficients)-1]
+	}
+	degree := len(coefficients) - 1
+	if degree < 1 {
+		return nil
+	}
+	bound := 0.0 // Cauchy: every root is at most 1 + max |c_i/c_n| in size
+	derivative := make([]float64, degree)
+	for i, c := range coefficients {
+		if i < degree {
+			bound = math.Max(bound, math.Abs(c/coefficients[degree]))
+		}
+		if i > 0 {
+			derivative[i-1] = float64(i) * c
+		}
+	}
+	bound++
+	if math.IsNaN(bound) || math.IsInf(bound, 0) {
+		return nil
+	}
+	negative := func(x float64) bool {
+		value := 0.0
+		for i := degree; i >= 0; i-- {
+			value = value*x + coefficients[i]
+		}
+		return value < 0
+	}
+	var roots []float64
+	low := -bound
+	for _, high := range append(realSignChanges(derivative), bound) {
+		if high > low && negative(low) != negative(high) {
+			roots = append(roots, bisectSignChange(negative, low, high))
+		}
+		low = math.Max(low, high)
+	}
+	return roots
+}
+
+// bisectSignChange narrows an interval at whose ends negative differs until no floating-point number lies inside.
+func bisectSignChange(negative func(float64) bool, low, high float64) float64 {
+	atLow := negative(low)
+	for {
+		middle := low + (high-low)/2
+		if middle <= low || middle >= high {
+			return middle
+		}
+		if negative(middle) == atLow {
+			low = middle
+		} else {
+			high = middle
+		}
+	}
+}
+
+func numericCoefficient(c *RationalFunc, fb *FieldBuilder, binding map[string]complex128) (float64, bool) {
+	if c == nil || c.IsZero() {
+		return 0, true
+	}
+	parsed, errs := parser.Parse(fb.FormatWithSubstitution(c.String()))
+	if len(errs) > 0 || parsed == nil {
+		return 0, false
+	}
+	v, ok := constantNumericValue(parsed, binding)
+	if !ok || math.Abs(imag(v)) > 1e-9*(1+math.Abs(real(v))) {
+		return 0, false
+	}
+	return real(v), true
+}
+
+// shortestRationalInside is the decimal with the fewest digits near the middle point of an interval of realLineSamples that
+// stays between the outer two: the exact zero tests decide less about long numbers.
+func shortestRationalInside(interval []float64) (*big.Rat, bool) {
+	low, high := math.Min(interval[0], interval[2]), math.Max(interval[0], interval[2])
+	for digits := 1; digits <= 17; digits++ {
+		r, ok := new(big.Rat).SetString(strconv.FormatFloat(interval[1], 'g', digits, 64))
+		if !ok {
+			return nil, false
+		}
+		if v, _ := r.Float64(); low < v && v < high {
+			return r, true
+		}
+	}
+	return nil, false
+}
+
+// signBlindOnTheRealLine is refutedBetweenRealRoots for an integrand that contains a radical of c*Q^q with numeric radicals
+// in Q, and the roots of those Q. The fixed samples of the other real-axis checks end near 10, and Q may change its sign
+// beyond.
+func signBlindOnTheRealLine(answer, integrand string, parsed ast.Expr, variable string, params []string) string {
+	if !containsNumericRadical(parsed) {
+		return ""
+	}
+	_, ratios, ok := substituteInnerConstantRatios(parsed, variable, params)
+	if !ok {
+		return ""
+	}
+	var factors []ast.Expr
+	for _, r := range ratios {
+		if r.factor != nil && containsNumericRadical(r.factor) {
+			factors = append(factors, r.factor)
+		}
+	}
+	return refutedBetweenRealRoots(answer, integrand, parsed, variable, factors)
+}
+
+// refutedBetweenRealRoots reports an interval between two neighbouring real roots of the factors, or beyond the outermost
+// one, on which the answer is no antiderivative of the integrand, "" if there is none. On it every sample that evaluates
+// disagrees, two at least, or the answer has no value at any sample although the integrand has one and the answer has values
+// on another interval. parsed is the integrand; its parameters are bound to numbers of both signs.
+func refutedBetweenRealRoots(answer, integrand string, parsed ast.Expr, variable string, factors []ast.Expr) string {
+	for _, binding := range radicalTransportBindings(radicalTransportParams(variable, parsed)) {
+		undefined, defined := "", false
+		for _, interval := range realLineSamples(factors, variable, binding) {
+			place := fmt.Sprintf("near %s = %.4g", variable, interval[1])
+			if answerHasRootSum(answer) {
+				hasValue, refuted := rootSumOn(answer, parsed, variable, binding, interval)
+				switch {
+				case refuted:
+					return "the derivative of the answer differs from the integrand " + place
+				case hasValue:
+					defined = true
+				case integrandDefinedOn(parsed, variable, binding, interval):
+					undefined = "the answer is undefined at every sample " + place + ", where the integrand is defined"
+				}
+				continue
+			}
+			checked, wrong, missing := 0, 0, 0
+			for _, x := range interval {
+				v, err := verifyByComplexADAtRealAxis(answer, integrand, variable, binding, []complex128{complex(x, 0)})
+				switch {
+				case err != nil:
+				case v.checked > 0:
+					checked++
+					if v.worst > realLineDisagreement {
+						wrong++
+					}
+				case v.answerUndefined > 0 && v.integrandDefined > 0:
+					missing++
+				}
+			}
+			switch {
+			case wrong >= 2 && wrong == checked:
+				return "the derivative of the answer differs from the integrand at every sample " + place
+			case missing == len(interval):
+				undefined = "the answer is undefined at every sample " + place + ", where the integrand is defined"
+			case checked > 0:
+				defined = true
+			}
+		}
+		if undefined != "" && defined {
+			return undefined
+		}
+	}
+	return ""
+}
+
+// rootSumOn is the test of refutedBetweenRealRoots for an answer with a root sum: whether it has a value on the interval, and
+// whether the 256-bit evaluation of rsAgreementOn confirms a disagreement with no agreement before it. A real sample on a
+// branch cut decides nothing, so points just above the interval are read when no real one is usable.
+func rootSumOn(answer string, integrand ast.Expr, variable string, binding map[string]complex128, interval []float64) (hasValue, refuted bool) {
+	answerExpr, blocks, err := rsBuildEnvExpr(answer)
+	if err != nil {
+		return false, false
+	}
+	// rsAgreementOn skips a sample at which the integrand is tiny or huge, and far out most are. It compares derivatives, so a
+	// constant factor on both sides moves the integrand into its range.
+	scaledAnswer, scaledIntegrand := answerExpr, integrand
+	if v, ok := valueAtRealPoint(integrand, variable, binding, interval[1]); ok && v != 0 {
+		if scale := math.Ldexp(1, -math.Ilogb(cmplx.Abs(v))); scale > 0 && !math.IsInf(scale, 1) {
+			factor := ast.NewNumberLiteral(new(big.Rat).SetFloat64(scale))
+			scaledAnswer, scaledIntegrand = ast.NewMul(factor, answerExpr), ast.NewMul(factor, integrand)
+		}
+	}
+	var samples []complex128
+	for _, height := range []float64{0, realLineHeight * math.Abs(interval[2]-interval[0])} {
+		row := make([]complex128, len(interval))
+		for i, x := range interval {
+			row[i] = complex(x, height)
+		}
+		results, err := rsAgreementOn(scaledIntegrand, scaledAnswer, blocks, variable, []map[string]complex128{binding}, row)
+		if err == nil && len(results) == 1 && results[0].usable > 0 {
+			return true, results[0].mismatch && results[0].agree == 0
+		}
+		samples = append(samples, row...)
+	}
+	return rootSumHasValue(answerExpr, blocks, variable, binding, samples), false
+}
+
+// rootSumHasValue reports that the answer evaluates at one of the samples. rsAgreementOn also skips samples at which it does,
+// for example where the terms of the sum cancel.
+func rootSumHasValue(answer ast.Expr, blocks []numericRootSumBlock, variable string, binding map[string]complex128, samples []complex128) (hasValue bool) {
+	defer func() {
+		if r := recover(); r != nil { // rsAgreementOn guards its evaluations in the same way
+			hasValue = false
+		}
+	}()
+	answer, _, blocks = rsPrincipalCubeRootsOf(answer, answer, blocks)
+	static := make([]rsBlockRoots, len(blocks))
+	for i, b := range blocks {
+		if exprMentionsSymbol(b.rootPoly, variable) {
+			continue
+		}
+		r64, r256, ok := rsRecoverRoots(b, binding, variable)
+		if !ok {
+			return false
+		}
+		static[i] = rsBlockRoots{r64: r64, r256: r256}
+	}
+	for _, x := range samples {
+		frozen, roots, ok := rsFreezeBlocksAt(blocks, static, binding, variable, x)
+		if !ok {
+			continue
+		}
+		r64 := make([][]complex128, len(roots))
+		for i := range roots {
+			r64[i] = roots[i].r64
+		}
+		env := newRsEnv(frozen, r64, variable)
+		for name, value := range binding {
+			env.syms[name] = rsConst(value)
+		}
+		env.syms[variable] = rsDual{x, 1}
+		if v, ok := env.rsEval(answer); ok && rsFinite(v) {
+			return true
+		}
+	}
+	return false
+}
+
+// valueAtRealPoint evaluates e at the real point x of the variable.
+func valueAtRealPoint(e ast.Expr, variable string, binding map[string]complex128, x float64) (complex128, bool) {
+	at := substituteSymbolAST(cloneExprAST(e), variable, ast.NewNumberLiteral(new(big.Rat).SetFloat64(x)))
+	v, ok := constantNumericValue(at, binding)
+	return v, ok && !cmplx.IsNaN(v) && !cmplx.IsInf(v)
+}
+
+// integrandDefinedOn reports that the integrand has a value at every sample of the interval.
+func integrandDefinedOn(integrand ast.Expr, variable string, binding map[string]complex128, interval []float64) bool {
+	for _, x := range interval {
+		if _, ok := valueAtRealPoint(integrand, variable, binding, x); !ok {
+			return false
+		}
+	}
+	return true
+}
+
+const (
+	// realLineDisagreement is the relative error from which a real sample counts as wrong, the bar of realAxisRefutes.
+	realLineDisagreement = 1e-6
+	// realLineHeight: the points above an interval lie this share of its sampled length above the real axis.
+	realLineHeight = 1e-2
+)
+
+// guardSignBlindAnswer withholds an answer that signBlindOnTheRealLine refutes: guardBranchBlindAnswer does the same for
+// radicands in Q(params)(x). It makes the integral undecided, never a verdict.
+func guardSignBlindAnswer(expr, variable string, opts *IntegrateOptions, outcome *IntegrationOutcome, err error) *IntegrationOutcome {
+	if err != nil || outcome == nil {
+		return outcome
+	}
+	formatted := strings.TrimSpace(outcome.Formatted)
+	if formatted == "" || isNonElementaryOutputString(formatted) || formatted == UndecidedIntegralText || containsNonParserDisplayNotation(formatted) {
+		return outcome
+	}
+	parsed, errs := parser.Parse(expr)
+	if len(errs) > 0 || parsed == nil {
+		return outcome
+	}
+	var params []string
+	if opts != nil {
+		params = opts.Params
+	}
+	why := signBlindOnTheRealLine(formatted, expr, parsed, variable, params)
+	if why == "" {
+		return outcome
+	}
+	return &IntegrationOutcome{
+		Expr:      expr,
+		Variable:  variable,
+		Formatted: UndecidedIntegralText,
+		Status:    IntegrationStatusUnsupported,
+		Semantics: IntegrationSemanticUnsupported,
+		Certificate: &IntegrationCertificate{
+			Engine:       "refutation-veto",
+			Method:       "refuted-between-real-roots",
+			Verification: newRefuted(fmt.Errorf("D(answer) != integrand on the real line"), "refuted on the real line: "+why),
+			Reason: "the answer " + formatted + " drops the locally constant sign of a root of c*Q^q: " + why +
+				" (Ferratica-g9bqr)",
+		},
+	}
+}

@@ -1,0 +1,178 @@
+{
+  "version": 1,
+  "updated": "2026-06-29",
+  "parent_bead": "Ferratica-0n1p",
+  "phase_bead": "Ferratica-0n1p.1",
+  "entries": [
+    {
+      "id": "baseline-algebraic-full",
+      "kind": "gate",
+      "command": "go test ./algebraic/... -count=1 -timeout 300s",
+      "observed_status": "red",
+      "observed_summary": "402 passed, 1 failed: TestSqrtTanPlusTan",
+      "failure_class": "output_canonicalization_only",
+      "expected_outcome_type": "output_canonicalization_only",
+      "source_citations": [
+        "algebraic/transcendental_radicand_edge_cases_test.go",
+        "algebraic/AFF_PHASE0_SOURCE_INDEX.md"
+      ],
+      "code_paths": [
+        "algebraic/transcendental_radicand_edge_cases_test.go",
+        "polynomial/integrate_string.go",
+        "polynomial/integrate_string_format.go"
+      ],
+      "next_phase": "Ferratica-0n1p.8"
+    },
+    {
+      "id": "baseline-polynomial-shards",
+      "kind": "gate",
+      "command": "./scripts/test_polynomial_shards.sh --all --total 8 --parallel --timeout 0",
+      "observed_status": "green",
+      "observed_summary": "All 8 polynomial shards passed on 2026-06-29.",
+      "failure_class": "none",
+      "expected_outcome_type": "gate_green",
+      "source_citations": [
+        "scripts/test_polynomial_shards.sh",
+        "algebraic/AFF_PHASE0_SOURCE_INDEX.md"
+      ],
+      "code_paths": [
+        "scripts/test_polynomial_shards.sh"
+      ],
+      "next_phase": "Ferratica-0n1p.9"
+    },
+    {
+      "id": "trager-ch5-formula7-simple-radical-branch-log",
+      "kind": "invariant",
+      "expression": "D(y-1)/(y-1) in y^2=x",
+      "variable": "x",
+      "shape": "simple-radical-log-part-branch-distinguishing",
+      "genus": 0,
+      "residue_field_degree": 1,
+      "observed_status": "green",
+      "failure_class": "none",
+      "expected_outcome_type": "elementary_verified",
+      "source_citations": [
+        "Trager/images/Chapter 5/page_274.png",
+        "Trager/images/Chapter 5/page_275.png",
+        "algebraic/log_part_trager_formula7_test.go"
+      ],
+      "code_paths": [
+        "algebraic/log_part.go",
+        "algebraic/log_divisor.go",
+        "algebraic/log_part_trager_formula7_test.go"
+      ],
+      "next_phase": "Ferratica-0n1p.5"
+    },
+    {
+      "id": "trager-ch6-good-reduction-elliptic",
+      "kind": "invariant",
+      "expression": "y^2=x^3+x",
+      "variable": "x",
+      "shape": "principal-divisor-good-reduction",
+      "genus": 1,
+      "residue_field_degree": 1,
+      "observed_status": "green",
+      "failure_class": "none",
+      "expected_outcome_type": "certificate_invariant",
+      "source_citations": [
+        "Trager/images/Chapter 6/page_280.png",
+        "algebraic/good_reduction_test.go"
+      ],
+      "code_paths": [
+        "algebraic/good_reduction.go",
+        "algebraic/good_reduction_test.go",
+        "algebraic/riemann_roch.go"
+      ],
+      "next_phase": "Ferratica-0n1p.6"
+    },
+    {
+      "id": "schultz-example-62-elliptic-radical",
+      "kind": "corpus_case",
+      "expression": "sqrt(x*(x+5)*(x-4)*(x-3))",
+      "variable": "x",
+      "shape": "quartic-hyperelliptic-genus-one",
+      "genus": 1,
+      "residue_field_degree": 0,
+      "observed_status": "partial_green_status_only",
+      "failure_class": "certificate_gap",
+      "expected_outcome_type": "certified_abelian_integral",
+      "source_citations": [
+        "pdf/done/IntegrationOnCurves.md",
+        "algebraic/schultz_examples_test.go"
+      ],
+      "code_paths": [
+        "algebraic/integrate.go",
+        "algebraic/nonelementary_cert.go",
+        "algebraic/schultz_examples_test.go"
+      ],
+      "next_phase": "Ferratica-0n1p.7"
+    },
+    {
+      "id": "schultz-example-63-hyperelliptic-non-elementary",
+      "kind": "corpus_case",
+      "expression": "(2*x^2-x)/sqrt(x^6+6*(x-1)^3)",
+      "variable": "x",
+      "shape": "hyperelliptic-non-elementary",
+      "genus": 2,
+      "residue_field_degree": 0,
+      "observed_status": "partial_green_status_only",
+      "failure_class": "certificate_gap",
+      "expected_outcome_type": "certified_non_elementary",
+      "source_citations": [
+        "pdf/done/IntegrationOnCurves.md",
+        "algebraic/schultz_examples_test.go"
+      ],
+      "code_paths": [
+        "algebraic/integrate.go",
+        "algebraic/differential_decomposition.go",
+        "algebraic/second_kind.go",
+        "algebraic/schultz_examples_test.go"
+      ],
+      "next_phase": "Ferratica-0n1p.7"
+    },
+    {
+      "id": "schultz-72-function-algebra",
+      "kind": "corpus_case",
+      "expression": "integrate y dx on (y^2-x)*(y^3-x)=0",
+      "variable": "x",
+      "shape": "reducible-function-algebra",
+      "genus": null,
+      "residue_field_degree": 0,
+      "observed_status": "green",
+      "failure_class": "none",
+      "expected_outcome_type": "elementary_verified",
+      "source_citations": [
+        "pdf/done/IntegrationOnCurves.md",
+        "algebraic/schultz_examples_test.go"
+      ],
+      "code_paths": [
+        "algebraic/function_algebra.go",
+        "algebraic/schultz_examples_test.go"
+      ],
+      "next_phase": "Ferratica-0n1p.2"
+    },
+    {
+      "id": "trager-appendix-simple-radical-compositum-splitting",
+      "kind": "source_invariant",
+      "expression": "G=F(y1,...,yk), yi^ei in F",
+      "variable": "theta",
+      "shape": "radical-compositum-term-splitting",
+      "genus": null,
+      "residue_field_degree": null,
+      "observed_status": "source_only",
+      "failure_class": "none",
+      "expected_outcome_type": "typed_unsupported_budget",
+      "source_citations": [
+        "Trager/images/Appendix/page_287.png",
+        "polynomial/integrate_separable_radical_sum.go",
+        "polynomial/kummer_compositum.go"
+      ],
+      "code_paths": [
+        "polynomial/integrate_separable_radical_sum.go",
+        "polynomial/kummer_compositum.go"
+      ],
+      "next_phase": "Ferratica-0n1p.2"
+    }
+  ]
+}
+

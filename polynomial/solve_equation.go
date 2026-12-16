@@ -1,0 +1,1031 @@
+package polynomial
+
+import (
+	"errors"
+	"fmt"
+	"math"
+	"math/big"
+	"sort"
+	"strconv"
+	"strings"
+
+	"ferratica/ast"
+)
+
+// Solving one equation in one unknown, for the command line ('solve "LHS = RHS" x').
+//
+// The equation is written as a rational function of the unknown x and of its kernels, the
+// subexpressions through which x enters non-polynomially (exp(g), log(g), sin(g), g^(1/q), ...).
+// Then, by cases on what the numerator depends on:
+//
+//	x only            polynomial roots: exact formulas up to degree 2 for any coefficients, and the
+//	                  radical/RootOf solver of solve_string.go for rational coefficients;
+//	one kernel K      the roots r of the polynomial in K, then K = r inverted (exp(g) = r gives
+//	                  g = log(r) + 2*pi*i*n, cos(g) = r gives g = ±arccos(r) + 2*pi*n, ...) and the
+//	                  equation g = value solved in turn;
+//	sin, cos, tan of one argument   the substitution w = tan(g/2), plus the point g = pi it misses;
+//	exp of commensurable arguments  the substitution u = exp(g/D);
+//	one radical g^(1/q) beside x    elimination of the radical by a resultant.
+//
+// Anything else is declined (ErrSolveDeclined); nothing is guessed.
+//
+// Steps that are not equivalences (clearing a denominator, raising to a power, inverting log or an
+// inverse trigonometric function on its principal branch) can introduce candidates that are not
+// solutions. After such a step the candidates are checked by evaluating the equation at each one
+// in 256-bit arithmetic (a derivation made of equivalences only is not checked);
+// a candidate is kept only when the residual is below 1e-25 and dropped only when it is above
+// 1e-10 or the equation has no value there, and a residual in between declines the whole problem.
+// With free symbols in the equation no such check is possible, so a derivation that needs one is
+// declined. The check never adds a solution: every candidate comes from an exact derivation.
+
+// ErrSolveDeclined reports that the solver has no method for the equation.
+var ErrSolveDeclined = errors.New("solve declined")
+
+// SolveResult lists the solutions; Parameters names the integer parameter of a general solution.
+type SolveResult struct {
+	Solutions  []string
+	Parameters []string
+}
+
+type eqSolver struct {
+	param       string
+	needsVerify bool
+	// guards are the subexpressions of the equation that must not vanish for it to be defined:
+	// divisors, bases of negative powers, arguments of log, and the cos or sin under tan, sec,
+	// cot, csc (and their hyperbolic forms).
+	guards []string
+	fresh  int
+}
+
+const solveMaxDepth = 8
+
+// SolveEquationString solves "lhs = rhs" (or "expr", meaning expr = 0) for variable.
+func SolveEquationString(equation, variable string) (*SolveResult, error) {
+	lhs, rhs, err := splitEquation(equation)
+	if err != nil {
+		return nil, err
+	}
+	left, err := parseStandaloneExpr(lhs)
+	if err != nil {
+		return nil, err
+	}
+	right, err := parseStandaloneExpr(rhs)
+	if err != nil {
+		return nil, err
+	}
+	f := ast.Expr(ast.NewSub(left, right))
+	if !containsVariable(f, variable) {
+		return nil, fmt.Errorf("%w: the equation does not contain %s", ErrSolveDeclined, variable)
+	}
+	symbols := map[string]bool{}
+	collectSymbolNames(f, symbols)
+	s := &eqSolver{}
+	for _, name := range []string{"n", "k", "m", "N", "K", "M"} {
+		if !symbols[name] {
+			s.param = name
+			break
+		}
+	}
+	if s.param == "" {
+		return nil, fmt.Errorf("%w: no free name for the integer parameter", ErrSolveDeclined)
+	}
+	s.guards = equationGuards(f, variable)
+	candidates, err := s.solve(f, variable, 0)
+	if err != nil {
+		return nil, err
+	}
+	seen := map[string]bool{}
+	var unique []string
+	for _, c := range candidates {
+		if strings.Contains(c, "RootOf(") {
+			// A root with no expression in radicals is not a value the evaluator can read.
+			return nil, fmt.Errorf("%w: a solution has no closed form (%s)", ErrSolveDeclined, c)
+		}
+		if !seen[c] {
+			seen[c] = true
+			unique = append(unique, c)
+		}
+	}
+
+	free := false
+	for name := range symbols {
+		if name != variable && name != "e" && name != "pi" {
+			free = true
+		}
+	}
+	res := &SolveResult{Solutions: []string{}, Parameters: []string{}}
+	fText := "(" + lhs + ") - (" + rhs + ")"
+	for _, c := range unique {
+		if free {
+			if s.needsVerify {
+				return nil, fmt.Errorf("%w: the candidates cannot be checked with free symbols in the equation", ErrSolveDeclined)
+			}
+		} else if s.needsVerify {
+			keep, err := s.verifyCandidate(fText, variable, c)
+			if err != nil {
+				return nil, err
+			}
+			if !keep {
+				continue
+			}
+		}
+		res.Solutions = append(res.Solutions, c)
+	}
+	for _, c := range res.Solutions {
+		names := map[string]bool{}
+		if parsed, err := parseStandaloneExpr(c); err == nil {
+			collectSymbolNames(parsed, names)
+		}
+		if names[s.param] {
+			res.Parameters = []string{s.param}
+		}
+	}
+	return res, nil
+}
+
+// equationGuards lists the subexpressions containing the variable that must be nonzero wherever
+// the equation is defined (see eqSolver.guards).
+func equationGuards(f ast.Expr, variable string) []string {
+	seen := map[string]bool{}
+	var out []string
+	add := func(e ast.Expr) {
+		if !containsVariable(e, variable) {
+			return
+		}
+		if text := ast.Format(e); !seen[text] {
+			seen[text] = true
+			out = append(out, text)
+		}
+	}
+	negative := func(e ast.Expr) bool {
+		p, err := spFromAST(e, newSpGens(), false)
+		if err != nil || len(p.terms) != 1 || p.terms[""] == nil {
+			return false
+		}
+		return p.terms[""].Sign() < 0
+	}
+	mapExprAST(f, func(n ast.Expr) ast.Expr {
+		switch node := n.(type) {
+		case *ast.BinaryExpr:
+			switch {
+			case node.Op == ast.BinaryDiv:
+				add(node.Right)
+			case node.Op == ast.BinaryPow && negative(node.Right):
+				add(node.Left)
+			}
+		case *ast.CallExpr:
+			if len(node.Args) != 1 {
+				break
+			}
+			switch node.Callee.Name {
+			case "log", "ln":
+				add(node.Args[0])
+			case "tan", "sec":
+				add(ast.NewCall("cos", node.Args[0]))
+			case "cot", "csc":
+				add(ast.NewCall("sin", node.Args[0]))
+			case "tanh", "sech":
+				add(ast.NewCall("cosh", node.Args[0]))
+			case "coth", "csch":
+				add(ast.NewCall("sinh", node.Args[0]))
+			}
+		}
+		return n
+	})
+	return out
+}
+
+// splitEquation splits at the single top-level "=".
+func splitEquation(equation string) (lhs, rhs string, err error) {
+	depth, at := 0, -1
+	for i, r := range equation {
+		switch r {
+		case '(', '[', '{':
+			depth++
+		case ')', ']', '}':
+			depth--
+		case '=':
+			if depth == 0 {
+				if at >= 0 {
+					return "", "", fmt.Errorf("more than one = in %q", equation)
+				}
+				at = i
+			}
+		}
+	}
+	if at < 0 {
+		return equation, "0", nil
+	}
+	lhs, rhs = strings.TrimSpace(equation[:at]), strings.TrimSpace(equation[at+1:])
+	if lhs == "" || rhs == "" {
+		return "", "", fmt.Errorf("an equation needs both sides: %q", equation)
+	}
+	return lhs, rhs, nil
+}
+
+// verifyCandidate evaluates the equation at a candidate (and at a few values of the parameter).
+func (s *eqSolver) verifyCandidate(fText, variable, candidate string) (bool, error) {
+	// The candidate itself must have a value, or "no value" below would not mean a pole.
+	if own, err := NewAnswerEvaluator(candidate, ""); err != nil {
+		return false, fmt.Errorf("%w: candidate %s cannot be evaluated: %v", ErrSolveDeclined, candidate, err)
+	} else if v := own.Eval(map[string]complex128{s.param: 0}); v.Err != "" {
+		return false, fmt.Errorf("%w: candidate %s cannot be evaluated: %s", ErrSolveDeclined, candidate, v.Err)
+	}
+	// A point where a divisor vanishes is not a solution, even if the equation has a limit there
+	// (sin(x)^2/sin(x) at x = pi). The equation itself cannot show this: with pi known to 256
+	// bits, sin(pi) is 1e-77 and the quotient evaluates.
+	for _, guard := range s.guards {
+		text, err := SubsExprString(guard, map[string]string{variable: candidate})
+		if err != nil {
+			return false, err
+		}
+		gev, err := NewAnswerEvaluator(text, "")
+		if err != nil {
+			return false, fmt.Errorf("%w: %v", ErrSolveDeclined, err)
+		}
+		for _, n := range []float64{0, 1, -2} {
+			v := gev.Eval(map[string]complex128{s.param: complex(n, 0)})
+			if v.Err != "" {
+				return false, nil
+			}
+			re, _ := v.Re.Float64()
+			im, _ := v.Im.Float64()
+			switch size := math.Hypot(re, im); {
+			case size < 1e-25 || math.IsNaN(size):
+				return false, nil
+			case size < 1e-10:
+				return false, fmt.Errorf("%w: at candidate %s the divisor %s is %.3g, neither zero nor clearly nonzero", ErrSolveDeclined, candidate, guard, size)
+			}
+		}
+	}
+	substituted, err := SubsExprString(fText, map[string]string{variable: candidate})
+	if err != nil {
+		return false, err
+	}
+	ev, err := NewAnswerEvaluator(substituted, "")
+	if err != nil {
+		return false, fmt.Errorf("%w: %v", ErrSolveDeclined, err)
+	}
+	for _, n := range []float64{0, 1, -2} {
+		v := ev.Eval(map[string]complex128{s.param: complex(n, 0)})
+		if v.Err != "" {
+			return false, nil // no value there (a pole of the equation): not a solution
+		}
+		re, _ := v.Re.Float64()
+		im, _ := v.Im.Float64()
+		switch residual := math.Hypot(re, im); {
+		case residual > 1e-10 || math.IsNaN(residual):
+			return false, nil
+		case residual > 1e-25:
+			return false, fmt.Errorf("%w: candidate %s has residual %.3g, neither zero nor clearly nonzero", ErrSolveDeclined, candidate, residual)
+		}
+	}
+	return true, nil
+}
+
+func (s *eqSolver) freshSymbol(prefix string) string {
+	s.fresh++
+	return fmt.Sprintf("%s%d", prefix, s.fresh)
+}
+
+// normalizeForSolve rewrites the x-dependent parts into the kernels the solver inverts.
+func normalizeForSolve(f ast.Expr, x string) ast.Expr {
+	rat := func(a, b int64) ast.Expr { return ast.NewNumberLiteral(big.NewRat(a, b)) }
+	f = mapExprAST(f, func(n ast.Expr) ast.Expr {
+		if !containsVariable(n, x) {
+			return n
+		}
+		switch e := n.(type) {
+		case *ast.CallExpr:
+			if len(e.Args) != 1 {
+				return n
+			}
+			u := e.Args[0]
+			switch e.Callee.Name {
+			case "sqrt":
+				return ast.NewPower(u, rat(1, 2))
+			case "cot":
+				return ast.NewDiv(rat(1, 1), ast.NewCall("tan", u))
+			case "sec":
+				return ast.NewDiv(rat(1, 1), ast.NewCall("cos", u))
+			case "csc":
+				return ast.NewDiv(rat(1, 1), ast.NewCall("sin", u))
+			case "sinh", "cosh", "tanh", "coth", "sech", "csch":
+				r, _ := hyperbolicAsExponentials(e)
+				return r
+			case "ln":
+				return ast.NewCall("log", u)
+			}
+		case *ast.BinaryExpr:
+			if e.Op == ast.BinaryPow && containsVariable(e.Right, x) && !containsVariable(e.Left, x) {
+				if sym, ok := e.Left.(*ast.Symbol); ok && sym.Name == "e" {
+					return ast.NewCall("exp", e.Right)
+				}
+				return ast.NewCall("exp", ast.NewMul(e.Right, ast.NewCall("log", e.Left)))
+			}
+		}
+		return n
+	})
+	return f
+}
+
+// solveLeaf sends constants to coefficient generators, x to its generator and every other
+// x-dependent non-arithmetic node to a kernel generator.
+func solveLeaf(g *spGens, x string, kernels map[int]ast.Expr, xGen *int) spLeaf {
+	return func(e ast.Expr) (*spPoly, bool, error) {
+		if !containsVariable(e, x) {
+			p, err := spFromAST(e, g, true)
+			return p, true, err
+		}
+		kernel := false
+		switch n := e.(type) {
+		case *ast.Symbol:
+			gi, err := g.intern(x, false, true)
+			if err != nil {
+				return nil, true, err
+			}
+			*xGen = gi
+			return spGen(gi), true, nil
+		case *ast.CallExpr:
+			kernel = true
+		case *ast.BinaryExpr:
+			if n.Op == ast.BinaryPow {
+				_, small := spSmallInteger(n.Right)
+				kernel = !small
+			}
+		}
+		if !kernel {
+			return nil, false, nil
+		}
+		gi, err := g.intern("\x00kernel:"+ast.Format(e), false, false)
+		if err != nil {
+			return nil, true, err
+		}
+		kernels[gi] = e
+		return spGen(gi), true, nil
+	}
+}
+
+// solve returns the candidate solutions of f = 0 in x.
+func (s *eqSolver) solve(f ast.Expr, x string, depth int) ([]string, error) {
+	if depth > solveMaxDepth {
+		return nil, fmt.Errorf("%w: the kernels nest too deeply", ErrSolveDeclined)
+	}
+	f = normalizeForSolve(f, x)
+	g := newSpGens()
+	kernels := map[int]ast.Expr{}
+	xGen := -1
+	frac, err := spFractionFromAST(f, solveLeaf(g, x, kernels, &xGen))
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrSolveDeclined, err)
+	}
+	num := frac.num
+	if gi, ok := g.index["i"]; ok {
+		num = num.reduceImaginaryUnit(gi)
+	}
+	if num.isZero() {
+		return nil, fmt.Errorf("%w: the equation holds identically", ErrSolveDeclined)
+	}
+	dependent := func(p *spPoly) (hasX bool, ks []int) {
+		seen := map[int]bool{}
+		for k := range p.terms {
+			idx, _ := spKeyPairs(k)
+			for _, gi := range idx {
+				if gi == xGen {
+					hasX = true
+				} else if _, ok := kernels[gi]; ok && !seen[gi] {
+					seen[gi] = true
+					ks = append(ks, gi)
+				}
+			}
+		}
+		sort.Ints(ks)
+		return hasX, ks
+	}
+	// The denominator as written decides whether a root of the numerator may be a pole; it is
+	// read before the cancellation below, which can remove it altogether ((x^2-1)/(x-1) = 2 has
+	// no solution, although x + 1 = 2 has x = 1).
+	if denX, denK := dependent(frac.den); denX || len(denK) > 0 {
+		s.needsVerify = true
+	}
+	// Lowest terms: a common factor of numerator and denominator contributes no solution, only
+	// poles (the half-tangent substitution always leaves a power of 1 + w^2).
+	num, frac.den = spCancelCommonFactor(num, frac.den, g)
+	hasX, ks := dependent(num)
+	switch {
+	case !hasX && len(ks) == 0:
+		return nil, nil // a nonzero constant: no solution
+	case hasX && len(ks) == 0:
+		return s.polyRoots(num, xGen, g)
+	case !hasX && len(ks) == 1:
+		roots, err := s.polyRoots(num, ks[0], g)
+		if err != nil {
+			return nil, err
+		}
+		var out []string
+		for _, r := range roots {
+			inner, values, err := s.invert(kernels[ks[0]], r, x)
+			if err != nil {
+				return nil, err
+			}
+			for _, v := range values {
+				sols, err := s.solveEqual(inner, v, x, depth)
+				if err != nil {
+					return nil, err
+				}
+				out = append(out, sols...)
+			}
+		}
+		return out, nil
+	}
+	return s.reduce(f, x, hasX, ks, kernels, depth)
+}
+
+// spCancelCommonFactor divides num and den by their gcd. The gcd is a candidate until both exact
+// divisions succeed (Brown 1971, Sec 4.3); on any failure the fraction is returned unchanged,
+// which is still correct, because uncancelled poles are removed by verification.
+func spCancelCommonFactor(num, den *spPoly, g *spGens) (*spPoly, *spPoly) {
+	if len(den.terms) <= 1 && den.terms[""] != nil {
+		return num, den
+	}
+	// The generators include kernels such as sin(x), whose names are not variable names: the
+	// gcd is computed on placeholders, one per generator.
+	const prefix = "solveGenerator"
+	forward := func(p *spPoly) *PolyMV {
+		d := make(densePoly, len(p.terms))
+		for k, c := range p.terms {
+			idx, exp := spKeyPairs(k)
+			m := make(map[string]int, len(idx))
+			for j, gi := range idx {
+				m[prefix+strconv.Itoa(gi)] = exp[j]
+			}
+			d[encodeMonomial(m)] = new(big.Rat).SetFrac(c, p.den)
+		}
+		if len(d) == 0 {
+			return NewPolyConst(new(big.Rat))
+		}
+		return densePolyToPolyMV(d)
+	}
+	back := func(p *PolyMV) (*spPoly, bool) {
+		out := spZero()
+		for key, c := range polyMVToDense(p) {
+			term := spConst(c)
+			for name, e := range decodeMonomial(key) {
+				gi, err := strconv.Atoi(strings.TrimPrefix(name, prefix))
+				if err != nil || !strings.HasPrefix(name, prefix) || gi < 0 || gi >= len(g.names) {
+					return nil, false
+				}
+				f, err := spGen(gi).pow(e)
+				if err != nil {
+					return nil, false
+				}
+				if term, err = term.mul(f); err != nil {
+					return nil, false
+				}
+			}
+			out = out.add(term, 1)
+		}
+		return out, true
+	}
+	n, d := forward(num), forward(den)
+	gcd := PolyMVGCD(n, d)
+	if gcd == nil || gcd.IsZero() || gcd.IsConstant() {
+		return num, den
+	}
+	nq, err := PolyMVExactDiv(n, gcd)
+	if err != nil {
+		return num, den
+	}
+	dq, err := PolyMVExactDiv(d, gcd)
+	if err != nil {
+		return num, den
+	}
+	newNum, ok1 := back(nq)
+	newDen, ok2 := back(dq)
+	if !ok1 || !ok2 {
+		return num, den
+	}
+	return newNum, newDen
+}
+
+// solveEqual solves inner = value, value being free of x.
+func (s *eqSolver) solveEqual(inner ast.Expr, value, x string, depth int) ([]string, error) {
+	v, err := parseStandaloneExpr(value)
+	if err != nil {
+		return nil, fmt.Errorf("%w: unreadable intermediate value %q", ErrSolveDeclined, value)
+	}
+	return s.solve(ast.NewSub(inner, v), x, depth+1)
+}
+
+// polyRoots returns the roots of the polynomial p in the generator gi; the other generators of p
+// are coefficients.
+func (s *eqSolver) polyRoots(p *spPoly, gi int, g *spGens) ([]string, error) {
+	coeffs, deg := spCoefficientsIn(p, gi)
+	rational := true
+	for _, c := range coeffs {
+		for k := range c.terms {
+			if k != "" {
+				rational = false
+			}
+		}
+	}
+	switch {
+	case deg == 0:
+		return nil, nil
+	case rational:
+		rats := make([]*big.Rat, deg+1)
+		for d := range rats {
+			rats[d] = new(big.Rat)
+			if c := coeffs[d]; c != nil && !c.isZero() {
+				rats[d].SetFrac(c.terms[""], c.den)
+			}
+		}
+		// solveExtractRoots reads a root off a linear factor as minus its constant term, which is
+		// right only for monic factors, so the polynomial is made monic first.
+		lead := new(big.Rat).Set(rats[deg])
+		for d := range rats {
+			rats[d].Quo(rats[d], lead)
+		}
+		poly := buildPolyOverFieldFromRatCoeffs(rats, "x")
+		roots, err := solveExtractRoots(poly)
+		if err != nil {
+			return nil, fmt.Errorf("%w: %v", ErrSolveDeclined, err)
+		}
+		// Completeness: the distinct roots number deg p - deg gcd(p, p').
+		distinct := deg
+		if dp, err := poly.Differentiate(); err != nil {
+			return nil, fmt.Errorf("%w: %v", ErrSolveDeclined, err)
+		} else if common, err := PolyGCD(poly, dp); err != nil {
+			return nil, fmt.Errorf("%w: %v", ErrSolveDeclined, err)
+		} else if common != nil && common.Degree() > 0 {
+			distinct -= common.Degree()
+		}
+		if len(roots) != distinct {
+			return nil, fmt.Errorf("%w: found %d of the %d distinct roots", ErrSolveDeclined, len(roots), distinct)
+		}
+		out := make([]string, len(roots))
+		for j, r := range roots {
+			out[j] = r.display
+		}
+		return out, nil
+	case deg <= 2:
+		return quadraticRoots(coeffs, deg, g)
+	}
+	// Higher degree with symbolic coefficients: split into factors first. The factorization is an
+	// identity in the generators as indeterminates, which is all that is needed here.
+	_, factors, err := spFactorize(p, g)
+	if err != nil {
+		return nil, fmt.Errorf("%w: degree %d with symbolic coefficients: %v", ErrSolveDeclined, deg, err)
+	}
+	var out []string
+	for _, fac := range factors {
+		_, d := spCoefficientsIn(fac.poly, gi)
+		if d == 0 {
+			continue
+		}
+		if d == deg && len(factors) == 1 || d > 2 && !spOnlyGenerator(fac.poly, gi) {
+			return nil, fmt.Errorf("%w: an irreducible factor of degree %d with symbolic coefficients", ErrSolveDeclined, d)
+		}
+		roots, err := s.polyRoots(fac.poly, gi, g)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, roots...)
+	}
+	return out, nil
+}
+
+func spOnlyGenerator(p *spPoly, gi int) bool {
+	for k := range p.terms {
+		idx, _ := spKeyPairs(k)
+		for _, j := range idx {
+			if j != gi {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// spCoefficientsIn splits p by the powers of the generator gi.
+func spCoefficientsIn(p *spPoly, gi int) (map[int]*spPoly, int) {
+	coeffs := map[int]*spPoly{}
+	deg := 0
+	for k, c := range p.terms {
+		idx, exp := spKeyPairs(k)
+		d := 0
+		for j := range idx {
+			if idx[j] == gi {
+				d, exp[j] = exp[j], 0
+			}
+		}
+		if coeffs[d] == nil {
+			coeffs[d] = &spPoly{terms: map[string]*big.Int{}, den: new(big.Int).Set(p.den)}
+		}
+		coeffs[d].terms[spKey(idx, exp)] = new(big.Int).Set(c)
+		if d > deg {
+			deg = d
+		}
+	}
+	return coeffs, deg
+}
+
+// quadraticRoots solves a polynomial of degree 1 or 2 with any coefficients.
+func quadraticRoots(coeffs map[int]*spPoly, deg int, g *spGens) ([]string, error) {
+	get := func(d int) *spPoly {
+		if c := coeffs[d]; c != nil {
+			return c
+		}
+		return spZero()
+	}
+	quotient := func(n, d *spPoly) (string, error) {
+		inv, err := spReciprocal(d, g, true)
+		if err != nil {
+			return "", err
+		}
+		q, err := n.mul(inv)
+		if err != nil {
+			return "", err
+		}
+		if gi, ok := g.index["i"]; ok {
+			q = q.reduceImaginaryUnit(gi)
+		}
+		text, _ := q.format(g)
+		return text, nil
+	}
+	if deg == 1 {
+		root, err := quotient(get(0).neg(), get(1))
+		if err != nil {
+			return nil, err
+		}
+		return []string{root}, nil
+	}
+	a, b, c := get(2), get(1), get(0)
+	b2, err := b.mul(b)
+	if err != nil {
+		return nil, err
+	}
+	ac, err := a.mul(c)
+	if err != nil {
+		return nil, err
+	}
+	four := spConst(big.NewRat(4, 1))
+	ac4, _ := ac.mul(four)
+	disc := b2.add(ac4, -1)
+	if gi, ok := g.index["i"]; ok {
+		disc = disc.reduceImaginaryUnit(gi)
+	}
+	twoA, _ := a.mul(spConst(big.NewRat(2, 1)))
+	if disc.isZero() {
+		root, err := quotient(b.neg(), twoA)
+		if err != nil {
+			return nil, err
+		}
+		return []string{root}, nil
+	}
+	minusB, _ := b.neg().format(g)
+	discText, _ := disc.format(g)
+	denText, _ := twoA.format(g)
+	return []string{
+		"(" + minusB + " + sqrt(" + discText + "))/(" + denText + ")",
+		"(" + minusB + " - sqrt(" + discText + "))/(" + denText + ")",
+	}, nil
+}
+
+// Exact values of the inverse circular functions at rational arguments. By Niven's theorem the
+// rational values of sin and cos at rational multiples of pi are 0, ±1/2, ±1, and those of tan are
+// 0, ±1, so these tables are complete: any other rational argument stays as arcsin(r) etc.
+var (
+	exactArcsin = map[string]string{"0": "0", "1/2": "pi/6", "-1/2": "-pi/6", "1": "pi/2", "-1": "-pi/2"}
+	exactArccos = map[string]string{"1": "0", "1/2": "pi/3", "0": "pi/2", "-1/2": "2*pi/3", "-1": "pi"}
+	exactArctan = map[string]string{"0": "0", "1": "pi/4", "-1": "-pi/4"}
+)
+
+func inverseCircular(name string, table map[string]string, r string) string {
+	if q, ok := new(big.Rat).SetString(strings.ReplaceAll(r, " ", "")); ok {
+		if v, ok := table[q.RatString()]; ok {
+			return v
+		}
+	}
+	return name + "(" + r + ")"
+}
+
+// singlePeriod declines a value that already carries the integer parameter when a further period
+// is about to be added to it (see invert).
+func (s *eqSolver) singlePeriod(value string) error {
+	if parsed, err := parseStandaloneExpr(value); err != nil || containsVariable(parsed, s.param) {
+		return fmt.Errorf("%w: nested periodic functions need more than one integer parameter", ErrSolveDeclined)
+	}
+	return nil
+}
+
+// invert solves kernel = r for the kernel's argument: it returns that argument and the values it
+// may take.
+func (s *eqSolver) invert(kernel ast.Expr, r, x string) (ast.Expr, []string, error) {
+	n := s.param
+	period := func(base, step string) string { return base + " + " + step + "*" + n }
+	// A value that already carries the integer parameter comes from an outer periodic inversion.
+	// Inverting a periodic function at it needs a second, independent integer, and often a
+	// restriction on the first (exp(exp(x)) = 1 needs log(2*pi*i*k) + 2*pi*i*m with k != 0). The
+	// result has one unrestricted parameter, so such an equation is declined.
+	if call, ok := kernel.(*ast.CallExpr); ok {
+		switch call.Callee.Name {
+		case "exp", "sin", "cos", "tan":
+			if err := s.singlePeriod(r); err != nil {
+				return nil, nil, err
+			}
+		}
+	}
+	switch k := kernel.(type) {
+	case *ast.CallExpr:
+		if len(k.Args) != 1 {
+			break
+		}
+		u := k.Args[0]
+		switch k.Callee.Name {
+		case "exp":
+			if r == "0" {
+				return u, nil, nil
+			}
+			if r == "1" {
+				return u, []string{"2*pi*i*" + n}, nil
+			}
+			return u, []string{period("log("+r+")", "2*pi*i")}, nil
+		case "log":
+			s.needsVerify = true
+			return u, []string{"exp(" + r + ")"}, nil
+		case "sin":
+			a := inverseCircular("arcsin", exactArcsin, r)
+			if a == "pi/2" || a == "-pi/2" {
+				// sin(u) = ±1: the two branches a and pi - a coincide modulo 2*pi.
+				return u, []string{period(a, "2*pi")}, nil
+			}
+			return u, []string{period(a, "2*pi"), period("pi - ("+a+")", "2*pi")}, nil
+		case "cos":
+			a := inverseCircular("arccos", exactArccos, r)
+			if a == "0" || a == "pi" {
+				// cos(u) = ±1: the two branches a and -a coincide modulo 2*pi.
+				return u, []string{period(a, "2*pi")}, nil
+			}
+			return u, []string{period(a, "2*pi"), period("-("+a+")", "2*pi")}, nil
+		case "tan":
+			return u, []string{period(inverseCircular("arctan", exactArctan, r), "pi")}, nil
+		case "arcsin", "asin":
+			s.needsVerify = true
+			return u, []string{"sin(" + r + ")"}, nil
+		case "arccos", "acos":
+			s.needsVerify = true
+			return u, []string{"cos(" + r + ")"}, nil
+		case "arctan", "atan":
+			s.needsVerify = true
+			return u, []string{"tan(" + r + ")"}, nil
+		}
+	case *ast.BinaryExpr:
+		if k.Op != ast.BinaryPow || containsVariable(k.Right, x) {
+			break
+		}
+		// base^(±1/q) = r has the single candidate base = r^(±q). Other exponents p/q would need
+		// the p-th roots of unity as well and are declined.
+		if q, ok := unitFractionExponent(k.Right); ok {
+			s.needsVerify = true
+			return k.Left, []string{fmt.Sprintf("(%s)^(%d)", r, q)}, nil
+		}
+	}
+	return nil, nil, fmt.Errorf("%w: no inverse for %s", ErrSolveDeclined, ast.Format(kernel))
+}
+
+// unitFractionExponent reads an exponent ±1/q, q >= 2, and returns ±q.
+func unitFractionExponent(e ast.Expr) (int, bool) {
+	p, err := spFromAST(e, newSpGens(), false)
+	if err != nil || len(p.terms) != 1 || p.terms[""] == nil {
+		return 0, false
+	}
+	p.normalize()
+	num, den := p.terms[""], p.den
+	if !den.IsInt64() || den.Int64() < 2 || den.Int64() > 1<<15 || !num.IsInt64() {
+		return 0, false
+	}
+	switch num.Int64() {
+	case 1:
+		return int(den.Int64()), true
+	case -1:
+		return -int(den.Int64()), true
+	}
+	return 0, false
+}
+
+// reduce handles an equation whose numerator depends on several kernels, or on x and a kernel.
+func (s *eqSolver) reduce(f ast.Expr, x string, hasX bool, ks []int, kernels map[int]ast.Expr, depth int) ([]string, error) {
+	callName := func(e ast.Expr) (string, ast.Expr) {
+		if c, ok := e.(*ast.CallExpr); ok && len(c.Args) == 1 {
+			return c.Callee.Name, c.Args[0]
+		}
+		return "", nil
+	}
+	allCalls := func(names ...string) bool {
+		for _, gi := range ks {
+			name, _ := callName(kernels[gi])
+			found := false
+			for _, want := range names {
+				found = found || name == want
+			}
+			if !found {
+				return false
+			}
+		}
+		return true
+	}
+	rat := func(a, b int64) ast.Expr { return ast.NewNumberLiteral(big.NewRat(a, b)) }
+
+	// sin, cos, tan of one argument: w = tan(arg/2).
+	if !hasX && allCalls("sin", "cos", "tan") {
+		_, arg := callName(kernels[ks[0]])
+		argText := ast.Format(arg)
+		for _, gi := range ks {
+			if _, a := callName(kernels[gi]); ast.Format(a) != argText {
+				return nil, fmt.Errorf("%w: circular functions of different arguments", ErrSolveDeclined)
+			}
+		}
+		w := s.freshSymbol("solveHalfTangent")
+		wSym := ast.NewVariable(w)
+		w2 := ast.NewPower(wSym, rat(2, 1))
+		twoW := ast.NewMul(rat(2, 1), wSym)
+		plus, minus := ast.NewAdd(rat(1, 1), w2), ast.NewSub(rat(1, 1), w2)
+		inW := mapExprAST(f, func(n ast.Expr) ast.Expr {
+			name, a := callName(n)
+			if a == nil || ast.Format(a) != argText {
+				return n
+			}
+			switch name {
+			case "sin":
+				return ast.NewDiv(twoW, plus)
+			case "cos":
+				return ast.NewDiv(minus, plus)
+			case "tan":
+				return ast.NewDiv(twoW, minus)
+			}
+			return n
+		})
+		// The substitution divides by 1 + w^2 and 1 - w^2, so the candidates must be checked.
+		s.needsVerify = true
+		wRoots, err := s.solve(inW, w, depth+1)
+		if err != nil {
+			return nil, err
+		}
+		var values []string
+		for _, r := range wRoots {
+			if err := s.singlePeriod(r); err != nil {
+				return nil, err
+			}
+			half := inverseCircular("arctan", exactArctan, r)
+			values = append(values, "2*("+half+") + 2*pi*"+s.param)
+		}
+		// w = tan(arg/2) misses arg = pi (mod 2*pi), which is w = infinity: the equation N(w)/D(w)
+		// vanishes there exactly when deg N < deg D.
+		wg := newSpGens()
+		wGen := -1
+		if frac, err := spFractionFromAST(normalizeForSolve(inW, w), solveLeaf(wg, w, map[int]ast.Expr{}, &wGen)); err == nil && wGen >= 0 {
+			_, degN := spCoefficientsIn(frac.num, wGen)
+			_, degD := spCoefficientsIn(frac.den, wGen)
+			if degN < degD {
+				values = append(values, "pi + 2*pi*"+s.param)
+			}
+		}
+		var out []string
+		for _, v := range values {
+			sols, err := s.solveEqual(arg, v, x, depth)
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, sols...)
+		}
+		return out, nil
+	}
+
+	// exp of rational multiples of one argument: u = exp(arg/D).
+	if !hasX && allCalls("exp") {
+		g := newSpGens()
+		_, first := callName(kernels[ks[0]])
+		base, err := spFromAST(first, g, true)
+		if err != nil || base.isZero() {
+			return nil, fmt.Errorf("%w: exponential of an unsupported argument", ErrSolveDeclined)
+		}
+		ratios := map[string]*big.Rat{}
+		lcm := big.NewInt(1)
+		for _, gi := range ks {
+			_, a := callName(kernels[gi])
+			p, err := spFromAST(a, g, true)
+			if err != nil {
+				return nil, fmt.Errorf("%w: %v", ErrSolveDeclined, err)
+			}
+			q, ok := spRationalRatio(p, base)
+			if !ok {
+				return nil, fmt.Errorf("%w: exponentials of incommensurable arguments", ErrSolveDeclined)
+			}
+			ratios[ast.Format(a)] = q
+			lcm.Mul(lcm, new(big.Int).Quo(q.Denom(), new(big.Int).GCD(nil, nil, lcm, q.Denom())))
+		}
+		if !lcm.IsInt64() || lcm.Int64() > 1<<12 {
+			return nil, fmt.Errorf("%w: exponent denominators too large", ErrSolveDeclined)
+		}
+		u := s.freshSymbol("solveExponential")
+		inU := mapExprAST(f, func(n ast.Expr) ast.Expr {
+			name, a := callName(n)
+			if name != "exp" || a == nil {
+				return n
+			}
+			q, ok := ratios[ast.Format(a)]
+			if !ok {
+				return n
+			}
+			power := new(big.Rat).Mul(q, new(big.Rat).SetInt(lcm))
+			return ast.NewPower(ast.NewVariable(u), ast.NewNumberLiteral(power))
+		})
+		uRoots, err := s.solve(inU, u, depth+1)
+		if err != nil {
+			return nil, err
+		}
+		inner := ast.NewDiv(first, ast.NewNumberLiteral(new(big.Rat).SetInt(lcm)))
+		var out []string
+		for _, r := range uRoots {
+			if r == "0" {
+				continue
+			}
+			if err := s.singlePeriod(r); err != nil {
+				return nil, err
+			}
+			value := "log(" + r + ") + 2*pi*i*" + s.param
+			if r == "1" {
+				value = "2*pi*i*" + s.param
+			}
+			sols, err := s.solveEqual(inner, value, x, depth)
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, sols...)
+		}
+		return out, nil
+	}
+
+	// One radical beside x: eliminate it. With s = base^(1/q), the equation P(x, s) = 0 and
+	// s^q = base have the common root s, so Res_s(P, s^q - base) vanishes at every solution.
+	if hasX && len(ks) == 1 {
+		if pow, ok := kernels[ks[0]].(*ast.BinaryExpr); ok && pow.Op == ast.BinaryPow {
+			if q, ok := unitFractionExponent(pow.Right); ok && q >= 2 {
+				radical := s.freshSymbol("solveRadical")
+				kernelText := ast.Format(pow)
+				inS := mapExprAST(f, func(n ast.Expr) ast.Expr {
+					if b, ok := n.(*ast.BinaryExpr); ok && b.Op == ast.BinaryPow && ast.Format(b) == kernelText {
+						return ast.NewVariable(radical)
+					}
+					return n
+				})
+				relation := ast.NewSub(ast.NewPower(ast.NewVariable(radical), rat(int64(q), 1)), pow.Left)
+				res, err := ResultantString(solveNumeratorText(inS), ast.Format(relation), radical)
+				if err != nil {
+					return nil, fmt.Errorf("%w: eliminating the radical: %v", ErrSolveDeclined, err)
+				}
+				eliminated, err := parseStandaloneExpr(res)
+				if err != nil {
+					return nil, fmt.Errorf("%w: unreadable resultant", ErrSolveDeclined)
+				}
+				s.needsVerify = true
+				return s.solve(eliminated, x, depth+1)
+			}
+		}
+	}
+	return nil, fmt.Errorf("%w: the unknown occurs in several unrelated kernels", ErrSolveDeclined)
+}
+
+// solveNumeratorText prints the numerator of a rational expression in symbols.
+func solveNumeratorText(e ast.Expr) string {
+	g := newSpGens()
+	frac, err := spFractionFromAST(e, spPolynomialLeaf(g))
+	if err != nil {
+		return ast.Format(e)
+	}
+	text, _ := frac.num.format(g)
+	return text
+}
+
+// spRationalRatio returns q with p = q*base, when there is such a rational q.
+func spRationalRatio(p, base *spPoly) (*big.Rat, bool) {
+	if p.isZero() || len(p.terms) != len(base.terms) {
+		return nil, false
+	}
+	var q *big.Rat
+	for k, c := range base.terms {
+		d, ok := p.terms[k]
+		if !ok {
+			return nil, false
+		}
+		// (d/p.den) / (c/base.den)
+		r := new(big.Rat).SetFrac(new(big.Int).Mul(d, base.den), new(big.Int).Mul(c, p.den))
+		if q == nil {
+			q = r
+		} else if q.Cmp(r) != 0 {
+			return nil, false
+		}
+	}
+	return q, true
+}

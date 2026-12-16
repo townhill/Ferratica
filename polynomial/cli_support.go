@@ -1,0 +1,247 @@
+package polynomial
+
+import (
+	"fmt"
+	"math/big"
+	"sort"
+	"strings"
+
+	"ferratica/ast"
+)
+
+// Helpers for the scriptable command-line operations (cmd/algebra_cli.go): they work on the parsed
+// expression directly, without building a differential field, so they stay linear in the size of
+// the input and never rewrite it into the field's generators (tan(x/2) for sin(x), and so on).
+
+// CheckExpressionString reports whether the parser reads expr.
+func CheckExpressionString(expr string) error {
+	if strings.TrimSpace(expr) == "" {
+		return fmt.Errorf("empty expression")
+	}
+	_, err := parseStandaloneExpr(expr)
+	return err
+}
+
+// IsIdentifierString reports whether s can name a symbol.
+func IsIdentifierString(s string) bool {
+	return isStandaloneIdentifier(strings.TrimSpace(s))
+}
+
+// ExprSymbolsString returns the symbols of expr, sorted, without the constants e and pi. The
+// second list holds the symbols that occur inside a function argument or an exponent.
+func ExprSymbolsString(expr string) (all, transcendental []string, err error) {
+	parsed, err := parseStandaloneExpr(expr)
+	if err != nil {
+		return nil, nil, err
+	}
+	seen, inside := map[string]bool{}, map[string]bool{}
+	var walk func(e ast.Expr, in bool)
+	walk = func(e ast.Expr, in bool) {
+		switch n := e.(type) {
+		case *ast.Symbol:
+			if n.Name == "e" || n.Name == "pi" {
+				return
+			}
+			seen[n.Name] = true
+			if in {
+				inside[n.Name] = true
+			}
+		case *ast.UnaryExpr:
+			walk(n.Expr, in)
+		case *ast.BinaryExpr:
+			walk(n.Left, in)
+			walk(n.Right, in || n.Op == ast.BinaryPow)
+		case *ast.CallExpr:
+			for _, a := range n.Args {
+				walk(a, true)
+			}
+		}
+	}
+	walk(parsed, false)
+	for s := range seen {
+		all = append(all, s)
+	}
+	for s := range inside {
+		transcendental = append(transcendental, s)
+	}
+	sort.Strings(all)
+	sort.Strings(transcendental)
+	return all, transcendental, nil
+}
+
+// mapExprAST rebuilds e bottom-up, replacing each node by f(node) after its children.
+func mapExprAST(e ast.Expr, f func(ast.Expr) ast.Expr) ast.Expr {
+	switch n := e.(type) {
+	case *ast.UnaryExpr:
+		return f(&ast.UnaryExpr{Op: n.Op, Expr: mapExprAST(n.Expr, f)})
+	case *ast.BinaryExpr:
+		return f(&ast.BinaryExpr{Op: n.Op, Left: mapExprAST(n.Left, f), Right: mapExprAST(n.Right, f)})
+	case *ast.CallExpr:
+		args := make([]ast.Expr, len(n.Args))
+		for i, a := range n.Args {
+			args[i] = mapExprAST(a, f)
+		}
+		return f(&ast.CallExpr{Callee: n.Callee, Args: args})
+	}
+	return f(e)
+}
+
+// DiffExprString differentiates expr with respect to variable by the chain rule on the parsed
+// expression and removes the neutral elements (0 + u, 1*u, u^1).
+func DiffExprString(expr, variable string) (string, error) {
+	parsed, err := parseStandaloneExpr(expr)
+	if err != nil {
+		return "", err
+	}
+	d, err := differentiateStandaloneRealAST(parsed, variable)
+	if err != nil {
+		return "", err
+	}
+	return ast.Format(rewriteNeutralElements(d)), nil
+}
+
+// SubsExprString replaces symbols by expressions, all at once, and prints the result unchanged
+// otherwise. bindings maps a symbol to its replacement.
+func SubsExprString(expr string, bindings map[string]string) (string, error) {
+	parsed, err := parseStandaloneExpr(expr)
+	if err != nil {
+		return "", err
+	}
+	repl := make(map[string]ast.Expr, len(bindings))
+	for name, value := range bindings {
+		v, err := parseStandaloneExpr(value)
+		if err != nil {
+			return "", fmt.Errorf("replacement for %s: %w", name, err)
+		}
+		repl[name] = v
+	}
+	out := mapExprAST(parsed, func(e ast.Expr) ast.Expr {
+		if s, ok := e.(*ast.Symbol); ok {
+			if v, ok := repl[s.Name]; ok {
+				return v
+			}
+		}
+		return e
+	})
+	return ast.Format(out), nil
+}
+
+// hyperbolicAsExponentials rewrites sinh, cosh, tanh, coth, sech and csch by their definitions
+// in exp, and reports whether it rewrote anything.
+func hyperbolicAsExponentials(e ast.Expr) (ast.Expr, bool) {
+	changed := false
+	half := func(x ast.Expr) ast.Expr { return ast.NewDiv(x, ast.NewNumberLiteral(big.NewRat(2, 1))) }
+	out := mapExprAST(e, func(n ast.Expr) ast.Expr {
+		call, ok := n.(*ast.CallExpr)
+		if !ok || len(call.Args) != 1 {
+			return n
+		}
+		u := call.Args[0]
+		pos := ast.NewCall("exp", u)
+		neg := ast.NewCall("exp", &ast.UnaryExpr{Op: ast.UnaryMinus, Expr: u})
+		sinh, cosh := half(ast.NewSub(pos, neg)), half(ast.NewAdd(pos, neg))
+		one := ast.NewNumberLiteral(big.NewRat(1, 1))
+		var r ast.Expr
+		switch call.Callee.Name {
+		case "sinh":
+			r = sinh
+		case "cosh":
+			r = cosh
+		case "tanh":
+			r = ast.NewDiv(ast.NewSub(pos, neg), ast.NewAdd(pos, neg))
+		case "coth":
+			r = ast.NewDiv(ast.NewAdd(pos, neg), ast.NewSub(pos, neg))
+		case "sech":
+			r = ast.NewDiv(one, cosh)
+		case "csch":
+			r = ast.NewDiv(one, sinh)
+		default:
+			return n
+		}
+		changed = true
+		return r
+	})
+	return out, changed
+}
+
+// SimplifyAutoString simplifies an expression without being told a base variable. The variable is
+// chosen from the symbols under a function or radical (x if it is among them), then from all the
+// symbols. Hyperbolic functions are also tried in exponential form, and the expression is also
+// simplified with every symbol as a parameter.
+//
+// SimplifyString works in a differential field, where sqrt(x^2) and x are the same element; as
+// functions on principal branches they differ for x < 0 (Corless-Jeffrey 1996, Sec 5.2). So a
+// candidate is returned only with a certificate that it is the same function as the input
+// (simplifyCertified, which uses no branch-dependent identity), and the shortest certified
+// candidate wins. With no certified candidate the input is returned as it was read: not
+// simplifying is always right. With assumptions in force (assume / --assume) the engine's own
+// answer is returned, since the certificate does not model them.
+func SimplifyAutoString(expr string) (string, error) {
+	all, inside, err := ExprSymbolsString(expr)
+	if err != nil {
+		return "", err
+	}
+	parsed, err := parseStandaloneExpr(expr)
+	if err != nil {
+		return "", err
+	}
+	variable := "x"
+	pick := func(list []string) bool {
+		if len(list) == 0 {
+			return false
+		}
+		variable = list[0]
+		for _, s := range list {
+			if s == "x" {
+				variable = s
+			}
+		}
+		return true
+	}
+	if !pick(inside) {
+		pick(all)
+	}
+	primary, primaryErr := SimplifyString(expr, variable)
+	if anyAssumptionInForce() {
+		return primary, primaryErr
+	}
+	var candidates []string
+	if primaryErr == nil {
+		candidates = append(candidates, primary)
+	}
+	if rewritten, changed := hyperbolicAsExponentials(parsed); changed {
+		if alt, altErr := SimplifyString(ast.Format(rewritten), variable); altErr == nil {
+			candidates = append(candidates, alt)
+		}
+	}
+	taken := map[string]bool{}
+	for _, name := range all {
+		taken[name] = true
+	}
+	parameterOnly := "simplifyBase"
+	for taken[parameterOnly] {
+		parameterOnly += "_"
+	}
+	if alt, altErr := SimplifyString(expr, parameterOnly); altErr == nil {
+		candidates = append(candidates, alt)
+	}
+	best := ast.Format(parsed)
+	found := false
+	for _, c := range candidates {
+		if found && len(c) >= len(best) {
+			continue
+		}
+		candidate, err := parseStandaloneExpr(c)
+		if err != nil || !simplifyCertified(parsed, candidate) {
+			continue
+		}
+		best, found = c, true
+	}
+	return best, nil
+}
+
+func anyAssumptionInForce() bool {
+	assumptionRegistry.RLock()
+	defer assumptionRegistry.RUnlock()
+	return len(assumptionRegistry.bySymbol) > 0
+}

@@ -1,0 +1,179 @@
+package cmd
+
+// `integrate --eval-points FILE` and `--output json`: numeric values of the antiderivative at given
+// points, computed from the answer by the repo's own 256-bit evaluator (polynomial.AnswerEvaluator).
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"runtime/debug"
+	"strconv"
+	"strings"
+
+	"ferratica/polynomial"
+)
+
+// evalValueDigits is the number of significant decimal digits printed for each part of a value.
+const evalValueDigits = 25
+
+// integrateJSON is the object `integrate --output json` prints.
+type integrateJSON struct {
+	Input    string `json:"input"`
+	Variable string `json:"variable"`
+	// Status is "antiderivative", "non_elementary", "undecided", or "error".
+	Status string `json:"status"`
+	Answer string `json:"answer"`
+	Note   string `json:"note"`
+	// Values has one entry per point of --eval-points, in order; absent without that flag.
+	Values         []evalValueJSON `json:"values,omitempty"`
+	Error          string          `json:"error,omitempty"`
+	ElapsedSeconds float64         `json:"elapsed_seconds"`
+	Version        string          `json:"version"`
+}
+
+// evalValueJSON is a value {"re", "im"} or an {"error"}.
+type evalValueJSON struct {
+	Re    string `json:"re,omitempty"`
+	Im    string `json:"im,omitempty"`
+	Error string `json:"error,omitempty"`
+}
+
+// integrationStatus classifies the printed text as the RUBI harness does.
+func integrationStatus(answer string) string {
+	switch {
+	case strings.Contains(answer, polynomial.UndecidedIntegralText):
+		return "undecided"
+	case polynomial.IsNoElementaryAnswerOutput(answer) || strings.Contains(answer, "Non-elementary"):
+		return "non_elementary"
+	}
+	return "antiderivative"
+}
+
+// readEvalPoints reads a JSON list of points. A point is an object from symbol name to a number: a
+// [re, im] pair, a bare real number, or either with its parts written as strings.
+func readEvalPoints(path string) ([]map[string]complex128, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("--eval-points: %w", err)
+	}
+	var raw []map[string]json.RawMessage
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return nil, fmt.Errorf("--eval-points: %s is not a JSON list of points: %w", path, err)
+	}
+	points := make([]map[string]complex128, len(raw))
+	for i, entry := range raw {
+		points[i] = make(map[string]complex128, len(entry))
+		for name, value := range entry {
+			z, err := parseEvalNumber(value)
+			if err != nil {
+				return nil, fmt.Errorf("--eval-points: point %d, %q: %w", i, name, err)
+			}
+			points[i][name] = z
+		}
+	}
+	return points, nil
+}
+
+func parseEvalNumber(value json.RawMessage) (complex128, error) {
+	part := func(raw json.RawMessage) (float64, error) {
+		var f float64
+		if err := json.Unmarshal(raw, &f); err == nil {
+			return f, nil
+		}
+		var s string
+		if err := json.Unmarshal(raw, &s); err != nil {
+			return 0, fmt.Errorf("%s is not a number", string(raw))
+		}
+		return strconv.ParseFloat(strings.TrimSpace(s), 64)
+	}
+	var pair []json.RawMessage
+	if err := json.Unmarshal(value, &pair); err == nil {
+		if len(pair) != 2 {
+			return 0, fmt.Errorf("a complex number is a [re, im] pair")
+		}
+		re, err := part(pair[0])
+		if err != nil {
+			return 0, err
+		}
+		im, err := part(pair[1])
+		if err != nil {
+			return 0, err
+		}
+		return complex(re, im), nil
+	}
+	re, err := part(value)
+	return complex(re, 0), err
+}
+
+// evalAnswerAt evaluates the answer at every point. An answer that is not an expression (a verdict, or a
+// text the evaluator cannot read) gives that reason at every point.
+func evalAnswerAt(answer, variable string, points []map[string]complex128) []evalValueJSON {
+	out := make([]evalValueJSON, len(points))
+	fail := func(reason string) []evalValueJSON {
+		for i := range out {
+			out[i] = evalValueJSON{Error: reason}
+		}
+		return out
+	}
+	if integrationStatus(answer) != "antiderivative" {
+		return fail("no antiderivative")
+	}
+	evaluator, err := polynomial.NewAnswerEvaluator(answer, variable)
+	if err != nil {
+		return fail(err.Error())
+	}
+	for i, point := range points {
+		v := evaluator.Eval(point)
+		if v.Err != "" {
+			out[i] = evalValueJSON{Error: v.Err}
+			continue
+		}
+		out[i] = evalValueJSON{
+			Re: polynomial.FormatAnswerValue(v.Re, evalValueDigits),
+			Im: polynomial.FormatAnswerValue(v.Im, evalValueDigits),
+		}
+	}
+	return out
+}
+
+// buildVersion is the release tag when the binary was built from one, else the git revision recorded by
+// the Go toolchain (with "+dirty" for a modified tree), else "unknown".
+func buildVersion() string {
+	info, ok := debug.ReadBuildInfo()
+	if !ok {
+		return "unknown"
+	}
+	if v := info.Main.Version; v != "" && v != "(devel)" && !strings.HasPrefix(v, "v0.0.0-") {
+		return v
+	}
+	revision, dirty := "", false
+	for _, s := range info.Settings {
+		switch s.Key {
+		case "vcs.revision":
+			revision = s.Value
+		case "vcs.modified":
+			dirty = s.Value == "true"
+		}
+	}
+	if revision == "" {
+		if v := info.Main.Version; v != "" {
+			return v
+		}
+		return "unknown"
+	}
+	if dirty {
+		revision += "+dirty"
+	}
+	return revision
+}
+
+func newStdoutJSONEncoder() *json.Encoder {
+	enc := json.NewEncoder(os.Stdout)
+	enc.SetEscapeHTML(false)
+	return enc
+}
+
+func printIntegrateJSON(out integrateJSON) error {
+	return newStdoutJSONEncoder().Encode(out)
+}
