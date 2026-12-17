@@ -896,4 +896,6 @@ The integrator follows these sources, and the code cites the theorem and page be
 
 ## Licence and copyright
 
-Ferratica is released under the [MIT License](LICENSE). Its direct dependencies keep their own licences: [cobra](https://github.com/spf13/cobra) is under Apache 2.0, and [readline](https://github.com/chzyer/readline) under MIT.
+Ferratica is released under the [PolyForm Noncommercial License 1.0.0](LICENSE). You may use, change and share it for any noncommercial purpose, such as personal study, research or a hobby project, and the noncommercial organizations the licence lists (charities, educational institutions, public research organizations, government institutions and others) may use it too. The licence grants no right to use it for a commercial purpose. Anyone who passes on a copy must pass on the licence terms (or their URL) and its `Required Notice:` line.
+
+Its direct dependencies keep their own licences: [cobra](https://github.com/spf13/cobra) is under Apache 2.0, and [readline](https://github.com/chzyer/readline) under MIT.

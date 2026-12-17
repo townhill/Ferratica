@@ -13,8 +13,16 @@ type IntFactor struct {
 	Exp   int
 }
 
-// FactorIntMCA factors an integer using an MCA-inspired pipeline:
-// trial division, Pollard p-1, and Pollard rho (Floyd cycle detection).
+// FactorIntMCA factors an integer. The cheap methods come first, so a number with small prime
+// factors costs what it always did: trial division, a perfect-power test, Pollard p-1, Pollard
+// rho (Floyd cycle detection) and Fermat's difference of squares (MCA chapter 19). A composite
+// that survives them has only large prime factors and goes to the self-initialising quadratic
+// sieve of factorint_qs.go, whose cost depends on the size of the number and not on that of its
+// smallest factor.
+//
+// Every factor returned passed IsPrimeMCAWithMethod: a proof below 2^63, and above it a strong
+// probable-prime test (Fermat, Miller-Rabin, Lehmann and the Baillie-PSW test of math/big). The
+// product of the factors is checked against n before it is returned.
 func FactorIntMCA(n *big.Int) ([]IntFactor, error) {
 	if n == nil {
 		return nil, fmt.Errorf("factorint: nil input")
@@ -37,7 +45,15 @@ func FactorIntMCA(n *big.Int) ([]IntFactor, error) {
 	if err := factorIntRec(x, factors); err != nil {
 		return nil, err
 	}
-	return sortedIntFactors(factors), nil
+	sorted := sortedIntFactors(factors)
+	product := big.NewInt(1)
+	for _, f := range sorted {
+		product.Mul(product, new(big.Int).Exp(f.Prime, big.NewInt(int64(f.Exp)), nil))
+	}
+	if product.Cmp(n) != 0 {
+		return nil, fmt.Errorf("factorint: internal error: the factors of %s multiply to %s", n.String(), product.String())
+	}
+	return sorted, nil
 }
 
 func factorIntRec(n *big.Int, out map[string]*IntFactor) error {
@@ -51,36 +67,51 @@ func factorIntRec(n *big.Int, out map[string]*IntFactor) error {
 		return nil
 	}
 
-	if d := trialDivisionFactor(n, 20000); d != nil {
-		q := new(big.Int).Quo(n, d)
+	split := func(d *big.Int) error {
 		if err := factorIntRec(d, out); err != nil {
 			return err
 		}
-		return factorIntRec(q, out)
+		return factorIntRec(new(big.Int).Quo(n, d), out)
+	}
+
+	if d := trialDivisionFactor(n, 20000); d != nil {
+		return split(d)
+	}
+
+	// n = r^k: the sieve cannot split a prime power, and the others only by luck.
+	if r, k := bigPerfectPower(n); r != nil {
+		for i := 0; i < k; i++ {
+			if err := factorIntRec(r, out); err != nil {
+				return err
+			}
+		}
+		return nil
 	}
 
 	if d := pollardPMinusOneFactor(n, 20000); d != nil {
-		q := new(big.Int).Quo(n, d)
-		if err := factorIntRec(d, out); err != nil {
-			return err
-		}
-		return factorIntRec(q, out)
+		return split(d)
 	}
 
-	if d := pollardRhoFactor(n); d != nil {
-		q := new(big.Int).Quo(n, d)
-		if err := factorIntRec(d, out); err != nil {
-			return err
-		}
-		return factorIntRec(q, out)
+	// One full run of rho (200000 steps) finds a prime factor up to about 10^10. When the sieve
+	// can take over, the 31 further runs are not worth their time: they cost more than the sieve
+	// does at 60 digits.
+	sieve := n.BitLen() >= qsMinBits && n.BitLen() <= qsMaxBits
+	rhoRuns := 32
+	if sieve {
+		rhoRuns = 1
+	}
+	if d := pollardRhoFactor(n, rhoRuns); d != nil {
+		return split(d)
 	}
 
 	if d := fermatDifferenceFactor(n, 200000); d != nil {
-		q := new(big.Int).Quo(n, d)
-		if err := factorIntRec(d, out); err != nil {
-			return err
+		return split(d)
+	}
+
+	if sieve {
+		if d := quadraticSieveFactor(n); d != nil {
+			return split(d)
 		}
-		return factorIntRec(q, out)
 	}
 
 	return fmt.Errorf("factorint: failed to split composite %s", n.String())
@@ -162,7 +193,10 @@ func pollardPMinusOneFactor(n *big.Int, bound int64) *big.Int {
 	return nil
 }
 
-func pollardRhoFactor(n *big.Int) *big.Int {
+// pollardRhoFactor runs rho with the constants c = 1, 2, ..., stopping after maxFullRuns runs
+// that used all their steps without meeting a factor (a run that collapses to gcd = n does not
+// count: the next constant is then tried at once).
+func pollardRhoFactor(n *big.Int, maxFullRuns int) *big.Int {
 	if n == nil || n.Sign() <= 0 || n.Bit(0) == 0 {
 		return nil
 	}
@@ -174,6 +208,7 @@ func pollardRhoFactor(n *big.Int) *big.Int {
 	two := big.NewInt(2)
 	d := new(big.Int)
 	abs := new(big.Int)
+	fullRuns := 0
 
 	for c := int64(1); c <= 32; c++ {
 		cc := big.NewInt(c)
@@ -197,6 +232,11 @@ func pollardRhoFactor(n *big.Int) *big.Int {
 			}
 			if d.Cmp(two) >= 0 {
 				return new(big.Int).Set(d)
+			}
+		}
+		if d.Cmp(one) == 0 {
+			if fullRuns++; fullRuns >= maxFullRuns {
+				return nil
 			}
 		}
 	}

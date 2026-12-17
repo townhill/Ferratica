@@ -42,6 +42,8 @@ type algebraOutput struct {
 	Factors        []factorJSON    `json:"factors"`
 	Solutions      []string        `json:"solutions"`
 	Parameters     []string        `json:"parameters"`
+	Constants      []string        `json:"constants"`
+	Family         string          `json:"family"`
 	Basis          []string        `json:"basis"`
 	Terms          *int            `json:"terms"`
 	ElapsedSeconds float64         `json:"elapsed_seconds"`

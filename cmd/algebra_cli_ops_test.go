@@ -1,0 +1,320 @@
+package cmd
+
+import (
+	"math/big"
+	"math/cmplx"
+	"strings"
+	"testing"
+)
+
+// Tests of ztrans, dsolve and the factorint of large integers, in the style of
+// algebra_cli_test.go: the program is run as a client runs it, and every result is checked
+// against something computed another way.
+
+// algebraAgreesAt is algebraAgrees at the given points.
+func algebraAgreesAt(t *testing.T, got, want string, points []map[string]complex128) {
+	t.Helper()
+	for _, p := range points {
+		g, w := algebraValue(t, got, p), algebraValue(t, want, p)
+		if cmplx.Abs(g-w) > 1e-9*(1+cmplx.Abs(w)) {
+			t.Errorf("%q = %v but %q = %v at %v", got, g, want, w, p)
+		}
+	}
+}
+
+// requireUnsupported runs a command that must decline: status "unsupported", a one-line reason,
+// an empty result and exit status 0.
+func requireUnsupported(t *testing.T, args ...string) algebraOutput {
+	t.Helper()
+	run := runAlgebraJSON(t, append(args, "--output", "json")...)
+	if run.err != nil || run.obj.Status != "unsupported" || run.obj.Error == "" || run.obj.Result != "" ||
+		strings.Contains(run.obj.Error, "\n") {
+		t.Errorf("%v: want status unsupported with a reason and exit 0, got %s (%v)", args, run.raw, run.err)
+	}
+	return run.obj
+}
+
+func requireInputError(t *testing.T, args ...string) {
+	t.Helper()
+	run := runAlgebraJSON(t, append(args, "--output", "json")...)
+	if run.err == nil || run.obj.Status != "error" || run.obj.Error == "" || strings.Contains(run.obj.Error, "\n") {
+		t.Errorf("%v: want status error and an error return, got %s (%v)", args, run.raw, run.err)
+	}
+	if strings.Contains(run.raw, "Usage:") {
+		t.Errorf("%v: usage text on stdout", args)
+	}
+}
+
+// The transform pairs of the task, each against its textbook closed form.
+func TestAlgebraCLIZTransformClosedForms(t *testing.T) {
+	points := []map[string]complex128{
+		{"z": 2.5, "a": 0.61, "b": -0.47, "c": 1.3},
+		{"z": 3.7, "a": 1.9, "b": 0.33, "c": -0.4},
+		{"z": complex(-2.2, 3.1), "a": -0.8, "b": 1.1, "c": 0.7},
+	}
+	for _, tc := range []struct{ f, want string }{
+		{"n", "z/(z-1)^2"}, // the casbench case
+		{"1", "z/(z-1)"},
+		{"c", "c*z/(z-1)"},
+		{"n^2", "z*(z+1)/(z-1)^3"},
+		{"n^3", "z*(z^2+4*z+1)/(z-1)^4"},
+		{"a^n", "z/(z-a)"},
+		{"n*a^n", "a*z/(z-a)^2"},
+		{"n^2*a^n", "a*z*(z+a)/(z-a)^3"},
+		{"sin(b*n)", "z*sin(b)/(z^2-2*z*cos(b)+1)"},
+		{"cos(b*n)", "z*(z-cos(b))/(z^2-2*z*cos(b)+1)"},
+		{"a^n*sin(b*n)", "a*z*sin(b)/(z^2-2*a*z*cos(b)+a^2)"},
+		{"a^n*cos(b*n)", "z*(z-a*cos(b))/(z^2-2*a*z*cos(b)+a^2)"},
+		{"3*n^2 - 2*a^n + c*cos(b*n)", "3*z*(z+1)/(z-1)^3 - 2*z/(z-a) + c*z*(z-cos(b))/(z^2-2*z*cos(b)+1)"},
+		{"exp(-a*n)", "z/(z-exp(-a))"},
+		{"2^(n+1)", "2*z/(z-2)"},
+		{"1/3^n", "z/(z-1/3)"},
+	} {
+		got := runAlgebraOK(t, "ztrans", tc.f, "n", "z", "--output", "json")
+		if strings.Contains(got.Result, "ztrans") || strings.Contains(got.Result, "sum(") {
+			t.Errorf("ztrans %q: unevaluated result %s", tc.f, got.Result)
+		}
+		algebraAgreesAt(t, got.Result, tc.want, points)
+	}
+}
+
+// Every supported shape against the definition itself: the partial sums of f(n) * z^(-n), at
+// points outside the largest pole.
+func TestAlgebraCLIZTransformAgainstSeries(t *testing.T) {
+	params := map[string]complex128{"a": 0.61, "b": -0.47, "c": 1.3}
+	for _, f := range []string{
+		"n", "n^4", "(n+1)^2", "7", "2^n", "n^3*2^n", "a^n", "n^2*a^n/5",
+		"sin(b*n)", "cos(b*n)", "n*sin(3*n)", "n^2*cos(b*n)", "2^n*cos(n/2)",
+		"sin(n)^2", "sin(n)*cos(2*n)", "cos(n)^3", "sin(2*n+1)", "cos(b*n-c)",
+		"exp(-2*n)*n", "cosh(n/3)", "sinh(n/2+1)", "(n+1)^2/3^n", "n^2*2^n*cos(b*n+1)",
+		"a*n^2 + b*n + c", "3*n + 2 - 2^n/3", "(2^n + 3^n)^2/100^n", "n*(n-1)*(n-2)/6",
+		"2^(3*n-1)/9^n", "exp(a*n+b)", "(-1)^n*n",
+	} {
+		got := runAlgebraOK(t, "ztrans", f, "n", "z", "--output", "json")
+		for _, z := range []complex128{12.5, complex(-9.3, 7.1)} {
+			point := map[string]complex128{"z": z}
+			for name, v := range params {
+				point[name] = v
+			}
+			want, zPower := complex128(0), complex128(1)
+			for n := 0; n < 400; n++ {
+				point["n"] = complex(float64(n), 0)
+				term := algebraValue(t, f, point) * zPower
+				want += term
+				zPower /= z
+				if n > 20 && cmplx.Abs(term) < 1e-18*cmplx.Abs(want) {
+					break
+				}
+			}
+			delete(point, "n")
+			if g := algebraValue(t, got.Result, point); cmplx.Abs(g-want) > 1e-9*(1+cmplx.Abs(want)) {
+				t.Errorf("ztrans %q = %s is %v at z = %v, but the series sums to %v", f, got.Result, g, z, want)
+			}
+		}
+	}
+}
+
+func TestAlgebraCLIZTransformDeclinesAndErrors(t *testing.T) {
+	for _, f := range []string{"1/n", "sqrt(n)", "f(n)", "n^n", "sin(n^2)", "log(n+1)", "1/(n+1)", "n^(1/2)*2^n", "a^(n^2)", "tan(n)"} {
+		requireUnsupported(t, "ztrans", f, "n", "z")
+	}
+	requireInputError(t, "ztrans", "(n+", "n", "z")
+	requireInputError(t, "ztrans", "n", "n", "n")
+	requireInputError(t, "ztrans", "z*n", "n", "z")
+	requireInputError(t, "ztrans", "n", "2*n", "z")
+	requireInputError(t, "ztrans", "n", "n")
+
+	got := runAlgebraOK(t, "ztrans", "--output", "json", "--", "-n", "n", "z")
+	algebraAgreesAt(t, got.Result, "-z/(z-1)^2", []map[string]complex128{{"z": 2.5}, {"z": 3.7}})
+	if got := runAlgebraOK(t, "ztrans", "n - n", "n", "z", "--output", "json"); got.Result != "0" {
+		t.Errorf("ztrans of 0: %s", got.Result)
+	}
+}
+
+func TestAlgebraCLIDSolveInitialValueProblems(t *testing.T) {
+	points := []map[string]complex128{
+		{"t": 0.37, "x": 0.37, "a": 0.61, "b": -0.47},
+		{"t": 1.13, "x": 1.13, "a": 1.9, "b": 0.33},
+		{"t": 2.4, "x": 0.8, "a": -0.8, "b": 1.1},
+	}
+	for _, tc := range []struct {
+		ode, variable string
+		ic            []string
+		want, family  string
+	}{
+		// the casbench case
+		{"y' = -2*y", "t", []string{"y(0) = 1"}, "exp(-2*t)", "first_order_linear"},
+		{"y' + y/x = x^2", "x", []string{"y(1) = 2"}, "x^3/4 + 7/(4*x)", "first_order_linear"},
+		{"y' = cos(x)*y", "x", []string{"y(0) = 2"}, "2*exp(sin(x))", "first_order_linear"},
+		{"diff(y(x), x) + y(x) = x", "x", []string{"y(0) = 1"}, "x - 1 + 2*exp(-x)", "first_order_linear"},
+		{"y' = a*y", "t", []string{"y(0) = b"}, "b*exp(a*t)", "first_order_linear"},
+		{"y' = x*y^2", "x", []string{"y(0) = 1"}, "1/(1 - x^2/2)", "separable_first_order"},
+		{"y' = y^2 + 1", "x", []string{"y(0) = 0"}, "tan(x)", "separable_first_order"},
+		{"y' = exp(-y)", "x", []string{"y(0) = 0"}, "log(x + 1)", "separable_first_order"},
+		// The condition picks the branch of y^2 = x^2 + 4.
+		{"y' = x/y", "x", []string{"y(0) = -2"}, "-sqrt(x^2 + 4)", "separable_first_order"},
+		{"y' = x/y", "x", []string{"y(0) = 2"}, "sqrt(x^2 + 4)", "separable_first_order"},
+		{"y' = y*(1-y)", "x", []string{"y(0) = 1/2"}, "1/(1 + exp(-x))", "bernoulli_first_order"},
+		{"y'' + y = 0", "t", []string{"y(0) = 1", "y'(0) = 0"}, "cos(t)", "constant_coefficient_linear"},
+		{"y'' + 3*y' + 2*y = exp(t)", "t", []string{"y(0) = 0", "y'(0) = 0"},
+			"exp(t)/6 - exp(-t)/2 + exp(-2*t)/3", "constant_coefficient_linear"},
+		{"y'' + 2*y' + y = 0", "x", []string{"y(0) = a", "y'(0) = b"}, "(a + (a+b)*x)*exp(-x)", "constant_coefficient_linear"},
+		{"y'' - 4*y = x", "x", []string{"y(0) = 1", "y'(0) = 0"}, "(9/16)*exp(2*x) + (7/16)*exp(-2*x) - x/4", "constant_coefficient_linear"},
+		// Boundary values work the same way.
+		{"y'' = 0", "x", []string{"y(0) = 1", "y(1) = 3"}, "2*x + 1", "constant_coefficient_linear"},
+	} {
+		args := []string{"dsolve", tc.ode, "y", tc.variable, "--output", "json"}
+		for _, c := range tc.ic {
+			args = append(args, "--ic", c)
+		}
+		run := runAlgebraJSON(t, args...)
+		if run.err != nil || run.obj.Status != "ok" {
+			t.Errorf("%v: status %q, error %q, %v", args, run.obj.Status, run.obj.Error, run.err)
+			continue
+		}
+		got := run.obj
+		if strings.Contains(got.Result, "=") || strings.Contains(got.Result, "y") {
+			t.Errorf("%v: the result is not an expression in %s alone: %s", args, tc.variable, got.Result)
+		}
+		if got.Family != tc.family || len(got.Solutions) != 1 || got.Solutions[0] != got.Result {
+			t.Errorf("%v: family %q, solutions %q, result %q", args, got.Family, got.Solutions, got.Result)
+		}
+		if got.Constants == nil || len(got.Constants) != 0 {
+			t.Errorf("%v: constants = %v, want an empty list", args, got.Constants)
+		}
+		algebraAgreesAt(t, got.Result, tc.want, points)
+	}
+}
+
+func TestAlgebraCLIDSolveGeneralSolution(t *testing.T) {
+	points := []map[string]complex128{
+		{"t": 0.37, "x": 0.37, "C1": 0.9, "C2": -1.4},
+		{"t": 1.13, "x": 2.2, "C1": -0.3, "C2": 0.75},
+	}
+	// The arbitrary constants are named, and the general solution equals the expected one with
+	// the same constants (the solver's normalisation: C1 multiplies the first basis function).
+	for _, tc := range []struct {
+		ode, variable, want string
+		constants           []string
+	}{
+		{"y' = -2*y", "t", "C1*exp(-2*t)", []string{"C1"}},
+		{"y'' + y = 0", "t", "C1*cos(t) + C2*sin(t)", []string{"C1", "C2"}},
+		{"y'' = 0", "x", "C1 + C2*x", []string{"C1", "C2"}},
+		{"y'' - y = 0", "x", "C1*exp(x) + C2*exp(-x)", []string{"C1", "C2"}},
+		{"y' = y^2 + 1", "x", "tan(x + C1)", []string{"C1"}},
+	} {
+		got := runAlgebraOK(t, "dsolve", tc.ode, "y", tc.variable, "--output", "json")
+		if strings.Join(got.Constants, ",") != strings.Join(tc.constants, ",") {
+			t.Errorf("dsolve %q: constants %v, want %v", tc.ode, got.Constants, tc.constants)
+		}
+		algebraAgreesAt(t, got.Result, tc.want, points)
+	}
+	// y'' + y = 0 is printed in sin and cos, not in tan(t/2), which has poles the solution lacks.
+	if got := runAlgebraOK(t, "dsolve", "y'' + y = 0", "y", "t", "--output", "json"); strings.Contains(got.Result, "tan") {
+		t.Errorf("y'' + y = 0: %s", got.Result)
+	}
+
+	// Two branches: both are listed, and the result is the list.
+	got := runAlgebraOK(t, "dsolve", "y' = x/y", "y", "x", "--output", "json")
+	if len(got.Solutions) != 2 || got.Result != "["+strings.Join(got.Solutions, ", ")+"]" ||
+		strings.Join(got.Constants, ",") != "C1" {
+		t.Fatalf("y' = x/y: %+v", got)
+	}
+	for _, s := range got.Solutions {
+		// y*y' = x for each branch: y^2 - x^2 is constant.
+		at := func(x complex128) complex128 {
+			v := algebraValue(t, s, map[string]complex128{"x": x, "C1": 0.9})
+			return v*v - x*x
+		}
+		if d := at(0.4) - at(1.7); cmplx.Abs(d) > 1e-9 {
+			t.Errorf("y' = x/y: the branch %s does not keep y^2 - x^2 constant (%v)", s, d)
+		}
+	}
+}
+
+func TestAlgebraCLIDSolveDeclinesAndErrors(t *testing.T) {
+	// Outside the solver's classes.
+	requireUnsupported(t, "dsolve", "y' = sin(x*y)", "y", "x")
+	requireUnsupported(t, "dsolve", "y'''' - y = 0", "y", "x")
+	requireUnsupported(t, "dsolve", "x^2*y'' + x*y' - y = 0", "y", "x")
+	requireUnsupported(t, "dsolve", "y = 2*t", "y", "t")
+	// More conditions than constants.
+	requireUnsupported(t, "dsolve", "y' = -2*y", "y", "t", "--ic", "y(0) = 1", "--ic", "y'(0) = 5")
+	// The name of the arbitrary constant is taken.
+	requireUnsupported(t, "dsolve", "y' = C1*y", "y", "t")
+
+	requireInputError(t, "dsolve", "y' = ", "y", "t")
+	requireInputError(t, "dsolve", "y' = -2*y", "y")
+	requireInputError(t, "dsolve", "y' = -2*y", "y", "y")
+	requireInputError(t, "dsolve", "y' = -2*y", "2*y", "t")
+	requireInputError(t, "dsolve", "y' = -2*y", "y", "t", "--ic", "y0 = 1")
+	requireInputError(t, "dsolve", "y' = -2*y", "y", "t", "--ic", "y(0) = ")
+	requireInputError(t, "dsolve", "y' = -2*y", "y", "t", "--ic", "z(0) = 1")
+
+	// An equation that starts with a minus sign goes after "--"; flags may follow it.
+	got := runAlgebraOK(t, "dsolve", "--", "-y' = 2*y", "y", "t", "--ic", "y(0) = 1", "--output", "json")
+	algebraAgreesAt(t, got.Result, "exp(-2*t)", []map[string]complex128{{"t": 0.4}, {"t": 1.9}})
+}
+
+func TestAlgebraCLIFactorIntLarge(t *testing.T) {
+	check := func(n string, wantFactors int) algebraOutput {
+		t.Helper()
+		got := runAlgebraOK(t, "factorint", n, "--output", "json")
+		want, _ := new(big.Int).SetString(n, 10)
+		product := big.NewInt(1)
+		for _, f := range got.Factors {
+			p, ok := new(big.Int).SetString(f.Factor, 10)
+			if !ok || !p.ProbablyPrime(30) || f.Multiplicity < 1 {
+				t.Errorf("factorint %s: %s^%d is not a prime power", n, f.Factor, f.Multiplicity)
+				continue
+			}
+			product.Mul(product, new(big.Int).Exp(p, big.NewInt(int64(f.Multiplicity)), nil))
+		}
+		if product.Cmp(want) != 0 || len(got.Factors) != wantFactors {
+			t.Errorf("factorint %s: %s (%d factors, want %d) multiplies to %s", n, got.Result, len(got.Factors), wantFactors, product)
+		}
+		return got
+	}
+	// The casbench case: two 30-digit primes.
+	got := check("632459103267572196107100983820469021721602147490918660274601", 2)
+	for _, f := range got.Factors {
+		if len(f.Factor) != 30 || f.Multiplicity != 1 {
+			t.Errorf("want two 30-digit primes with multiplicity 1, got %+v", got.Factors)
+		}
+	}
+	if got.Result != "650655447295098801102272374367*972033825117160941379425504503" {
+		t.Errorf("factorint of the 60-digit semiprime: %s", got.Result)
+	}
+	check("1526094649202880168693102734171198844361", 2)             // 40 digits
+	check("42866249790045153141908859380646574632594686170399", 2)   // 50 digits
+	check("1000000028000000294000001372000002401", 1)                // 1000000007^4
+	check("10000000000000000000000000000000000000121", 1)            // a prime
+	check("8867485461754882722948397465902006035871450334080000", 9) // 2^10 3^7 5^4 7 11 13 10007 1000003 p30
+
+	requireUnsupported(t, "factorint", "0")
+	requireInputError(t, "factorint", "12*(")
+}
+
+func TestAlgebraCLINewOperationsHelp(t *testing.T) {
+	for name, example := range map[string]string{
+		"ztrans":    `ferratica ztrans "n" n z --output json`,
+		"dsolve":    `ferratica dsolve "y' = -2*y" y t --ic "y(0) = 1" --output json`,
+		"factorint": `ferratica factorint 632459103267572196107100983820469021721602147490918660274601`,
+	} {
+		c, _, err := rootCmd.Find([]string{name})
+		if err != nil || c == rootCmd {
+			t.Errorf("no %s subcommand: %v", name, err)
+			continue
+		}
+		if !strings.Contains(c.Long, example) {
+			t.Errorf("%s --help lacks the example %q", name, example)
+		}
+		if !strings.Contains(rootCmd.Long, name) {
+			t.Errorf("the root help does not list %s", name)
+		}
+	}
+	c, _, _ := rootCmd.Find([]string{"dsolve"})
+	if c.Flags().Lookup("ic") == nil {
+		t.Error("dsolve has no --ic flag")
+	}
+}

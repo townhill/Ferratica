@@ -29,6 +29,8 @@ type algebraJSON struct {
 	Factors        any     `json:"factors,omitempty"`
 	Solutions      any     `json:"solutions,omitempty"`
 	Parameters     any     `json:"parameters,omitempty"`
+	Constants      any     `json:"constants,omitempty"`
+	Family         string  `json:"family,omitempty"`
 	Basis          any     `json:"basis,omitempty"`
 	Terms          *int    `json:"terms,omitempty"`
 	ElapsedSeconds float64 `json:"elapsed_seconds"`
@@ -325,6 +327,85 @@ An expression without "=" is solved as expression = 0.`,
 			return err
 		})
 
+	newAlgebraCommand("ztrans [expression] [n] [z]", "Unilateral Z-transform",
+		`The sum over n >= 0 of f(n) * z^(-n), as a rational function of z (valid outside the largest
+pole). The sequence may be any sum of products of: constants, powers of n, exponentials a^n,
+exp(a*n), sinh and cosh of a multiple of n, and sin and cos of b*n + c. Anything else is
+declined with status "unsupported"; the result is never an unevaluated transform.
+  ferratica ztrans "n" n z --output json
+  ferratica ztrans "n^2*2^n + 3*cos(b*n)" n z`,
+		3, 3, func(cmd *cobra.Command, args []string, out *algebraJSON) (err error) {
+			if err := errors.Join(needExpr(args[0]), needVar(args[1], args[2])); err != nil {
+				return errAlgebraInput{err}
+			}
+			if strings.TrimSpace(args[1]) == strings.TrimSpace(args[2]) {
+				return badInput("the index and the transform variable are both %q", args[1])
+			}
+			if symbols, _, symErr := polynomial.ExprSymbolsString(args[0]); symErr == nil {
+				for _, sym := range symbols {
+					if sym == strings.TrimSpace(args[2]) {
+						return badInput("the sequence already contains the transform variable %q", sym)
+					}
+				}
+			}
+			out.Result, err = polynomial.ZTransformString(args[0], args[1], args[2])
+			return err
+		})
+
+	dsolveCmd := newAlgebraCommand(`dsolve ["equation"] [y] [t]`, "Solve an ordinary differential equation",
+		`Solves the equation for the function y of t. Derivatives are written y', y'' (or
+diff(y(t), t) and diff(y(t), t, 2)); an expression without "=" is solved as expression = 0.
+"result" is the solution y(t) as an expression in t, without "y(t) =".
+  ferratica dsolve "y' = -2*y" y t --ic "y(0) = 1" --output json
+--ic gives an initial condition, y(t0) = value or y'(t0) = value, and is repeated for an
+equation of higher order:
+  ferratica dsolve "y'' + y = 0" y t --ic "y(0) = 1" --ic "y'(0) = 0"
+Without --ic the result is the general solution, and "constants" names its arbitrary constants
+(C1, C2). "solutions" lists the solution, or each branch when there are several, and "family" is
+the class that was recognised.
+The classes are those of the REPL's dsolve: first-order linear, separable, exact, Bernoulli and
+homogeneous equations, and linear equations with constant coefficients of order one and two. A
+separable or exact equation is solved for y from its implicit solution; when that fails, or the
+equation is outside these classes, the status is "unsupported". Every solution printed was
+substituted into the equation and into the conditions and checked numerically at several points.`,
+		3, 3, func(cmd *cobra.Command, args []string, out *algebraJSON) error {
+			if err := needVar(args[1], args[2]); err != nil {
+				return err
+			}
+			dependent, variable := strings.TrimSpace(args[1]), strings.TrimSpace(args[2])
+			if dependent == variable {
+				return badInput("the function and its variable are both %q", dependent)
+			}
+			if err := polynomial.CheckODEString(args[0], dependent, variable); err != nil {
+				return badInput("cannot read %q: %v", args[0], err)
+			}
+			raw, _ := cmd.Flags().GetStringArray("ic")
+			conditions := make([]polynomial.ODECondition, 0, len(raw))
+			for _, c := range raw {
+				cond, err := polynomial.ParseODEConditionString(c, dependent)
+				if err != nil {
+					return badInput("--ic: %v", err)
+				}
+				conditions = append(conditions, cond)
+			}
+			res, err := polynomial.DSolveExplicitString(args[0], dependent, variable, conditions)
+			if err != nil {
+				return err
+			}
+			constants := res.Constants
+			if constants == nil {
+				constants = []string{}
+			}
+			out.Solutions, out.Constants, out.Family = res.Solutions, constants, res.Type
+			if len(res.Solutions) == 1 {
+				out.Result = res.Solutions[0]
+			} else {
+				out.Result = "[" + strings.Join(res.Solutions, ", ") + "]"
+			}
+			return nil
+		})
+	dsolveCmd.Flags().StringArray("ic", nil, `Initial condition such as "y(0) = 1" or "y'(0) = 0" (repeatable)`)
+
 	newAlgebraCommand("apart [expression] [x]", "Partial fraction decomposition",
 		`  ferratica apart "x/(x^2-1)" x`,
 		1, 2, func(cmd *cobra.Command, args []string, out *algebraJSON) error {
@@ -449,7 +530,17 @@ beyond removing zeros and ones.
 		})
 
 	newAlgebraCommand("factorint [n]", "Prime factorization of an integer",
-		`  ferratica factorint 1000000007000000063`,
+		`"factors" lists each prime with its multiplicity.
+  ferratica factorint 1000000007000000063
+  ferratica factorint 632459103267572196107100983820469021721602147490918660274601
+Small factors are removed first (trial division, Pollard p-1 and rho, Fermat); what is left is
+split by a self-initialising quadratic sieve, whose cost depends on the size of the number and
+not on that of its smallest factor: about 2 seconds for a product of two 30-digit primes, half a
+minute at 70 digits. A composite of more than 72 digits with no factor the first methods find is
+declined with status "unsupported".
+Each factor is proved prime when it is below 2^63, and otherwise passed a strong probable-prime
+test (Fermat, Miller-Rabin to fixed bases, Lehmann, and Baillie-PSW); the product of the factors
+is checked against n before anything is printed.`,
 		1, 1, func(cmd *cobra.Command, args []string, out *algebraJSON) error {
 			if err := needExpr(args[0]); err != nil {
 				return err
