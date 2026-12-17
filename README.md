@@ -60,7 +60,7 @@ It is **not** a complete implementation of the Risch algorithm. Some integrals t
 
 ## Quick start
 
-You need Git, Go 1.25 or newer, and about 3 GB of free memory for the first build. The only direct Go dependencies are [cobra](https://github.com/spf13/cobra) and [readline](https://github.com/chzyer/readline), and `go build` downloads them. PNG output needs more tools, listed [below](#optional-png-output).
+To use Ferratica without building it, [download a ready-made program](#download-a-ready-made-program). To build it, you need Git, Go 1.25 or newer, and about 3 GB of free memory for the first build. The only direct Go dependencies are [cobra](https://github.com/spf13/cobra) and [readline](https://github.com/chzyer/readline), and `go build` downloads them. PNG output needs more tools, listed [below](#optional-png-output).
 
 ### 1. Install Git and Go
 
@@ -132,6 +132,21 @@ go build
 `go build` names the program after the Go module: `ferratica`, or `ferratica.exe` on Windows, in the current folder. On a recent 10-core laptop the first build takes about 15 seconds and up to 3 GB of memory, and produces a program of 50 to 60 MB. Later builds reuse Go's cache and are much faster. `demo` runs a short tour of the engine in about a second.
 
 The examples on the rest of this page use the macOS and Linux form. On Windows, write `.\ferratica.exe` in place of `./ferratica`.
+
+### Download a ready-made program
+
+Each [release](https://github.com/townhill/Ferratica/releases/latest) has the program built for Linux, macOS and Windows, so you need neither Git nor Go. Download the file for your system:
+
+| System | File |
+|---|---|
+| macOS, Apple silicon or Intel | `ferratica_<version>_macOS_universal.tar.gz` |
+| Linux, 64-bit Intel or AMD | `ferratica_<version>_linux_amd64.tar.gz` |
+| Linux, 64-bit ARM | `ferratica_<version>_linux_arm64.tar.gz` |
+| Windows 10 or 11 | `ferratica_<version>_windows_amd64.zip`, or `windows_arm64` on an ARM PC |
+
+Unpack it, then run the program from that folder as in step 3. `checksums.txt` holds the SHA-256 of each file, and `ferratica --version` prints the release.
+
+The programs are not signed. macOS may refuse to open a downloaded one; `xattr -d com.apple.quarantine ferratica` clears its download flag. Windows may warn that the publisher is unknown; `Unblock-File .\ferratica.exe` in PowerShell clears that. While the repository is private, only people with access can download them.
 
 ### Optional: PNG output
 

@@ -137,9 +137,17 @@ func evalAnswerAt(answer, variable string, points []map[string]complex128) []eva
 	return out
 }
 
-// buildVersion is the release tag when the binary was built from one, else the git revision recorded by
-// the Go toolchain (with "+dirty" for a modified tree), else "unknown".
+// releaseVersion is set at link time by release builds (GoReleaser passes
+// -ldflags "-X <module>/cmd.releaseVersion=v1.2.3"). It is empty otherwise.
+var releaseVersion string
+
+// buildVersion is the version a release build was stamped with, else the release tag when the binary was
+// built from one, else the git revision recorded by the Go toolchain (with "+dirty" for a modified tree),
+// else "unknown".
 func buildVersion() string {
+	if releaseVersion != "" {
+		return releaseVersion
+	}
 	info, ok := debug.ReadBuildInfo()
 	if !ok {
 		return "unknown"

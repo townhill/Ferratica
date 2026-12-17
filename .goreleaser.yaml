@@ -1,0 +1,51 @@
+# Builds Ferratica's release programs: https://goreleaser.com
+# The publish workflow runs GoReleaser on Ferratica's own checkout after it
+# pushes a version tag. Locally, `goreleaser release --snapshot --clean`
+# builds the same files into dist/ without releasing them.
+version: 2
+
+project_name: ferratica
+
+builds:
+  - id: ferratica
+    main: .
+    binary: ferratica
+    env:
+      - CGO_ENABLED=0
+    goos: [linux, darwin, windows]
+    goarch: [amd64, arm64]
+    flags:
+      - -trimpath
+    # Stamps the version that `ferratica --version` prints.
+    ldflags:
+      - -s -w -X ferratica/cmd.releaseVersion=v{{ .Version }}
+
+# One macOS program for both Apple silicon and Intel Macs.
+universal_binaries:
+  - replace: true
+
+archives:
+  - formats: [tar.gz]
+    format_overrides:
+      - goos: windows
+        formats: [zip]
+    name_template: >-
+      {{ .ProjectName }}_{{ .Version }}_
+      {{- if eq .Os "darwin" }}macOS{{ else }}{{ .Os }}{{ end }}_
+      {{- if eq .Arch "all" }}universal{{ else }}{{ .Arch }}{{ end }}
+    # The licence requires every copy to carry its terms and the Required
+    # Notice line, which are both in LICENSE.
+    files:
+      - LICENSE
+      - README.md
+
+checksum:
+  name_template: checksums.txt
+
+# Every Ferratica commit is "Synchronise Ferratica source code", so a commit
+# log would tell a reader nothing.
+changelog:
+  disable: true
+
+release:
+  prerelease: auto

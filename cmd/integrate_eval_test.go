@@ -322,3 +322,26 @@ func TestVersionFlag(t *testing.T) {
 		t.Fatal("--version has nothing to print")
 	}
 }
+
+// A release build stamps its version with -ldflags -X; that version must win
+// over the VCS revision, and an unstamped build must fall back to it as before.
+func TestBuildVersionPrefersReleaseStamp(t *testing.T) {
+	saved := releaseVersion
+	t.Cleanup(func() { releaseVersion = saved })
+
+	releaseVersion = ""
+	unstamped := buildVersion()
+	if unstamped == "" {
+		t.Fatal("unstamped build reports an empty version")
+	}
+	for _, stamp := range []string{"v0.1.0", "v1.2.3-rc1", "v0.0.0-SNAPSHOT-abc1234"} {
+		releaseVersion = stamp
+		if got := buildVersion(); got != stamp {
+			t.Errorf("stamped %q, buildVersion() = %q", stamp, got)
+		}
+	}
+	releaseVersion = ""
+	if got := buildVersion(); got != unstamped {
+		t.Errorf("after clearing the stamp, buildVersion() = %q, want %q", got, unstamped)
+	}
+}
