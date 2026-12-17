@@ -135,18 +135,56 @@ The examples on the rest of this page use the macOS and Linux form. On Windows, 
 
 ### Download a ready-made program
 
-Each [release](https://github.com/townhill/Ferratica/releases/latest) has the program built for Linux, macOS and Windows, so you need neither Git nor Go. Download the file for your system:
+You don't need Git or Go for this. Choose the download for your computer; each link fetches the file from the newest [release](https://github.com/townhill/Ferratica/releases/latest).
 
-| System | File |
+| Your computer | Download |
 |---|---|
-| macOS, Apple silicon or Intel | `ferratica_<version>_macOS_universal.tar.gz` |
-| Linux, 64-bit Intel or AMD | `ferratica_<version>_linux_amd64.tar.gz` |
-| Linux, 64-bit ARM | `ferratica_<version>_linux_arm64.tar.gz` |
-| Windows 10 or 11 | `ferratica_<version>_windows_amd64.zip`, or `windows_arm64` on an ARM PC |
+| Mac, Apple silicon or Intel | [ferratica_macOS_universal.tar.gz](https://github.com/townhill/Ferratica/releases/latest/download/ferratica_macOS_universal.tar.gz) |
+| Windows 10 or 11, Intel or AMD processor (most PCs) | [ferratica_windows_amd64.zip](https://github.com/townhill/Ferratica/releases/latest/download/ferratica_windows_amd64.zip) |
+| Windows 11 on an ARM processor | [ferratica_windows_arm64.zip](https://github.com/townhill/Ferratica/releases/latest/download/ferratica_windows_arm64.zip) |
+| Linux, Intel or AMD processor | [ferratica_linux_amd64.tar.gz](https://github.com/townhill/Ferratica/releases/latest/download/ferratica_linux_amd64.tar.gz) |
+| Linux, 64-bit ARM processor | [ferratica_linux_arm64.tar.gz](https://github.com/townhill/Ferratica/releases/latest/download/ferratica_linux_arm64.tar.gz) |
 
-Unpack it, then run the program from that folder as in step 3. `checksums.txt` holds the SHA-256 of each file, and `ferratica --version` prints the release.
+If you're not sure which Windows file you need, open **Settings → System → About**: *System type* says either `x64-based processor` or `ARM-based processor`.
 
-The programs are not signed. macOS may refuse to open a downloaded one; `xattr -d com.apple.quarantine ferratica` clears its download flag. Windows may warn that the publisher is unknown; `Unblock-File .\ferratica.exe` in PowerShell clears that. While the repository is private, only people with access can download them.
+Each download unpacks into a folder of the same name, holding the program, this README and the licence. The commands below assume your browser saved the file in your Downloads folder. If it has already unpacked the file for you, skip the unpacking line.
+
+**On a Mac**, in Terminal:
+
+```bash
+cd ~/Downloads
+tar -xf ferratica_macOS_universal.tar.gz
+cd ferratica_macOS_universal
+xattr -d com.apple.quarantine ferratica
+./ferratica integrate "x*exp(x)" x
+```
+
+The `xattr` line is needed once. Ferratica isn't signed with an Apple developer certificate, so macOS blocks a downloaded copy with a message that it "cannot be opened"; this line tells macOS you trust it. If it answers `No such xattr`, there was nothing to clear and you can carry on.
+
+**On Windows**, in PowerShell (on an ARM PC, write `arm64` in place of `amd64`):
+
+```powershell
+cd $HOME\Downloads
+Expand-Archive ferratica_windows_amd64.zip -DestinationPath .
+cd ferratica_windows_amd64
+Unblock-File .\ferratica.exe
+.\ferratica.exe integrate "x*exp(x)" x
+```
+
+If you'd rather unpack it with File Explorer's **Extract All**, `ferratica.exe` ends up in a `ferratica_windows_amd64` folder inside the one Explorer creates.
+
+`Unblock-File` is needed once. Ferratica isn't signed with a code-signing certificate, so Windows may otherwise warn that the publisher is unknown. If a blue *Windows protected your PC* box appears anyway, choose **More info**, then **Run anyway**.
+
+**On Linux** (on an ARM machine, write `arm64` in place of `amd64`):
+
+```bash
+cd ~/Downloads
+tar -xf ferratica_linux_amd64.tar.gz
+cd ferratica_linux_amd64
+./ferratica integrate "x*exp(x)" x
+```
+
+From there, use the program as in step 3 above. `ferratica --version` tells you which release you have. If you'd like to check a download, each release's `checksums.txt` lists the SHA-256 of every file: compare it with `shasum -a 256` on a Mac, `sha256sum` on Linux, or `Get-FileHash` in PowerShell. While the repository is private, the links work only for people who have been given access, signed in to GitHub.
 
 ### Optional: PNG output
 

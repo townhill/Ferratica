@@ -29,10 +29,14 @@ archives:
     format_overrides:
       - goos: windows
         formats: [zip]
+    # No version in the name, so the README's
+    # releases/latest/download/<name> links always fetch the newest release.
     name_template: >-
-      {{ .ProjectName }}_{{ .Version }}_
+      {{ .ProjectName }}_
       {{- if eq .Os "darwin" }}macOS{{ else }}{{ .Os }}{{ end }}_
       {{- if eq .Arch "all" }}universal{{ else }}{{ .Arch }}{{ end }}
+    # Unpack into a folder of that name, not loose into Downloads.
+    wrap_in_directory: true
     # The licence requires every copy to carry its terms and the Required
     # Notice line, which are both in LICENSE.
     files:
