@@ -14,8 +14,6 @@ import (
 // a linear form (integrate_trig_tan_linear.go) and sin^n cos^odd times a rational function
 // (integrate_trig_sinpower_rational.go).
 
-var l4Params = []string{"a", "b", "c", "d", "e", "f", "g", "n", "p"}
-
 // l4Instantiate replaces the named parameters by numbers (word boundaries only).
 func l4Instantiate(s string, vals map[string]float64) string {
 	for name, v := range vals {

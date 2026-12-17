@@ -121,7 +121,28 @@ func differentiateParametricComplexExpr(pathExpr, parameter string) (*parametric
 	return differentiateParametricComplexAST(parsed, parameter)
 }
 
+// standaloneRealDiff is the differentiator of differentiateStandaloneRealAST, with its options.
+//
+// generalPower adds the rule for a power whose exponent is not a rational number:
+//
+//	d(f^g) = f^g * (g'*log(f) + g*f'/f),
+//
+// with its special cases g free of the variable, g*f^(g-1)*f', and f free of it, f^g*log(f)*g'
+// (f^g*g' for f = e), so that neither brings in a log or a division it does not need. On principal
+// branches f^g = exp(g*log(f)) (Corless-Jeffrey 1996, p.28), and the rule is the chain rule of that
+// exponential wherever f^g is differentiable. Only the CLI's diff (DiffExprString) turns it on. The
+// integration routes and the verifier (verifyByStandaloneDerivativeASTFallback) that differentiate
+// here too still decline such a power: enabling the rule for them changes which integrals they
+// handle and certify, which only a RUBI run can judge.
+type standaloneRealDiff struct {
+	generalPower bool
+}
+
 func differentiateStandaloneRealAST(expr ast.Expr, variable string) (ast.Expr, error) {
+	return standaloneRealDiff{}.diff(expr, variable)
+}
+
+func (d standaloneRealDiff) diff(expr ast.Expr, variable string) (ast.Expr, error) {
 	if expr == nil {
 		return zeroExprAST(), nil
 	}
@@ -137,7 +158,7 @@ func differentiateStandaloneRealAST(expr ast.Expr, variable string) (ast.Expr, e
 		}
 		return zeroExprAST(), nil
 	case *ast.UnaryExpr:
-		inner, err := differentiateStandaloneRealAST(n.Expr, variable)
+		inner, err := d.diff(n.Expr, variable)
 		if err != nil {
 			return nil, err
 		}
@@ -150,20 +171,20 @@ func differentiateStandaloneRealAST(expr ast.Expr, variable string) (ast.Expr, e
 			return nil, fmt.Errorf("unsupported unary operator %v", n.Op)
 		}
 	case *ast.BinaryExpr:
-		return differentiateStandaloneRealBinaryAST(n, variable)
+		return d.binary(n, variable)
 	case *ast.CallExpr:
-		return differentiateStandaloneRealCallAST(n, variable)
+		return d.call(n, variable)
 	default:
 		return nil, fmt.Errorf("unsupported path expression type %T", expr)
 	}
 }
 
-func differentiateStandaloneRealBinaryAST(expr *ast.BinaryExpr, variable string) (ast.Expr, error) {
-	leftDeriv, err := differentiateStandaloneRealAST(expr.Left, variable)
+func (d standaloneRealDiff) binary(expr *ast.BinaryExpr, variable string) (ast.Expr, error) {
+	leftDeriv, err := d.diff(expr.Left, variable)
 	if err != nil {
 		return nil, err
 	}
-	rightDeriv, err := differentiateStandaloneRealAST(expr.Right, variable)
+	rightDeriv, err := d.diff(expr.Right, variable)
 	if err != nil {
 		return nil, err
 	}
@@ -187,6 +208,9 @@ func differentiateStandaloneRealBinaryAST(expr *ast.BinaryExpr, variable string)
 	case ast.BinaryPow:
 		expRat, ok := evalNumericRat(expr.Right)
 		if !ok || expRat == nil {
+			if d.generalPower {
+				return generalPowerDerivativeAST(expr.Left, expr.Right, leftDeriv, rightDeriv, variable), nil
+			}
 			return nil, fmt.Errorf("unsupported non-constant exponent in path derivative")
 		}
 		if expRat.Sign() == 0 {
@@ -203,14 +227,14 @@ func differentiateStandaloneRealBinaryAST(expr *ast.BinaryExpr, variable string)
 	}
 }
 
-func differentiateStandaloneRealCallAST(expr *ast.CallExpr, variable string) (ast.Expr, error) {
+func (d standaloneRealDiff) call(expr *ast.CallExpr, variable string) (ast.Expr, error) {
 	if expr == nil || expr.Callee == nil {
 		return nil, fmt.Errorf("unsupported path function call")
 	}
 	if !containsVariable(expr, variable) {
 		return zeroExprAST(), nil
 	}
-	if deriv, ok, err := slaterSpecialDerivativeAST(expr, variable, differentiateStandaloneRealAST); ok {
+	if deriv, ok, err := slaterSpecialDerivativeAST(expr, variable, d.diff); ok {
 		if err != nil {
 			return nil, err
 		}
@@ -234,7 +258,7 @@ func differentiateStandaloneRealCallAST(expr *ast.CallExpr, variable string) (as
 		return nil, fmt.Errorf("unsupported path function call")
 	}
 	arg := expr.Args[0]
-	argDeriv, err := differentiateStandaloneRealAST(arg, variable)
+	argDeriv, err := d.diff(arg, variable)
 	if err != nil {
 		return nil, err
 	}
@@ -282,6 +306,28 @@ func differentiateStandaloneRealCallAST(expr *ast.CallExpr, variable string) (as
 		return nil, fmt.Errorf("unsupported path function %s", expr.Callee.Name)
 	}
 	return ast.NewMul(argDeriv, outer), nil
+}
+
+// generalPowerDerivativeAST is d(f^g) for an exponent g that is not a rational number, given
+// df = f' and dg = g' (see standaloneRealDiff). f and g do not both lack the variable: the caller
+// has already returned 0 for such a power.
+func generalPowerDerivativeAST(f, g, df, dg ast.Expr, variable string) ast.Expr {
+	power := func() ast.Expr { return ast.NewPower(cloneExprAST(f), cloneExprAST(g)) }
+	logF := func() ast.Expr { return ast.NewCall("log", cloneExprAST(f)) }
+	switch {
+	case !containsVariable(g, variable):
+		// g*f^(g-1)*f'
+		lowered := ast.NewPower(cloneExprAST(f), ast.NewSub(cloneExprAST(g), ast.NewNumberLiteral(big.NewRat(1, 1))))
+		return ast.NewMul(cloneExprAST(g), ast.NewMul(lowered, df))
+	case !containsVariable(f, variable):
+		// f^g*log(f)*g', and e^g*g' since log(e) = 1.
+		if sym, ok := f.(*ast.Symbol); ok && sym.Name == "e" {
+			return ast.NewMul(power(), dg)
+		}
+		return ast.NewMul(ast.NewMul(power(), logF()), dg)
+	}
+	// f^g*(g'*log(f) + g*f'/f)
+	return ast.NewMul(power(), ast.NewAdd(ast.NewMul(dg, logF()), ast.NewDiv(ast.NewMul(cloneExprAST(g), df), cloneExprAST(f))))
 }
 
 func evaluateParametricDerivativeAtPoint(pathExpr, parameter, pointExpr string) (*parametricComplexDerivative, *complexConstExpr, string, error) {

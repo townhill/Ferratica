@@ -42,11 +42,6 @@ const (
 	pfqUnitRadius   = 0.9 // |z| bound of the direct series when p = q+1
 )
 
-// isEulerGammaName reports the spelling of Euler's constant.
-func isEulerGammaName(name string) bool {
-	return strings.EqualFold(name, "EulerGamma")
-}
-
 // bigC is a complex number in big.Float parts.
 type bigC struct{ re, im *big.Float }
 

@@ -625,22 +625,3 @@ func assertParamPolyRDEIdentityConstraint(t *testing.T, A *RFMatrix, m, r int) {
 		assertRFMatrixEntry(t, A, i, m+i, -1, "A identity d")
 	}
 }
-
-func assertRFMatrixVectorZero(t *testing.T, A *RFMatrix, x []*RationalFunc) {
-	t.Helper()
-	if A == nil {
-		t.Fatalf("matrix is nil")
-	}
-	if len(x) != A.Cols {
-		t.Fatalf("vector length = %d, want %d", len(x), A.Cols)
-	}
-	for row := 0; row < A.Rows; row++ {
-		sum := rationalZero
-		for col := 0; col < A.Cols; col++ {
-			sum = sum.Add(A.Get(row, col).Mul(x[col])).Simplify()
-		}
-		if !sum.IsZero() {
-			t.Fatalf("row %d dot vector = %s, want 0", row, sum)
-		}
-	}
-}

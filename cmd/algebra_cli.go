@@ -1,14 +1,18 @@
 package cmd
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"math/big"
+	"os"
 	"regexp"
 	"strconv"
 	"strings"
 	"time"
 
+	"ferratica/internal/f64eval"
 	"ferratica/polynomial"
 
 	"github.com/spf13/cobra"
@@ -21,20 +25,24 @@ import (
 
 // algebraJSON is the object every algebra subcommand prints with --output json.
 type algebraJSON struct {
-	Input          any     `json:"input"`
-	Status         string  `json:"status"` // ok, unsupported or error
-	Result         string  `json:"result"`
-	Error          string  `json:"error,omitempty"`
-	Unit           string  `json:"unit,omitempty"`
-	Factors        any     `json:"factors,omitempty"`
-	Solutions      any     `json:"solutions,omitempty"`
-	Parameters     any     `json:"parameters,omitempty"`
-	Constants      any     `json:"constants,omitempty"`
-	Family         string  `json:"family,omitempty"`
-	Basis          any     `json:"basis,omitempty"`
-	Terms          *int    `json:"terms,omitempty"`
-	ElapsedSeconds float64 `json:"elapsed_seconds"`
-	Version        string  `json:"version"`
+	Input      any    `json:"input"`
+	Status     string `json:"status"` // ok, unsupported or error
+	Result     string `json:"result"`
+	Error      string `json:"error,omitempty"`
+	Unit       string `json:"unit,omitempty"`
+	Factors    any    `json:"factors,omitempty"`
+	Solutions  any    `json:"solutions,omitempty"`
+	Parameters any    `json:"parameters,omitempty"`
+	Constants  any    `json:"constants,omitempty"`
+	Family     string `json:"family,omitempty"`
+	Basis      any    `json:"basis,omitempty"`
+	Terms      *int   `json:"terms,omitempty"`
+	// Values, CompileSeconds and EvalSeconds are those of compile.
+	Values         []json.RawMessage `json:"values,omitempty"`
+	CompileSeconds *float64          `json:"compile_seconds,omitempty"`
+	EvalSeconds    *float64          `json:"eval_seconds,omitempty"`
+	ElapsedSeconds float64           `json:"elapsed_seconds"`
+	Version        string            `json:"version"`
 }
 
 type factorJSON struct {
@@ -67,7 +75,9 @@ func newAlgebraCommand(use, short, long string, minArgs, maxArgs int, op algebra
 --output json prints one JSON object: input, status ("ok", "unsupported" when the program
 declines the problem, "error" when it cannot read the input), result, elapsed_seconds, version,
 and the structured fields of the operation. The exit status is 1 only for status "error".
-An expression that starts with a minus sign goes after "--"; flags may still follow it.`,
+An expression that starts with a minus sign goes after "--"; flags may still follow it.
+
+` + exprFileHelp,
 		Args:          cobra.ArbitraryArgs,
 		SilenceUsage:  true,
 		SilenceErrors: true,
@@ -120,6 +130,10 @@ func runAlgebraCommand(cmd *cobra.Command, args []string, minArgs, maxArgs int, 
 	}
 	if runErr == nil && (len(args) < minArgs || (maxArgs >= 0 && len(args) > maxArgs)) {
 		runErr = fmt.Errorf("usage: %s %s", rootCmd.Name(), cmd.Use)
+	}
+	beginExprArgs(cmd)
+	if runErr == nil {
+		args, runErr = expandExprArgs(cmd, args)
 	}
 	if runErr != nil {
 		runErr = errAlgebraInput{runErr}
@@ -179,7 +193,7 @@ func oneLine(s string) string {
 func needExpr(args ...string) error {
 	for _, a := range args {
 		if err := polynomial.CheckExpressionString(a); err != nil {
-			return badInput("cannot read %q: %v", a, err)
+			return badInput("cannot read %s: %v", quoteBrief(a), err)
 		}
 	}
 	return nil
@@ -293,7 +307,7 @@ An expression without "=" is solved as expression = 0.`,
 			}
 			sides := strings.Split(args[0], "=")
 			if len(sides) > 2 {
-				return badInput("more than one = in %q", args[0])
+				return badInput("more than one = in %s", quoteBrief(args[0]))
 			}
 			if err := needExpr(sides...); err != nil {
 				return err
@@ -507,8 +521,11 @@ beyond removing zeros and ones.
 		})
 
 	newAlgebraCommand(`subs [expression] ["a=value"]...`, "Substitute expressions for symbols",
-		`All substitutions are made at once; the result is not simplified.
-  ferratica subs "x^2+a" "a=2*sin(b)"`,
+		`All substitutions are made at once; the result is not simplified. Its text is read back by
+every command, evalf included, however long it is.
+  ferratica subs "x^2+a" "a=2*sin(b)"
+  ferratica subs @tree.txt "a=2*sin(b)" "c=@value.txt" > result.txt
+A rule may name a file for its value (a=@path), or the whole rule may come from one (@path).`,
 		2, -1, func(cmd *cobra.Command, args []string, out *algebraJSON) (err error) {
 			if err := needExpr(args[0]); err != nil {
 				return err
@@ -518,7 +535,10 @@ beyond removing zeros and ones.
 				name, value, found := strings.Cut(b, "=")
 				name = strings.TrimSpace(name)
 				if !found || !polynomial.IsIdentifierString(name) {
-					return badInput("substitution %q is not of the form name=expression", b)
+					return badInput("substitution %s is not of the form name=expression", quoteBrief(b))
+				}
+				if value, err = exprArgText(cmd, value); err != nil {
+					return errAlgebraInput{err}
 				}
 				if err := needExpr(value); err != nil {
 					return err
@@ -575,12 +595,7 @@ ranked as given in --vars; --modulus p computes over GF(p) instead of the ration
 			varsFlag, _ := cmd.Flags().GetString("vars")
 			order, _ := cmd.Flags().GetString("order")
 			modulusFlag, _ := cmd.Flags().GetString("modulus")
-			var vars []string
-			for _, v := range strings.Split(varsFlag, ",") {
-				if v = strings.TrimSpace(v); v != "" {
-					vars = append(vars, v)
-				}
-			}
+			vars := splitVarsFlag(varsFlag)
 			if len(vars) == 0 {
 				return badInput("--vars is required, for example --vars x,y,z")
 			}
@@ -702,6 +717,125 @@ ranked as given in --vars; --modulus p computes over GF(p) instead of the ration
 			return nil
 		})
 	detCmd.Flags().String("matrix", "", `The matrix, as rows: "[[a,b],[c,d]]"`)
+
+	compileCmd := newAlgebraCommand("compile [expression] --vars x,y --points FILE",
+		"Compile an expression once and evaluate it in float64 at many points",
+		`The expression is compiled once into postfix bytecode run on a stack of float64 values, with every
+subexpression free of the variables folded into one constant. Each call then runs the
+instructions only: it neither reads the text nor walks or rewrites the tree again. --vars gives
+the order of the arguments, and --points names a JSON file with a list of points, each a list of
+numbers in that order:
+  ferratica compile @tree.txt --vars x,y,z,a,b,c --points points.json --output json
+  points.json: [[0.37, 0.83, 1.21, 0.9, 1.3, 0.7], [0.1, 0.2, 0.3, 0.4, 0.5, 0.6]]
+"values" holds one value per point, printed with 17 significant digits so that it reads back as
+the same float64, or null where the value is not finite. "compile_seconds" is the time to read
+and compile the expression, once, and "eval_seconds" that of the calls alone. "result" is the
+list of values, which text output prints.
+The arithmetic is IEEE double, operation by operation in the order the expression is written: the
+value of a plain double-precision evaluation of the tree, not the 256-bit value of evalf. The
+functions are those of evalf with a real float64 kernel:
+  `+strings.Join(f64eval.Functions(), ", ")+`
+and the constants pi and e. Each takes its principal value, as in evalf; a point where some value
+is not real on that branch (sqrt or log of a negative number, cbrt of a negative number, which is
+the principal z^(1/3), a negative number to a non-integer power, arcsin(2)) or not finite (a pole)
+gets null. An expression with any other function, or with the imaginary unit i, is declined with
+status "unsupported". A symbol that is not in --vars, or a point with the wrong number of
+coordinates, is an error.`,
+		1, 1, func(cmd *cobra.Command, args []string, out *algebraJSON) error {
+			varsFlag, _ := cmd.Flags().GetString("vars")
+			vars := splitVarsFlag(varsFlag)
+			if err := needVar(vars...); err != nil {
+				return err
+			}
+			seen := map[string]bool{}
+			for _, v := range vars {
+				if seen[v] {
+					return badInput("--vars names %s twice", v)
+				}
+				seen[v] = true
+			}
+			pointsPath, _ := cmd.Flags().GetString("points")
+			if strings.TrimSpace(pointsPath) == "" {
+				return badInput("--points is required: a JSON file with a list of points, such as [[0.5, 1.25]]")
+			}
+			points, err := readCompilePoints(pointsPath, len(vars))
+			if err != nil {
+				return errAlgebraInput{err}
+			}
+
+			started := time.Now()
+			prog, err := f64eval.CompileString(args[0], vars)
+			compileSeconds := time.Since(started).Seconds()
+			var syntaxErr *f64eval.SyntaxError
+			var unboundErr *f64eval.UnboundError
+			switch {
+			case errors.As(err, &syntaxErr):
+				return badInput("cannot read %s: %v", quoteBrief(args[0]), err)
+			case errors.As(err, &unboundErr):
+				return badInput("the symbol %s is not in --vars %q", unboundErr.Name, varsFlag)
+			case err != nil:
+				return err
+			}
+
+			values := make([]float64, len(points))
+			started = time.Now()
+			for i, p := range points {
+				values[i] = prog.Eval(p)
+			}
+			evalSeconds := time.Since(started).Seconds()
+
+			out.Values = make([]json.RawMessage, len(values))
+			texts := make([]string, len(values))
+			for i, v := range values {
+				texts[i] = "null"
+				if !math.IsNaN(v) && !math.IsInf(v, 0) {
+					texts[i] = strconv.FormatFloat(v, 'g', 17, 64)
+				}
+				out.Values[i] = json.RawMessage(texts[i])
+			}
+			out.Result = "[" + strings.Join(texts, ", ") + "]"
+			out.CompileSeconds, out.EvalSeconds = &compileSeconds, &evalSeconds
+			return nil
+		})
+	compileCmd.Flags().String("vars", "", "The variables, in the order of the coordinates of a point: x,y,z")
+	compileCmd.Flags().String("points", "", "JSON file: a list of points, each a list of numbers in the order of --vars")
+}
+
+// splitVarsFlag reads a comma-separated --vars.
+func splitVarsFlag(flag string) []string {
+	var vars []string
+	for _, v := range strings.Split(flag, ",") {
+		if v = strings.TrimSpace(v); v != "" {
+			vars = append(vars, v)
+		}
+	}
+	return vars
+}
+
+// readCompilePoints reads the --points of compile: a JSON list of points, each a list of nvars numbers.
+func readCompilePoints(path string, nvars int) ([][]float64, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("--points: %w", err)
+	}
+	var raw [][]*float64
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return nil, fmt.Errorf("--points: %s is not a JSON list of lists of numbers: %w", path, err)
+	}
+	points := make([][]float64, len(raw))
+	for i, p := range raw {
+		if len(p) != nvars {
+			return nil, fmt.Errorf("--points: point %d has %d coordinates, but --vars names %d variables", i, len(p), nvars)
+		}
+		points[i] = make([]float64, nvars)
+		for j, v := range p {
+			if v == nil {
+				return nil, fmt.Errorf("--points: point %d, coordinate %d is null, not a number", i, j)
+			}
+			points[i][j] = *v
+		}
+	}
+	return points, nil
 }
 
 func fillFactors(out *algebraJSON, res *polynomial.FactorResult) error {
@@ -740,8 +874,12 @@ func expandedOr(s string) string {
 }
 
 func matrixFlag(cmd *cobra.Command, out *algebraJSON) (string, error) {
-	matrix, _ := cmd.Flags().GetString("matrix")
-	out.Input = matrix
+	given, _ := cmd.Flags().GetString("matrix")
+	out.Input = given
+	matrix, err := exprArgText(cmd, given)
+	if err != nil {
+		return "", errAlgebraInput{err}
+	}
 	if !strings.HasPrefix(strings.TrimSpace(matrix), "[[") {
 		return "", badInput(`--matrix takes rows such as "[[a,b],[c,d]]", got %q`, matrix)
 	}

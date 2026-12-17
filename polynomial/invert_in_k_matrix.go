@@ -51,17 +51,6 @@ func invertModMinimalPolynomialMetered(a, minPoly *PolyOverField, algVar string,
 	return invertInKByMultiplicationMatrixMetered(a, minPoly, algVar, constantFieldNormalizer(fields), meter)
 }
 
-// invertInKByMultiplicationMatrix returns u with a·u ≡ 1 (mod minPoly), as a polynomial in
-// algVar of degree < deg(minPoly). It reports an error when a is not invertible.
-// norm bounds the representation of every intermediate in the coefficient field. It is required
-// when minPoly's coefficients themselves live in an algebraic extension: the reduction below only
-// recombines them, and Simplify is a rational-function gcd that cannot collapse c1^2 -> 3, so the
-// CONSTANT's degree would otherwise grow without bound even though its true degree is < [K:Q].
-// A nil norm reproduces the historic behaviour exactly.
-func invertInKByMultiplicationMatrix(a, minPoly *PolyOverField, algVar string, norm RFNormalizer) (*PolyOverField, error) {
-	return invertInKByMultiplicationMatrixMetered(a, minPoly, algVar, norm, nil)
-}
-
 // invertInKByMultiplicationMatrixMetered charges every column of the multiplication matrix, every
 // Bareiss intermediate and the inverse itself to meter, so an inversion whose representation
 // swells is declined with errPolynomialCoefficientWorkBudget instead of running on

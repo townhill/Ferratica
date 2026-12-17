@@ -157,14 +157,6 @@ func trigChartFormProduct(a, b expForm) (expForm, bool) {
 	return parseExpForm(ast.NewMul(a.expr(), b.expr()))
 }
 
-// trigChartAddForm adds a form to an optional accumulator.
-func trigChartAddForm(acc *expForm, f expForm) {
-	if acc == nil {
-		return
-	}
-	*acc = acc.plus(f)
-}
-
 // trigChartRead parses the integrand for one chart (kept = "sin" or "cos"); ok=false declines.
 func trigChartRead(working, theta ast.Expr, thetaStr string, beta ast.Expr, kept, variable string, params []string, laurent bool) (*trigChartIntegrand, bool) {
 	companion := "cos"

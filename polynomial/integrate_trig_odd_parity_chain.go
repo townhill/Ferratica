@@ -1210,13 +1210,8 @@ func oddParityDistributeFamilyPowers(e ast.Expr, hyperbolic bool) ast.Expr {
 	return e
 }
 
-// oddParityProductHasTrigAtom reports whether e is a product of factors (BinaryMul nodes) at least
-// one of which is a sin/cos trig atom.
-func oddParityProductHasTrigAtom(e ast.Expr) bool {
-	return oddParityProductHasFamilyAtom(e, false)
-}
-
-// oddParityProductHasFamilyAtom is oddParityProductHasTrigAtom for the circular or hyperbolic family.
+// oddParityProductHasFamilyAtom reports whether e is a product of factors (BinaryMul nodes) at least
+// one of which is an atom of the circular (sin/cos) or hyperbolic family.
 func oddParityProductHasFamilyAtom(e ast.Expr, hyperbolic bool) bool {
 	b, ok := e.(*ast.BinaryExpr)
 	if !ok || b.Op != ast.BinaryMul {
@@ -1232,13 +1227,8 @@ func oddParityProductHasFamilyAtom(e ast.Expr, hyperbolic bool) bool {
 	return has(b)
 }
 
-// oddParityDistributeIntPow returns e^k for an integer k with the power distributed over the
-// factors of the product e, collapsing the power of each trig atom.
-func oddParityDistributeIntPow(e ast.Expr, k int) ast.Expr {
-	return oddParityDistributeFamilyIntPow(e, k, false)
-}
-
-// oddParityDistributeFamilyIntPow is oddParityDistributeIntPow for the circular or hyperbolic family.
+// oddParityDistributeFamilyIntPow returns e^k for an integer k with the power distributed over the
+// factors of the product e, collapsing the power of each atom of the circular or hyperbolic family.
 func oddParityDistributeFamilyIntPow(e ast.Expr, k int, hyperbolic bool) ast.Expr {
 	if m, isMul := e.(*ast.BinaryExpr); isMul && m.Op == ast.BinaryMul {
 		return &ast.BinaryExpr{Op: ast.BinaryMul,
@@ -2623,18 +2613,6 @@ func oddParitySubstituteSym(e ast.Expr, fn, thetaStr, sym, variable string) (ast
 		return &ast.BinaryExpr{Op: n.Op, Left: l, Right: r}, true
 	}
 	return nil, false
-}
-
-// innerOutcomeFailed reports an inner integration that produced no formula.
-func innerOutcomeFailed(outcome *IntegrationOutcome, err error) bool {
-	if err != nil || outcome == nil {
-		return true
-	}
-	if outcome.Status != IntegrationStatusSuccess && outcome.Status != IntegrationStatusUnsupported {
-		return true
-	}
-	f := strings.TrimSpace(outcome.Formatted)
-	return f == "" || isNonElementaryOutputString(f) || strings.Contains(strings.ToLower(f), "non-elementary")
 }
 
 // mergeImageSquareRoots merges the top-level square-root factors F = Prod B_i^(p_i) (p_i half-integers,

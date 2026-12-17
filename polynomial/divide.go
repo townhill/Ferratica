@@ -558,12 +558,6 @@ func polyPseudoDivideWithCoefficientWorkLimitOpt(A, B *PolyOverField, maxWork in
 	return scale.Mul(Q), scale.Mul(R), nil
 }
 
-// PolyOverFieldMulWorkEstimate is polyOverFieldMulWorkEstimate for other packages (the algebraic
-// package's Hermite preparation budgets its coordinate products with it, Ferratica-k492m).
-func PolyOverFieldMulWorkEstimate(p, q *PolyOverField, limit int) int {
-	return polyOverFieldMulWorkEstimate(p, q, limit)
-}
-
 // polyOverFieldMulWorkEstimate bounds the sparse coefficient products required
 // by p*q. It deliberately saturates at limit+1: callers need a deterministic
 // routing decision, not an exact prediction of cancellations that occur only

@@ -24,17 +24,6 @@ func ratIntegerInRange(n *big.Rat, min, max int64) (int64, bool) {
 	return v, true
 }
 
-func ratInt64Exact(n *big.Rat) (num, den int64, ok bool) {
-	if n == nil {
-		return 0, 0, false
-	}
-	nNum, nDen := n.Num(), n.Denom()
-	if nNum == nil || nDen == nil || !nNum.IsInt64() || !nDen.IsInt64() {
-		return 0, 0, false
-	}
-	return nNum.Int64(), nDen.Int64(), true
-}
-
 // verifyConstantByIntegration checks if r differs from a constant by attempting
 // to verify that D(r) integrates to a constant.
 func verifyConstantByIntegration(r *RationalFunc, D *DiffOperator, field *DifferentialField) (bool, error) {

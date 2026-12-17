@@ -226,7 +226,7 @@ func TestLogPolylogDisplayKeepsPolylogArgument(t *testing.T) {
 // Real-axis behaviour (RUBI batch 22): the derivative of the answer agrees with the integrand ON the real
 // axis, with the evaluator's cut conventions, at points on both sides of every real letter, and a
 // tampered answer is refuted there. (The value of the answer jumps across the roots of a two-letter symbol,
-// where the integrand is integrable: lpAnswerJumps reports it, the project standard is the derivative.)
+// where the integrand is integrable; the project standard is the derivative.)
 func TestLogPolylogRealAxis(t *testing.T) {
 	cases := []struct {
 		expr string

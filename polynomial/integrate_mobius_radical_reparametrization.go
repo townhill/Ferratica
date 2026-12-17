@@ -125,28 +125,6 @@ func collectVariableRadicals(e ast.Expr, variable string) []variableRadical {
 	return out
 }
 
-// powerHasVariableExponent reports a power whose exponent contains the variable, e.g.
-// F^(sqrt(1-a*x)/sqrt(1+a*x)): exp(exponent*log(F)) in the tower, a transcendental generator that
-// integrandHasTranscendentalPart does not count when the base is free of the variable.
-func powerHasVariableExponent(e ast.Expr, variable string) bool {
-	switch t := e.(type) {
-	case *ast.CallExpr:
-		for _, a := range t.Args {
-			if powerHasVariableExponent(a, variable) {
-				return true
-			}
-		}
-	case *ast.BinaryExpr:
-		if t.Op == ast.BinaryPow && containsVariable(t.Right, variable) {
-			return true
-		}
-		return powerHasVariableExponent(t.Left, variable) || powerHasVariableExponent(t.Right, variable)
-	case *ast.UnaryExpr:
-		return powerHasVariableExponent(t.Expr, variable)
-	}
-	return false
-}
-
 // radicalIndexLCM is the lcm of the root indices, bounded by maxLinearRadicalReparametrizationIndex.
 func radicalIndexLCM(rads []variableRadical) (int64, bool) {
 	n := int64(1)

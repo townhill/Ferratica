@@ -40,8 +40,6 @@ func (q qext) mul(cx *ekCtx, o qext, disc *RationalFunc) qext {
 	}
 }
 
-func (q qext) add(cx *ekCtx, o qext) qext { return qext{ekAdd(cx, q.u, o.u), ekAdd(cx, q.v, o.v)} }
-
 func (q qext) inv(cx *ekCtx, disc *RationalFunc) (qext, error) {
 	norm := ekSub(cx, ekMul(cx, q.u, q.u), ekMul(cx, ekMul(cx, q.v, q.v), disc))
 	n, err := ekInv(cx, norm)

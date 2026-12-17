@@ -514,15 +514,6 @@ func affineDescentAttempt(expr ast.Expr, variable string, opts *IntegrateOptions
 	return strings.TrimSpace(formatExpr(answer)), special, true
 }
 
-// affineDescentSubstitution renders the substitution of a shipped candidate for its certificate.
-func affineDescentSubstitution(variable, u string, lambda, mu *RationalFunc) string {
-	x := fmt.Sprintf("(%s)*%s", lambda.String(), u)
-	if !mu.IsZero() {
-		x += fmt.Sprintf(" + (%s)", mu.String())
-	}
-	return fmt.Sprintf("%s = %s, d%s = (%s) d%s", variable, x, variable, lambda.String(), u)
-}
-
 // affineDescent rebuilds the integrand over u, replacing every radical's radicand by its image
 // Q_i(u) and every other occurrence of x by lambda*u + mu.
 type affineDescent struct {

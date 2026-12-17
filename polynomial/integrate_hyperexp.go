@@ -50,23 +50,6 @@ type ExpLogPart struct {
 	ExpVar   string  // The variable name for exp (e.g., "t1" for exp(x))
 }
 
-// HermiteReduceResult wraps the result of HermiteReduce for easier handling.
-type HermiteReduceResult struct {
-	GNum *PolyOverField // Numerator of the rational part g
-	GDen *PolyOverField // Denominator of the rational part g
-	HNum *PolyOverField // Numerator of h (square-free denominator part)
-	HDen *PolyOverField // Denominator of h (square-free)
-	R    *PolyOverField // Polynomial remainder (if any)
-}
-
-// ResidueReduceResult wraps the result of ResidueReduce for easier handling.
-type ResidueReduceResult struct {
-	LogParts     []LogPart      // Logarithmic parts
-	IsElementary bool           // True if elementary
-	GNum         *PolyOverField // Rational part numerator (if any)
-	GDen         *PolyOverField // Rational part denominator (if any)
-}
-
 // IntegrateHyperexponential implements the algorithm from Bronstein Chapter 5
 // for integrating rational functions over a hyperexponential monomial.
 //

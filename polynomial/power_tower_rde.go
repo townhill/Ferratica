@@ -451,20 +451,9 @@ func constantSymbolsOccurring(expr ast.Expr, constants map[string]bool) []string
 	return out
 }
 
-// freshIndeterminateName returns prefix, or prefix with a numeric suffix, avoiding every
-// symbol of expr.
-func freshIndeterminateName(expr ast.Expr, prefix string) string {
-	syms := map[string]bool{}
-	collectFreeSymbols(expr, syms)
-	name := prefix
-	for k := 1; syms[name]; k++ {
-		name = prefix + strconv.Itoa(k)
-	}
-	return name
-}
-
-// freshIndeterminateNameAvoiding is freshIndeterminateName that also avoids, and then records,
-// the names in taken (several fresh indeterminates for one build).
+// freshIndeterminateNameAvoiding returns prefix, or prefix with a numeric suffix, avoiding every
+// symbol of expr and every name in taken, and records the result in taken (several fresh
+// indeterminates for one build).
 func freshIndeterminateNameAvoiding(expr ast.Expr, prefix string, taken map[string]bool) string {
 	syms := map[string]bool{}
 	collectFreeSymbols(expr, syms)

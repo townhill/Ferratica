@@ -4,13 +4,6 @@ import (
 	"math/big"
 )
 
-// PuiseuxTerm represents a single term c * t^{ExpNum/ExpDen}.
-type PuiseuxTerm struct {
-	ExpNum int
-	ExpDen int
-	Coeff  *big.Rat
-}
-
 // PuiseuxPower is a truncated fractional power series Σ c_k t^{(k0+k)/n}.
 type PuiseuxPower struct {
 	Ramification int        // n

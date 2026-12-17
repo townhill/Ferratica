@@ -4,8 +4,7 @@ package polynomial
 //
 //	x*f^x/(a+b*f^(2*x)),   x/(1+2*e^x+e^(2*x)),   x^2/(a+b*f^(-c-d*x)+c*f^(c+d*x)).
 //
-// Every carrier is a function exp(L_k(x)) with L_k affine in x (f^w is exp(w*log f), the same reading
-// carrierLambda uses). When some carrier E = exp(L_0) satisfies L_k = m_k*L_0 identically, with m_k a
+// Every carrier is a function exp(L_k(x)) with L_k affine in x (f^w is exp(w*log f)). When some carrier E = exp(L_0) satisfies L_k = m_k*L_0 identically, with m_k a
 // nonzero integer, then carrier_k = E^m_k as an identity of VALUES (exp(m L) = exp(L)^m, NIST Handbook
 // 4.2.7 for integer m), so the integrand is a rational function of the single exponential E times a
 // polynomial in x and the existing partial-fraction/polylogarithm ladder of integrate_exp_polylog.go

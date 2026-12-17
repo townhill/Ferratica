@@ -1021,7 +1021,7 @@ var soundPreExactTheorems = map[string]bool{
 	// for constant coefficients (Bronstein, Symbolic Integration I, section 3.2, Lemma 3.2.2) H(v) is an
 	// antiderivative for every antiderivative H of the image. Derived and checked by the main session;
 	// the route's tests check D(v) and v^2 numerically for sin/cos and both eps.
-	// HYPOTHESES AND WHERE CHECKED. One argument theta, one base (scanHalfAngleTrig); f x-free and not
+	// HYPOTHESES AND WHERE CHECKED. One argument theta, one base (scanHalfAngleFamily); f x-free and not
 	// provably zero (halfAngleSlope, exact radicalStringIsZero); every primary radical of the SAME
 	// affine base with beta = +-alpha decided exactly (halfAngleRadicand), N = 2*sum(exponents) odd
 	// (halfAngleClassify); every other x-dependent factor rational (or a radical of a rational
@@ -1356,7 +1356,8 @@ var soundPreExactTheorems = map[string]bool{
 	// 4.14.1-4.14.2), so cos(m*phi) and sin(m*phi) are polynomials in cos(phi), sin(phi); tan, cot, sec,
 	// csc are their quotients. The rewrite is an identity of values of a rational function of trig calls.
 	// HYPOTHESES AND WHERE CHECKED. Every argument is an integer multiple of one base, decided exactly over
-	// Q(params) (trigCommonMultipleBase); no radicals; the variable occurs only inside the trig arguments.
+	// Q(params) (trigCommonMultipleBasePhased, which also admits a constant phase r*pi with exact sine and
+	// cosine); no radicals; the variable occurs only inside the trig arguments.
 	// ACCEPTANCE. The inner answer must Match the ORIGINAL integrand in the both-sign complex sweep or be
 	// certified by complex AD; otherwise the route declines.
 	"multiple-angle-trig-quotient": true,

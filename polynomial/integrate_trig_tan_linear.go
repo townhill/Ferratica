@@ -32,9 +32,8 @@ import (
 )
 
 const (
-	tlVar     = "zk"
-	tlMaxPow  = 3
-	tlMaxTerm = 6
+	tlVar    = "zk"
+	tlMaxPow = 3
 )
 
 type tlFactor struct {

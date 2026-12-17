@@ -285,11 +285,6 @@ func NewGeneralTowerElemFromRF(t *GeneralTower, r *polynomial.RationalFunc) *Gen
 	return elem
 }
 
-// NewGeneralTowerElemOne creates the identity element (1).
-func NewGeneralTowerElemOne(t *GeneralTower) *GeneralTowerElem {
-	return NewGeneralTowerElemFromRF(t, polynomial.NewRationalOne())
-}
-
 // GetCoeff returns the coefficient for a given multi-index.
 func (e *GeneralTowerElem) GetCoeff(idx MultiIndex) *polynomial.RationalFunc {
 	degrees := e.degrees()

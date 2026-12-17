@@ -613,7 +613,7 @@ func perPrimeCubicModel(a [4]*big.Rat, p int64) (*genus1WeierstrassModel, bool) 
 	}, true
 }
 
-// placeReductionAttempt is the record of one placeReductionFallback attempt: the scan (its orders
+// placeReductionAttempt is the record of one placeReductionAttemptFor attempt: the scan (its orders
 // are what the elementary-side construction of multi_place_generators.go gates on) and the
 // infinity-residue proof the scan ran under.
 type placeReductionAttempt struct {
@@ -621,9 +621,10 @@ type placeReductionAttempt struct {
 	InfinityZero bool
 }
 
-// placeReductionAttemptFor runs the reduction scan under the same structural preconditions as
-// placeReductionFallback and returns everything it computed. nil means the preconditions failed and
-// nothing ran.
+// placeReductionAttemptFor is the call site's entry into the reduction from Phase D's decline. It
+// tests the cheap structural preconditions BEFORE paying for the residues at infinity (deg+1
+// norms), runs the reduction scan, and returns everything it computed. nil means the
+// preconditions failed and nothing ran.
 func placeReductionAttemptFor(
 	latticeBundle *CommonResidueLatticeCertification,
 	A *AlgebraicFunction,
@@ -647,26 +648,6 @@ func placeReductionAttemptFor(
 			latticeBundle.Field, latticeBundle.Lattice, A, DPrime, den, basis, Rz, infinityZero),
 		InfinityZero: infinityZero,
 	}
-}
-
-// placeReductionFallback is the call site's entry into the reduction from Phase D's decline. It
-// tests the cheap structural preconditions BEFORE paying for the residues at infinity (deg+1
-// norms), then hands the proved-zero flag to CertifyResidueLatticeNonTorsionByPlaceReduction.
-func placeReductionFallback(
-	latticeBundle *CommonResidueLatticeCertification,
-	A *AlgebraicFunction,
-	DPrime, den *polynomial.PolyOverField,
-	f *AlgebraicFunction,
-	basis *IntegralBasis,
-	D *polynomial.DiffOperator,
-	field *polynomial.DifferentialField,
-	Rz *polynomial.PolyOverField,
-) (*MixedResidueCertificate, bool) {
-	attempt := placeReductionAttemptFor(latticeBundle, A, DPrime, den, f, basis, D, field, Rz)
-	if attempt == nil || attempt.Scan == nil {
-		return nil, false
-	}
-	return attempt.Scan.Certificate, attempt.Scan.Certificate != nil
 }
 
 // placeReductionCrossOrbit reports whether direction j couples residues from more than one orbit.

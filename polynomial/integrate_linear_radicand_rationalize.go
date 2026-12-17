@@ -155,8 +155,8 @@ func tryIntegrateLinearRadicandRationalize(expr ast.Expr, variable string) (stri
 // linearRadicandOccurrenceFraction returns the (p, q) exponent fraction (base^(p/q)) that node n
 // represents if it is a candidate linear-radicand occurrence (sqrt/cbrt call, or a fractional
 // integer-power BinaryExpr) whose base DEPENDS on variable, along with the radicand base and
-// whether it matched at all. Mirrors constantRadicalOccurrenceFraction, but requires the
-// complementary condition (variable-DEPENDENT radicand, rather than variable-free).
+// whether it matched at all. It is radicalOccurrenceFraction (integrate_constant_radical_rewrite.go)
+// with a variable-DEPENDENT radicand.
 func linearRadicandOccurrenceFraction(n ast.Expr, variable string) (base ast.Expr, p, q int, ok bool) {
 	switch e := n.(type) {
 	case *ast.CallExpr:

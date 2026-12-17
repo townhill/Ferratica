@@ -128,24 +128,10 @@ func trigReduceMultipleAngles(e ast.Expr, variable string) (ast.Expr, bool) {
 	return rewrite(e), true
 }
 
-// trigCommonMultipleBase finds phi with args[j] = m_j*phi, m_j integers, phi = args[0]/D (D the lcm
-// of the denominators of the ratios args[j]/args[0]). The ratio test is exact: beta_j/beta_0 must be
-// a rational constant q_j over Q(params) and alpha_j - q_j*alpha_0 must vanish.
-func trigCommonMultipleBase(args []ast.Expr, variable string, params []string) (ast.Expr, []int, bool) {
-	base, multiples, phases, ok := trigCommonMultipleBasePhased(args, variable, params)
-	if !ok {
-		return nil, nil, false
-	}
-	for _, ph := range phases {
-		if ph.Sign() != 0 {
-			return nil, nil, false
-		}
-	}
-	return base, multiples, true
-}
-
-// trigCommonMultipleBasePhased is trigCommonMultipleBase that also admits a constant PHASE: args[j] =
-// m_j*phi + r_j*pi with r_j rational of denominator 1, 2, 3, 4 or 6, whose sine and cosine are exact
+// trigCommonMultipleBasePhased finds phi with args[j] = m_j*phi + r_j*pi, m_j integers, phi =
+// args[0]/D (D the lcm of the denominators of the ratios args[j]/args[0]). The ratio test is exact:
+// beta_j/beta_0 must be a rational constant q_j over Q(params) and alpha_j - q_j*alpha_0 must vanish.
+// The constant PHASE r_j is rational of denominator 1, 2, 3, 4 or 6, whose sine and cosine are exact
 // (NIST Handbook 4.3); the phase is returned as r_j. The ratio test stays exact over Q(params); the
 // phase is read numerically and confirmed to be such an r_j*pi at 1e-13, and every route using it
 // checks its final answer against the original integrand.

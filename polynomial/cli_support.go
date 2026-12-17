@@ -87,13 +87,15 @@ func mapExprAST(e ast.Expr, f func(ast.Expr) ast.Expr) ast.Expr {
 }
 
 // DiffExprString differentiates expr with respect to variable by the chain rule on the parsed
-// expression and removes the neutral elements (0 + u, 1*u, u^1).
+// expression and removes the neutral elements (0 + u, 1*u, u^1). A power with a non-constant
+// exponent is differentiated by the general rule d(f^g) = f^g*(g'*log(f) + g*f'/f), with its
+// special cases (standaloneRealDiff).
 func DiffExprString(expr, variable string) (string, error) {
 	parsed, err := parseStandaloneExpr(expr)
 	if err != nil {
 		return "", err
 	}
-	d, err := differentiateStandaloneRealAST(parsed, variable)
+	d, err := standaloneRealDiff{generalPower: true}.diff(parsed, variable)
 	if err != nil {
 		return "", err
 	}

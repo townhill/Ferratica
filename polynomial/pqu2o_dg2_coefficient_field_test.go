@@ -171,27 +171,6 @@ func pqu2oRequireElementaryVerified(t *testing.T, kind, src string) *Integration
 	return res
 }
 
-// pqu2oRequireNoWrongPositive asserts the core never reports an elementary answer whose
-// derivative differs from the integrand. A decline (error) or a non-elementary verdict is allowed
-// only when allowNegative is set.
-func pqu2oRequireNoWrongPositive(t *testing.T, kind, src string, allowNegative bool) {
-	t.Helper()
-	res, fNum, fDen, field, err := pqu2oCore(t, kind, src)
-	if err != nil || res == nil {
-		return
-	}
-	if !res.IsElementary {
-		if !allowNegative {
-			t.Fatalf("%s: unexpected non-elementary verdict", src)
-		}
-		return
-	}
-	ok, msg := pqu2oExactlyVerified(t, res, fNum, fDen, field)
-	if !ok {
-		t.Fatalf("%s: WRONG elementary answer: %s\nresult: %s", src, msg, FormatIntegrationResult(res, field.GetTopVariable()))
-	}
-}
-
 // pqu2oBuilderWithLower builds Q(x)(lower)(top): a lower extension below the monomial under
 // test, so the coefficient field k of the top monomial contains a non-elementary integrand.
 func pqu2oBuilderWithLower(t *testing.T, lowerKind, lowerArg, topKind string) *FieldBuilder {

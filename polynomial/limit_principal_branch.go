@@ -297,11 +297,6 @@ func limitAssembleSqrt(split limitSqrtSplit, signedS ast.Expr) ast.Expr {
 	return out
 }
 
-// limitSqrtOfSquares is the sqrt rewrite of one radicand for a real variable.
-func limitSqrtOfSquares(radicand ast.Expr, variable string) (ast.Expr, bool) {
-	return limitSqrtOfSquaresAt(radicand, variable, nil)
-}
-
 // limitSqrtOfSquaresAt is the sqrt rewrite of one radicand; ok is false when it does not apply.
 // point is nil for a real variable and the non-real limit point otherwise.
 func limitSqrtOfSquaresAt(radicand ast.Expr, variable string, point ast.Expr) (ast.Expr, bool) {
@@ -315,16 +310,10 @@ func limitSqrtOfSquaresAt(radicand ast.Expr, variable string, point ast.Expr) (a
 	return limitAssembleSqrt(split, nil), true
 }
 
-// limitSqrtOfPerfectSquareRational is the rewrite for a radicand that is a rational function of the
-// variable and a perfect square in Q(params)(x) without being written as a power:
+// limitSqrtOfPerfectSquareRationalAt is the rewrite for a radicand that is a rational function of
+// the variable and a perfect square in Q(params)(x) without being written as a power:
 // sqrt(x^2 + 2*x + 1) = |x + 1|. The root comes from the builder's own square detection
-// (tryPerfectNthRootInField), and is real because variables and parameters are.
-func limitSqrtOfPerfectSquareRational(radicand ast.Expr, variable string) (ast.Expr, bool) {
-	return limitSqrtOfPerfectSquareRationalAt(radicand, variable, nil)
-}
-
-// limitSqrtOfPerfectSquareRationalAt is limitSqrtOfPerfectSquareRational for a limit point. At a
-// real variable (point nil) the root is real and the result is abs(root); at a non-real point the
+// (tryPerfectNthRootInField). At a real variable (point nil) the root is real and the result is abs(root); at a non-real point the
 // variable is complex, the root need not be real, and the result is sigma*root with the sign
 // sigma of Re root(point) (limitSqrtOfComplexSquare).
 func limitSqrtOfPerfectSquareRationalAt(radicand ast.Expr, variable string, point ast.Expr) (ast.Expr, bool) {

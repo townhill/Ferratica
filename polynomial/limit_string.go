@@ -922,18 +922,6 @@ func argIsUnboundedAtPoint(arg ast.Expr, variable string, point ast.Expr, dir st
 	return lim == limitPositiveInfinity || lim == limitNegativeInfinity || lim == limitDoesNotExist
 }
 
-func flattenMulAST(expr ast.Expr, out *[]ast.Expr) {
-	if out == nil {
-		return
-	}
-	if b, ok := expr.(*ast.BinaryExpr); ok && b != nil && b.Op == ast.BinaryMul {
-		flattenMulAST(b.Left, out)
-		flattenMulAST(b.Right, out)
-		return
-	}
-	*out = append(*out, expr)
-}
-
 // flattenMulDivAST flattens products and quotients into a factor list, reading
 // a/b as a * (1/b).
 func flattenMulDivAST(expr ast.Expr, out *[]ast.Expr) {

@@ -15,7 +15,7 @@ package polynomial
 // from below) in every interval cut out by the real critical points of the logarithm and polylogarithm
 // arguments and next to each of them. The continuity of the answer across a critical point where the
 // integrand is integrable is NOT required (it is the standard of this project that the derivative is right
-// at every real x where the integrand is defined); lpAnswerJumps reports those jumps for diagnosis.
+// at every real x where the integrand is defined).
 
 import (
 	"math"
@@ -39,7 +39,6 @@ const (
 	lpScanRange   = 30.0
 	lpScanStep    = 0.0137
 	lpRealAxisTol = 1e-6
-	lpJumpTol     = 1e-5
 	lpMaxCrit     = 24
 )
 
@@ -234,51 +233,4 @@ func lpCheckRealSet(iast, aast ast.Expr, expr, answer, variable string, env map[
 		return lpNoRealSample
 	}
 	return ""
-}
-
-// lpIsPole: the integrand grows at least like 1/|x - c| towards c (a factor of 100 per three decades).
-func lpIsPole(iast ast.Expr, variable string, env map[string]complex128, c float64) bool {
-	for _, sgn := range []float64{1, -1} {
-		far, ok1 := lpRealValue(iast, variable, env, c+sgn*1e-6)
-		near, ok2 := lpRealValue(iast, variable, env, c+sgn*1e-9)
-		if !ok1 || !ok2 {
-			return true // undefined at the point: not an integrable crossing we can test
-		}
-		if cmplx.Abs(near) > 100*cmplx.Abs(far) {
-			return true
-		}
-	}
-	return false
-}
-
-// lpJump is a real critical point at which the answer is discontinuous although the integrand is
-// integrable there.
-type lpJump struct {
-	At   float64
-	Size float64
-}
-
-// lpAnswerJumps lists, for one parameter set, the real critical points where the answer's value jumps
-// across a point at which the integrand is not a pole (diagnosis only, see the file comment).
-func lpAnswerJumps(expr, answer, variable string, env map[string]complex128) []lpJump {
-	iast, e1 := parser.Parse(expr)
-	aast, e2 := parser.Parse(answer)
-	if len(e1) > 0 || len(e2) > 0 {
-		return nil
-	}
-	var args []ast.Expr
-	lpCollectArgs(aast, &args)
-	lpCollectArgs(iast, &args)
-	var out []lpJump
-	for _, c := range lpCriticalPoints(args, variable, env) {
-		if lpIsPole(iast, variable, env, c) {
-			continue
-		}
-		l, okL := lpRealValue(aast, variable, env, c-1e-9)
-		r, okR := lpRealValue(aast, variable, env, c+1e-9)
-		if okL && okR && cmplx.Abs(r-l) > lpJumpTol*(1+cmplx.Abs(l)) {
-			out = append(out, lpJump{At: c, Size: cmplx.Abs(r - l)})
-		}
-	}
-	return out
 }

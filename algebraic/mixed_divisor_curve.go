@@ -226,9 +226,6 @@ func (c *MixedRadicalCurve) buildExtension() *AlgebraicExtension {
 // Genus returns the geometric genus of K.
 func (c *MixedRadicalCurve) Genus() int { return c.genus }
 
-// Degree returns n = [K : k(θ)].
-func (c *MixedRadicalCurve) Degree() int { return c.n }
-
 // InfinityChartShift returns c = ⌈deg g / n⌉: a factor at infinity is a polynomial in the chart
 // variable Y = y/θ^c (written with the curve's y variable).
 func (c *MixedRadicalCurve) InfinityChartShift() int { return c.c }

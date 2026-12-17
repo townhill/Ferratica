@@ -2,7 +2,6 @@ package polynomial
 
 import (
 	"fmt"
-	"math/big"
 	"strings"
 
 	"ferratica/ast"
@@ -419,12 +418,6 @@ func integrateEvenQuadraticWithFormalCoefficient(expr ast.Expr, variable string,
 	return strings.Join(parts, " + "), len(parts) != 0
 }
 
-// collectRationalOverEvenQuadraticDenominatorFactors flattens denExpr's multiplicative chain and
-// classifies each factor as: an x-free constant (folded into unit), the bare-variable power u^k (at
-// most one such factor), or the single Pow(Qbase, n)/bare-Qbase factor whose base is an EVEN
-// quadratic in `variable` with x-free coefficients and no linear term. Any other x-dependent shape
-// (a second distinct quadratic-like factor, a non-affine/non-quadratic factor, a variable-power
-// factor appearing twice, ...) is unrecognized, so the caller must decline entirely.
 // factorEvenQuadraticPowerDenominator factors a denominator polynomial (in `variable`, coefficients
 // in the parameter field) as  den = leadC · u^k · (u^2 + rho)^n , returning k (the multiplicity of
 // the u=0 pole), rho (= B0/B2 of the even quadratic, normalized monic), n, and leadC. It requires
@@ -483,106 +476,6 @@ func factorEvenQuadraticPowerDenominator(den *PolyOverField, variable string) (k
 		return 0, nil, 0, nil, false
 	}
 	return k, rho, n, leadC, true
-}
-
-// field-builder factorization above, but this documents the exact shape and may back a fast path.
-//
-//nolint:unused // retained as the structural (literal-AST) detector; the active path is the
-func collectRationalOverEvenQuadraticDenominatorFactors(denExpr ast.Expr, variable string, fb *FieldBuilder) (k int, B2, B0 *RationalFunc, n int, qBaseAST ast.Expr, unit *RationalFunc, ok bool) {
-	flat := flattenMulASTFactors(denExpr)
-	unit = rationalOne
-	kSeen := false
-	qSeen := false
-	for _, f := range flat {
-		if f == nil {
-			return 0, nil, nil, 0, nil, nil, false
-		}
-		if !containsVariable(f, variable) {
-			constRF, okc := buildXFreeRationalFuncViaBuilder(f, variable, fb)
-			if !okc || constRF == nil || constRF.IsZero() {
-				return 0, nil, nil, 0, nil, nil, false
-			}
-			unit = unit.Mul(constRF).Simplify()
-			continue
-		}
-		base := f
-		exp := 1
-		if pw, isPow := f.(*ast.BinaryExpr); isPow && pw.Op == ast.BinaryPow {
-			nRat, litOK := extractSimpleRationalLiteral(pw.Right)
-			if !litOK || nRat == nil || !nRat.IsInt() {
-				return 0, nil, nil, 0, nil, nil, false
-			}
-			nInt := nRat.Num()
-			if nInt.Sign() <= 0 || nInt.Cmp(big.NewInt(40)) > 0 {
-				return 0, nil, nil, 0, nil, nil, false
-			}
-			exp = int(nInt.Int64())
-			base = pw.Left
-		}
-		if sym, isSym := base.(*ast.Symbol); isSym && sym.Name == variable {
-			if kSeen {
-				return 0, nil, nil, 0, nil, nil, false
-			}
-			kSeen = true
-			k = exp
-			continue
-		}
-		if qSeen {
-			return 0, nil, nil, 0, nil, nil, false
-		}
-		b2, b0, qOK := evenQuadraticCoeffsRFViaBuilder(base, variable, fb)
-		if !qOK {
-			return 0, nil, nil, 0, nil, nil, false
-		}
-		qSeen = true
-		B2, B0 = b2, b0
-		n = exp
-		qBaseAST = base
-	}
-	if !qSeen {
-		return 0, nil, nil, 0, nil, nil, false
-	}
-	if unit == nil || unit.IsZero() {
-		return 0, nil, nil, 0, nil, nil, false
-	}
-	return k, B2, B0, n, qBaseAST, unit, true
-}
-
-// evenQuadraticCoeffsRFViaBuilder mirrors linearRadicandAffineCoeffsRFViaBuilder's detection
-// boundary (x-free coefficients, radical-free, built through the SHARED builder fb so any tagged
-// constant like a bare "e"/"pi" stays restorable via fb.FormatWithSubstitution), but requires base
-// to be a genuine EVEN quadratic B2·variable^2+B0 in `variable`: degree exactly 2, zero linear
-// coefficient, and both B2 and B0 nonzero.
-func evenQuadraticCoeffsRFViaBuilder(base ast.Expr, variable string, fb *FieldBuilder) (B2, B0 *RationalFunc, ok bool) {
-	rf, err := fb.BuildNormalized(base)
-	if err != nil || rf == nil || fb.Field == nil || len(fb.Field.Extensions) != 0 {
-		return nil, nil, false
-	}
-	if rf.Den == nil || !rf.Den.IsConstant() || rf.Den.Const == nil || rf.Den.Const.Sign() == 0 {
-		return nil, nil, false
-	}
-	denInv := new(big.Rat).Inv(new(big.Rat).Set(rf.Den.Const))
-	gPoly := rf.Num.Mul(NewPolyConst(denInv))
-	pof := convertPolyMVToPolyOverField(gPoly, variable)
-	if pof == nil || pof.Degree() != 2 {
-		return nil, nil, false
-	}
-	b2RF := coeffAtPolyOverField(pof, 2)
-	if b2RF == nil || b2RF.IsZero() {
-		return nil, nil, false
-	}
-	b1RF := coeffAtPolyOverField(pof, 1)
-	if b1RF != nil && !b1RF.IsZero() {
-		return nil, nil, false
-	}
-	b0RF := pof.Const
-	if b0RF == nil {
-		b0RF = rationalZero
-	}
-	if b0RF.IsZero() {
-		return nil, nil, false
-	}
-	return b2RF, b0RF, true
 }
 
 // rationalOverEvenQuadraticAtoms returns the finite set of non-constant polynomial "atoms" that can

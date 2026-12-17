@@ -201,14 +201,6 @@ func algPow(cx *ekCtx, a talg, n int) (talg, error) {
 	return out, nil
 }
 
-// constantOf reads an element of K (only the first component, free of w).
-func (a talg) constantOf(cx *ekCtx) (*RationalFunc, bool) {
-	if !a[1].isZero() || !a[2].isZero() || !a[3].isZero() {
-		return nil, false
-	}
-	return a[0].constant(cx)
-}
-
 // linearOf reads a polynomial of exact degree one in w (only the first component).
 func (a talg) linearOf(cx *ekCtx) (ekPoly, bool) {
 	if !a[1].isZero() || !a[2].isZero() || !a[3].isZero() {

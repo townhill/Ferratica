@@ -50,6 +50,10 @@ still be given after the expression and the variable:
   ferratica integrate -- "-x*sin(x)" x
   ferratica integrate -- "-x*sin(x)" x --output latex
 
+An integrand may also be read from a file, as @path, or from standard input, as @-:
+  ferratica integrate @integrand.txt x --output json
+White space around the contents is ignored; "input" in --output json is then the integrand read.
+
 Time limit. A search that has not finished after --time-limit (20s unless given; 0 means no limit) is
 stopped, and the integral is reported as undecided, with a note that says so: a stopped search is
 never a verdict. With --trace or --steps there is no limit unless the flag is given.
@@ -98,6 +102,10 @@ Conventions of the evaluator, the ones the integrator's answers are written in:
 	RunE: func(cmd *cobra.Command, args []string) error {
 		args, err := flagsAfterDash(cmd, args)
 		if err != nil {
+			return err
+		}
+		beginExprArgs(cmd)
+		if args, err = expandExprArgs(cmd, args); err != nil {
 			return err
 		}
 		expr, varName, err := parseIntegralArgs(args)

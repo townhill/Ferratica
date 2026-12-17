@@ -18,7 +18,17 @@ Use 'ferratica integrate' to compute integrals, or
 The algebra operations are also subcommands, one problem per process: expand,
 factor, simplify, solve, dsolve, laplace, ilaplace, ztrans, apart, limit,
 series, gcd, resultant, factorint, groebner and others listed below. Each takes --output json and then
-prints one JSON object; 'ferratica evalf' evaluates any result.`,
+prints one JSON object; 'ferratica evalf' evaluates any result, and
+'ferratica compile' evaluates an expression in float64 at many points.
+
+Expressions from files. Any expression argument of any subcommand may be written
+@path, which stands for the contents of that file, or @-, which reads standard
+input (once per command). No expression starts with @, so this changes the
+meaning of nothing else. It is the way to pass an expression longer than the
+system's limit on one argument (128 KiB on Linux):
+  ferratica subs @tree.txt "a=2*sin(b)" > result.txt
+  ferratica evalf @result.txt --eval-points points.json
+  ferratica expand "(x+y+z+w)^32" | ferratica evalf @- --eval-points p.json`,
 }
 
 func init() {

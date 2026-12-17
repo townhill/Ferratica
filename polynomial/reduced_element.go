@@ -310,45 +310,6 @@ func divideBySqPlusOnePower(p *PolyOverField, n int, fieldVar string) *PolyOverF
 	return current
 }
 
-// ReducedElementFromValuation creates a k⟨t⟩ element from a polynomial
-// that may have (t²+1) factors in coefficient denominators.
-// This converts from the old representation to the new one.
-func ReducedElementFromValuation(p *PolyOverField, fieldVar string) *ReducedElement {
-	if p == nil || p.IsZero() {
-		return NewReducedElementZero(fieldVar)
-	}
-
-	// Check coefficient denominators for (t²+1) factors
-	maxDenPower := 0
-
-	for t := p.Head; t != nil; t = t.Next {
-		if t.Coeff != nil && !t.Coeff.IsZero() {
-			power := countTSquaredPlusOnePower(t.Coeff.Den, fieldVar)
-			if power > maxDenPower {
-				maxDenPower = power
-			}
-		}
-	}
-
-	if p.Const != nil && !p.Const.IsZero() {
-		power := countTSquaredPlusOnePower(p.Const.Den, fieldVar)
-		if power > maxDenPower {
-			maxDenPower = power
-		}
-	}
-
-	if maxDenPower == 0 {
-		// No (t²+1) in denominators, it's just a polynomial
-		return NewReducedElementFromPoly(p, fieldVar)
-	}
-
-	// Clear denominators by multiplying by (t²+1)^maxDenPower
-	tSqPlusOne := createTSquaredPlusOne(fieldVar)
-	cleared := p.Mul(polyPowHypertan(tSqPlusOne, maxDenPower))
-
-	return NewReducedElement(cleared, maxDenPower, fieldVar)
-}
-
 // ReducedElementFromFraction creates a k⟨t⟩ element from a fraction num/den
 // where den may contain (t²+1) factors.
 // Computes how many times (t²+1) divides den and represents as num / (t²+1)^m.

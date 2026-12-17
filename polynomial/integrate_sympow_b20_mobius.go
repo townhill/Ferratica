@@ -34,8 +34,6 @@ import (
 // maxMobiusPolyDegree bounds the degree of the polynomial cofactor expanded in t (a cost guard, CLAUDE.md §7).
 const maxMobiusPolyDegree = 8
 
-type mobiusLinear struct{ a, b ast.Expr } // a + b*x
-
 func spPolyMul(p, q []ast.Expr) []ast.Expr {
 	out := make([]ast.Expr, len(p)+len(q)-1)
 	for i := range out {
@@ -133,11 +131,6 @@ func (g *mobiusGeometry) image(base ast.Expr) (c0, c1 ast.Expr, ok bool) {
 // bMinusFT is b - f*t.
 func (g *mobiusGeometry) bMinusFT(t ast.Expr) ast.Expr {
 	return ast.NewSub(cloneExprAST(g.b), ast.NewMul(cloneExprAST(g.f), t))
-}
-
-// unitRatio is X^p / (Y^p) written as a ratio of two powers of equal-valued bases.
-func unitRatio(x, y, p ast.Expr) ast.Expr {
-	return ast.NewDiv(ast.NewPower(cloneExprAST(x), cloneExprAST(p)), ast.NewPower(cloneExprAST(y), cloneExprAST(p)))
 }
 
 func exprInt(e ast.Expr, eng *sfbpEngine) (int64, bool) {

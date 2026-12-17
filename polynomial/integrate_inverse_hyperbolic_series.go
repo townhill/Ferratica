@@ -177,13 +177,6 @@ func ihsAddCoef(a, b ast.Expr) ast.Expr {
 	return ast.NewAdd(a, b)
 }
 
-func ihsMulCoef(a, b ast.Expr) ast.Expr {
-	if a == nil || b == nil {
-		return nil
-	}
-	return ast.NewMul(a, b)
-}
-
 func ihsPolyMul(p, q ihsPoly) (ihsPoly, bool) {
 	var out ihsPoly
 	for i := range p {

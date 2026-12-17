@@ -160,14 +160,9 @@ func isConstantParametricRadicand(base ast.Expr, variable string) bool {
 	return false
 }
 
-// constantRadicalOccurrenceFraction returns the (p, q) exponent fraction (base^(p/q)) that node
-// represents if it is a candidate constant-radical occurrence (sqrt/cbrt call, or a fractional
-// integer-power BinaryExpr), along with the radicand base and whether it matched at all.
-func constantRadicalOccurrenceFraction(n ast.Expr, variable string) (base ast.Expr, p, q int, ok bool) {
-	return radicalOccurrenceFraction(n, func(radicand ast.Expr) bool { return isConstantParametricRadicand(radicand, variable) })
-}
-
-// radicalOccurrenceFraction is constantRadicalOccurrenceFraction for the radicands accept admits.
+// radicalOccurrenceFraction returns the (p, q) exponent fraction (base^(p/q)) that node n
+// represents if it is a radical occurrence (sqrt/cbrt call, or a fractional integer-power
+// BinaryExpr) whose radicand accept admits, along with the radicand base and whether it matched.
 func radicalOccurrenceFraction(n ast.Expr, accept func(ast.Expr) bool) (base ast.Expr, p, q int, ok bool) {
 	switch e := n.(type) {
 	case *ast.CallExpr:

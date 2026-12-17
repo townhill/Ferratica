@@ -67,7 +67,7 @@ import (
 // HYPOTHESES AND WHERE EACH IS CHECKED (every decision is exact; no floating point):
 //   - all calls to sin/cos/csc/sec share ONE argument theta (formatExpr string equality), and sin
 //     and cos do not both occur (csc counts as sin, sec as cos), so C never occurs and the
-//     integrand is a function of T(theta) and radicals of R only: scanHalfAngleTrig;
+//     integrand is a function of T(theta) and radicals of R only: scanHalfAngleFamily;
 //   - f = dtheta/dx (DifferentiateString) parses, is free of x, and is not provably 0
 //     (radicalStringIsZero, an exact test in Q(symbols)): halfAngleSlope;
 //   - the radical factors (sqrt(.), or base^q with q a non-integer rational whose denominator is

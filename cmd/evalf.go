@@ -35,7 +35,11 @@ with a minus sign goes after "--", like the integrand of 'integrate'.
 The points file, the form of the values and the conventions of every function are those of
 'integrate --eval-points' (see 'ferratica integrate --help'). Every symbol of the
 expression must be bound by each point. --variable names the symbol that varies between the
-points; the roots of a sum over roots are then isolated once per set of the other values.`,
+points; the roots of a sum over roots are then isolated once per set of the other values.
+
+` + exprFileHelp + `
+  ferratica subs @tree.txt "a=2*sin(b)" > result.txt
+  ferratica evalf @result.txt --eval-points points.json`,
 	Args: func(cmd *cobra.Command, args []string) error {
 		if cmd.ArgsLenAtDash() >= 0 && len(args) >= 1 {
 			return nil // flags may follow the expression after "--": RunE reads them (flagsAfterDash)
@@ -58,8 +62,13 @@ points; the roots of a sum over roots are then isolated once per set of the othe
 		if err != nil {
 			return err
 		}
+		beginExprArgs(cmd)
+		text, err := exprArgText(cmd, args[0])
+		if err != nil {
+			return err
+		}
 		started := time.Now()
-		expr, variable := stripIntegralPrefix(args[0])
+		expr, variable := stripIntegralPrefix(text)
 		if evalfVariableFlag != "" {
 			variable = evalfVariableFlag
 		}

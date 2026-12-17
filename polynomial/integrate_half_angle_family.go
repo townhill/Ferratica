@@ -67,11 +67,6 @@ var halfAngleHyperbolicFamily = halfAngleFamily{
 	method:     "hyperbolic-half-angle-radical-rational",
 }
 
-// scanHalfAngleTrig is scanHalfAngleFamily for the circular family.
-func scanHalfAngleTrig(root ast.Expr, variable string) (halfAngleScan, bool) {
-	return scanHalfAngleFamily(root, variable, halfAngleCircularFamily)
-}
-
 // scanHalfAngleFamily finds every call of the family's bases or their reciprocals whose argument
 // depends on the variable. They must share one argument (formatExpr string equality) and use only
 // one of the two bases; a reciprocal counts as its base. Any other function of the variable is left

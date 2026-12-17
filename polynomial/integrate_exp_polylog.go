@@ -175,29 +175,6 @@ func epIntExponent(e ast.Expr) (int, bool) {
 	return 0, false
 }
 
-// carrierLambda is D log(node) for a carrier node, an x-free expression.
-func (r *epReader) carrierLambda(e ast.Expr) epK {
-	if name, c := epCallName(e); name == "exp" {
-		s, _, ok := r.affine(c.Args[0])
-		if !ok {
-			epFail("carrier argument not affine")
-		}
-		return s
-	}
-	b, ok := e.(*ast.BinaryExpr)
-	if !ok || b.Op != ast.BinaryPow {
-		epFail("carrier shape")
-	}
-	if r.free(b.Left) {
-		s, _, okA := r.affine(b.Right)
-		if !okA {
-			epFail("carrier exponent not affine")
-		}
-		return r.ctx.epMul(s, r.ctx.fromAST(ast.NewLog(cloneExprAST(b.Left))))
-	}
-	return r.ctx.epMul(r.ctx.fromAST(b.Right), r.carrierLambda(b.Left))
-}
-
 // setup decides the mode, the base and T for the whole integrand.
 func (r *epReader) setup(e ast.Expr) {
 	var args []ast.Expr

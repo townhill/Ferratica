@@ -426,12 +426,6 @@ func RischDEParametric(a, b, g *PolyOverField, cList []*PolyOverField, D *DiffOp
 	return rischDEParametricCh7(a, b, g, cList, D, fieldVar, n, field)
 }
 
-// rischDEParametricGeneral is RischDEParametric without the historic hypertangent redispatch; the
-// Chapter 7 driver treats every monomial kind itself, so the two are now the same.
-func rischDEParametricGeneral(a, b, g *PolyOverField, cList []*PolyOverField, D *DiffOperator, fieldVar string, n int, field *DifferentialField) (*PolyOverField, []*RationalFunc, bool, error) {
-	return rischDEParametricCh7(a, b, g, cList, D, fieldVar, n, field)
-}
-
 // getCoeffAtDegree extracts the coefficient of t^deg from a PolyOverField.
 // Returns rationalZero if the degree is not present.
 func getCoeffAtDegree(p *PolyOverField, deg int) *RationalFunc {
@@ -1625,55 +1619,6 @@ func mergeFixedParamAssignments(current, fixed []*RationalFunc) ([]*RationalFunc
 		}
 	}
 	return newlyFixed, true
-}
-
-// updateConstraints updates the RHS polynomials when parameters are fixed.
-//
-// When solving for coefficient hⱼ fixes parameter cᵢ = vᵢ, we need to:
-// 1. Move cᵢ's contribution from parametric to non-parametric RHS: g' = g + vᵢ·wᵢ
-// 2. Remove wᵢ from the parametric list (or set to zero)
-//
-// Parameters:
-//   - g: Current non-parametric RHS polynomial
-//   - wList: Current parametric term polynomials
-//   - fixedParams: Values for each fixed parameter (nil if not yet fixed)
-//
-// Returns:
-//   - Updated g (with fixed parameter contributions absorbed)
-//   - Updated wList (with fixed parameters zeroed out)
-func updateConstraints(g *PolyOverField, wList []*PolyOverField, fixedParams []*RationalFunc) (*PolyOverField, []*PolyOverField) {
-	if g == nil {
-		g = NewPolyOverFieldZero()
-	}
-
-	newG := g
-	newW := make([]*PolyOverField, len(wList))
-	copy(newW, wList)
-
-	for i, fixed := range fixedParams {
-		if fixed == nil || fixed.IsZero() {
-			// Parameter not fixed or is zero - no change needed
-			continue
-		}
-
-		if i >= len(wList) {
-			continue
-		}
-
-		wi := wList[i]
-		if wi == nil || wi.IsZero() {
-			continue
-		}
-
-		// Absorb contribution: g' = g + fixed·wᵢ
-		contribution := wi.Mul(NewPolyOverFieldConst(fixed))
-		newG = newG.Add(contribution)
-
-		// Zero out this parametric term (it's now absorbed)
-		newW[i] = NewPolyOverFieldZero()
-	}
-
-	return newG, newW
 }
 
 // rdeHasConstantBaseCoefficients proves that Corollary 6.3.1 applies.

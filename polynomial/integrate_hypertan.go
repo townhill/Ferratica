@@ -669,7 +669,7 @@ func integrateHypertangentPolynomialStep(p *PolyOverField, D *DiffOperator, fiel
 	if err != nil {
 		return nil, fmt.Errorf("IntegrateHypertangentPolynomial: PolynomialReduce failed: %w", err)
 	}
-	// PolynomialReduceHypertan stops early (rather than erroring) when a reduction step makes
+	// polynomialReduceHypertanStep stops early (rather than erroring) when a reduction step makes
 	// no progress. The source guarantees deg(r) <= 1 (Theorem 5.10.2 via Theorem 5.4.1, printed
 	// p.166); reading c off an r of higher degree would be wrong, so that is an error.
 	if r != nil && r.Degree() > 1 {
@@ -702,13 +702,6 @@ func integrateHypertangentPolynomialStep(p *PolyOverField, D *DiffOperator, fiel
 		Q: q,
 		C: c,
 	}, nil
-}
-
-// IntegrateHypertangentReduced implements the algorithm from Bronstein page 169.
-func IntegrateHypertangentReduced(p *PolyOverField, field *DifferentialField, fieldVar string) (*IntegrateHypertangentReducedResult, error) {
-	// Convert input to ReducedElement representation
-	pReduced := ReducedElementFromValuation(p, fieldVar)
-	return IntegrateHypertangentReducedRE(pReduced, field)
 }
 
 // IntegrateHypertangentReducedRE is IntegrateHypertangentReduced (Bronstein printed p.169,
@@ -985,77 +978,6 @@ func getConstantTerm(p *PolyOverField) *RationalFunc {
 	return rationalZero
 }
 
-// countTSquaredPlusOnePower counts the highest power of (t²+1) that divides p.
-func countTSquaredPlusOnePower(p *PolyMV, fieldVar string) int {
-	if p == nil || p.IsZero() || p.IsOne() {
-		return 0
-	}
-
-	// Check if p has the correct variable
-	if p.Var != fieldVar {
-		return 0
-	}
-
-	// Create t²+1 for division tests
-	tSquaredPlusOne := createTSquaredPlusOnePolyMV(fieldVar)
-
-	count := 0
-	current := p
-
-	for {
-		// Try to divide current by (t²+1)
-		quotient, remainder, err := polyMVDivide(current, tSquaredPlusOne)
-		if err != nil || !remainder.IsZero() {
-			break
-		}
-		count++
-		current = quotient
-		if current.IsZero() || current.IsOne() {
-			break
-		}
-	}
-
-	return count
-}
-
-// polyMVDivide performs polynomial division of PolyMV polynomials.
-// Returns quotient and remainder.
-func polyMVDivide(num, den *PolyMV) (*PolyMV, *PolyMV, error) {
-	if den == nil || den.IsZero() {
-		return nil, nil, fmt.Errorf("division by zero")
-	}
-	if num == nil || num.IsZero() {
-		return polyZero, polyZero, nil
-	}
-
-	// Convert to PolyOverField for division, then convert back
-	numPoly, err := polyMVToPolyOverFieldGeneral(num)
-	if err != nil {
-		return nil, nil, err
-	}
-	denPoly, err := polyMVToPolyOverFieldGeneral(den)
-	if err != nil {
-		return nil, nil, err
-	}
-
-	q, r, err := PolyDivide(numPoly, denPoly)
-	if err != nil {
-		return nil, nil, err
-	}
-
-	// Convert back to PolyMV
-	qMV, err := polyOverFieldToPolyMV(q)
-	if err != nil {
-		return nil, nil, err
-	}
-	rMV, err := polyOverFieldToPolyMV(r)
-	if err != nil {
-		return nil, nil, err
-	}
-
-	return qMV, rMV, nil
-}
-
 // polyMVToPolyOverFieldGeneral converts PolyMV to PolyOverField.
 func polyMVToPolyOverFieldGeneral(p *PolyMV) (*PolyOverField, error) {
 	if p == nil || p.IsZero() {
@@ -1172,15 +1094,9 @@ func polyPowHypertan(p *PolyOverField, n int) *PolyOverField {
 	return result
 }
 
-// PolynomialReduceHypertan performs polynomial reduction for hypertangent case.
-// Returns (q, r) such that p - Dq = r and deg(r) ≤ δ(t) - 1 = 1.
-func PolynomialReduceHypertan(p *PolyOverField, D *DiffOperator, fieldVar string) (*PolyOverField, *PolyOverField, error) {
-	return polynomialReduceHypertanStep(p, D, fieldVar, nil)
-}
-
-// polynomialReduceHypertanStep is PolynomialReduceHypertan recording each pass of the box
-// (p.141) on step: m = deg p - delta + 1, q0 = lc(p)/(m*lambda(t))*t^m and p - Dq0. A nil step
-// records nothing.
+// polynomialReduceHypertanStep performs polynomial reduction for the hypertangent case: it returns
+// (q, r) such that p - Dq = r and deg(r) ≤ δ(t) - 1 = 1, recording each pass of the box (p.141) on
+// step: m = deg p - delta + 1, q0 = lc(p)/(m*lambda(t))*t^m and p - Dq0. A nil step records nothing.
 func polynomialReduceHypertanStep(p *PolyOverField, D *DiffOperator, fieldVar string, step *DerivationStep) (*PolyOverField, *PolyOverField, error) {
 	p = normalizePolyOverFieldInput(p)
 

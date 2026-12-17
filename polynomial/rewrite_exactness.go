@@ -75,26 +75,6 @@ func acceptStringRewriteUnder(before, after, variable string, antiderivativeDisp
 	return before
 }
 
-// stringRewriteIsExact reports whether after is certified to stand in the given relation to
-// before. Anything that cannot be parsed, built or certified is NOT exact.
-//
-// Two sufficient certificates are tried, cheapest first:
-//
-//  1. Congruence. The two parsed trees are compared position by position; where they differ, the
-//     differing subtrees (A_i, B_i) are certified equal on their own, and everything else is
-//     identical. Replacing a subterm by an equal one preserves equality inside any context
-//     (arctan(.), log(.), floor(.), a product, a power), so the whole is equal. A derivative
-//     (up-to-constant) certificate is accepted for a pair only where the pair enters the whole
-//     LINEARLY with a constant coefficient (a term of a sum, a constant multiple): a constant shift
-//     of the argument of arctan or of a square is not a constant shift of the result. This keeps the
-//     field builder from having to build the unchanged, often special-function, remainder, which
-//     it cannot always do when one argument is spelled two ways.
-//  2. The difference of the two whole trees, built over a fresh field and certified zero (or, for
-//     the derivative relation, its derivative).
-func stringRewriteIsExact(before, after, variable string, rel rewriteRelation) bool {
-	return stringRewriteIsExactUnder(before, after, variable, rel, nil)
-}
-
 func stringRewriteIsExactUnder(before, after, variable string, rel rewriteRelation, bindings map[string]ast.Expr) (exact bool) {
 	defer func() {
 		if r := recover(); r != nil {

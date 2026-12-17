@@ -377,17 +377,6 @@ func brownPEqual(a, b brownPPoly) bool {
 	return na == nb
 }
 
-// brownPDegIn returns the degree of f in variable index s.
-func brownPDegIn(f brownPPoly, s int) int {
-	d := -1
-	for m, c := range f {
-		if c != 0 && int(m[s]) > d {
-			d = int(m[s])
-		}
-	}
-	return d
-}
-
 // brownGroupContent is the monic gcd of all coefficient polynomials (the content in Z_p[x_s]).
 func brownGroupContent(g map[brownMono][]uint64, p uint64) []uint64 {
 	var c []uint64

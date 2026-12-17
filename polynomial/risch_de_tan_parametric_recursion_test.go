@@ -1,10 +1,6 @@
 package polynomial
 
 import (
-	"os"
-	"path/filepath"
-	"runtime"
-	"strings"
 	"testing"
 	"time"
 )
@@ -39,30 +35,6 @@ func runParametricSolveWithTimeout(
 		t.Fatalf("parametric solve panicked: %v", p)
 	case <-time.After(parallelLoadTimeout(2 * time.Second)):
 		t.Fatalf("parametric solve timed out (possible redispatch recursion)")
-	}
-}
-
-func TestRischDEParametricTan_DoesNotRedispatchToTopLevel(t *testing.T) {
-	_, thisFile, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("runtime.Caller failed")
-	}
-	dir := filepath.Dir(thisFile)
-	srcPath := filepath.Join(dir, "risch_de_tan_parametric.go")
-	data, err := os.ReadFile(srcPath)
-	if err != nil {
-		t.Fatalf("failed reading %s: %v", srcPath, err)
-	}
-	src := string(data)
-
-	start := strings.Index(src, "func RischDEParametricTan")
-	if start < 0 {
-		t.Fatalf("RischDEParametricTan not found in %s", srcPath)
-	}
-	block := src[start:]
-
-	if strings.Contains(block, "return RischDEParametric(") {
-		t.Fatalf("RischDEParametricTan should not redispatch to RischDEParametric directly")
 	}
 }
 

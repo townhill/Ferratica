@@ -392,23 +392,6 @@ func specialParamDenomFinalize(a *PolyOverField, b *RationalFunc, gList []*Ratio
 	}, nil
 }
 
-func specialDenomNoopResult(a *PolyOverField, b, c *RationalFunc, fieldVar string) (*RdeSpecialDenomResult, error) {
-	bPoly, err := rationalToPolyOverFieldExact(b, fieldVar)
-	if err != nil {
-		return nil, err
-	}
-	cPoly, err := rationalToPolyOverFieldExact(c, fieldVar)
-	if err != nil {
-		return nil, err
-	}
-	return &RdeSpecialDenomResult{
-		A: a,
-		B: bPoly,
-		C: cPoly,
-		H: NewPolyOverFieldConst(rationalOne),
-	}, nil
-}
-
 func specialParamDenomNoopResult(a *PolyOverField, b *RationalFunc, gList []*RationalFunc, fieldVar string) (*ParamRdeSpecialDenomResult, error) {
 	bPoly, err := rationalToPolyOverFieldExact(b, fieldVar)
 	if err != nil {

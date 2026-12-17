@@ -91,8 +91,7 @@ import (
 // Concretely: k := det(N_hat) / L^n (an exact division, asserted below).
 //
 // Every element this file returns is independently re-verified integral via
-// elementIsIntegralByPowerTraces (defined in integral_basis.go, alongside its
-// local-ring sibling elementIsIntegralAtPrimeByPowerTraces) before it is
+// elementIsIntegralByPowerTraces (defined in integral_basis.go) before it is
 // handed back to the caller (never return an unverified basis).
 
 // hermitianRowReduceOverKx triangularizes an nrows x ncols matrix over

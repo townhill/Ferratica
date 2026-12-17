@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"hash/fnv"
 	"math/big"
-	"os"
 	"runtime"
 	"sort"
 	"strings"
@@ -120,11 +119,6 @@ const costProfileStackThreshold = 64
 
 // costProfileMaxStacks bounds captured stacks per operation.
 const costProfileMaxStacks = 3
-
-// CostProfileEnabledByEnv reports whether BL_COST_PROFILE=1 is set. Callers that want to
-// profile only on request can gate on this; RunCostProfile itself does not consult it, so
-// a test can profile deliberately without touching the environment.
-func CostProfileEnabledByEnv() bool { return os.Getenv("BL_COST_PROFILE") == "1" }
 
 // RunCostProfile runs fn with cost profiling enabled and returns the collected profile.
 //

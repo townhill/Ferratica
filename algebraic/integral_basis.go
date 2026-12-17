@@ -644,55 +644,6 @@ func elementIsIntegralByPowerTraces(g *AlgebraicFunction, newtonSums []*polynomi
 	return true, nil
 }
 
-// elementIsIntegralAtPrimeByPowerTraces is the local form of elementIsIntegralByPowerTraces:
-// g is integral over the local ring at the prime p iff no power sum Tr(g^k), k = 1..n, has p
-// in its reduced denominator.
-func elementIsIntegralAtPrimeByPowerTraces(g *AlgebraicFunction, newtonSums []*polynomial.RationalFunc, n int, baseVar string, p *polynomial.PolyOverField) (bool, error) {
-	if g == nil || g.Rep == nil || g.Rep.IsZero() {
-		return true, nil
-	}
-	pow := g
-	for k := 1; k <= n; k++ {
-		if k > 1 {
-			pow = pow.Mul(g)
-		}
-		tr, err := traceWithSums(pow, newtonSums, n)
-		if err != nil {
-			return false, err
-		}
-		if tr == nil || tr.IsZero() {
-			continue
-		}
-		num, err := polyMVToPolyOverField(tr.Num, baseVar)
-		if err != nil {
-			return false, err
-		}
-		den, err := polyMVToPolyOverField(tr.Den, baseVar)
-		if err != nil {
-			return false, err
-		}
-		if den.Degree() <= 0 {
-			continue
-		}
-		if cancel, gerr := polynomial.PolyGCD(num, den); gerr == nil && cancel != nil && cancel.Degree() > 0 {
-			if q, rem, derr := polynomial.PolyDivide(den, cancel); derr == nil && rem.IsZero() {
-				den = q
-			}
-		}
-		if den.Degree() <= 0 {
-			continue
-		}
-		common, err := polynomial.PolyGCD(den, p)
-		if err != nil {
-			return false, err
-		}
-		if common != nil && common.Degree() > 0 {
-			return false, nil
-		}
-	}
-	return true, nil
-}
-
 func integralBasisSignature(basis []*AlgebraicFunction) string {
 	if len(basis) == 0 {
 		return "<empty>"

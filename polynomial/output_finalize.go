@@ -174,10 +174,6 @@ func isFunctionCallParenContext(s string, paren int) bool {
 	return j >= 0 && isOutputIdentPart(s[j])
 }
 
-func applyOutputASTPipeline(raw string, variable string) string {
-	return applyOutputASTPipelineMode(raw, variable, false)
-}
-
 func applyOutputASTPipelineMode(raw string, variable string, branchSafe bool) string {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" || trimmed == "0" || isNonElementaryOutputString(trimmed) {

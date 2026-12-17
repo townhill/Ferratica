@@ -42,13 +42,6 @@ func rootOfBivarMonomial(i, j int) rootOfBivar {
 	return out
 }
 
-func (p rootOfBivar) coeff(i, j int) *big.Rat {
-	if i < 0 || i >= len(p) || j < 0 || j >= len(p[i]) || p[i][j] == nil {
-		return new(big.Rat)
-	}
-	return p[i][j]
-}
-
 // trimmed returns p in canonical form (fresh slices; the entries are shared).
 func (p rootOfBivar) trimmed() rootOfBivar {
 	out := make(rootOfBivar, len(p))
@@ -185,22 +178,6 @@ func rootOfBivarMul(p, q rootOfBivar) rootOfBivar {
 					out[i+k][j+l].Add(out[i+k][j+l], new(big.Rat).Mul(ca, cb))
 				}
 			}
-		}
-	}
-	return out.trimmed()
-}
-
-// derivY is ∂p/∂y.
-func (p rootOfBivar) derivY() rootOfBivar {
-	t := p.trimmed()
-	if len(t) <= 1 {
-		return nil
-	}
-	out := make(rootOfBivar, len(t)-1)
-	for i := 1; i < len(t); i++ {
-		out[i-1] = make([]*big.Rat, len(t[i]))
-		for j, c := range t[i] {
-			out[i-1][j] = new(big.Rat).Mul(c, big.NewRat(int64(i), 1))
 		}
 	}
 	return out.trimmed()

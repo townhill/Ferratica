@@ -66,12 +66,6 @@ func s3beyYTimes(fx s3beyConicFixture, num, den *polynomial.PolyMV) *AlgebraicFu
 		polynomial.NewPolyOverFieldMonomial("y", polynomial.NewRationalFunc(num, den), 1), fx.ext)
 }
 
-// s3beyOrbit is z^2 + p0 with p0 a polynomial in the parameters, in the variable z.
-func s3beyOrbit(p0 *polynomial.PolyMV) *polynomial.PolyOverField {
-	return polynomial.NewPolyOverFieldMonomial("z", polynomial.NewRationalOne(), 2).
-		Add(polynomial.NewPolyOverFieldConst(s3beyRF(p0)))
-}
-
 func s3beyPoly(p *polynomial.PolyMV) *polynomial.PolyOverField {
 	return polynomial.PolyMVToPolyOverField(p, "x")
 }
