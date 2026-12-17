@@ -109,7 +109,7 @@ git clone https://github.com/townhill/Ferratica.git
 cd Ferratica
 ```
 
-While the repository is private, you need to have been given access, and Git asks you to sign in. On Windows, Git opens a browser window for this. On macOS and Linux, give your GitHub username and, as the password, a [personal access token](https://github.com/settings/tokens). Without Git, choose **Code → Download ZIP** on the repository page and unpack the file.
+You don't need a GitHub account for this. Without Git, choose **Code → Download ZIP** on the repository page and unpack the file.
 
 ### 3. Build and run
 
@@ -184,7 +184,7 @@ cd ferratica_linux_amd64
 ./ferratica integrate "x*exp(x)" x
 ```
 
-From there, use the program as in step 3 above. `ferratica --version` tells you which release you have. If you'd like to check a download, each release's `checksums.txt` lists the SHA-256 of every file: compare it with `shasum -a 256` on a Mac, `sha256sum` on Linux, or `Get-FileHash` in PowerShell. While the repository is private, the links work only for people who have been given access, signed in to GitHub.
+From there, use the program as in step 3 above. `ferratica --version` tells you which release you have. If you'd like to check a download, each release's `checksums.txt` lists the SHA-256 of every file: compare it with `shasum -a 256` on a Mac, `sha256sum` on Linux, or `Get-FileHash` in PowerShell.
 
 ### Optional: PNG output
 
