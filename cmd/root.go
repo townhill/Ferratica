@@ -12,7 +12,7 @@ var rootCmd = &cobra.Command{
 	Long: `Ferratica implements the Risch algorithm for computing
 symbolic integrals in closed form.
 
-Use 'ferratica integrate' to compute integrals, or
+Use 'ferratica integrate' (or 'int' for short) to compute integrals, or
 'ferratica repl' for an interactive session.
 
 The algebra operations are also subcommands, one problem per process: expand,

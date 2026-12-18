@@ -8,6 +8,7 @@ import (
 	"math/big"
 	"os"
 	"regexp"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"time"
@@ -43,6 +44,9 @@ type algebraJSON struct {
 	EvalSeconds    *float64          `json:"eval_seconds,omitempty"`
 	ElapsedSeconds float64           `json:"elapsed_seconds"`
 	Version        string            `json:"version"`
+	// Text, when set, is what text output prints for status "ok" in place of Result; it is not in
+	// the JSON object.
+	Text string `json:"-"`
 }
 
 type factorJSON struct {
@@ -91,6 +95,9 @@ An expression that starts with a minus sign goes after "--"; flags may still fol
 }
 
 var algebraFlagLike = regexp.MustCompile(`^--[a-z]`)
+
+// groebnerGCPercent is the garbage-collector target of the groebner command when GOGC is unset.
+const groebnerGCPercent = 200
 
 // splitFlagsAfterDash is flagsAfterDash for any number of positional arguments: after "--", the
 // first argument is always positional, and from the first later argument that looks like a long
@@ -160,7 +167,11 @@ func runAlgebraCommand(cmd *cobra.Command, args []string, minArgs, maxArgs int, 
 	} else {
 		switch out.Status {
 		case "ok":
-			fmt.Println(out.Result)
+			if out.Text != "" {
+				fmt.Println(out.Text)
+			} else {
+				fmt.Println(out.Result)
+			}
 		case "unsupported":
 			fmt.Println("unsupported: " + out.Error)
 		default:
@@ -369,7 +380,10 @@ declined with status "unsupported"; the result is never an unevaluated transform
 	dsolveCmd := newAlgebraCommand(`dsolve ["equation"] [y] [t]`, "Solve an ordinary differential equation",
 		`Solves the equation for the function y of t. Derivatives are written y', y'' (or
 diff(y(t), t) and diff(y(t), t, 2)); an expression without "=" is solved as expression = 0.
-"result" is the solution y(t) as an expression in t, without "y(t) =".
+Text output prints the solution as an equation, y(t) = ..., one line for each branch:
+  ferratica dsolve "y' = t" y t
+  y(t) = C1 + (1/2)*t^2
+In --output json, "result" is the solution y(t) as an expression in t, without "y(t) =".
   ferratica dsolve "y' = -2*y" y t --ic "y(0) = 1" --output json
 --ic gives an initial condition, y(t0) = value or y'(t0) = value, and is repeated for an
 equation of higher order:
@@ -416,6 +430,7 @@ substituted into the equation and into the conditions and checked numerically at
 			} else {
 				out.Result = "[" + strings.Join(res.Solutions, ", ") + "]"
 			}
+			out.Text = dsolveSolutionLines(dependent, variable, res.Solutions)
 			return nil
 		})
 	dsolveCmd.Flags().StringArray("ic", nil, `Initial condition such as "y(0) = 1" or "y'(0) = 0" (repeatable)`)
@@ -590,11 +605,28 @@ is checked against n before anything is printed.`,
 		`"basis" lists the reduced Groebner basis, each polynomial monic and fully expanded, by
 increasing leading monomial. The order is degrevlex (default), deglex or lex, with the variables
 ranked as given in --vars; --modulus p computes over GF(p) instead of the rationals.
-  ferratica groebner "x^2+y^2-2" "x-y" --vars x,y`,
+  ferratica groebner "x^2+y^2-2" "x-y" --vars x,y
+
+Algorithm. --method f4 (the default) runs Faugere's F4 algorithm with the Gebauer-Moller pair
+criteria, for degrevlex and deglex, over GF(p) for primes p below 2^31. Over the rationals it
+computes the basis modulo several random 31-bit primes, combines them by Chinese
+remaindering and recovers the rational coefficients by rational reconstruction; primes whose
+leading monomials differ from the majority are discarded. The result is then checked against
+the basis computed modulo one further random prime. That check makes a wrong basis very
+unlikely, but it is a probabilistic check, not a proof. Alongside, Buchberger's algorithm runs
+exactly over the rationals, at full speed for a short while and then for at most a quarter of
+the time until the modular method finishes; whichever finishes first answers. On a small
+system, and on one whose coefficients are too large for the modular method, that is usually
+Buchberger's algorithm, and then the result is exact (proved). The basis printed is the same
+either way.
+--method buchberger runs Buchberger's algorithm with the Gebauer-Moller criteria instead,
+exactly over the rationals, so its result is always proved; it is much slower on large systems.
+The lex order and moduli of 2^31 and above always use Buchberger's algorithm.`,
 		1, -1, func(cmd *cobra.Command, args []string, out *algebraJSON) error {
 			varsFlag, _ := cmd.Flags().GetString("vars")
 			order, _ := cmd.Flags().GetString("order")
 			modulusFlag, _ := cmd.Flags().GetString("modulus")
+			method, _ := cmd.Flags().GetString("method")
 			vars := splitVarsFlag(varsFlag)
 			if len(vars) == 0 {
 				return badInput("--vars is required, for example --vars x,y,z")
@@ -607,6 +639,11 @@ ranked as given in --vars; --modulus p computes over GF(p) instead of the ration
 			default:
 				return badInput("--order takes degrevlex, deglex or lex, got %q", order)
 			}
+			switch strings.ToLower(strings.TrimSpace(method)) {
+			case polynomial.GroebnerMethodF4, polynomial.GroebnerMethodBuchberger:
+			default:
+				return badInput("--method takes f4 or buchberger, got %q", method)
+			}
 			var modulus *big.Int
 			if modulusFlag != "" {
 				var ok bool
@@ -614,7 +651,14 @@ ranked as given in --vars; --modulus p computes over GF(p) instead of the ration
 					return badInput("--modulus takes a prime, got %q", modulusFlag)
 				}
 			}
-			basis, err := polynomial.GroebnerBasisStrings(args, vars, order, modulus)
+			if os.Getenv("GOGC") == "" {
+				// The engines allocate heavily, and a command this short spends much of its time in
+				// the collector at the default target. Twice the target saves about a tenth of the
+				// time of the small bench G systems for about a quarter more peak memory on the
+				// largest (katsura9 over Q: 348 MB instead of 279 MB).
+				defer debug.SetGCPercent(debug.SetGCPercent(groebnerGCPercent))
+			}
+			basis, err := polynomial.GroebnerBasisStringsMethod(args, vars, order, modulus, method)
 			if err != nil {
 				return err
 			}
@@ -625,6 +669,7 @@ ranked as given in --vars; --modulus p computes over GF(p) instead of the ration
 	groebnerCmd.Flags().String("vars", "", "The variables, in ranking order: x,y,z")
 	groebnerCmd.Flags().String("order", "degrevlex", "Monomial order: degrevlex|deglex|lex")
 	groebnerCmd.Flags().String("modulus", "", "Compute over GF(p) for this prime p")
+	groebnerCmd.Flags().String("method", polynomial.GroebnerMethodF4, "Algorithm: f4 (modular over Q, checked probabilistically) | buchberger (exact)")
 
 	newAlgebraCommand("sum [expression] [k] [lo] [hi]", "Closed form of a sum",
 		`The sum of the expression for k from lo to hi, both inclusive, by Gosper's algorithm.
@@ -799,6 +844,17 @@ coordinates, is an error.`,
 		})
 	compileCmd.Flags().String("vars", "", "The variables, in the order of the coordinates of a point: x,y,z")
 	compileCmd.Flags().String("points", "", "JSON file: a list of points, each a list of numbers in the order of --vars")
+}
+
+// dsolveSolutionLines writes each solution of dsolve as the equation "y(t) = solution", one line per
+// branch, which is the text output of dsolve. Printing the equation rather than its right-hand side
+// was suggested by Nasser M. Abbasi, with thanks (Ferratica-w7ilj).
+func dsolveSolutionLines(dependent, variable string, solutions []string) string {
+	lines := make([]string, len(solutions))
+	for i, s := range solutions {
+		lines[i] = dependent + "(" + variable + ") = " + s
+	}
+	return strings.Join(lines, "\n")
 }
 
 // splitVarsFlag reads a comma-separated --vars.

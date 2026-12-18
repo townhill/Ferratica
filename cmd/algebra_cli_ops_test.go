@@ -232,6 +232,62 @@ func TestAlgebraCLIDSolveGeneralSolution(t *testing.T) {
 	}
 }
 
+// runAlgebraText runs the program with text output and returns what it printed on stdout.
+func runAlgebraText(t *testing.T, args ...string) (string, error) {
+	t.Helper()
+	resetCommandFlags()
+	t.Cleanup(func() { rootCmd.SetArgs(nil); resetCommandFlags() })
+	rootCmd.SetArgs(args)
+	var runErr error
+	out := captureStdoutRepl(t, func() { runErr = rootCmd.Execute() })
+	return out, runErr
+}
+
+// TestAlgebraCLIDSolveTextOutput: text output prints each solution as the equation y(t) = ..., one line
+// per branch, in the names of the command line (Ferratica-w7ilj); --output json keeps the bare
+// right-hand side in "result".
+func TestAlgebraCLIDSolveTextOutput(t *testing.T) {
+	out, err := runAlgebraText(t, "dsolve", "diff(y(x),x)=x", "y", "x")
+	if err != nil || out != "y(x) = C1 + (1/2)*x^2\n" {
+		t.Fatalf("dsolve diff(y(x),x)=x: output %q (%v), want %q", out, err, "y(x) = C1 + (1/2)*x^2\n")
+	}
+
+	points := []map[string]complex128{{"t": 0.37, "s": 0.37, "x": 0.37, "C1": 0.9}, {"t": 1.13, "s": 1.13, "x": 2.2, "C1": -0.3}}
+	for _, tc := range []struct {
+		args          []string
+		lhs, solution string
+	}{
+		{[]string{"dsolve", "y' = -2*y", "y", "t", "--ic", "y(0) = 1"}, "y(t) = ", "exp(-2*t)"},
+		{[]string{"dsolve", "u' = u", "u", "s"}, "u(s) = ", "C1*exp(s)"},
+		{[]string{"dsolve", "diff(f(x), x, 2) + f(x) = 0", "f", "x", "--ic", "f(0) = 1", "--ic", "f'(0) = 0"}, "f(x) = ", "cos(x)"},
+		{[]string{"dsolve", "--", "-y' = 2*y", "y", "t", "--ic", "y(0) = 1"}, "y(t) = ", "exp(-2*t)"},
+	} {
+		out, err := runAlgebraText(t, tc.args...)
+		line := strings.TrimSuffix(out, "\n")
+		if err != nil || strings.Contains(line, "\n") || !strings.HasPrefix(line, tc.lhs) {
+			t.Errorf("%q: output %q (%v), want one line starting %q", tc.args, out, err, tc.lhs)
+			continue
+		}
+		algebraAgreesAt(t, strings.TrimPrefix(line, tc.lhs), tc.solution, points)
+	}
+
+	// Two branches: one equation per line, in the order of "solutions".
+	out, err = runAlgebraText(t, "dsolve", "y' = x/y", "y", "x")
+	got := runAlgebraOK(t, "dsolve", "y' = x/y", "y", "x", "--output", "json")
+	want := "y(x) = " + strings.Join(got.Solutions, "\ny(x) = ") + "\n"
+	if err != nil || len(got.Solutions) != 2 || out != want {
+		t.Errorf("y' = x/y: output %q (%v), want %q", out, err, want)
+	}
+	if strings.Contains(got.Result, "y(x)") {
+		t.Errorf("y' = x/y: the JSON result carries the left-hand side: %q", got.Result)
+	}
+
+	// A declined equation prints the reason, not an equation.
+	if out, err = runAlgebraText(t, "dsolve", "y' = sin(x*y)", "y", "x"); err != nil || !strings.HasPrefix(out, "unsupported: ") {
+		t.Errorf("y' = sin(x*y): output %q (%v), want the unsupported line", out, err)
+	}
+}
+
 func TestAlgebraCLIDSolveDeclinesAndErrors(t *testing.T) {
 	// Outside the solver's classes.
 	requireUnsupported(t, "dsolve", "y' = sin(x*y)", "y", "x")

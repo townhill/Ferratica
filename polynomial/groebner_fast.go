@@ -1,6 +1,7 @@
 package polynomial
 
 import (
+	"context"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -16,8 +17,9 @@ import (
 // pair criteria; it is the reference implementation (the tests compare the two, the reduced basis
 // being unique) but does not finish the standard benchmark systems. This engine is the same
 // algorithm with the usual machinery (Cox-Little-O'Shea, Ideals, Varieties, and Algorithms,
-// Ch. 2 §7 and §10; Becker-Weispfenning, Gröbner Bases, §5.5 for the pair criteria of Gebauer
-// and Möller):
+// Ch. 2 §7 and §10; Becker-Weispfenning, Gröbner Bases, §5.5, and Gebauer-Möller, JSC 6 (1988),
+// pdf/Gebauer_Moeller_On_an_Installation_of_Buchbergers_Algorithm_JSC_1988.pdf, Algorithm 4.4
+// update, pp.282-283, for the pair criteria):
 //
 //   - packed monomials (total degree, then one uint16 per variable), polynomials as term lists
 //     sorted by the monomial order;
@@ -135,6 +137,8 @@ type gbField[C any] interface {
 	// normalize makes a polynomial canonical up to a unit: monic, or primitive with a positive
 	// leading coefficient.
 	normalize(coeffs []C)
+	// size is the cost of one coefficient in machine words, for the work meter.
+	size(a C) int
 }
 
 type gbTerm[C any] struct {
@@ -159,6 +163,52 @@ type gbEngine[C any] struct {
 	basis  []gbPoly[C]
 	active []bool // false: the leading monomial is a multiple of a later element's
 	pairs  []gbPair
+	meter  *gbMeter // nil: unmetered and not cancellable
+}
+
+// gbMeter counts the work of a run, in coefficient words touched by the reduction steps, and polls
+// ctx for cancellation.
+type gbMeter struct {
+	ctx             context.Context
+	work, nextCheck int64
+	// onHeadStart, if not nil, is called once, when the work reaches headStartWork.
+	onHeadStart   func()
+	headStartWork int64
+	// throttle, if not nil, limits the run's share of the elapsed time (groebner_f4.go).
+	throttle *gbThrottle
+}
+
+// gbAbort carries an error out of a run by panic; run recovers it.
+type gbAbort struct{ err error }
+
+// gbMeterCheckEvery is how much work passes between two polls of the context.
+const gbMeterCheckEvery = 1 << 14
+
+func (m *gbMeter) charge(cost int64) {
+	m.work += cost
+	if m.onHeadStart != nil && m.work >= m.headStartWork {
+		f := m.onHeadStart
+		m.onHeadStart = nil
+		f()
+	}
+	if m.work >= m.nextCheck {
+		m.nextCheck = m.work + gbMeterCheckEvery
+		if err := m.ctx.Err(); err != nil {
+			panic(gbAbort{err})
+		}
+		if m.throttle != nil {
+			m.throttle.pause(m.ctx, m.work)
+		}
+	}
+}
+
+// termWork is the cost of a term list for the meter.
+func (e *gbEngine[C]) termWork(ts []gbTerm[C]) int64 {
+	w := 0
+	for _, t := range ts {
+		w += e.f.size(t.c)
+	}
+	return int64(w)
 }
 
 // scaledSub returns mf*a - mg*m*b, both term lists sorted descending.
@@ -246,6 +296,9 @@ func (e *gbEngine[C]) normalForm(p gbPoly[C], skip int) gbPoly[C] {
 				done[d].c = e.f.mul(mf, done[d].c)
 			}
 		}
+		if e.meter != nil {
+			e.meter.charge(e.termWork(rest) + e.termWork(done))
+		}
 		if steps++; steps%32 == 0 && !mfIsOne {
 			// Fraction-free arithmetic: keep the integers from growing unboundedly.
 			all := make([]C, 0, len(done)+len(rest))
@@ -328,7 +381,11 @@ func (e *gbEngine[C]) add(h gbPoly[C]) {
 		cands = append(cands, cand{gbPair{i, t, l, sugar}, gbCoprime(gi.t[0].m, lm)})
 	}
 	// Criteria M and F: drop (i, t) when another (j, t) has an lcm properly dividing it, or the
-	// same lcm and comes first.
+	// same lcm and comes first. Deviation from Gebauer-Möller (p.282), which keep a coprime pair
+	// of an equal-lcm class when there is one, so that the product criterion then drops the
+	// class: here the first pair is kept even when another is coprime. That only keeps a pair the
+	// paper would drop, so the result is still a Gröbner basis; the F4 engine
+	// (internal/groebner) follows the paper.
 	var fresh []cand
 	for a, ca := range cands {
 		drop := false
@@ -385,6 +442,10 @@ func (e *gbEngine[C]) run(input []gbPoly[C]) (out []gbPoly[C], err error) {
 				out, err = nil, errGroebnerDegree
 				return
 			}
+			if a, ok := r.(gbAbort); ok {
+				out, err = nil, a.err
+				return
+			}
 			panic(r)
 		}
 	}()
@@ -425,6 +486,7 @@ func (e *gbEngine[C]) run(input []gbPoly[C]) (out []gbPoly[C], err error) {
 type gbModP struct{ p uint64 }
 
 func (f gbModP) isZero(a uint64) bool { return a == 0 }
+func (gbModP) size(uint64) int        { return 1 }
 func (f gbModP) mul(a, b uint64) uint64 {
 	hi, lo := bits.Mul64(a, b)
 	_, rem := bits.Div64(hi, lo, f.p)
@@ -461,6 +523,7 @@ type gbIntegers struct{}
 
 func (gbIntegers) zero() *big.Int             { return new(big.Int) }
 func (gbIntegers) isZero(a *big.Int) bool     { return a.Sign() == 0 }
+func (gbIntegers) size(a *big.Int) int        { return len(a.Bits()) + 1 }
 func (gbIntegers) mul(a, b *big.Int) *big.Int { return new(big.Int).Mul(a, b) }
 func (gbIntegers) sub(a, b *big.Int) *big.Int { return new(big.Int).Sub(a, b) }
 func (gbIntegers) cancel(cf, cg *big.Int) (*big.Int, *big.Int, bool) {
@@ -498,7 +561,41 @@ func (gbIntegers) normalize(cs []*big.Int) {
 // polynomial expressions in the variables vars (in that order), over Q, or over GF(modulus) when
 // modulus is not nil. order is degrevlex (also grevlex), deglex (grlex) or lex. Each basis element
 // is returned fully expanded and monic; over GF(p) the coefficients are the symmetric residues.
+// It runs the default engine, GroebnerMethodF4 (groebner_f4.go).
 func GroebnerBasisStrings(polys, vars []string, order string, modulus *big.Int) ([]string, error) {
+	return GroebnerBasisStringsMethod(polys, vars, order, modulus, GroebnerMethodF4)
+}
+
+// GroebnerBasisStringsMethod is GroebnerBasisStrings with a choice of engine: GroebnerMethodF4
+// (also for "") or GroebnerMethodBuchberger. F4 applies to the degree orders and to moduli below
+// 2^31; the Buchberger engine of this file does the rest.
+func GroebnerBasisStringsMethod(polys, vars []string, order string, modulus *big.Int, method string) ([]string, error) {
+	kind, err := gbOrderKind(order)
+	if err != nil {
+		return nil, err
+	}
+	useF4, err := gbUseF4(method, kind)
+	if err != nil {
+		return nil, err
+	}
+	inputs, err := gbParseInputs(polys, vars)
+	if err != nil {
+		return nil, err
+	}
+	if modulus != nil {
+		if !modulus.IsUint64() || modulus.Uint64() >= 1<<62 || !modulus.ProbablyPrime(30) {
+			return nil, fmt.Errorf("groebner: the modulus must be a prime below 2^62, got %s", modulus)
+		}
+		if useF4 && modulus.Uint64() < gbF4MaxModulus {
+			return groebnerF4ModP(inputs, vars, kind, modulus)
+		}
+	} else if useF4 {
+		return groebnerRationalsRace(inputs, vars, kind)
+	}
+	return groebnerBuchbergerStrings(inputs, vars, kind, modulus, nil)
+}
+
+func gbOrderKind(order string) (MonomialOrderKind, error) {
 	switch strings.ToLower(strings.TrimSpace(order)) {
 	case "", "degrevlex":
 		order = "grevlex"
@@ -507,12 +604,16 @@ func GroebnerBasisStrings(polys, vars []string, order string, modulus *big.Int) 
 	}
 	kind, err := parseMonomialOrderKindStandalone(order)
 	if err != nil {
-		return nil, err
+		return 0, err
 	}
-	cmp, err := gbCompare(kind)
-	if err != nil {
-		return nil, err
+	if _, err := gbCompare(kind); err != nil {
+		return 0, err
 	}
+	return kind, nil
+}
+
+// gbParseInputs parses the polynomials in the variables vars (in that order), dropping zeros.
+func gbParseInputs(polys, vars []string) ([]*spPoly, error) {
 	g := newSpGens()
 	for _, v := range vars {
 		if !isStandaloneIdentifier(v) {
@@ -542,6 +643,16 @@ func GroebnerBasisStrings(polys, vars []string, order string, modulus *big.Int) 
 			inputs = append(inputs, p)
 		}
 	}
+	return inputs, nil
+}
+
+// groebnerBuchbergerStrings runs the Buchberger engine of this file, over Q when modulus is nil,
+// otherwise over GF(modulus) for a prime below 2^62. A non-nil meter limits and cancels the run.
+func groebnerBuchbergerStrings(inputs []*spPoly, vars []string, kind MonomialOrderKind, modulus *big.Int, meter *gbMeter) ([]string, error) {
+	cmp, err := gbCompare(kind)
+	if err != nil {
+		return nil, err
+	}
 	mono := func(key string) (gbMono, error) {
 		exps := make([]int, len(vars))
 		idx, exp := spKeyPairs(key)
@@ -550,51 +661,19 @@ func GroebnerBasisStrings(polys, vars []string, order string, modulus *big.Int) 
 		}
 		return gbMonoFromExps(exps)
 	}
-	monoText := func(m gbMono) string {
-		var parts []string
-		for v := range vars {
-			switch e := m.exp(v); {
-			case e == 1:
-				parts = append(parts, vars[v])
-			case e > 1:
-				parts = append(parts, fmt.Sprintf("%s^%d", vars[v], e))
-			}
-		}
-		return strings.Join(parts, "*")
-	}
 	// text prints one polynomial from signed numerators over a common positive denominator.
 	text := func(ms []gbMono, nums []*big.Int, den *big.Int) string {
-		var b strings.Builder
+		monos, coeffs := make([]string, len(ms)), make([]*big.Rat, len(ms))
 		for i, m := range ms {
-			c := new(big.Rat).SetFrac(nums[i], den)
-			switch {
-			case i == 0 && c.Sign() < 0:
-				b.WriteString("-")
-			case i > 0 && c.Sign() < 0:
-				b.WriteString(" - ")
-			case i > 0:
-				b.WriteString(" + ")
-			}
-			c.Abs(c)
-			mt := monoText(m)
-			switch {
-			case mt == "":
-				b.WriteString(c.RatString())
-			case c.Cmp(big.NewRat(1, 1)) == 0:
-				b.WriteString(mt)
-			default:
-				b.WriteString(c.RatString() + "*" + mt)
-			}
+			monos[i] = gbMonoString(vars, m.exp)
+			coeffs[i] = new(big.Rat).SetFrac(nums[i], den)
 		}
-		return b.String()
+		return gbTermsText(monos, coeffs)
 	}
 
 	if modulus != nil {
-		if !modulus.IsUint64() || modulus.Uint64() >= 1<<62 || !modulus.ProbablyPrime(30) {
-			return nil, fmt.Errorf("groebner: the modulus must be a prime below 2^62, got %s", modulus)
-		}
 		field := gbModP{modulus.Uint64()}
-		eng := &gbEngine[uint64]{f: field, cmp: cmp}
+		eng := &gbEngine[uint64]{f: field, cmp: cmp, meter: meter}
 		var in []gbPoly[uint64]
 		for _, p := range inputs {
 			denInv := new(big.Int).ModInverse(p.den, modulus)
@@ -640,7 +719,7 @@ func GroebnerBasisStrings(polys, vars []string, order string, modulus *big.Int) 
 		return out, nil
 	}
 
-	eng := &gbEngine[*big.Int]{f: gbIntegers{}, cmp: cmp}
+	eng := &gbEngine[*big.Int]{f: gbIntegers{}, cmp: cmp, meter: meter}
 	var in []gbPoly[*big.Int]
 	for _, p := range inputs {
 		var q gbPoly[*big.Int]

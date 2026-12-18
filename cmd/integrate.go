@@ -22,10 +22,21 @@ var timeLimitFlag time.Duration
 // defaultIntegrateTimeLimit is the default of --time-limit.
 const defaultIntegrateTimeLimit = 20 * time.Second
 
+// integrateCmd is the integrate subcommand. Its alias "int" and its text output, the antiderivative
+// alone, follow suggestions by Nasser M. Abbasi, with thanks (Ferratica-w7ilj).
 var integrateCmd = &cobra.Command{
-	Use:   "integrate [expression] [variable]",
-	Short: "Compute the indefinite integral of an expression",
-	Long: `Compute the indefinite integral of a mathematical expression.
+	Use:     "integrate [expression] [variable]",
+	Aliases: []string{"int"},
+	Short:   "Compute the indefinite integral of an expression",
+	Long: `Compute the indefinite integral of a mathematical expression. "int" is short for "integrate":
+  ferratica int "x*exp(x)" x
+
+The output is the antiderivative alone, on one line:
+  (x - 1)*exp(x)
+A note follows on the next line when the answer could not be verified. "Non-elementary integral"
+means the program proved that no elementary antiderivative exists, and "Undecided: no elementary
+antiderivative found" that it decided neither way (or the time limit stopped it).
+--output latex prints the whole equation, \int f\,dx = F.
 
 Supports the int(expr, var) syntax for convenience:
   ferratica integrate "int(x*sin(x), x)"
@@ -200,7 +211,9 @@ Conventions of the evaluator, the ones the integrator's answers are written in:
 			return nil
 		}
 
-		fmt.Printf("∫ %s d%s = %s\n%s", expr, varName, result, noteText)
+		// The antiderivative alone, so that the line can be read back as an expression; the REPL
+		// prints the whole equation.
+		fmt.Printf("%s\n%s", result, noteText)
 		if evalPointsFlag != "" {
 			for i, v := range evalAnswerAt(result, varName, evalPoints) {
 				if v.Error != "" {

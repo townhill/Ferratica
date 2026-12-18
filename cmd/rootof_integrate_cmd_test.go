@@ -29,13 +29,13 @@ func TestIntegrateCommandRootOf(t *testing.T) {
 	cases := []struct {
 		expr, want string
 	}{
-		{"RootOf(y^5+y-x,y)", "∫ RootOf(y^5+y-x,y) dx = (-1/3)*RootOf(y^5 + y - x, y)^2 + (5/6)*x*RootOf(y^5 + y - x, y)"},
-		{"RootOf(y^5+y-x,y,0,-1/2,1/2)", "∫ RootOf(y^5+y-x,y,0,-1/2,1/2) dx = (-1/3)*RootOf(y^5 + y - x, y, 0, -1/2, 1/2)^2 + (5/6)*x*RootOf(y^5 + y - x, y, 0, -1/2, 1/2)"},
-		{"RootOf(y^3-y-x,y,0,-3/2,-1/2)", "∫ RootOf(y^3-y-x,y,0,-3/2,-1/2) dx = (1/4)*RootOf(y^3 - y - x, y, 0, -3/2, -1/2)^2 + (3/4)*x*RootOf(y^3 - y - x, y, 0, -3/2, -1/2)"},
-		{"RootOf(y^3-y-x,y,0,1/2,3/2)", "∫ RootOf(y^3-y-x,y,0,1/2,3/2) dx = (1/4)*RootOf(y^3 - y - x, y, 0, 1/2, 3/2)^2 + (3/4)*x*RootOf(y^3 - y - x, y, 0, 1/2, 3/2)"},
-		{"1/RootOf(y^5+y-x,y)", "∫ 1/RootOf(y^5+y-x,y) dx = (5/4)*RootOf(y^5 + y - x, y)^4 + log(RootOf(y^5 + y - x, y))"},
-		{"RootOf(y^2-x^2,y,1,1/2,3/2)", "∫ RootOf(y^2-x^2,y,1,1/2,3/2) dx = (1/2)*x^2"},
-		{"RootOf(y^2-x^3-1,y)", "∫ RootOf(y^2-x^3-1,y) dx = Non-elementary integral"},
+		{"RootOf(y^5+y-x,y)", "(-1/3)*RootOf(y^5 + y - x, y)^2 + (5/6)*x*RootOf(y^5 + y - x, y)"},
+		{"RootOf(y^5+y-x,y,0,-1/2,1/2)", "(-1/3)*RootOf(y^5 + y - x, y, 0, -1/2, 1/2)^2 + (5/6)*x*RootOf(y^5 + y - x, y, 0, -1/2, 1/2)"},
+		{"RootOf(y^3-y-x,y,0,-3/2,-1/2)", "(1/4)*RootOf(y^3 - y - x, y, 0, -3/2, -1/2)^2 + (3/4)*x*RootOf(y^3 - y - x, y, 0, -3/2, -1/2)"},
+		{"RootOf(y^3-y-x,y,0,1/2,3/2)", "(1/4)*RootOf(y^3 - y - x, y, 0, 1/2, 3/2)^2 + (3/4)*x*RootOf(y^3 - y - x, y, 0, 1/2, 3/2)"},
+		{"1/RootOf(y^5+y-x,y)", "(5/4)*RootOf(y^5 + y - x, y)^4 + log(RootOf(y^5 + y - x, y))"},
+		{"RootOf(y^2-x^2,y,1,1/2,3/2)", "(1/2)*x^2"},
+		{"RootOf(y^2-x^3-1,y)", "Non-elementary integral"},
 	}
 	for _, tc := range cases {
 		out, err := runIntegrateCommandForRootOfTest(t, tc.expr)
@@ -91,8 +91,8 @@ func TestIntegrateCommandRootOfWithNumericConstants(t *testing.T) {
 	cases := []struct {
 		expr, want string
 	}{
-		{"RootOf(y^5+y-x,y)/x", "∫ RootOf(y^5+y-x,y)/x dx = 5*RootOf(y^5 + y - x, y) + (-1)^(1/4)*log(RootOf(y^5 + y - x, y) - (-1)^(1/4)) + (-((-1)^(1/4)))*log(RootOf(y^5 + y - x, y) - (-((-1)^(1/4)))) + sqrt(-1)*(-1)^(1/4)*log(RootOf(y^5 + y - x, y) - sqrt(-1)*(-1)^(1/4)) + (-sqrt(-1))*(-1)^(1/4)*log(RootOf(y^5 + y - x, y) - (-sqrt(-1))*(-1)^(1/4))"},
-		{"RootOf(y^2-x,y)/(x^2+1)", "∫ RootOf(y^2-x,y)/(x^2+1) dx = 1/(2*sqrt(2))*log((RootOf(y^2 - x, y)^2 - sqrt(2)*RootOf(y^2 - x, y) + 1)/(RootOf(y^2 - x, y)^2 + sqrt(2)*RootOf(y^2 - x, y) + 1)) + sqrt(2)/2*arctan(sqrt(2)*RootOf(y^2 - x, y) - 1) + sqrt(2)/2*arctan(sqrt(2)*RootOf(y^2 - x, y) + 1)"},
+		{"RootOf(y^5+y-x,y)/x", "5*RootOf(y^5 + y - x, y) + (-1)^(1/4)*log(RootOf(y^5 + y - x, y) - (-1)^(1/4)) + (-((-1)^(1/4)))*log(RootOf(y^5 + y - x, y) - (-((-1)^(1/4)))) + sqrt(-1)*(-1)^(1/4)*log(RootOf(y^5 + y - x, y) - sqrt(-1)*(-1)^(1/4)) + (-sqrt(-1))*(-1)^(1/4)*log(RootOf(y^5 + y - x, y) - (-sqrt(-1))*(-1)^(1/4))"},
+		{"RootOf(y^2-x,y)/(x^2+1)", "1/(2*sqrt(2))*log((RootOf(y^2 - x, y)^2 - sqrt(2)*RootOf(y^2 - x, y) + 1)/(RootOf(y^2 - x, y)^2 + sqrt(2)*RootOf(y^2 - x, y) + 1)) + sqrt(2)/2*arctan(sqrt(2)*RootOf(y^2 - x, y) - 1) + sqrt(2)/2*arctan(sqrt(2)*RootOf(y^2 - x, y) + 1)"},
 	}
 	for _, tc := range cases {
 		out, err := runIntegrateCommandForRootOfTest(t, tc.expr)
@@ -131,7 +131,8 @@ func TestRootOfDifferentialDescent(t *testing.T) {
 		{"exp(x)*RootOf(y^3+y-exp(x),y)", "(3/4)*exp(x)*RootOf(y^3 + y - exp(x), y)"},
 	} {
 		out, err := runIntegrateCommandForRootOfTest(t, tc.expr)
-		_, answer, found := strings.Cut(out, " dx = ")
+		answer, _, _ := strings.Cut(out, "\n") // the answer line; a note may follow it
+		found := strings.TrimSpace(answer) != ""
 		if err != nil || !found || !strings.Contains(answer, tc.want) || strings.Contains(answer, "pullback") {
 			t.Errorf("%s: %s, %v", tc.expr, out, err)
 		}
@@ -171,8 +172,7 @@ func TestRootOfRelativeGraph(t *testing.T) {
 		{"(-1)*(RootOf(y^3+x*y+log(x),y)+1/x)/((3*RootOf(y^3+x*y+log(x),y)^2+x)*RootOf(y^3+x*y+log(x),y))", "log(RootOf(y^3 + x*y + log(x), y))"},
 	} {
 		out, err := runIntegrateCommandForRootOfTest(t, tc.expr)
-		_, answer, ok := strings.Cut(out, " dx = ")
-		if err != nil || !ok || strings.TrimSpace(answer) != tc.want {
+		if answer := strings.TrimSpace(out); err != nil || answer != tc.want {
 			t.Errorf("%s: %s, %v", tc.expr, out, err)
 		}
 	}

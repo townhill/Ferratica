@@ -326,6 +326,34 @@ func TestAlgebraCLIGroebner(t *testing.T) {
 	if run.err == nil || run.obj.Status != "error" {
 		t.Errorf("groebner without --vars: %s %v", run.raw, run.err)
 	}
+	// Both engines give the same reduced basis, over Q and over GF(p).
+	for _, method := range []string{"f4", "buchberger"} {
+		for _, extra := range [][]string{nil, {"--modulus", "7"}, {"--order", "deglex"}} {
+			args := append([]string{"groebner", "x^2+y^2-2", "x-y", "--vars", "x,y", "--method", method, "--output", "json"}, extra...)
+			got = runAlgebraOK(t, args...)
+			if strings.Join(got.Basis, "; ") != "x - y; y^2 - 1" {
+				t.Errorf("%s %v: basis %v", method, extra, got.Basis)
+			}
+		}
+	}
+	run = runAlgebraJSON(t, "groebner", "x-y", "--vars", "x,y", "--method", "f5", "--output", "json")
+	if run.err == nil || run.obj.Status != "error" {
+		t.Errorf("groebner --method f5: %s %v", run.raw, run.err)
+	}
+}
+
+// TestAlgebraCLIGroebnerHelp: the help text names the algorithm and says that the result over Q
+// is checked probabilistically, not proved.
+func TestAlgebraCLIGroebnerHelp(t *testing.T) {
+	cmd, _, err := rootCmd.Find([]string{"groebner"})
+	if err != nil || cmd.Name() != "groebner" {
+		t.Fatalf("groebner command not found: %v", err)
+	}
+	for _, want := range []string{"F4", "Buchberger", "probabilistic check, not a proof", "--method"} {
+		if !strings.Contains(cmd.Long, want) {
+			t.Errorf("groebner help lacks %q", want)
+		}
+	}
 }
 
 // TestAlgebraCLIErrors: an input the program cannot read gives status "error", a one-line message

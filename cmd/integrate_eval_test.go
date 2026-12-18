@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"ferratica/polynomial"
 )
 
 // Command-level tests of numeric evaluation of answers: `integrate --eval-points`
@@ -178,20 +180,77 @@ func TestIntegrateEvalPointsErrorsPerPoint(t *testing.T) {
 	}
 }
 
-// TestIntegrateTextOutputUnchanged: without the flag the text output is the one line it was, and with the
-// flag the values follow it.
-func TestIntegrateTextOutputUnchanged(t *testing.T) {
+// TestIntegrateTextOutputIsTheAnswer: the text output is the antiderivative alone, one line that reads
+// back as an expression (Ferratica-w7ilj), and with --eval-points the values follow it.
+func TestIntegrateTextOutputIsTheAnswer(t *testing.T) {
 	evalTestFlags(t)
 	var runErr error
 	out := captureStdoutRepl(t, func() { runErr = integrateCmd.RunE(integrateCmd, []string{"1/x", "x"}) })
-	if runErr != nil || out != "∫ 1/x dx = log(x)\n" {
-		t.Fatalf("plain output changed: %q, %v", out, runErr)
+	if runErr != nil || out != "log(x)\n" {
+		t.Fatalf("plain output: %q, %v; want the antiderivative alone", out, runErr)
 	}
 	evalPointsFlag = writeEvalPoints(t, `[{"x":0},{"x":0.5}]`)
 	out = captureStdoutRepl(t, func() { runErr = integrateCmd.RunE(integrateCmd, []string{"1/x", "x"}) })
-	want := "∫ 1/x dx = log(x)\nvalue 0: error: log at zero\nvalue 1: -6.931471805599453094172321e-01 + 0.0*i\n"
+	want := "log(x)\nvalue 0: error: log at zero\nvalue 1: -6.931471805599453094172321e-01 + 0.0*i\n"
 	if runErr != nil || out != want {
 		t.Fatalf("text output with --eval-points: %q, %v", out, runErr)
+	}
+
+	// Other variables and answer shapes: one line, no "∫ ... =" prefix, readable as an expression.
+	evalPointsFlag = ""
+	for _, tc := range []struct{ expr, variable string }{
+		{"x*exp(x)", "x"},
+		{"1/sqrt(t^2+1)", "t"},
+		{"cos(u)^2", "u"},
+		{"1/(x^2+1)", "x"},
+	} {
+		out = captureStdoutRepl(t, func() { runErr = integrateCmd.RunE(integrateCmd, []string{tc.expr, tc.variable}) })
+		answer := strings.TrimSuffix(out, "\n")
+		if runErr != nil || strings.Contains(answer, "\n") || strings.Contains(answer, "∫") {
+			t.Errorf("%s d%s: output %q (%v); want one line with the antiderivative alone", tc.expr, tc.variable, out, runErr)
+			continue
+		}
+		if err := polynomial.CheckExpressionString(answer); err != nil {
+			t.Errorf("%s d%s: the output %q does not read back as an expression: %v", tc.expr, tc.variable, answer, err)
+		}
+	}
+}
+
+// TestIntegrateLaTeXOutputKeepsTheEquation: --output latex still typesets the whole equation.
+func TestIntegrateLaTeXOutputKeepsTheEquation(t *testing.T) {
+	evalTestFlags(t)
+	outputSyntaxFlag = "latex"
+	var runErr error
+	out := captureStdoutRepl(t, func() { runErr = integrateCmd.RunE(integrateCmd, []string{"1/x", "x"}) })
+	if want := "$\\int \\frac{1}{x}\\,dx = \\log\\left(x\\right)$\n"; runErr != nil || out != want {
+		t.Fatalf("latex output %q (%v), want %q", out, runErr, want)
+	}
+}
+
+// TestIntegrateIntAlias: "int" is short for "integrate", with separate arguments, the int(expr, var)
+// form and flags.
+func TestIntegrateIntAlias(t *testing.T) {
+	t.Cleanup(func() { rootCmd.SetArgs(nil); resetCommandFlags() })
+	if c, _, err := rootCmd.Find([]string{"int"}); err != nil || c != integrateCmd {
+		t.Fatalf("int does not name the integrate command: %v, %v", c, err)
+	}
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"int", "1/x", "x"}, "log(x)\n"},
+		{[]string{"int", "int(1/t, t)"}, "log(t)\n"},
+		{[]string{"int", "--", "-1/x", "x"}, "-log(x)\n"},
+		{[]string{"int", "1/x", "x", "--output", "latex"}, "$\\int \\frac{1}{x}\\,dx = \\log\\left(x\\right)$\n"},
+	} {
+		evalTestFlags(t)
+		rootCmd.SetArgs(tc.args)
+		var runErr error
+		out := captureStdoutRepl(t, func() { runErr = rootCmd.Execute() })
+		rootCmd.SetArgs(nil)
+		if runErr != nil || out != tc.want {
+			t.Errorf("%q: output %q (%v), want %q", tc.args, out, runErr, tc.want)
+		}
 	}
 }
 
@@ -256,7 +315,8 @@ func evalfTestValues(t *testing.T, out string) []complex128 {
 	return vals
 }
 
-// TestEvalfCommand: evalf takes what integrate prints, a sum over roots and the "∫ f dx = " line included.
+// TestEvalfCommand: evalf takes what integrate prints, a sum over roots included, and a line of the
+// REPL's output with its "∫ f dx = " prefix.
 func TestEvalfCommand(t *testing.T) {
 	evalTestFlags(t)
 	evalfPointsFlag = writeEvalPoints(t, `[{"x":[0.5,0]},{"x":[0.5,0.25]}]`)

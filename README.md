@@ -10,16 +10,16 @@ The command-line program and the Go module are both called `ferratica`.
 
 ```console
 $ ./ferratica integrate "x*exp(x)" x
-∫ x*exp(x) dx = (x - 1)*exp(x)
+(x - 1)*exp(x)
 ```
 
 The two integrals below differ only in the last constant. The first has an elementary antiderivative. The second has none, and the program proves it:
 
 ```console
 $ ./ferratica integrate "x/sqrt(x^4+10*x^2-96*x-71)" x
-∫ x/sqrt(x^4+10*x^2-96*x-71) dx = (1/8)*log(x^8 + 20*x^6 + (-128)*x^5 + 54*x^4 + (-1408)*x^3 + 3124*x^2 + 10001 + (x^6 + 15*x^4 + (-80)*x^3 + 27*x^2 + (-528)*x + 781)*sqrt(x^4 + 10*x^2 + (-96)*x - 71))
+(1/8)*log(x^8 + 20*x^6 + (-128)*x^5 + 54*x^4 + (-1408)*x^3 + 3124*x^2 + 10001 + (x^6 + 15*x^4 + (-80)*x^3 + 27*x^2 + (-528)*x + 781)*sqrt(x^4 + 10*x^2 + (-96)*x - 71))
 $ ./ferratica integrate "x/sqrt(x^4+10*x^2-96*x-72)" x
-∫ x/sqrt(x^4+10*x^2-96*x-72) dx = Non-elementary integral
+Non-elementary integral
 ```
 
 ## Contents
@@ -220,9 +220,9 @@ For example:
 
 ```console
 $ ./ferratica integrate "exp(sin(x))" x
-∫ exp(sin(x)) dx = Undecided: no elementary antiderivative found
+Undecided: no elementary antiderivative found
 $ ./ferratica integrate "log(x+sqrt(x^2+1))" x
-∫ log(x+sqrt(x^2+1)) dx = x*log(x + sqrt(x^2 + 1)) - sqrt(x^2 + 1)
+x*log(x + sqrt(x^2 + 1)) - sqrt(x^2 + 1)
 Note: unverified: the verifier skipped this answer or could not certify it.
 ```
 
@@ -245,7 +245,7 @@ ferratica help [command]
 
 ### `integrate`
 
-The variable defaults to `x`. These three commands do the same thing:
+The variable defaults to `x`, and `int` is short for `integrate`. These four commands do the same thing:
 
 ```bash
 ./ferratica integrate "x*exp(x)"
@@ -256,10 +256,16 @@ The variable defaults to `x`. These three commands do the same thing:
 ```
 
 ```bash
+./ferratica int "x*exp(x)" x
+```
+
+```bash
 ./ferratica integrate "int(x*exp(x), x)"
 ```
 
 Always put the expression in quotes, because `*`, `(` and `^` mean something to the shell.
+
+The output is the antiderivative alone, on one line, so another command can read it back. A note follows on the next line when the answer is unverified (see [Reading the answer](#reading-the-answer)). `--output latex` prints the whole equation, and `--output json` prints one JSON object.
 
 | Flag | Values | Effect |
 |---|---|---|
@@ -283,9 +289,9 @@ When an answer needs the roots of a polynomial that has no simple roots, the log
 
 ```console
 $ ./ferratica integrate "1/(x^3+2*x+1)" x --algebraic-log-display canonical
-∫ 1/(x^3+2*x+1) dx = Σ_{z: -59*z^3 + 6*z + 1 = 0} z*log((4*z + 1)*x + 3*z)
+Σ_{z: -59*z^3 + 6*z + 1 = 0} z*log((4*z + 1)*x + 3*z)
 $ ./ferratica integrate "1/(x^5-x-1)" x
-∫ 1/(x^5-x-1) dx = Σ_{z: -2869*z^5 - 160*z^3 + 80*z^2 - 15*z + 1 = 0} z*log((-4*z + 1)*x - 5*z)
+Σ_{z: -2869*z^5 - 160*z^3 + 80*z^2 - 15*z + 1 = 0} z*log((-4*z + 1)*x - 5*z)
 ```
 
 Read the first as: for each root `z` of `-59z³ + 6z + 1 = 0`, take `z·log((4z+1)x + 3z)`, and add the results.
@@ -850,19 +856,19 @@ In December 2026 the engine was compared with other systems on integrals graded 
 | Test set | Integrals | This project | Mathematica 14 | FriCAS 1.3.10 | Maple 2024 | SymPy 1.12 | Maxima 5.47 | Giac 1.9.0 |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
 | Abbasi's extra tests (held out) | 13,672 | 94.7% | 95.2% | 90.9% | 88.5% | 71.8% | 69.9% | 67.7% |
-| Abbasi's RUBI rows outside our corpus (held out) | 20,829 | 91.2% | 89.2% | 47.2% | 65.8% | 18.1% | 30.3% | 38.2% |
+| Abbasi's RUBI rows outside our corpus (held out) | 20,829 | 91.4% | 89.2% | 47.2% | 65.8% | 18.1% | 30.3% | 38.2% |
 | Abbasi's RUBI rows in our corpus | 71,861 | 94.7% | 91.6% | 59.4% | 75.4% | 25.4% | 41.8% | 43.2% |
 
 Read these with care:
 
 - **The grader is this project's own verifier.** "Not verified" does not mean wrong.
-- **Some answers were accepted on numerical evidence only:** 9.6% of ours on the extra tests. Counting only the rest, FriCAS and Mathematica come out ahead of this project there.
+- **Some answers were accepted on numerical evidence only:** 9.5% of ours on the extra tests. Counting only the rest, FriCAS and Mathematica come out ahead of this project there.
 - **Only this project was run here for this table.** The other answers and their times come from Nasser Abbasi's published database, recorded on a different machine. Answers that took more than 60 seconds count as timeouts for every system.
-- **Half of the integrals finish in under 0.2 seconds, but the slow ones are slow.** On the extra tests, a tenth took more than 7.6 seconds (0.7 for FriCAS) and 2.7% hit the 60-second limit.
-- **The machine matters at the time limit.** This run used an 8-core x86-64 Linux machine. There this project runs about 2.7 times slower than on the Apple M4 of the run before. More rows reach the 60-second limit (2.7% of the extra tests, against 1.7% on the M4), and it verifies 85 fewer (0.6 points). On the M4 it led Mathematica on the extra tests by 20 rows.
-- **By Abbasi's own A/B/C/F grades,** against RUBI's optimal antiderivatives, this project gets A on 72.5% of the extra tests and Mathematica on 87.6%.
+- **Half of the integrals finish in under 0.2 seconds, but the slow ones are slow.** On the extra tests, a tenth took more than 7.5 seconds (0.7 for FriCAS) and 2.7% hit the 60-second limit.
+- **The machine matters at the time limit.** This run used an 8-core x86-64 Linux machine. There this project runs about 2.6 times slower than on the Apple M4 of an earlier run. More rows reach the 60-second limit (2.7% of the extra tests, against 1.7% on the M4), and it verifies 80 fewer (0.6 points). On the M4 it led Mathematica on the extra tests by 20 rows.
+- **By Abbasi's own A/B/C/F grades,** against RUBI's optimal antiderivatives, this project gets A on 72.6% of the extra tests and Mathematica on 87.6%.
   - More of this project's answers are over twice the optimal size (B: 16.3% against 6.0%).
-  - More are root sums, which his rules grade C when the optimal antiderivative has none (C: 5.9% against 1.6%).
+  - More are root sums, which his rules grade C when the optimal antiderivative has none (C: 5.8% against 1.6%).
 
 ## Known limits
 

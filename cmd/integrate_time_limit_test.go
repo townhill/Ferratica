@@ -86,7 +86,7 @@ func TestIntegrateTimeLimitText(t *testing.T) {
 		t.Fatalf("a stopped search is not a failure of the command: %v", runErr)
 	}
 	lines := strings.Split(strings.TrimSpace(out), "\n")
-	if len(lines) != 2 || !strings.HasSuffix(lines[0], "= "+polynomial.UndecidedIntegralText) || !strings.Contains(lines[1], "time limit of 1ns") {
+	if len(lines) != 2 || lines[0] != polynomial.UndecidedIntegralText || !strings.Contains(lines[1], "time limit of 1ns") {
 		t.Errorf("unexpected output for a stopped search: %q", out)
 	}
 }

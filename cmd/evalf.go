@@ -28,9 +28,10 @@ print one JSON object with a value (or an error) per point.
 The expression may be anything 'integrate' prints, sums over roots included:
   ferratica evalf "Σ_{z: z^2 + 1 = 0} z*log(x - z)" --eval-points points.json
 
-A whole line of 'integrate' output is accepted too: the leading "∫ f dx = " is dropped, and
-its variable is taken as --variable when that flag is not given. An expression that begins
-with a minus sign goes after "--", like the integrand of 'integrate'.
+A line that also shows the integral, as the REPL prints it, is accepted too: the leading
+"∫ f dx = " is dropped, and its variable is taken as --variable when that flag is not
+given. An expression that begins with a minus sign goes after "--", like the integrand of
+'integrate'.
 
 The points file, the form of the values and the conventions of every function are those of
 'integrate --eval-points' (see 'ferratica integrate --help'). Every symbol of the
@@ -83,11 +84,12 @@ points; the roots of a sum over roots are then isolated once per set of the othe
 	},
 }
 
-// integralPrefix is the "∫ f dx = " that 'integrate' prints before an answer in text mode. The integrand
+// integralPrefix is the "∫ f dx = " that the REPL prints before an answer (as 'integrate' did in text mode
+// before Ferratica-w7ilj, so saved output of older versions still reads). The integrand
 // is matched lazily, so the first " d<var> = " ends it: an answer may itself contain " = " (a sum over roots).
 var integralPrefix = regexp.MustCompile(`^\s*∫ .*? d([A-Za-z_][A-Za-z_0-9]*) = `)
 
-// stripIntegralPrefix returns the answer of a text-mode 'integrate' line and its variable; an input without
+// stripIntegralPrefix returns the answer of such a line and its variable; an input without
 // the prefix is returned unchanged with no variable.
 func stripIntegralPrefix(input string) (expr, variable string) {
 	m := integralPrefix.FindStringSubmatchIndex(input)
