@@ -8,8 +8,12 @@ The command-line program and the Go module are both called `ferratica`.
 
 > **Built with AI.** Ferratica was developed using AI coding agents, mainly Anthropic's Claude models, working under human direction. The agents wrote code, tests and documentation to the rules under [Development](#development), which require each algorithm to follow its published source and any deviation from it to be documented. Each antiderivative the program prints has either passed a check (differentiation, exact or numerical, or a proof certificate) or comes with a note saying that it is unverified. Check any answer that matters to you.
 
+`int` is short for `integrate`, so these two commands print the same answer:
+
 ```console
 $ ./ferratica integrate "x*exp(x)" x
+(x - 1)*exp(x)
+$ ./ferratica int "x*exp(x)" x
 (x - 1)*exp(x)
 ```
 
