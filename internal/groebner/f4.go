@@ -111,6 +111,8 @@ type engine struct {
 	selected []pair
 	gens     []int32
 
+	rec *Trace // the trace being recorded (LearnModP), or nil
+
 	// one matrix
 	ct      *monoTable // its monomials, reset every round
 	muls    multipliers
@@ -177,18 +179,28 @@ func (e *engine) round(sel []pair) ([]bpoly, error) {
 		return nil, err
 	}
 	e.sortColumns()
-	pivots, err := e.reduceLowerRows()
+	pivots, from, err := e.reduceLowerRows()
 	if err != nil {
 		return nil, err
 	}
 	news := make([]bpoly, len(pivots))
+	order := make([]int32, len(pivots))
 	for k, pv := range pivots {
 		news[k] = e.toBasisPoly(pv)
+		order[k] = int32(k)
 	}
-	slices.SortFunc(news, func(a, b bpoly) int {
-		return -e.spec.cmp(e.bt.exp(a.mons[0]), e.bt.degs[a.mons[0]], e.bt.exp(b.mons[0]), e.bt.degs[b.mons[0]])
+	slices.SortFunc(order, func(a, b int32) int {
+		ma, mb := news[a].mons[0], news[b].mons[0]
+		return -e.spec.cmp(e.bt.exp(ma), e.bt.degs[ma], e.bt.exp(mb), e.bt.degs[mb])
 	})
-	return news, nil
+	if e.rec != nil {
+		e.rec.addRound(e, pivots, from, order)
+	}
+	sorted := make([]bpoly, len(news))
+	for i, k := range order {
+		sorted[i] = news[k]
+	}
+	return sorted, nil
 }
 
 func (e *engine) resetMatrix() {

@@ -6,7 +6,12 @@
 // R. Gebauer, H. M. Möller, On an Installation of Buchberger's Algorithm, J. Symbolic
 // Computation 6 (1988), cited by journal page. f4.go states the correctness argument.
 //
-// Every call owns all of its state, so BasisModP may run concurrently from many goroutines.
+// LearnModP and Trace.ApplyModP record the course of a computation modulo one prime and repeat
+// it modulo others, much faster, for the multi-modular route (trace.go states what a replay checks
+// and what it does not).
+//
+// Every call owns all of its state, so BasisModP may run concurrently from many goroutines, and so
+// may ApplyModP on one Trace.
 package groebner
 
 import (
@@ -64,57 +69,91 @@ func (o Order) valid() bool { return o == DegRevLex || o == DegLex || o == Lex }
 // prime with 2 <= p < 2^31. BasisModP returns ctx.Err() when ctx is cancelled, and ErrDegree when
 // a monomial of the computation would have a total degree above 65535.
 func BasisModP(ctx context.Context, in []Poly, nvars int, ord Order, p uint32) ([]Poly, error) {
+	basis, _, err := basisModP(ctx, in, nvars, ord, p, false)
+	return basis, err
+}
+
+// LearnModP is BasisModP that also records the computation as a Trace, which ApplyModP repeats
+// modulo other primes (trace.go). The trace is nil when there is nothing to repeat: no nonzero
+// input, or the unit ideal.
+func LearnModP(ctx context.Context, in []Poly, nvars int, ord Order, p uint32) ([]Poly, *Trace, error) {
+	return basisModP(ctx, in, nvars, ord, p, true)
+}
+
+// checkArgs validates the arguments shared by BasisModP, LearnModP and ApplyModP.
+func checkArgs(ctx context.Context, nvars int, ord Order, p uint32) error {
 	if p >= maxPrime || !isPrime(p) {
-		return nil, fmt.Errorf("%w (got %d)", errModulus, p)
+		return fmt.Errorf("%w (got %d)", errModulus, p)
 	}
 	if !ord.valid() {
-		return nil, fmt.Errorf("groebner: unknown order %d", ord)
+		return fmt.Errorf("groebner: unknown order %d", ord)
 	}
 	if nvars < 0 {
-		return nil, fmt.Errorf("groebner: negative number of variables %d", nvars)
+		return fmt.Errorf("groebner: negative number of variables %d", nvars)
 	}
-	if err := ctx.Err(); err != nil {
-		return nil, err
+	return ctx.Err()
+}
+
+func basisModP(ctx context.Context, in []Poly, nvars int, ord Order, p uint32, learn bool) ([]Poly, *Trace, error) {
+	if err := checkArgs(ctx, nvars, ord, p); err != nil {
+		return nil, nil, err
 	}
 	e := newEngine(ctx, nvars, ord, p)
-	polys, err := e.normalize(in)
+	polys, src, err := e.normalize(in)
 	if err != nil || len(polys) == 0 {
-		return nil, err
+		return nil, nil, err
 	}
-	err = e.compute(polys)
+	if learn {
+		e.rec = &Trace{nvars: nvars, ord: ord, nin: len(in)}
+	}
+	err = e.compute(polys, src)
 	if errors.Is(err, errUnit) {
-		return []Poly{{Exps: make([]uint16, nvars), Coeffs: []uint32{1}}}, nil
+		return []Poly{{Exps: make([]uint16, nvars), Coeffs: []uint32{1}}}, nil, nil
 	}
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return e.reducedBasis()
+	basis, err := e.reducedBasis()
+	if err != nil {
+		return nil, nil, err
+	}
+	return basis, e.rec, nil
 }
 
 // compute inserts the input and runs F4. The input enters in decreasing order of leading
 // monomial, as Gebauer-Möller 4.6 (p.283) assumes: then no element is divisible by a later one
-// unless their leading monomials are equal, and the active elements stay minimal.
-func (e *engine) compute(polys []bpoly) error {
+// unless their leading monomials are equal, and the active elements stay minimal. src[k] is the
+// index in the caller's input of polys[k].
+func (e *engine) compute(polys []bpoly, src []int32) error {
 	bt := e.bt
-	slices.SortStableFunc(polys, func(a, b bpoly) int {
-		return -e.spec.cmp(bt.exp(a.mons[0]), bt.degs[a.mons[0]], bt.exp(b.mons[0]), bt.degs[b.mons[0]])
+	perm := make([]int32, len(polys))
+	for k := range perm {
+		perm[k] = int32(k)
+	}
+	slices.SortStableFunc(perm, func(a, b int32) int {
+		ma, mb := polys[a].mons[0], polys[b].mons[0]
+		return -e.spec.cmp(bt.exp(ma), bt.degs[ma], bt.exp(mb), bt.degs[mb])
 	})
-	for _, f := range polys {
-		if err := e.insert(f); err != nil {
+	for _, k := range perm {
+		if e.rec != nil {
+			e.rec.addInput(e, polys[k], src[k])
+		}
+		if err := e.insert(polys[k]); err != nil {
 			return err
 		}
 	}
 	return e.run()
 }
 
-// normalize converts the input to monic basis polynomials, dropping zero polynomials.
-func (e *engine) normalize(in []Poly) ([]bpoly, error) {
+// normalize converts the input to monic basis polynomials, dropping zero polynomials. src[k] is
+// the index in in of the k-th polynomial returned.
+func (e *engine) normalize(in []Poly) (polys []bpoly, src []int32, err error) {
 	n := e.spec.nvars
 	var acc []uint64 // per basis-table id: the coefficient being accumulated
 	var out []bpoly
 	for k, f := range in {
 		if len(f.Exps) != n*len(f.Coeffs) {
-			return nil, fmt.Errorf("groebner: polynomial %d has %d exponents for %d terms in %d variables",
+			return nil, nil, fmt.Errorf("groebner: polynomial %d has %d exponents for %d terms in %d variables",
 				k, len(f.Exps), len(f.Coeffs), n)
 		}
 		var ids []int32
@@ -122,7 +161,7 @@ func (e *engine) normalize(in []Poly) ([]bpoly, error) {
 			ex := f.Exps[t*n : t*n+n]
 			d := totalDegree(ex)
 			if d > maxDegree {
-				return nil, ErrDegree
+				return nil, nil, ErrDegree
 			}
 			id := e.bt.intern(ex, e.spec.hash(ex), int32(d))
 			for int(id) >= len(acc) {
@@ -138,9 +177,10 @@ func (e *engine) normalize(in []Poly) ([]bpoly, error) {
 		}
 		if g, ok := e.collect(ids, acc); ok {
 			out = append(out, g)
+			src = append(src, int32(k))
 		}
 	}
-	return out, nil
+	return out, src, nil
 }
 
 // collect builds the monic polynomial of the accumulated terms ids, clearing acc; ok is false

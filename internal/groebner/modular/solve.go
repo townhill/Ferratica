@@ -15,12 +15,17 @@ type modResult struct {
 	// inputZero records that p divides some input coefficient. pTestSB (IPS p.675) uses only
 	// primes that divide no coefficient of the input, so such a prime is never a pTest witness.
 	inputZero bool
+	how       solveKind // how basis was computed (replay.go)
+	missed    bool      // the replay did not fit p, and basis was computed in full
+	replay    Solver    // the replay Options.Learn returned with basis, if it was called
 }
 
-// solveBatch solves the primes in parallel, one goroutine each. A solver error other than
-// cancellation cancels the others and is returned; cancellation of ctx returns ctx.Err(). A panic
-// in a solver cancels the others and is raised again here.
-func (r *run) solveBatch(ctx context.Context, primes []uint32) ([]modResult, error) {
+// solveBatch solves the primes in parallel, one goroutine each: in full by the Solver when witness
+// is set (the batch serves as pTest witnesses), otherwise as the replay state says (replay.go). A
+// solver error other than cancellation cancels the others and is returned; cancellation of ctx
+// returns ctx.Err(). A panic in a solver cancels the others and is raised again here.
+func (r *run) solveBatch(ctx context.Context, primes []uint32, witness bool) ([]modResult, error) {
+	plan := r.tr.plan(witness, r.learn != nil)
 	cctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	results := make([]modResult, len(primes))
@@ -36,7 +41,7 @@ func (r *run) solveBatch(ctx context.Context, primes []uint32) ([]modResult, err
 		go func() {
 			defer wg.Done()
 			defer relay.catch(cancel)
-			res, d, err := r.solveOne(cctx, uint64(p))
+			res, d, err := r.solveOne(cctx, uint64(p), plan)
 			results[i], durations[i] = res, d
 			if err == nil || cctx.Err() != nil && isCancellation(err) {
 				return
@@ -68,11 +73,33 @@ func isCancellation(err error) bool {
 	return errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
 }
 
-// solveOne reduces the input modulo p, calls the solver and validates its answer.
-func (r *run) solveOne(ctx context.Context, p uint64) (modResult, time.Duration, error) {
+// solveOne reduces the input modulo p, computes its basis as plan says (replay.go) and validates
+// the answer.
+func (r *run) solveOne(ctx context.Context, p uint64, plan solvePlan) (modResult, time.Duration, error) {
 	in, zero := r.reduceInput(p)
+	res := modResult{p: p, inputZero: zero}
 	start := time.Now()
-	g, err := r.solve(ctx, in, uint32(p))
+	var g []ModPoly
+	var err error
+	// A prime that divides an input coefficient is solved in full: its input has smaller supports
+	// than the learned one.
+	if plan.replay != nil && !zero {
+		g, err = plan.replay(ctx, in, uint32(p))
+		switch {
+		case err == nil:
+			res.how = solvedByReplay
+		case errors.Is(err, ErrReplayMismatch):
+			res.missed, err = true, nil
+		}
+	}
+	if res.how != solvedByReplay && err == nil {
+		if plan.learn && !zero && (plan.replay == nil || res.missed) {
+			g, res.replay, err = r.learn(ctx, in, uint32(p))
+			res.how = solvedByLearner
+		} else {
+			g, err = r.solve(ctx, in, uint32(p))
+		}
+	}
 	d := time.Since(start)
 	if err != nil {
 		if isCancellation(err) {
@@ -83,7 +110,8 @@ func (r *run) solveOne(ctx context.Context, p uint64) (modResult, time.Duration,
 	if err := r.checkModBasis(g, p); err != nil {
 		return modResult{}, d, fmt.Errorf("modular: solver returned an invalid basis modulo %d: %w", p, err)
 	}
-	return modResult{p: p, basis: g, inputZero: zero}, d, nil
+	res.basis = g
+	return res, d, nil
 }
 
 // reduceInput maps the input to GF(p), dropping terms whose coefficient vanishes; zero reports

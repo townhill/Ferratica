@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"os"
+	"runtime"
 	"sort"
 	"strings"
 	"time"
@@ -147,16 +149,31 @@ const gbExactFullSpeedWork = 1 << 21
 // remaining time. A running-time choice, not a mathematical bound.
 const gbExactShareInverse = 4
 
+// gbExactParkPrimes: with a single CPU (GOMAXPROCS 1) the two engines share one core, and each
+// slice the exact engine takes delays the multi-modular route by as much. So past
+// gbExactFullSpeedWork the exact engine is parked, not throttled, until the modular route has
+// solved this many primes, and from then on throttled as on several CPUs. On the bench G systems
+// the throttled exact engine never answered a system the modular route was working on, and took
+// a quarter of the time (katsura9 over Q: 7 of 28 s in v0.1.2); the most primes any of them needs
+// is 70 (henrion5). An input that needs more than 128 primes, numerators and denominators above
+// about 2000 bits, is where the exact engine may finish first (TestGroebnerRaceLargeCoefficients),
+// and it still does, that many primes later. A running-time choice, not a mathematical bound.
+const gbExactParkPrimes = 128
+
 // gbThrottle keeps a run active at most 1/gbExactShareInverse of the elapsed time from the moment
-// its work passes after, by sleeping, until release is closed.
+// its work passes after, by sleeping, until release is closed. If park is not nil, the run instead
+// stops altogether from that moment until park (or release) is closed, and is throttled after.
 type gbThrottle struct {
 	after   int64
 	release <-chan struct{}
-	start   time.Time // when the work passed after; zero before
-	slept   time.Duration
+	park    <-chan struct{}
+	start   time.Time     // when the work passed after, or when park was closed; zero before
+	slept   time.Duration // time slept since start
+	parked  time.Duration // time spent parked
 }
 
-// pause sleeps as long as the run is over its share; cancellation of ctx ends the run (gbAbort).
+// pause sleeps as long as the run is over its share, or parked; cancellation of ctx ends the run
+// (gbAbort).
 func (t *gbThrottle) pause(ctx context.Context, work int64) {
 	if work < t.after {
 		return
@@ -165,6 +182,20 @@ func (t *gbThrottle) pause(ctx context.Context, work int64) {
 	case <-t.release:
 		return
 	default:
+	}
+	if t.park != nil {
+		now := time.Now()
+		select {
+		case <-ctx.Done():
+			t.parked += time.Since(now)
+			panic(gbAbort{ctx.Err()})
+		case <-t.release:
+		case <-t.park:
+		}
+		t.parked += time.Since(now)
+		t.park = nil // the share counts from here
+		t.start, t.slept = time.Time{}, 0
+		return
 	}
 	now := time.Now()
 	if t.start.IsZero() {
@@ -187,6 +218,10 @@ func (t *gbThrottle) pause(ctx context.Context, work int64) {
 	t.slept += time.Since(now)
 }
 
+// gbTimingEnv names the environment variable that makes the F4 route print its time breakdown to
+// standard error (internal/groebner/modular reads the same one).
+const gbTimingEnv = "BL_GROEBNER_TIMING"
+
 // groebnerRationalsRace computes the basis over Q with two engines at once: the exact Buchberger
 // engine, on the caller's goroutine, and the multi-modular F4 route, which starts once the exact
 // engine's work reaches gbExactHeadStart (a system finished within that runs exactly as it did
@@ -200,8 +235,26 @@ func (t *gbThrottle) pause(ctx context.Context, work int64) {
 // engine's outcome is the answer. A panic in the modular route is raised again on the caller's
 // goroutine.
 func groebnerRationalsRace(inputs []*spPoly, vars []string, kind MonomialOrderKind) ([]string, error) {
+	return groebnerRationalsRaceCPUs(inputs, vars, kind, runtime.GOMAXPROCS(0))
+}
+
+// groebnerRationalsRaceCPUs is groebnerRationalsRace for the given number of CPUs: with one, the
+// exact engine is parked past gbExactFullSpeedWork until the modular route has solved
+// gbExactParkPrimes primes (see there).
+func groebnerRationalsRaceCPUs(inputs []*spPoly, vars []string, kind MonomialOrderKind, cpus int) ([]string, error) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
+	var park chan struct{} // closed by the modular route once it has solved gbExactParkPrimes primes
+	var progress func(solved int)
+	if cpus <= 1 {
+		park = make(chan struct{})
+		progress = func(solved int) { // called on the modular route's goroutine only
+			if park != nil && solved >= gbExactParkPrimes {
+				close(park)
+				park = nil
+			}
+		}
+	}
 	type outcome struct {
 		basis    []string
 		err      error
@@ -223,17 +276,32 @@ func groebnerRationalsRace(inputs []*spPoly, vars []string, kind MonomialOrderKi
 					cancel()
 				}
 			}()
-			b, err := groebnerF4Rationals(ctx, inputs, vars, kind)
+			b, err := groebnerF4Rationals(ctx, inputs, vars, kind, progress)
 			modular <- outcome{basis: b, err: err}
 			if err == nil {
 				cancel()
 			}
 		}()
 	}
-	meter := &gbMeter{ctx: ctx, headStartWork: gbExactHeadStart, onHeadStart: startModular,
-		throttle: &gbThrottle{after: gbExactFullSpeedWork, release: modularDone}}
+	throttle := &gbThrottle{after: gbExactFullSpeedWork, release: modularDone}
+	if park != nil {
+		throttle.park = park
+	}
+	meter := &gbMeter{ctx: ctx, headStartWork: gbExactHeadStart, onHeadStart: startModular, throttle: throttle}
+	timing := os.Getenv(gbTimingEnv) != ""
+	if timing {
+		start := time.Now()
+		defer func() {
+			fmt.Fprintf(os.Stderr, "race: %v total on %d CPUs; exact engine %v work units, parked %v, then slept %v while throttled, modular route started: %v\n",
+				time.Since(start).Round(time.Millisecond), cpus, meter.work, throttle.parked.Round(time.Millisecond),
+				throttle.slept.Round(time.Millisecond), started)
+		}()
+	}
 	basis, err := groebnerBuchbergerStrings(inputs, vars, kind, nil, meter)
 	if err == nil || !started {
+		if timing {
+			fmt.Fprintf(os.Stderr, "race: the exact engine answered\n")
+		}
 		return basis, err
 	}
 	// The exact engine was cancelled by the modular route, or failed on its own (an exponent out of
@@ -248,8 +316,9 @@ func groebnerRationalsRace(inputs []*spPoly, vars []string, kind MonomialOrderKi
 	return nil, err
 }
 
-// groebnerF4Rationals computes the basis over Q by the multi-modular lift.
-func groebnerF4Rationals(ctx context.Context, inputs []*spPoly, vars []string, kind MonomialOrderKind) ([]string, error) {
+// groebnerF4Rationals computes the basis over Q by the multi-modular lift; progress, if not nil,
+// is called with the number of primes solved after each batch (modular.Options.Progress).
+func groebnerF4Rationals(ctx context.Context, inputs []*spPoly, vars []string, kind MonomialOrderKind, progress func(solved int)) ([]string, error) {
 	ord, _ := gbF4Order(kind)
 	nvars := len(vars)
 	in := make([]modular.IntPoly, 0, len(inputs))
@@ -275,7 +344,7 @@ func groebnerF4Rationals(ctx context.Context, inputs []*spPoly, vars []string, k
 		}
 		in = append(in, q)
 	}
-	basis, err := groebner.BasisQ(ctx, in, nvars, ord, modular.Options{})
+	basis, err := groebner.BasisQ(ctx, in, nvars, ord, modular.Options{Progress: progress})
 	if err != nil {
 		return nil, gbEngineError(err)
 	}

@@ -1,6 +1,9 @@
 package groebner
 
-import "slices"
+import (
+	"context"
+	"slices"
+)
 
 // The reduced basis.
 //
@@ -61,14 +64,26 @@ func (e *engine) reducedBasis() ([]Poly, error) {
 		return nil, err
 	}
 	e.sortColumns()
-	tails, npCol, err := e.fullyReduce()
+	if e.rec != nil {
+		e.rec.setFinal(e, len(minimal))
+	}
+	ncols := e.ct.len()
+	rowAt := make([]int32, ncols) // pivot row of each column, or -1
+	for c, id := range e.colID {
+		rowAt[c] = e.ctPivot[id]
+	}
+	tails, npCol, err := fullyReduce(e.ctx, e.p, rowAt, func(r int32) ([]int32, []uint32) {
+		rw := e.rows[r]
+		return e.colBuf[rw.start : rw.start+rw.n], e.basis[rw.poly].coeffs
+	})
 	if err != nil {
 		return nil, err
 	}
+	exp := func(c int32) []uint16 { return e.ct.exp(e.colID[c]) }
 	out := make([]Poly, len(minimal))
 	for k := range minimal {
 		lead := e.colBuf[e.rows[k].start] // the rows of the minimal elements come first
-		out[k] = e.outputPoly(lead, tails[lead], npCol)
+		out[k] = outputPoly(e.spec.nvars, lead, tails[lead], npCol, exp)
 	}
 	return out, nil
 }
@@ -80,15 +95,13 @@ type compactTail struct {
 	coeffs []uint32
 }
 
-// fullyReduce brings every pivot row of the matrix to the fully reduced echelon form. It returns
-// the tails indexed by leading column, and the non-pivot columns in increasing order (the
-// columns the tails' indices refer to).
-func (e *engine) fullyReduce() ([]compactTail, []int32, error) {
-	ncols := e.ct.len()
-	rowAt := make([]int32, ncols) // pivot row of each column, or -1
-	for c, id := range e.colID {
-		rowAt[c] = e.ctPivot[id]
-	}
+// fullyReduce brings every pivot row of a matrix to the fully reduced echelon form, modulo p. The
+// matrix has len(rowAt) columns; rowAt[c] is the row whose leading column is c, or -1, and row(r)
+// returns the columns (increasing, the first one c) and coefficients (the first one 1) of row r.
+// It returns the tails indexed by leading column, and the non-pivot columns in increasing order
+// (the columns the tails' indices refer to).
+func fullyReduce(ctx context.Context, p32 uint32, rowAt []int32, row func(r int32) ([]int32, []uint32)) ([]compactTail, []int32, error) {
+	ncols := len(rowAt)
 	// The non-pivot columns, in increasing order, are numbered 0..len(npCol)-1; npBefore[c]
 	// counts those before column c.
 	npIdx := make([]int32, ncols)
@@ -105,7 +118,7 @@ func (e *engine) fullyReduce() ([]compactTail, []int32, error) {
 	npBefore[ncols] = int32(len(npCol))
 	acc := make([]uint64, len(npCol))
 	tails := make([]compactTail, ncols)
-	p := uint64(e.p)
+	p, bias := uint64(p32), accumulatorBias(p32)
 	done := 0
 	for c := ncols - 1; c >= 0; c-- {
 		r := rowAt[c]
@@ -115,25 +128,22 @@ func (e *engine) fullyReduce() ([]compactTail, []int32, error) {
 		// Count pivot rows, not columns: a column test would skip the check whenever the pivot
 		// columns miss the multiples of ctxCheckEvery.
 		if done++; done%ctxCheckEvery == 0 {
-			if err := e.ctx.Err(); err != nil {
+			if err := ctx.Err(); err != nil {
 				return nil, nil, err
 			}
 		}
-		rw := e.rows[r]
-		hi := e.accumulateReduced(acc, rw, npIdx, tails)
+		cols, coeffs := row(r)
+		hi := accumulateReduced(acc, cols[1:], coeffs[1:], npIdx, tails, p, bias)
 		lo := npBefore[c+1]
 		tails[c] = extractTail(acc[lo:max(lo, hi+1)], lo, p)
 	}
 	return tails, npCol, nil
 }
 
-// accumulateReduced adds into acc the row rw minus its leading term, with every entry at a pivot
+// accumulateReduced adds into acc the tail (cols, coeffs) of a row, with every entry at a pivot
 // column x replaced by minus that entry times the fully reduced tail of x. It returns the largest
 // index it touched (-1 if none).
-func (e *engine) accumulateReduced(acc []uint64, rw row, npIdx []int32, tails []compactTail) int32 {
-	p, bias := uint64(e.p), e.bias
-	cols := e.colBuf[rw.start+1 : rw.start+rw.n]
-	coeffs := e.basis[rw.poly].coeffs[1:]
+func accumulateReduced(acc []uint64, cols []int32, coeffs []uint32, npIdx []int32, tails []compactTail, p, bias uint64) int32 {
 	hi := int32(-1)
 	for k, x := range cols {
 		if j := npIdx[x]; j >= 0 {
@@ -170,14 +180,14 @@ func extractTail(acc []uint64, base int32, p uint64) compactTail {
 	return t
 }
 
-// outputPoly converts the element with leading column lead and reduced tail t to a Poly.
-func (e *engine) outputPoly(lead int32, t compactTail, npCol []int32) Poly {
-	n := e.spec.nvars
+// outputPoly converts the element with leading column lead and reduced tail t to a Poly; exp(c)
+// returns the exponents of column c.
+func outputPoly(n int, lead int32, t compactTail, npCol []int32, exp func(c int32) []uint16) Poly {
 	f := Poly{Exps: make([]uint16, 0, n*(1+len(t.idx))), Coeffs: make([]uint32, 0, 1+len(t.idx))}
-	f.Exps = append(f.Exps, e.ct.exp(e.colID[lead])...)
+	f.Exps = append(f.Exps, exp(lead)...)
 	f.Coeffs = append(f.Coeffs, 1)
 	for i, j := range t.idx {
-		f.Exps = append(f.Exps, e.ct.exp(e.colID[npCol[j]])...)
+		f.Exps = append(f.Exps, exp(npCol[j])...)
 		f.Coeffs = append(f.Coeffs, t.coeffs[i])
 	}
 	return f

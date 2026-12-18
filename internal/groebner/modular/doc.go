@@ -42,6 +42,18 @@
 // with each other and with the test prime, or a reconstruction that is wrong yet matches the test
 // prime in every coefficient.
 //
+// # Learning and replaying
+//
+// With Options.Learn, the first prime is solved in full while the computation is recorded, and the
+// later primes are solved by replaying it, which is several times faster (on one thread, katsura9
+// over Q takes 4 s instead of 28 s). A replay does not check one thing: that the steps which gave
+// nothing modulo the learning prime give nothing modulo the new one. replay.go explains the
+// consequence and the safeguards: the test prime is always solved in full, a test prime with other
+// leading monomials than the candidate turns the replays off for the rest of the run, and a replay
+// that fits no prime twice in a row is learned anew. With replays, a wrong answer needs a learning
+// prime that drops an element and a test prime that is unlucky in the same way, so this check is
+// weaker than the one above in that respect; it is probabilistic either way.
+//
 // # Deviations, documented at the point of use
 //
 //   - A test prime must not divide any input coefficient, as pTestSB requires (IPS p.675); the

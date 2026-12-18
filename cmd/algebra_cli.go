@@ -615,10 +615,11 @@ leading monomials differ from the majority are discarded. The result is then che
 the basis computed modulo one further random prime. That check makes a wrong basis very
 unlikely, but it is a probabilistic check, not a proof. Alongside, Buchberger's algorithm runs
 exactly over the rationals, at full speed for a short while and then for at most a quarter of
-the time until the modular method finishes; whichever finishes first answers. On a small
-system, and on one whose coefficients are too large for the modular method, that is usually
-Buchberger's algorithm, and then the result is exact (proved). The basis printed is the same
-either way.
+the time until the modular method finishes; whichever finishes first answers. On a single
+processor (GOMAXPROCS=1) it waits, after its full-speed start, until the modular method has
+used 128 primes, since the two would only take turns on the one core. On a small system, and
+on one whose coefficients are too large for the modular method, the answer is usually
+Buchberger's, and then the result is exact (proved). The basis printed is the same either way.
 --method buchberger runs Buchberger's algorithm with the Gebauer-Moller criteria instead,
 exactly over the rationals, so its result is always proved; it is much slower on large systems.
 The lex order and moduli of 2^31 and above always use Buchberger's algorithm.`,

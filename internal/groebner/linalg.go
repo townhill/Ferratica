@@ -46,8 +46,9 @@ func (e *engine) setPivots(ncols int) {
 }
 
 // reduceLowerRows reduces every lower row, in increasing order of leading column, by the upper
-// rows and by the new pivots made from the lower rows before it, and returns the new pivots.
-func (e *engine) reduceLowerRows() ([]sparseRow, error) {
+// rows and by the new pivots made from the lower rows before it, and returns the new pivots and,
+// for each, the index in e.rows of the lower row it came from.
+func (e *engine) reduceLowerRows() (pivots []sparseRow, from []int32, err error) {
 	e.setPivots(e.ct.len())
 	slices.SortFunc(e.lower, func(a, b int32) int {
 		ra, rb := e.rows[a], e.rows[b]
@@ -56,11 +57,10 @@ func (e *engine) reduceLowerRows() ([]sparseRow, error) {
 		}
 		return cmp.Compare(ra.n, rb.n)
 	})
-	var pivots []sparseRow
 	for k, r := range e.lower {
 		if k%ctxCheckEveryReduced == ctxCheckEveryReduced-1 {
 			if err := e.ctx.Err(); err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 		}
 		rw := e.rows[r]
@@ -69,9 +69,10 @@ func (e *engine) reduceLowerRows() ([]sparseRow, error) {
 			e.lin.pivCols[pv.cols[0]] = pv.cols
 			e.lin.pivCoeffs[pv.cols[0]] = pv.coeffs
 			pivots = append(pivots, pv)
+			from = append(from, r)
 		}
 	}
-	return pivots, nil
+	return pivots, from, nil
 }
 
 // reduceRow reduces the row (cols, coeffs) at every column by the current pivots, and returns

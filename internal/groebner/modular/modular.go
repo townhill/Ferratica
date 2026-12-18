@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"math/big"
+	"os"
 	"runtime"
 	"time"
 )
@@ -42,6 +44,13 @@ type Options struct {
 	// Primes, if not nil, supplies the primes in order (for tests); otherwise primes are drawn at
 	// random from (2^30, 2^31), never repeated.
 	Primes func() uint32
+	// Learn, if not nil, solves the first prime in place of the Solver and returns with its basis a
+	// replay of the computation, which then solves the later primes (see replay.go). The pTest
+	// witnesses are always solved by the Solver.
+	Learn Learner
+	// Progress, if not nil, is called after every batch of primes, on the goroutine that called
+	// Basis, with the number of primes solved so far.
+	Progress func(solved int)
 }
 
 const defaultMaxPrimes = 4096
@@ -70,6 +79,36 @@ type stats struct {
 	winner  int           // primes in the class that was returned
 	outside time.Duration // wall time of the main goroutine outside the parallel solve phase
 	inSolve time.Duration // summed duration of the solver calls themselves
+
+	// The parts of outside (BL_GROEBNER_TIMING prints them).
+	inFold     time.Duration // sorting results into classes and the CRT steps
+	inRecon    time.Duration // reconstruction attempts (candidate)
+	inPTest    time.Duration // pTests
+	reconCalls int           // reconstruction attempts that ran (not skipped as unchanged)
+	batches    int           // rounds of the loop
+
+	learned   int // primes solved by Options.Learn
+	replayed  int // primes solved by a replay
+	missed    int // primes a replay did not fit
+	relearned int // replays replaced by one learned later
+	abandoned int // 1 if the replays were abandoned (replay.go)
+}
+
+// timingEnv names the environment variable that makes Basis print its time breakdown to standard
+// error, for profiling.
+const timingEnv = "BL_GROEBNER_TIMING"
+
+func (st *stats) report(w io.Writer, total time.Duration) {
+	fmt.Fprintf(w, "modular: %v total; %d primes drawn, %d solved in %d rounds, %d in the winning class, %d classes, %d pTests\n",
+		total.Round(time.Millisecond), st.drawn, st.solved, st.batches, st.winner, st.classes, st.tested)
+	if st.learned+st.replayed > 0 {
+		fmt.Fprintf(w, "modular: %d learned, %d replayed, %d replay mismatches, %d relearned, abandoned %v\n",
+			st.learned, st.replayed, st.missed, st.relearned, st.abandoned > 0)
+	}
+	fmt.Fprintf(w, "modular: solver %v (summed), fold %v, reconstruct %v in %d attempts, pTest %v, other %v\n",
+		st.inSolve.Round(time.Millisecond), st.inFold.Round(time.Millisecond), st.inRecon.Round(time.Millisecond),
+		st.reconCalls, st.inPTest.Round(time.Millisecond),
+		(st.outside - st.inFold - st.inRecon - st.inPTest).Round(time.Millisecond))
 }
 
 // tuning holds internal knobs for tests and benchmarks.
@@ -91,6 +130,10 @@ type run struct {
 	src     *primeSource
 	classes []*class
 	st      *stats
+
+	learn    Learner
+	tr       traceState // replay.go
+	progress func(solved int)
 }
 
 func basis(ctx context.Context, in []IntPoly, nvars int, cmp func(a, b []uint16) int, solve Solver, opt Options, tune tuning) ([]RatPoly, error) {
@@ -102,7 +145,7 @@ func basis(ctx context.Context, in []IntPoly, nvars int, cmp func(a, b []uint16)
 		return []RatPoly{}, nil
 	}
 	r := &run{nvars: nvars, cmp: cmp, solve: solve, workers: opt.Workers, batch: 1, maxP: opt.MaxPrimes,
-		in: nonzero, src: newPrimeSource(opt.Primes), st: tune.st}
+		in: nonzero, src: newPrimeSource(opt.Primes), st: tune.st, learn: opt.Learn, progress: opt.Progress}
 	if r.workers <= 0 {
 		r.workers = runtime.GOMAXPROCS(0)
 	}
@@ -111,6 +154,10 @@ func basis(ctx context.Context, in []IntPoly, nvars int, cmp func(a, b []uint16)
 	}
 	if r.st == nil {
 		r.st = &stats{}
+	}
+	if os.Getenv(timingEnv) != "" {
+		start := time.Now()
+		defer func() { r.st.report(os.Stderr, time.Since(start)) }()
 	}
 	r.par = pool{workers: r.workers, serialBelow: tune.serialBelow}
 	switch {
@@ -132,7 +179,14 @@ func (r *run) loop(ctx context.Context) ([]RatPoly, error) {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		primes, err := r.drawBatch()
+		// A candidate is tested against a single witness while replays are in use: replays are the
+		// cheap way to more primes if it fails.
+		witness := cand != nil
+		n := r.batch
+		if witness && r.tr.active(r.learn != nil) {
+			n = 1
+		}
+		primes, err := r.drawBatch(n)
 		if err != nil {
 			return nil, err
 		}
@@ -141,25 +195,43 @@ func (r *run) loop(ctx context.Context) ([]RatPoly, error) {
 		}
 		r.st.outside += time.Since(mark)
 		solveStart := time.Now()
-		results, err := r.solveBatch(ctx, primes)
+		results, err := r.solveBatch(ctx, primes, witness)
 		if err != nil {
 			return nil, err
 		}
 		solveTime := time.Since(solveStart)
+		r.st.batches++
+		if r.progress != nil {
+			r.progress(r.st.solved)
+		}
 		mark = time.Now()
+		r.tr.note(results, r.st, r.learn != nil)
+		abandon := false
 		if cand != nil {
 			for _, res := range results {
 				r.st.tested++
-				if cand.pTest(res) {
+				t := time.Now()
+				pass := cand.pTest(res)
+				r.st.inPTest += time.Since(t)
+				if pass {
 					r.st.winner = len(cand.primes)
 					out := cand.result()
 					r.st.outside += time.Since(mark)
 					return out, nil
 				}
+				abandon = abandon || r.tr.distrusts(cand, res, r.nvars)
 			}
 		}
-		r.fold(results)
+		t := time.Now()
+		if abandon {
+			r.abandonReplays()
+		} else {
+			r.fold(results)
+		}
+		r.st.inFold += time.Since(t)
+		t = time.Now()
 		cand, err = r.candidate(ctx)
+		r.st.inRecon += time.Since(t)
 		if err != nil {
 			return nil, err
 		}
@@ -183,11 +255,11 @@ func (r *run) nextBatch(solveTime time.Duration) int {
 	return min(2*r.batch, r.workers)
 }
 
-// drawBatch draws up to r.batch primes, skipping any that divides the leading coefficient of an
-// input (it would change that input's leading monomial). Skipped primes count against MaxPrimes.
-func (r *run) drawBatch() ([]uint32, error) {
+// drawBatch draws up to n primes, skipping any that divides the leading coefficient of an input (it
+// would change that input's leading monomial). Skipped primes count against MaxPrimes.
+func (r *run) drawBatch(n int) ([]uint32, error) {
 	var primes []uint32
-	for len(primes) < r.batch && r.st.drawn < r.maxP {
+	for len(primes) < n && r.st.drawn < r.maxP {
 		p, err := r.src.draw()
 		if err != nil {
 			return nil, err
@@ -249,6 +321,9 @@ func (r *run) candidate(ctx context.Context) (*class, error) {
 	}
 	if best == nil {
 		return nil, nil
+	}
+	if !best.tried && best.openCount() > 0 {
+		r.st.reconCalls++
 	}
 	ok, err := best.reconstruct(ctx)
 	if err != nil || !ok {

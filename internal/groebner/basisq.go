@@ -2,6 +2,7 @@ package groebner
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"ferratica/internal/groebner/modular"
@@ -20,20 +21,53 @@ func BasisQ(ctx context.Context, in []modular.IntPoly, nvars int, ord Order, opt
 		return nil, fmt.Errorf("groebner: unknown order %d", ord)
 	}
 	solve := func(ctx context.Context, in []modular.ModPoly, p uint32) ([]modular.ModPoly, error) {
-		polys := make([]Poly, len(in))
-		for i, f := range in {
-			polys[i] = Poly(f)
-		}
-		basis, err := BasisModP(ctx, polys, nvars, ord, p)
+		basis, err := BasisModP(ctx, fromModPolys(in), nvars, ord, p)
 		if err != nil {
 			return nil, err
 		}
-		out := make([]modular.ModPoly, len(basis))
-		for i, f := range basis {
-			out[i] = modular.ModPoly(f)
+		return toModPolys(basis), nil
+	}
+	// The learner records the computation modulo the first prime (LearnModP); its replay repeats it
+	// modulo the others (ApplyModP), and a prime it does not fit is reported as a mismatch.
+	learn := func(ctx context.Context, in []modular.ModPoly, p uint32) ([]modular.ModPoly, modular.Solver, error) {
+		basis, tr, err := LearnModP(ctx, fromModPolys(in), nvars, ord, p)
+		if err != nil {
+			return nil, nil, err
 		}
-		return out, nil
+		if tr == nil {
+			return toModPolys(basis), nil, nil
+		}
+		replay := func(ctx context.Context, in []modular.ModPoly, p uint32) ([]modular.ModPoly, error) {
+			basis, err := tr.ApplyModP(ctx, fromModPolys(in), p)
+			if errors.Is(err, ErrTraceMismatch) {
+				return nil, modular.ErrReplayMismatch
+			}
+			if err != nil {
+				return nil, err
+			}
+			return toModPolys(basis), nil
+		}
+		return toModPolys(basis), replay, nil
+	}
+	if opt.Learn == nil {
+		opt.Learn = learn
 	}
 	cmp := func(a, b []uint16) int { return Compare(ord, a, b) }
 	return modular.Basis(ctx, in, nvars, cmp, solve, opt)
+}
+
+func fromModPolys(in []modular.ModPoly) []Poly {
+	out := make([]Poly, len(in))
+	for i, f := range in {
+		out[i] = Poly(f)
+	}
+	return out
+}
+
+func toModPolys(in []Poly) []modular.ModPoly {
+	out := make([]modular.ModPoly, len(in))
+	for i, f := range in {
+		out[i] = modular.ModPoly(f)
+	}
+	return out
 }
