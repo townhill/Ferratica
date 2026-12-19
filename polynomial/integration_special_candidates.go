@@ -998,6 +998,10 @@ func tryStructuredPreExactOutcome(expr, variable string, opts *IntegrateOptions,
 		if !ok || strings.TrimSpace(formatted) == "" {
 			return nil, false
 		}
+		// The builders assemble their answer from text pieces: (exp(x))*log(x) + ((((-(1)))))*(Ei(x)),
+		// (...)/(1), - 1*exp(x). TidyDisplayString reprints it by exact field identities only, and it
+		// runs BEFORE verification so that the string verified is the string printed.
+		formatted = TidyDisplayString(formatted)
 		ver, declineHard := preExactCandidateVerify(expr, formatted, variable)
 		// AcceptsUnskipped keeps shipping what shipped before the typed verdict (a route
 		// recomputation or pending-review record is not a skip). It is NOT a certificate, so
@@ -1052,6 +1056,8 @@ func tryStructuredPreExactOutcome(expr, variable string, opts *IntegrateOptions,
 		if !ok || strings.TrimSpace(formatted) == "" || theoremDetails == "" {
 			return nil, false
 		}
+		// As in trySpecial: tidied before the acceptance gate, which refutes the printed string.
+		formatted = TidyDisplayString(formatted)
 		// Acceptance gate (Ferratica-23vv). This route was honestly marked Skipped but still
 		// hard-coded Status Success and Verified=true. An allowlisted method now ships as a theorem
 		// certificate (Valid, not Skipped, the independent verification recorded as inconclusive);

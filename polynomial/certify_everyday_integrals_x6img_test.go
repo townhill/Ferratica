@@ -15,7 +15,7 @@ const (
 	x6imgCase1 = "(1/2)*x*sqrt(1 + x^2) + (1/2)*arcsinh(x)"
 	x6imgCase2 = "(((1 + x^1)^(1/2)/x^(1/2))^3 + (1 + x^1)^(1/2)/x^(1/2))/(4*((1 + x^1)^(1/2)/x^(1/2))^4 - 8*((1 + x^1)^(1/2)/x^(1/2))^2 + 4) + 1/8*log(((1 + x^1)^(1/2)/x^(1/2) - 1)/((1 + x^1)^(1/2)/x^(1/2) + 1))"
 	x6imgCase3 = "(-1)/3*log((1 + x^3)^(1/3)/x^1 - 1) + 1/6*log(3*((1 + x^3)^(1/3)/x^1)^2 + 3*(1 + x^3)^(1/3)/x^1 + 3) + (-1)/sqrt(3)*arctan((2*(1 + x^3)^(1/3)/x^1 + 1)/sqrt(3))"
-	x6imgCase4 = "(x)*Hypergeometric1F1(1/2,3/2,(x)^2)"
+	x6imgCase4 = "x*Hypergeometric1F1(1/2, 3/2, x^2)"
 )
 
 func x6imgIntegrate(t *testing.T, expr string) *IntegrationOutcome {

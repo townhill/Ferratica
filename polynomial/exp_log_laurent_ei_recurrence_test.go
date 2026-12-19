@@ -49,7 +49,7 @@ func TestLogLaurentEiSubstitution_VerifiedNegativeLogPowers(t *testing.T) {
 		{
 			name: "ReportedXMinus2LogMinus2",
 			expr: "1/(x^2*log(x)^2)",
-			want: []string{"Ei(-log(x))", "1/x", "1/log(x)"},
+			want: []string{"Ei(-log(x))", "1/(log(x)*x)"},
 		},
 		{
 			name: "XMinus2LogMinus1",
@@ -59,7 +59,7 @@ func TestLogLaurentEiSubstitution_VerifiedNegativeLogPowers(t *testing.T) {
 		{
 			name: "XMinus3LogMinus2",
 			expr: "1/(x^3*log(x)^2)",
-			want: []string{"Ei(", "-2", "log(x)", "/x^2", "/log(x)"},
+			want: []string{"Ei(", "-2", "log(x)", "/(x^2*log(x))"},
 		},
 	}
 	for _, tc := range cases {
