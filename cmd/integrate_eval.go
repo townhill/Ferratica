@@ -25,11 +25,43 @@ type integrateJSON struct {
 	Status string `json:"status"`
 	Answer string `json:"answer"`
 	Note   string `json:"note"`
+	// Verified is true exactly when Status is "antiderivative" and the text output prints no unverified
+	// note for the answer (polynomial.AnswerVerified, the predicate behind the note); false otherwise.
+	Verified bool `json:"verified"`
+	// Semantics is the outcome's polynomial.IntegrationSemanticStatus, as the integrator set it. It is
+	// absent when there is no outcome: a search stopped at --time-limit, or an error.
+	Semantics string `json:"semantics,omitempty"`
+	// Verification is the verdict of the outcome's verification record; absent when it has none.
+	Verification *verificationJSON `json:"verification,omitempty"`
 	// Values has one entry per point of --eval-points, in order; absent without that flag.
 	Values         []evalValueJSON `json:"values,omitempty"`
 	Error          string          `json:"error,omitempty"`
 	ElapsedSeconds float64         `json:"elapsed_seconds"`
 	Version        string          `json:"version"`
+}
+
+// verificationJSON is the "verification" object: the verdict of the answer's verification record, in
+// the string form of polynomial.VerificationVerdict (verified, refuted, inconclusive, skipped,
+// route-recomputation, pending-review, instantiated, numerically-consistent). It says how the answer
+// was checked, not which route produced it: the certificate's Method names the route, so it is not
+// reported.
+type verificationJSON struct {
+	Verdict string `json:"verdict"`
+}
+
+// reportOutcome sets the fields of out that describe the outcome its answer was computed from:
+// verified, semantics and verification. Every value is read from the outcome, nothing is computed
+// again. Call it after Status is set. A nil outcome (a search stopped at --time-limit) leaves verified
+// false and the other two absent.
+func (out *integrateJSON) reportOutcome(outcome *polynomial.IntegrationOutcome) {
+	out.Verified = out.Status == "antiderivative" && polynomial.AnswerVerified(outcome)
+	if outcome == nil {
+		return
+	}
+	out.Semantics = string(outcome.Semantics)
+	if verdict, ok := polynomial.OutcomeVerificationVerdict(outcome); ok {
+		out.Verification = &verificationJSON{Verdict: verdict}
+	}
 }
 
 // evalValueJSON is a value {"re", "im"} or an {"error"}.

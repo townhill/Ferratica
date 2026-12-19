@@ -1988,6 +1988,17 @@ func tryStructuredPreExactOutcome(expr, variable string, opts *IntegrateOptions,
 	); ok {
 		return outcome, true
 	}
+	if outcome, ok := tryElementaryTheoremOnlyVerified(
+		"affine-sin-cos-quotient",
+		"Detected (A+B*cos(u)+C*sin(u))/(a+b*cos(u)+c*sin(u)) with symbolic coefficients and split the numerator as lambda*D + mu*D' + nu before the Weierstrass route.",
+		"N = lambda*D + mu*dD/du + nu with lambda = (b*B+c*C)/(b^2+c^2), mu = (c*B-b*C)/(b^2+c^2), nu = A-a*lambda gives INT N/D dx = lambda*x + mu/beta*log(D) + nu*INT dx/D, and t = tan(u/2) gives INT du/D = -(2/sqrt(Delta))*atanh(((a-b)*t+c)/sqrt(Delta)) with Delta = b^2+c^2-a^2 (RUBI 4.1.6 #18-19; integrate_affine_sin_cos_quotient.go)",
+		tryIntegrateAffineSinCosQuotient,
+		func(formatted string) *VerificationResult {
+			return verifyHypergeometricAnswerByComplexAD(expr, formatted, variable)
+		},
+	); ok {
+		return outcome, true
+	}
 	if outcome, ok := tryElementaryTheoremOnly(
 		"linear-trig-power-cosecant-recurrence",
 		"Detected 1/(a*cos+b*sin)^n and applied the exact cosecant reduction recurrence, which returns a compact rational function of sin and cos instead of the Weierstrass image.",

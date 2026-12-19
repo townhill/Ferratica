@@ -624,6 +624,28 @@ func isEulerSymbolExpr(expr ast.Expr) bool {
 	return ok && s != nil && s.Name == "e"
 }
 
+// builtinConstantNames are the symbol names buildSymbol reads as constants rather than as symbols:
+// pi (also written π), Euler's number e, and the imaginary unit i (also written I). pi, π and e are
+// constants always; i and I unless they are the base variable, where the integrand is unreadable
+// (every i in it is the variable, so no imaginary unit can be written). E, Pi, EulerGamma and every
+// other name are ordinary symbols here, whatever the answer evaluator makes of them.
+// TestBuiltinConstantNamesMatchBuildSymbol pins this list to buildSymbol.
+var builtinConstantNames = map[string]string{
+	"e":  "Euler's number",
+	"i":  "the imaginary unit",
+	"I":  "the imaginary unit",
+	"pi": "the constant pi",
+	"π":  "the constant pi",
+}
+
+// IsBuiltinConstantName reports whether the integrator reads name as one of its built-in constants
+// (pi, π, e, i, I) and, if so, describes the constant in a few words. Such a name cannot be a
+// variable of integration.
+func IsBuiltinConstantName(name string) (description string, ok bool) {
+	description, ok = builtinConstantNames[name]
+	return description, ok
+}
+
 func (fb *FieldBuilder) buildSymbol(s *ast.Symbol) (*RationalFunc, error) {
 	if s.Name == "" {
 		return rationalZero, nil

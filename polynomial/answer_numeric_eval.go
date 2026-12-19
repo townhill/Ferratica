@@ -86,6 +86,7 @@ func NewAnswerEvaluator(answer, variable string) (*AnswerEvaluator, error) {
 	if len(errs) > 0 || expr == nil {
 		return nil, fmt.Errorf("answer is not evaluable: it does not parse as an expression")
 	}
+	expr, _ = mapleZetaToHurwitz(expr) // Maple's Zeta(0, s, a) (maple_zeta_spelling.go)
 	ev.expr, ev.template, ev.blocks = expr, template, blocks
 	for _, blk := range blocks {
 		if exprMentionsSymbol(blk.rootPoly, variable) {
@@ -411,8 +412,10 @@ func answerCutLimit(n *ast.CallExpr, env map[string]complex128) (complex128, boo
 			return 0, false
 		}
 		nn, m = cmplxPlusZeroImagWithin(nn), cmplxPlusZeroImagWithin(m)
-		if imag(phi) == 0 && imag(nn) == 0 && imag(m) == 0 {
-			return ellipticPiPastPole(real(phi), real(nn), real(m))
+		if imag(nn) == 0 && imag(m) == 0 {
+			if v, ok := ellipticPiPastPole(phi, real(nn), real(m)); ok {
+				return v, true
+			}
 		}
 		return ellipticFPiStripEdge(phi, nn, m, true)
 	case "hypergeometricpfq", "hypergeometric":
@@ -461,8 +464,10 @@ func cmplxPlusZeroImagWithin(z complex128) complex128 {
 // parts, which is what the Carlson routines compute for a negative real argument. On the real segments
 // the documented convention (+i sqrt|D|) is this same limit from below (tau < 0 at the edge).
 //
-// Declined: Pi where 1 - n sin(p)^2 is on the closed negative real axis (a pole on the path), a non-real m
-// with D on its cut, and whatever the Carlson routines decline.
+// For real n > 0, q = 1 - n sin(p)^2 has the limiting side of cos(p)^2 as well, so q < 0 (the integrand's poles
+// sin(t)^2 = 1/n are on the real segments, which the path to a point off the real axis does not meet) is the
+// same one-sided limit, taken by the rotated quadrature of R_J. Declined: q = 0 (the pole at phi itself), a
+// non-real m with D on its cut, and whatever the Carlson routines decline.
 func ellipticFPiStripEdge(phi, n, m complex128, withPi bool) (complex128, bool) {
 	if cmplx.IsNaN(phi) || cmplx.IsInf(phi) || imag(phi) == 0 {
 		return 0, false
@@ -508,9 +513,11 @@ func ellipticFPiStripEdge(phi, n, m complex128, withPi bool) (complex128, bool) 
 	val := s * back(rfSide)
 	if withPi {
 		q := 1 - n*s*s
-		if imag(q) == 0 && real(q) <= 0 {
-			return 0, false
+		if q == 0 {
+			return 0, false // the pole of the integrand at phi itself
 		}
+		// q < 0 (n > 0, so q has the limiting side of cos(p)^2): R_J's parameter on its cut, read as the
+		// same one-sided limit as the arguments (cmplxCarlsonRJRotated).
 		rjSide, ok := cmplxCarlsonRJChecked(x, side(d), 1, side(q))
 		if !ok {
 			return 0, false
@@ -533,11 +540,47 @@ func ellipticFPiStripEdge(phi, n, m complex128, withPi bool) (complex128, bool) 
 	return val, true
 }
 
-// ellipticPiPastPole is the Cauchy principal value of Pi(n; phi | m) for real phi, n, m where the path
-// from 0 has passed the pole sin(t)^2 = 1/n of the integrand (1 - n sin(phi)^2 < 0), in the range
-// m sin(phi)^2 < 1 where the root D is real and positive. With x = cos(phi)^2, y = D, z = 1 (NIST
-// 19.25.14) all three are real and nonnegative and the parameter is -q, q = n sin(phi)^2 - 1 > 0, which is
-// the case of NIST Handbook 19.20.14: for 0 <= x <= y <= z (a permutation of the three),
+// carlsonRJPrincipalValue returns the Cauchy principal value of R_J(x, y, z, -q) for real x, y, z >= 0 (at most
+// one of them 0) and q > 0, by NIST Handbook 19.20.14 with p of 19.20.15 (see ellipticPiPastPole), and R_F(x, y, z),
+// which the formula computes on the way.
+func carlsonRJPrincipalValue(x, y, z, q float64) (rjPV, rf complex128, ok bool) {
+	if !(q > 0) || !(x >= 0) || !(y >= 0) || !(z >= 0) {
+		return 0, 0, false
+	}
+	args := []float64{x, y, z}
+	sort.Float64s(args)
+	lo, mid, hi := args[0], args[1], args[2]
+	if mid == 0 {
+		return 0, 0, false
+	}
+	pp := (hi*(lo+mid+q) - lo*mid) / (hi + q)
+	rf, ok = cmplxCarlsonRF(complex(lo, 0), complex(mid, 0), complex(hi, 0))
+	if !ok {
+		return 0, 0, false
+	}
+	rj, ok := cmplxCarlsonRJChecked(complex(lo, 0), complex(mid, 0), complex(hi, 0), complex(pp, 0))
+	if !ok {
+		return 0, 0, false
+	}
+	hyper := complex(0, 0)
+	if lo != 0 {
+		rc, ok := cmplxCarlsonRC(complex(lo*mid+pp*q, 0), complex(pp*q, 0))
+		if !ok {
+			return 0, 0, false
+		}
+		hyper = complex(3*math.Sqrt(lo*mid*hi/(lo*mid+pp*q)), 0) * rc
+	}
+	return (complex(pp-hi, 0)*rj - 3*rf + hyper) / complex(q+hi, 0), rf, true
+}
+
+// ellipticPiPastPole is the Cauchy principal value of Pi(n; phi | m) for real n, m where the path from 0 has
+// passed the pole sin(t)^2 = 1/n of the integrand (1 - n sin(phi)^2 < 0), in the range m sin(phi)^2 < 1 where
+// the root D is real and positive. phi is real, or on the strip's imaginary axis Re phi = k*pi: there
+// sin(phi)^2 = -sinh(Im phi)^2 is real too, the path from k*pi is the segment of the imaginary axis, and the
+// pole is on it when n < 0 (1 - n sin(t)^2 = 1 + n sinh(tau)^2 vanishes at sinh(tau)^2 = -1/n). With
+// x = cos(phi)^2 = 1 - sin(phi)^2, y = D, z = 1 (NIST 19.25.14) all three are real and nonnegative and the
+// parameter is -q, q = n sin(phi)^2 - 1 > 0, which is the case of NIST Handbook 19.20.14: for
+// 0 <= x <= y <= z (a permutation of the three),
 //
 //	(q + z) R_J(x, y, z, -q) = (p - z) R_J(x, y, z, p) - 3 R_F(x, y, z)
 //	                           + 3 sqrt(x y z/(x y + p q)) R_C(x y + p q, p q),
@@ -550,45 +593,33 @@ func ellipticFPiStripEdge(phi, n, m complex128, withPi bool) (complex128, bool) 
 //
 // Declined, never approximated: D <= 0 (m sin(phi)^2 >= 1 beside a pole: R_J then has a negative argument
 // as well as a negative parameter, which 19.20.14 does not cover), the pole itself, and n = 1 or m = 1.
-func ellipticPiPastPole(phi, n, m float64) (complex128, bool) {
-	if math.IsNaN(phi) || math.IsInf(phi, 0) || n <= 1 || m == 1 {
+func ellipticPiPastPole(phi complex128, n, m float64) (complex128, bool) {
+	if cmplx.IsNaN(phi) || cmplx.IsInf(phi) || m == 1 {
 		return 0, false
 	}
-	periods := math.Ceil(phi/math.Pi - 0.5)
-	p0 := phi - periods*math.Pi
-	s, c := math.Sin(p0), math.Cos(p0)
-	x, d := c*c, 1-m*s*s
-	q := n*s*s - 1
-	if !(q > 0) || !(d > 0) {
+	periods := math.Ceil(real(phi)/math.Pi - 0.5)
+	p0 := phi - complex(periods*math.Pi, 0)
+	if imag(p0) != 0 && real(p0) != 0 {
+		return 0, false // sin(p0)^2 is not real
+	}
+	s := cmplx.Sin(p0)
+	s2 := real(s * s)
+	x, d := 1-s2, 1-m*s2
+	q := n*s2 - 1
+	if !(q > 0) || !(d > 0) || !(x >= 0) {
 		return 0, false
 	}
-	args := []float64{x, d, 1}
-	sort.Float64s(args)
-	lo, mid, hi := args[0], args[1], args[2]
-	if mid == 0 {
-		return 0, false
-	}
-	pp := (hi*(lo+mid+q) - lo*mid) / (hi + q)
-	rf, ok := cmplxCarlsonRF(complex(lo, 0), complex(mid, 0), complex(hi, 0))
+	rjPV, rf, ok := carlsonRJPrincipalValue(x, d, 1, q)
 	if !ok {
 		return 0, false
 	}
-	rj, ok := cmplxCarlsonRJChecked(complex(lo, 0), complex(mid, 0), complex(hi, 0), complex(pp, 0))
-	if !ok {
-		return 0, false
-	}
-	hyper := complex(0, 0)
-	if lo != 0 {
-		rc, ok := cmplxCarlsonRC(complex(lo*mid+pp*q, 0), complex(pp*q, 0))
-		if !ok {
-			return 0, false
-		}
-		hyper = complex(3*math.Sqrt(lo*mid*hi/(lo*mid+pp*q)), 0) * rc
-	}
-	rjPV := (complex(pp-hi, 0)*rj - 3*rf + hyper) / complex(q+hi, 0)
-	val := complex(s, 0)*rf + complex(n/3*s*s*s, 0)*rjPV
+	val := s*rf + complex(n/3, 0)*s*s*s*rjPV
 	if periods != 0 {
-		complete, ok := ellipticCompletePiPrincipalValue(complex(n, 0), complex(m, 0))
+		// The quasi-period: the complete integral, a principal value when its pole is on the real path (n > 1).
+		complete, ok := ellipticFPiOnStrip(complex(math.Pi/2, 0), complex(n, 0), complex(m, 0), true)
+		if !ok {
+			complete, ok = ellipticCompletePiPrincipalValue(complex(n, 0), complex(m, 0))
+		}
 		if !ok {
 			return 0, false
 		}

@@ -40,24 +40,41 @@ func integrateTimeLimit(cmd *cobra.Command) time.Duration {
 // answer has not returned after limit. limit <= 0 runs answer with no limit. After a stop answer keeps running in
 // its goroutine until the process exits.
 func answerWithinTimeLimit(limit time.Duration, answer func() (text, note string, err error)) (string, string, error) {
+	r := outcomeWithinTimeLimit(limit, func() timedAnswer {
+		text, note, err := answer()
+		return timedAnswer{text: text, note: note, err: err}
+	})
+	return r.text, r.note, r.err
+}
+
+// timedAnswer is an integration answer as outcomeWithinTimeLimit hands it back: the text to print, the
+// unverified note, the outcome both were computed from, and the error. A stopped search has the
+// undecided text, timeLimitNote, stopped set, and no outcome.
+type timedAnswer struct {
+	text, note string
+	outcome    *polynomial.IntegrationOutcome
+	err        error
+	stopped    bool
+}
+
+// outcomeWithinTimeLimit is answerWithinTimeLimit for a caller that also needs the outcome (`integrate
+// --output json`): it runs answer and returns what it returns, or a stopped answer when answer has not
+// returned after limit. limit <= 0 runs answer with no limit. After a stop answer keeps running in its
+// goroutine until the process exits.
+func outcomeWithinTimeLimit(limit time.Duration, answer func() timedAnswer) timedAnswer {
 	if limit <= 0 {
 		return answer()
 	}
-	type result struct {
-		text, note string
-		err        error
-	}
-	done := make(chan result, 1)
+	done := make(chan timedAnswer, 1)
 	go func() {
-		text, note, err := answer()
-		done <- result{text, note, err}
+		done <- answer()
 	}()
 	timer := time.NewTimer(limit)
 	defer timer.Stop()
 	select {
 	case r := <-done:
-		return r.text, r.note, r.err
+		return r
 	case <-timer.C:
-		return polynomial.UndecidedIntegralText, timeLimitNote(limit), nil
+		return timedAnswer{text: polynomial.UndecidedIntegralText, note: timeLimitNote(limit), stopped: true}
 	}
 }

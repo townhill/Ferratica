@@ -58,6 +58,19 @@ func IntegrateStringWithRenderModeNote(expr string, variable string, mode Algebr
 	return text, UnverifiedAnswerNote(outcome), nil
 }
 
+// IntegrateStringWithRenderModeOutcome is IntegrateStringWithRenderModeNote plus the outcome the
+// text and the note were computed from, for a front end that reports the outcome's semantics and
+// verification (`integrate --output json`: AnswerVerified, OutcomeVerificationVerdict). The text and
+// the note are byte-identical to IntegrateStringWithRenderModeNote's. The outcome is nil exactly
+// when err is not.
+func IntegrateStringWithRenderModeOutcome(expr string, variable string, mode AlgebraicLogDisplayMode, syntax OutputSyntax, tracers ...Tracer) (text, note string, outcome *IntegrationOutcome, err error) {
+	text, outcome, err = integrateStringRendered(expr, variable, mode, syntax, tracers...)
+	if err != nil {
+		return "", "", nil, err
+	}
+	return text, UnverifiedAnswerNote(outcome), outcome, nil
+}
+
 // integrateStringRendered is the shared body of the RenderMode APIs: the rendered text and the
 // outcome it was rendered from.
 func integrateStringRendered(expr string, variable string, mode AlgebraicLogDisplayMode, syntax OutputSyntax, tracers ...Tracer) (string, *IntegrationOutcome, error) {

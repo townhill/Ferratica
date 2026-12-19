@@ -2,6 +2,7 @@ package polynomial
 
 import (
 	"ferratica/ast"
+	"ferratica/lexer"
 	"ferratica/parser"
 	"fmt"
 	"hash/fnv"
@@ -103,8 +104,37 @@ func formatExpressionInlineLaTeX(expr string) string {
 
 	// Fallback for parser-incompatible text.
 	latex := strings.ReplaceAll(expr, "Σ_{", "\\sum_{")
+	latex = typesetConstantIdentifiers(latex)
 	latex = strings.ReplaceAll(latex, "*", " \\cdot ")
 	return latex
+}
+
+// typesetConstantIdentifiers replaces each identifier token of s that names a constant with a LaTeX
+// command of its own (ast.LaTeXSymbolName: pi and π give \pi) and keeps every other byte of s, for
+// the fallback of formatExpressionInlineLaTeX, which has no syntax tree. The tokens come from the
+// engine's lexer, so pi inside a longer identifier (spin, pi2) is untouched, and the rune after a
+// replaced pi never continues an identifier, so \pi cannot run into a following letter.
+func typesetConstantIdentifiers(s string) string {
+	var out strings.Builder
+	last := 0
+	scanner := lexer.NewScanner(s)
+	for tok := scanner.Next(); tok.Type != lexer.EOF; tok = scanner.Next() {
+		if tok.Type != lexer.Ident {
+			continue
+		}
+		command := ast.LaTeXSymbolName(tok.Lexeme)
+		if command == tok.Lexeme {
+			continue
+		}
+		out.WriteString(s[last:tok.Span.Start.Offset])
+		out.WriteString(command)
+		last = tok.Span.End.Offset
+	}
+	if last == 0 {
+		return s
+	}
+	out.WriteString(s[last:])
+	return out.String()
 }
 
 func formatMatrixInlineLaTeX(expr string) (string, bool) {

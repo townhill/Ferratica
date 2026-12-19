@@ -131,6 +131,56 @@ func TestAlgebraCLIZTransformDeclinesAndErrors(t *testing.T) {
 	}
 }
 
+// iztrans, checked through the other direction: ztrans of each answer must give the transform back,
+// at points outside the largest pole. (The root-sum answers of degree >= 3 factors are not in the
+// forward class; polynomial/z_transform_inverse_test.go checks those against the inversion
+// integral.)
+func TestAlgebraCLIInverseZTransform(t *testing.T) {
+	points := []map[string]complex128{
+		{"z": 5.5, "a": 0.61, "b": -0.47},
+		{"z": complex(-4.2, 3.1), "a": 1.3, "b": 0.33},
+	}
+	for _, tc := range []struct{ f, want string }{
+		{"z/(z-2)", "2^n"},
+		{"z/(z-a)", "a^n"},
+		{"z*(z+1)/(z-1)^3", "n^2"}, // Debnath Example 12.5.6
+		{"(3*z^2-z)/((z-1)*(z-2)^2)", "2+(5/2*n-2)*2^n"},
+		{"1", "kroneckerdelta(n)"},
+		{"1/(z-1)", "1-kroneckerdelta(n)"},
+		{"1/z^3", "kroneckerdelta(n-3)"},
+		{"z*sin(b)/(z^2-2*z*cos(b)+1)", "sin(b*n)"},
+		{"z/(z^2+1)", "sin(pi/2*n)"},
+		{"(z^2+z)/(z^2+2*z+3)", "sqrt(3)^n*cos(acos(-1/3*sqrt(3))*n)"},
+		{"z/(z^2-z-1)", ""},
+		{"z/((z-a)*(z-b))", ""},
+	} {
+		got := runAlgebraOK(t, "iztrans", tc.f, "z", "n", "--output", "json")
+		if tc.want != "" && got.Result != tc.want {
+			t.Errorf("iztrans %q = %q, want %q", tc.f, got.Result, tc.want)
+		}
+		back := runAlgebraOK(t, "ztrans", got.Result, "n", "z", "--output", "json")
+		algebraAgreesAt(t, back.Result, tc.f, points)
+	}
+	got := runAlgebraOK(t, "iztrans", "z/(z^3-z-1)", "z", "n", "--output", "json")
+	if !strings.HasPrefix(got.Result, "Σ_{r: r^3-r-1 = 0}") {
+		t.Errorf("iztrans of an irreducible cubic: %s", got.Result)
+	}
+	if got := runAlgebraOK(t, "iztrans", "w/(w-3)", "w", "k", "--output", "json"); got.Result != "3^k" {
+		t.Errorf("iztrans in w and k: %s", got.Result)
+	}
+}
+
+func TestAlgebraCLIInverseZTransformDeclinesAndErrors(t *testing.T) {
+	for _, f := range []string{"z^2/(z-1)", "z^3/(z-1)^2", "exp(1/z)", "(1+1/z)^m", "sqrt(z)", "z/(z-sin(pi))^2"} {
+		requireUnsupported(t, "iztrans", f, "z", "n")
+	}
+	requireInputError(t, "iztrans", "(z+", "z", "n")
+	requireInputError(t, "iztrans", "z/(z-1)", "z", "z")
+	requireInputError(t, "iztrans", "z/(z-n)", "z", "n")
+	requireInputError(t, "iztrans", "z/(z-1)", "2*z", "n")
+	requireInputError(t, "iztrans", "z/(z-1)", "z")
+}
+
 func TestAlgebraCLIDSolveInitialValueProblems(t *testing.T) {
 	points := []map[string]complex128{
 		{"t": 0.37, "x": 0.37, "a": 0.61, "b": -0.47},
@@ -353,7 +403,8 @@ func TestAlgebraCLIFactorIntLarge(t *testing.T) {
 
 func TestAlgebraCLINewOperationsHelp(t *testing.T) {
 	for name, example := range map[string]string{
-		"ztrans":    `ferratica ztrans "n" n z --output json`,
+		"ztrans":    `ferratica ztrans "n" n z`,
+		"iztrans":   `ferratica iztrans "z/(z-2)" z n`,
 		"dsolve":    `ferratica dsolve "y' = -2*y" y t --ic "y(0) = 1" --output json`,
 		"factorint": `ferratica factorint 632459103267572196107100983820469021721602147490918660274601`,
 	} {

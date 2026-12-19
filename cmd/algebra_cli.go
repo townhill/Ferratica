@@ -348,17 +348,45 @@ An expression without "=" is solved as expression = 0.`,
 			if err := errors.Join(needExpr(args[0]), needVar(args[1], args[2])); err != nil {
 				return errAlgebraInput{err}
 			}
-			out.Result, err = polynomial.InverseLaplaceString(args[0], args[1], args[2])
+			res, err := polynomial.InverseLaplaceString(args[0], args[1], args[2])
+			out.Result = polynomial.TidyDisplayString(res)
+			return err
+		})
+
+	newAlgebraCommand("hilbert [expression] [t] [x]", "Hilbert transform of a rational function",
+		hilbertLongHelp(), // algebra_cli_hilbert_help.go: description and tested examples
+		3, 3, func(cmd *cobra.Command, args []string, out *algebraJSON) (err error) {
+			if err := errors.Join(needExpr(args[0]), needVar(args[1], args[2])); err != nil {
+				return errAlgebraInput{err}
+			}
+			if strings.TrimSpace(args[1]) == strings.TrimSpace(args[2]) {
+				return badInput("the integration variable and the transform variable are both %q", args[1])
+			}
+			for _, v := range args[1:3] {
+				if strings.TrimSpace(v) == "I" { // needVar lets I through; the parser reads it as i
+					return badInput("%q is not a variable name: it is the imaginary unit", v)
+				}
+			}
+			if symbols, _, symErr := polynomial.ExprSymbolsString(args[0]); symErr == nil {
+				for _, sym := range symbols {
+					if sym == strings.TrimSpace(args[2]) {
+						return badInput("the function already contains the transform variable %q", sym)
+					}
+				}
+			}
+			out.Result, err = polynomial.HilbertTransformString(args[0], args[1], args[2])
 			return err
 		})
 
 	newAlgebraCommand("ztrans [expression] [n] [z]", "Unilateral Z-transform",
 		`The sum over n >= 0 of f(n) * z^(-n), as a rational function of z (valid outside the largest
 pole). The sequence may be any sum of products of: constants, powers of n, exponentials a^n,
-exp(a*n), sinh and cosh of a multiple of n, and sin and cos of b*n + c. Anything else is
-declined with status "unsupported"; the result is never an unevaluated transform.
-  ferratica ztrans "n" n z --output json
-  ferratica ztrans "n^2*2^n + 3*cos(b*n)" n z`,
+exp(a*n), sinh and cosh of a multiple of n, and sin and cos of b*n + c, plus constant multiples
+of kroneckerdelta(n - j) (1 at n = j, 0 elsewhere). Anything else is declined with status
+"unsupported"; the result is never an unevaluated transform. iztrans is the inverse: the last
+example below inverts the one before it.
+
+`+helpExamples(ztransHelpExamples),
 		3, 3, func(cmd *cobra.Command, args []string, out *algebraJSON) (err error) {
 			if err := errors.Join(needExpr(args[0]), needVar(args[1], args[2])); err != nil {
 				return errAlgebraInput{err}
@@ -374,6 +402,34 @@ declined with status "unsupported"; the result is never an unevaluated transform
 				}
 			}
 			out.Result, err = polynomial.ZTransformString(args[0], args[1], args[2])
+			return err
+		})
+
+	newAlgebraCommand("iztrans [expression] [z] [n]", "Unilateral inverse Z-transform",
+		`The sequence f(n), n >= 0, whose Z-transform sum f(n) * z^(-n) is the given rational function
+of z (outside its largest pole). The transform must be analytic at infinity (degree of the
+numerator <= degree of the denominator); anything else is declined with status "unsupported".
+Poles at the roots of a quadratic print as c^n*cos(w*n) and c^n*sin(w*n) when an exact angle is
+at hand and in the two roots otherwise; roots of higher-degree factors print as a root sum
+Σ_{r: q(r) = 0}. kroneckerdelta(m) is 1 at m = 0 and 0 elsewhere. Every answer is checked
+exactly against the series of the transform in 1/z before it is printed.
+
+`+helpExamples(iztransHelpExamples),
+		3, 3, func(cmd *cobra.Command, args []string, out *algebraJSON) (err error) {
+			if err := errors.Join(needExpr(args[0]), needVar(args[1], args[2])); err != nil {
+				return errAlgebraInput{err}
+			}
+			if strings.TrimSpace(args[1]) == strings.TrimSpace(args[2]) {
+				return badInput("the transform and the index variable are both %q", args[1])
+			}
+			if symbols, _, symErr := polynomial.ExprSymbolsString(args[0]); symErr == nil {
+				for _, sym := range symbols {
+					if sym == strings.TrimSpace(args[2]) {
+						return badInput("the transform already contains the index variable %q", sym)
+					}
+				}
+			}
+			out.Result, err = polynomial.InverseZTransformString(args[0], args[1], args[2])
 			return err
 		})
 
@@ -445,7 +501,8 @@ substituted into the equation and into the conditions and checked numerically at
 			if err := needExpr(args[0]); err != nil {
 				return err
 			}
-			out.Result, err = polynomial.ApartString(args[0], variable)
+			res, err := polynomial.ApartString(args[0], variable)
+			out.Result = polynomial.TidyDisplayString(res)
 			return err
 		})
 
@@ -525,13 +582,15 @@ in that variable over the field of the other symbols.
 
 	newAlgebraCommand("diff [expression] [x]", "Derivative of an expression",
 		`Differentiates by the chain rule on the expression as written; the result is not simplified
-beyond removing zeros and ones.
+beyond removing zeros and ones, multiplying the numbers in each product into one coefficient and
+writing a + -b as a - b.
   ferratica diff "x*sin(x)" x`,
 		2, 2, func(cmd *cobra.Command, args []string, out *algebraJSON) (err error) {
 			if err := errors.Join(needExpr(args[0]), needVar(args[1])); err != nil {
 				return errAlgebraInput{err}
 			}
-			out.Result, err = polynomial.DiffExprString(args[0], args[1])
+			res, err := polynomial.DiffExprString(args[0], args[1])
+			out.Result = polynomial.TidyDisplayString(res)
 			return err
 		})
 
@@ -714,7 +773,7 @@ The lex order and moduli of 2^31 and above always use Buchberger's algorithm.`,
 			if err != nil {
 				return err
 			}
-			// "x = 2 + (5)*k, y = -1 - (3)*k, k in Z"
+			// "x = 2 + 5*k, y = -1 - 3*k, k in Z"
 			parts := strings.Split(res, ", ")
 			if len(parts) != 3 || !strings.HasPrefix(parts[0], "x = ") || !strings.HasPrefix(parts[1], "y = ") {
 				return fmt.Errorf("%s", res)

@@ -218,3 +218,26 @@ func TestSplitSignedTermsAtMaxParenDepth_SplitsParenthesizedSumAtDepth1(t *testi
 		t.Fatalf("expected multiple depth-1 splits, got %d (%v)", len(terms), terms)
 	}
 }
+
+// TestRenderIntegrationOutput_LaTeXNamedConstants: pi is typeset as \pi in the parsed path, in a
+// sum over roots, and in the fallback for text the parser rejects, where only whole identifier
+// tokens are replaced (spin and pi2 are not pi).
+func TestRenderIntegrationOutput_LaTeXNamedConstants(t *testing.T) {
+	cases := []struct{ in, want string }{
+		{"1/sqrt(2/pi)*FresnelS(sqrt(2/pi)*x)", `\frac{1}{\sqrt{\frac{2}{\pi}}} \cdot \operatorname{FresnelS}\left(\sqrt{\frac{2}{\pi}} \cdot x\right)`},
+		{"(sqrt(π)/2)*erf(x)", `\frac{\sqrt{\pi}}{2} \cdot \erf\left(x\right)`},
+		// The parser rejects ';' and '?', so these take the fallback.
+		{"pi*x + spin*pi2 + π ;", `\pi \cdot x + spin \cdot pi2 + \pi ;`},
+		{"2pi ? x", `2\pi ? x`},
+		{"Undecided: no elementary antiderivative found", "Undecided: no elementary antiderivative found"},
+	}
+	for _, tc := range cases {
+		if got := RenderIntegrationOutput(tc.in, OutputSyntaxLaTeX); got != tc.want {
+			t.Errorf("RenderIntegrationOutput(%q, latex) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+	sum := RenderIntegrationOutput(`Σ_{z: z^2 + 1 = 0} pi*z*log(x-z)`, OutputSyntaxLaTeX)
+	if !strings.Contains(sum, `\pi \cdot z`) {
+		t.Errorf("sum over roots: %q does not typeset pi in its term", sum)
+	}
+}

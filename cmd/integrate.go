@@ -43,6 +43,8 @@ Supports the int(expr, var) syntax for convenience:
 
 Or separate expression and variable:
   ferratica integrate "x^2" x
+The variable is one identifier (a letter, _ or $, then letters, digits, _ or $) and not one of the
+constants e, i, I, pi or π; any other is an error.
 
 Use --trace to see step-by-step integration details, and --trace=debug to also
 see progress lines and simplification stages that changed nothing.
@@ -70,9 +72,25 @@ stopped, and the integral is reported as undecided, with a note that says so: a 
 never a verdict. With --trace or --steps there is no limit unless the flag is given.
   ferratica integrate "sqrt(a+a*csc(c+d*x))/csc(c+d*x)^(2/3)" x --time-limit 5m
 
-Numeric values. --eval-points FILE evaluates the antiderivative at the points of a JSON file, and
---output json prints one JSON object (input, variable, status, answer, note, values,
-elapsed_seconds, version):
+JSON. --output json prints one JSON object on one line:
+  input, variable   the integrand and the variable of integration
+  status            "antiderivative", "non_elementary", "undecided" or "error"
+  answer, note      the two lines of the text output (note is "" when none is printed)
+  verified          true exactly when an antiderivative is printed with no "unverified" note
+  semantics         what the integrator established: proved_elementary, elementary_pending_review,
+                    certified_special_function, certified_abelian_integral, proved_non_elementary,
+                    partial_residual, unsupported_special_function or unsupported; absent for a
+                    search stopped at the time limit and for an error
+  verification      {"verdict": ...}, the verdict of the answer's verification record: verified,
+                    refuted, inconclusive, skipped, route-recomputation, pending-review,
+                    instantiated or numerically-consistent; absent when there is none
+  values            with --eval-points only (below)
+  error             with status "error" only (an invalid variable, or a failed integration); the
+                    exit status is then non-zero
+  elapsed_seconds, version
+
+Numeric values. --eval-points FILE evaluates the antiderivative at the points of a JSON file; with
+--output json the values are the object's "values":
   ferratica integrate -- "1/(a+b*cos(x)^5)" x --eval-points points.json --output json
 The file is a list of points. A point binds the variable and every parameter to a number, written
 as a [re, im] pair or as a bare real number:
@@ -119,15 +137,26 @@ Conventions of the evaluator, the ones the integrator's answers are written in:
 		if args, err = expandExprArgs(cmd, args); err != nil {
 			return err
 		}
+		jsonOutput := strings.EqualFold(strings.TrimSpace(outputSyntaxFlag), "json")
+		argsStarted := time.Now()
 		expr, varName, err := parseIntegralArgs(args)
 		if err != nil {
+			if jsonOutput {
+				// An invalid variable is reported as a failed integration is: the JSON object with
+				// status "error", and a non-zero exit status.
+				cmd.SilenceUsage, cmd.SilenceErrors = true, true
+				out := integrateJSON{Input: expr, Variable: varName, Status: "error", Error: err.Error(), Version: buildVersion()}
+				out.ElapsedSeconds = time.Since(argsStarted).Seconds()
+				if printErr := printIntegrateJSON(out); printErr != nil {
+					return printErr
+				}
+			}
 			return err
 		}
 		// The arguments are well formed: a failure from here on is about the integrand, and is
 		// reported as one line without the usage text.
 		cmd.SilenceUsage = true
 
-		jsonOutput := strings.EqualFold(strings.TrimSpace(outputSyntaxFlag), "json")
 		if jsonOutput && (traceFlag != "" || stepsFlag) {
 			return fmt.Errorf("--output json cannot be combined with --trace or --steps")
 		}
@@ -144,10 +173,12 @@ Conventions of the evaluator, the ones the integrator's answers are written in:
 			if err != nil {
 				return err
 			}
-			text, note, intErr := answerWithinTimeLimit(integrateTimeLimit(cmd), func() (string, string, error) {
-				return integrationAnswer(nil, expr, varName, mode, polynomial.OutputSyntaxText, false, nil)
+			answer := outcomeWithinTimeLimit(integrateTimeLimit(cmd), func() timedAnswer {
+				text, note, outcome, err := integrationAnswerOutcome(nil, expr, varName, mode, polynomial.OutputSyntaxText, false, nil)
+				return timedAnswer{text: text, note: note, outcome: outcome, err: err}
 			})
-			if intErr != nil {
+			text := answer.text
+			if intErr := answer.err; intErr != nil {
 				out.Status, out.Error = "error", intErr.Error()
 				out.ElapsedSeconds = time.Since(started).Seconds()
 				if err := printIntegrateJSON(out); err != nil {
@@ -156,7 +187,8 @@ Conventions of the evaluator, the ones the integrator's answers are written in:
 				cmd.SilenceErrors = true
 				return fmt.Errorf("integration failed: %w", intErr)
 			}
-			out.Status, out.Answer, out.Note = integrationStatus(text), text, strings.TrimSpace(note)
+			out.Status, out.Answer, out.Note = integrationStatus(text), text, strings.TrimSpace(answer.note)
+			out.reportOutcome(answer.outcome)
 			if evalPointsFlag != "" {
 				out.Values = evalAnswerAt(text, varName, evalPoints)
 				if out.Values == nil {
@@ -273,22 +305,28 @@ func consoleTracerForLevel(level string) (polynomial.Tracer, error) {
 //
 //	integrate "expr" var
 //	integrate "int(expr, var)"
+//
+// and checks the variable with validateIntegrationVariable. With an invalid variable it returns the
+// error together with the expression and the variable it read, for the JSON error object.
 func parseIntegralArgs(args []string) (expr, varName string, err error) {
-	if len(args) == 2 {
-		return args[0], args[1], nil
-	}
-
-	// Try to parse int(expr, var) syntax
 	input := strings.TrimSpace(args[0])
-	re := regexp.MustCompile(`^int\s*\(\s*(.+)\s*,\s*([a-zA-Z_][a-zA-Z0-9_]*)\s*\)$`)
-	matches := re.FindStringSubmatch(input)
-	if matches != nil {
-		return strings.TrimSpace(matches[1]), matches[2], nil
+	switch matches := intCallPattern.FindStringSubmatch(input); {
+	case len(args) == 2:
+		expr, varName = args[0], args[1]
+	case matches != nil:
+		expr, varName = strings.TrimSpace(matches[1]), matches[2]
+	default:
+		// Default to x if only expression given
+		return input, "x", nil
 	}
-
-	// Default to x if only expression given
-	return input, "x", nil
+	return expr, varName, validateIntegrationVariable(varName)
 }
+
+// intCallPattern splits `integrate "int(expr, var)"` at its last comma into the expression and the
+// variable. The variable part is anything without a comma or parenthesis, so that an invalid variable
+// (int(x, 1x)) is reported by validateIntegrationVariable; a pattern that took only identifiers read
+// the whole text as an integrand in x instead.
+var intCallPattern = regexp.MustCompile(`^int\s*\(\s*(.+),\s*([^,()]*?)\s*\)$`)
 
 func init() {
 	integrateCmd.Flags().StringVar(&traceFlag, "trace", "", "Show step-by-step integration details (--trace=debug adds progress lines and unchanged stages)")

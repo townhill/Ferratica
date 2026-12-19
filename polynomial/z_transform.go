@@ -20,6 +20,7 @@ import (
 //	Z{c^n cos(b n)} = z (z - c cos b) / (z^2 - 2 c cos(b) z + c^2)  (real part of c -> c e^(ib))
 //	Z{c^n sin(b n)} = c sin(b) z / (z^2 - 2 c cos(b) z + c^2)       (imaginary part)
 //	Z{n f(n)}       = -z d/dz Z{f}                                  (termwise differentiation)
+//	Z{delta(n - j)} = z^(-j)                                        (one term of the series)
 //
 // The last one is applied k times to F = P/Q^m, which stays of that shape:
 // -z F' = -z (P' Q - m P Q') / Q^(m+1).
@@ -28,16 +29,67 @@ import (
 // product-to-sum formulas for sin and cos, the addition formulas for a phase (sin(b n + q)), and
 // base^(p n + q) = base^q * (base^p)^n, which holds on principal branches because n is an
 // integer. Anything else is declined: the result is never an unevaluated transform.
+//
+// delta is the Kronecker delta, written kroneckerdelta(m): 1 at m = 0 and 0 at every other
+// integer (Debnath and Bhatta Table B-12 entry 1, p.671; the inverse transform prints it,
+// z_transform_inverse.go). kroneckerdelta(p*n + q) with rational p != 0 and q fires at n = -q/p
+// alone, so it is delta(n - j) for j = -q/p when that is a nonnegative integer and 0 otherwise. It
+// may be multiplied by factors free of n only.
 
 // ztTerm is coeff * n^deg * base^n * trig(freq*n), with coeff, base and freq free of n. A nil
-// base means 1.
+// base means 1. A delta term is coeff * delta(n - shift), with no other factor in n.
 type ztTerm struct {
 	coeff ast.Expr
 	deg   int
 	base  ast.Expr
 	trig  int // ztNone, ztSin or ztCos
 	freq  ast.Expr
+	delta bool
+	shift int64
 }
+
+// ztDeltaName is the Kronecker delta, as the inverse transform prints it.
+const ztDeltaName = "kroneckerdelta"
+
+// ztDependsOnIndex reports whether the term has a factor in n.
+func ztDependsOnIndex(t ztTerm) bool {
+	return t.deg > 0 || t.base != nil || t.trig != ztNone || t.delta
+}
+
+// ztRationalLiteral reads a rational number literal, possibly negated.
+func ztRationalLiteral(e ast.Expr) (*big.Rat, bool) {
+	switch v := e.(type) {
+	case *ast.NumberLiteral:
+		return new(big.Rat).Set(v.Value), true
+	case *ast.UnaryExpr:
+		if inner, ok := ztRationalLiteral(v.Expr); ok && v.Op == ast.UnaryMinus {
+			return inner.Neg(inner), true
+		}
+	}
+	return nil, false
+}
+
+// ztExpandDelta writes kroneckerdelta(arg) as at most one delta term.
+func ztExpandDelta(e ast.Expr, p, q ast.Expr, n string) ([]ztTerm, error) {
+	pr, okP := ztRationalLiteral(p)
+	qr, okQ := ztRationalLiteral(q)
+	if !okP || !okQ || pr.Sign() == 0 {
+		return nil, fmt.Errorf("no Z-transform rule for %s: the argument of %s must be p*%s + q with rational p != 0 and q",
+			ast.Format(e), ztDeltaName, n)
+	}
+	j := new(big.Rat).Neg(qr)
+	j.Quo(j, pr)
+	if !j.IsInt() || j.Sign() < 0 {
+		return nil, nil // it never fires at an integer n >= 0
+	}
+	if !j.Num().IsInt64() || j.Num().Int64() > ztMaxDeltaShift {
+		return nil, fmt.Errorf("the shift %s of %s is too large", j.RatString(), ast.Format(e))
+	}
+	return []ztTerm{{coeff: ztInt(1), delta: true, shift: j.Num().Int64()}}, nil
+}
+
+// ztMaxDeltaShift bounds the power z^(-j) printed for delta(n - j).
+const ztMaxDeltaShift = 1 << 16
 
 const (
 	ztNone = iota
@@ -267,6 +319,8 @@ func ztExpand(e ast.Expr, n string) ([]ztTerm, error) {
 		phase := !ztIsZeroLiteral(q)
 		half := ast.NewNumberLiteral(big.NewRat(1, 2))
 		switch v.Callee.Name {
+		case ztDeltaName:
+			return ztExpandDelta(e, p, q, n)
 		case "exp":
 			// exp(p n + q) = exp(q) * exp(p)^n
 			if !phase {
@@ -374,7 +428,7 @@ func ztReciprocal(e ast.Expr, n string) (ztTerm, error) {
 	if err != nil {
 		return ztTerm{}, err
 	}
-	if len(terms) != 1 || terms[0].deg != 0 || terms[0].trig != ztNone {
+	if len(terms) != 1 || terms[0].deg != 0 || terms[0].trig != ztNone || terms[0].delta {
 		return ztTerm{}, fmt.Errorf("no Z-transform rule for a division by %s", ast.Format(e))
 	}
 	t := terms[0]
@@ -398,6 +452,9 @@ func ztProduct(xs, ys []ztTerm) ([]ztTerm, error) {
 	out := make([]ztTerm, 0, len(xs)*len(ys))
 	for _, x := range xs {
 		for _, y := range ys {
+			if (x.delta && ztDependsOnIndex(y)) || (y.delta && ztDependsOnIndex(x)) {
+				return nil, fmt.Errorf("no Z-transform rule for %s(...) times another factor in the index: only factors free of it may multiply it", ztDeltaName)
+			}
 			out = append(out, ztMulTerms(x, y)...)
 			if len(out) > ztMaxTerms {
 				return nil, fmt.Errorf("the expansion has more than %d terms", ztMaxTerms)
@@ -410,7 +467,8 @@ func ztProduct(xs, ys []ztTerm) ([]ztTerm, error) {
 // ztMulTerms multiplies two terms; two trigonometric factors become a sum by the product-to-sum
 // formulas.
 func ztMulTerms(x, y ztTerm) []ztTerm {
-	t := ztTerm{coeff: ztMulExpr(x.coeff, y.coeff), deg: x.deg + y.deg, base: ztMulExpr(x.base, y.base)}
+	t := ztTerm{coeff: ztMulExpr(x.coeff, y.coeff), deg: x.deg + y.deg, base: ztMulExpr(x.base, y.base),
+		delta: x.delta || y.delta, shift: x.shift + y.shift}
 	switch {
 	case x.trig == ztNone:
 		t.trig, t.freq = y.trig, y.freq
@@ -459,7 +517,7 @@ func ztCollect(terms []ztTerm) []ztTerm {
 		if t.trig != ztNone {
 			freq = ast.Format(t.freq)
 		}
-		key := fmt.Sprintf("%d|%s|%d|%s", t.deg, base, t.trig, freq)
+		key := fmt.Sprintf("%d|%s|%d|%s|%t|%d", t.deg, base, t.trig, freq, t.delta, t.shift)
 		if have, ok := byKey[key]; ok {
 			have.coeff = ztBin(ast.BinaryAdd, have.coeff, t.coeff)
 			continue
@@ -489,8 +547,22 @@ func ztExpandOr(s string) string {
 	return s
 }
 
-// ztTransformTerm returns coeff * (-z d/dz)^deg applied to the transform of base^n * trig.
+// ztTransformTerm returns coeff * (-z d/dz)^deg applied to the transform of base^n * trig, or
+// coeff * z^(-shift) for a delta term.
 func ztTransformTerm(t ztTerm, z string) (string, error) {
+	if t.delta {
+		out := "1"
+		switch {
+		case t.shift == 1:
+			out = "1/" + z
+		case t.shift > 1:
+			out = fmt.Sprintf("1/%s^%d", z, t.shift)
+		}
+		if coeff := ast.Format(t.coeff); coeff != "1" {
+			out = "(" + coeff + ")*" + out
+		}
+		return out, nil
+	}
 	c := "1"
 	if t.base != nil {
 		c = "(" + ast.Format(ztTidy(t.base)) + ")"

@@ -81,7 +81,10 @@ func tryIntegrateInverseTrigTimesRationalIBP(expr ast.Expr, variable string) (st
 	//
 	// x is rational in t. Integration by parts reduces every polynomial-multiplier
 	// member to a rational differential on y^2=1-t^2.
-	if _, isPoly := polyExprToCoeffs(rExpr, variable); isPoly {
+	// polyExprToCoeffs reads rational coefficients only, so a parametric constant or polynomial (1/a, x/a) is
+	// recognized by the absence of the variable from every denominator. That hole was masked while the numeric
+	// check below ran without parameter values and abstained: log(log(x))/a was declined only there.
+	if _, isPoly := polyExprToCoeffs(rExpr, variable); isPoly || !variableInRationalDenominator(rExpr, variable) {
 		if !isInverseTrigSqrtMobiusCall(w, variable) {
 			return "", false
 		}
@@ -106,15 +109,18 @@ func tryIntegrateInverseTrigTimesRationalIBP(expr ast.Expr, variable string) (st
 
 	// Other inverse-trig/log heads use the ordinary symbolic derivative.
 	wStr := strings.TrimSpace(formatExpr(w))
-	wPrime, derr := DifferentiateString(wStr, variable)
-	if derr != nil || strings.TrimSpace(wPrime) == "" {
-		return "", false
-	}
-
-	// remainder ∫ V·w' dx.
-	rem, rerr := integrateStringSentinel("("+V+")*("+wPrime+")", variable)
-	if rerr != nil || rem == "" || rem == "Non-elementary integral" {
-		return "", false
+	rem, secantRemainder := inverseSecantByPartsRemainder(w, V, variable)
+	if !secantRemainder {
+		wPrime, derr := DifferentiateString(wStr, variable)
+		if derr != nil || strings.TrimSpace(wPrime) == "" {
+			return "", false
+		}
+		// remainder ∫ V·w' dx.
+		var rerr error
+		rem, rerr = integrateStringSentinel("("+V+")*("+wPrime+")", variable)
+		if rerr != nil || rem == "" || rem == "Non-elementary integral" {
+			return "", false
+		}
 	}
 
 	result := "(" + wStr + ")*(" + V + ") - (" + rem + ")"
@@ -126,8 +132,27 @@ func tryIntegrateInverseTrigTimesRationalIBP(expr ast.Expr, variable string) (st
 	// Soundness gate: branch-safe numeric derivative check. (The by-parts construction is exact
 	// when V=∫R and the remainder are correct; the slow symbolic VerifyByDifferentiation over the
 	// √(1−u²) tower is avoided — it dominates runtime, ~17s vs ~0.4ms, on these expressions.)
-	if verifyAntiderivativeNumeric(integrandStr, result, variable, nil) {
+	if !secantRemainder {
+		// Every other remainder keeps the check as it was: without parameter values a parametric integrand abstains
+		// and the route declines it, which leaves the parametric log and inverse-trig rows to the routes after it.
+		if verifyAntiderivativeNumeric(integrandStr, result, variable, nil) {
+			return result, true
+		}
+		return "", false
+	}
+	// The arcsec/arccsc remainder (inverse_secant_by_parts.go) is elementary by construction. Its parameters are
+	// bound at the samples: with none passed, every sample of a parametric integrand had an unbound symbol and the
+	// check abstained, so the route declined every symbolic multiplier (arcsec(a+b*x)/x^4).
+	switch verifyAntiderivativeNumericVerdict(integrandStr, result, variable, collectFreeParams(expr, variable)) {
+	case numericDerivativePass:
 		return result, true
+	case numericDerivativeAbstain:
+		// No real sample could be evaluated (|u| < 1 on every sample, where arcsec is not real). The branch-aware
+		// complex-AD certificate against the integrand decides then; a real-sample disagreement (Fail) is never
+		// overruled.
+		if verifyHypergeometricAnswerByComplexAD(integrandStr, result, variable).Certifies() {
+			return result, true
+		}
 	}
 	return "", false
 }
@@ -305,6 +330,28 @@ func isRationalFunctionOfVar(e ast.Expr, variable string) bool {
 				return isRationalFunctionOfVar(n.Left, variable)
 			}
 		}
+	}
+	return false
+}
+
+// variableInRationalDenominator reports the variable in a divisor or under a negative integer power of e, a
+// rational expression in the shape isRationalFunctionOfVar accepts. Without one, e is a polynomial in the variable
+// over the field of its other symbols.
+func variableInRationalDenominator(e ast.Expr, variable string) bool {
+	switch n := e.(type) {
+	case *ast.UnaryExpr:
+		return variableInRationalDenominator(n.Expr, variable)
+	case *ast.BinaryExpr:
+		switch n.Op {
+		case ast.BinaryDiv:
+			return containsVariable(n.Right, variable) || variableInRationalDenominator(n.Left, variable)
+		case ast.BinaryPow:
+			if c, ok := extractNumericConstant(n.Right); ok && c.Sign() < 0 && containsVariable(n.Left, variable) {
+				return true
+			}
+			return variableInRationalDenominator(n.Left, variable)
+		}
+		return variableInRationalDenominator(n.Left, variable) || variableInRationalDenominator(n.Right, variable)
 	}
 	return false
 }

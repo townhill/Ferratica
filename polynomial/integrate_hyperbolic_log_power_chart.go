@@ -12,8 +12,9 @@ package polynomial
 //	int f dx = (C^(-lam)/k) int exp(lam w) H(w) dw,
 //
 // the exponential-carrier integral of integrate_hyperbolic_exp_carrier_binomial.go in the variable w
-// with the (symbolic) exponent lam. The answer is written back by w -> log g(x) and accepted only by the
-// check against the ORIGINAL integrand; a decline is "not handled", never a verdict.
+// with the (symbolic) exponent lam. When the hyperbolic argument is not affine in w (sinh(d*(a+b*w)^2)), the
+// image is integrated in w by the whole pipeline instead. The answer is written back by w -> log g(x) and
+// accepted only by the check against the ORIGINAL integrand; a decline is "not handled", never a verdict.
 
 import (
 	"fmt"
@@ -214,7 +215,22 @@ func hyperbolicLogPowerChartFallbackOutcome(expr, variable string, failed *Integ
 	}
 	text, ok := expCarrierAnswer(image, w, params, opts)
 	if !ok {
-		return nil, false
+		// The carrier binomial needs the hyperbolic argument affine in w. An image whose argument is not
+		// (sinh(d*(a+b*w)^2) of RUBI 6.7.9, whose exponential form is a Gaussian in w with a linear term, DLMF 7.2.1 /
+		// 7.4) goes to the whole pipeline in w, as in integrate_error_function_log_power_chart.go, with the request's
+		// limits. An affine argument the carrier declined (tanh(a+b*w)^p) is left to the later routes, which answer
+		// it in AppellF1 (integrate_hyperbolic_log_power.go).
+		if !hyperbolicArgumentNotAffineIn(image, w) {
+			return nil, false
+		}
+		text, ok = postFailureFormula(integrateInnerOutcomeWith(sfbpKey(image), w, params, func(o *IntegrateOptions) {
+			if inherit := inheritRequestLimits(opts); inherit != nil {
+				inherit(o)
+			}
+		}))
+		if !ok || answerHasRootSum(text) {
+			return nil, false
+		}
 	}
 	ans := mustParseOrNil(text)
 	if ans == nil {
@@ -229,9 +245,32 @@ func hyperbolicLogPowerChartFallbackOutcome(expr, variable string, failed *Integ
 		return nil, false
 	}
 	reason := "w = log(c*x^n), x^(M+1) = exp(lam*w) C^(-lam) with lam = (M+1)/k: the integrand becomes exp(lam*w) times hyperbolic powers of an affine " +
-		"function of w, integrated through t = exp(u) in the Gauss hypergeometric function; the answer was checked against the original integrand."
+		"function of w, integrated through t = exp(u) in the Gauss hypergeometric function, or any other function of w by the pipeline in w; " +
+		"the answer was checked against the original integrand."
 	if failed != nil {
 		reason += fmt.Sprintf(" Earlier routes returned status %q without an answer.", failed.Status)
 	}
 	return sfbpOutcome(expr, variable, opts, user, answer, ver, "hyperbolic-log-power-chart", "Hyperbolic Logarithmic Power Chart", reason), true
+}
+
+// hyperbolicArgumentNotAffineIn reports a hyperbolic call in e whose argument depends on w and is not affine in it.
+func hyperbolicArgumentNotAffineIn(e ast.Expr, w string) bool {
+	switch n := e.(type) {
+	case *ast.CallExpr:
+		if n.Callee != nil && len(n.Args) == 1 && isHyperbolicName(n.Callee.Name) && containsVariable(n.Args[0], w) {
+			if _, _, affine := invTrigAffine(n.Args[0], w); !affine {
+				return true
+			}
+		}
+		for _, a := range n.Args {
+			if hyperbolicArgumentNotAffineIn(a, w) {
+				return true
+			}
+		}
+	case *ast.BinaryExpr:
+		return hyperbolicArgumentNotAffineIn(n.Left, w) || hyperbolicArgumentNotAffineIn(n.Right, w)
+	case *ast.UnaryExpr:
+		return hyperbolicArgumentNotAffineIn(n.Expr, w)
+	}
+	return false
 }

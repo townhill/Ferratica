@@ -28,6 +28,28 @@ func formatRatLaTeX(r *big.Rat) string {
 	return fmt.Sprintf("%s\\frac{%s}{%s}", sign, num.String(), den.String())
 }
 
+// latexConstantSymbols maps each named constant of the engine that LaTeX writes with a command of
+// its own to that command. The integrator's constants are pi (also written π), Euler's number e and
+// the imaginary unit i (also I) (polynomial.IsBuiltinConstantName); e and i are letters in LaTeX as
+// well, so only pi needs one. Other names, Greek or multi-letter, are ordinary symbols and print as
+// written.
+var latexConstantSymbols = map[string]string{
+	"pi": `\pi`,
+	"π":  `\pi`,
+}
+
+// LaTeXSymbolName returns the LaTeX for a symbol name: the command of a named constant (pi and π
+// give \pi), or the name itself. A command such as \pi ends at the first non-letter, so it must not
+// be followed directly by a letter: FormatLaTeX never writes a letter right after a symbol (a
+// product is written with \cdot, a power with ^{...}), and callers that splice its output must
+// keep a separator too.
+func LaTeXSymbolName(name string) string {
+	if command, ok := latexConstantSymbols[name]; ok {
+		return command
+	}
+	return name
+}
+
 func latexFuncName(name string) string {
 	switch strings.ToLower(name) {
 	case "sin", "cos", "tan", "sec", "csc", "cot":
@@ -80,7 +102,7 @@ func formatLaTeX(e Expr, parentPrec int, isRightChild bool) string {
 		if n == nil || n.Name == "" {
 			return "<?>"
 		}
-		return n.Name
+		return LaTeXSymbolName(n.Name)
 	case *ComplexLiteral:
 		real := formatFloatForParser(n.Real)
 		imag := formatFloatForParser(n.Imag)

@@ -55,6 +55,7 @@ package polynomial
 import (
 	"math"
 	"math/cmplx"
+	"sort"
 
 	"ferratica/ast"
 )
@@ -164,72 +165,116 @@ func adaptiveGauss16(f func(float64) complex128, lo, hi float64, relTol float64)
 //
 //	R_J(x, y, z, p) = (3/2) int_0^inf dt / ((t + p) sqrt((t+x)(t+y)(t+z)))
 //
-// with principal roots, for x, y, z, p off the closed negative real axis (x, y or z may be 0), by
-// adaptive Gauss-Legendre (t = s^2, v = s/(1+s)). It is the reference the duplication result is checked
-// against, and the value used where the two disagree.
+// with principal roots, for p off the closed negative real axis, by adaptive Gauss-Legendre. It is the
+// reference the duplication result is checked against, and the value used where the two disagree.
+//
+// x, y and z may be 0 (at most one of them) or lie on the negative real axis, any number of them: such an
+// argument w is read with arg = +pi (the callers pass cmplxPlusZeroImag values), so sqrt(t + w) is
+// i sqrt(-w - t) for t < -w, which is the limit of the integral at w + i0. Each t_k = -w_k is then an
+// integrable 1/sqrt singularity on the path. The path [0, inf) is cut at those points; every finite piece
+// is halved, the left half taken with t = a + u^2 and the right half with t = b - u^2, which cancel a root
+// that vanishes at the end exactly (the vanishing root is formed as u or i*u, never as a difference that
+// cancels), and the tail beyond the last point with t = c + u^2, u = v/(1-v). With no negative argument
+// that is the substitution t = u^2 over the whole path, which also removes the 1/sqrt(t + x) peak of a
+// small x. Two negative arguments at the same point make the integral diverge and are declined.
+//
+// p on the negative real axis is read the same way, as p + i0: the pole t = -p is then just below the path.
+// That limit is taken when x, y and z also lie in the closed upper half-plane (cmplxCarlsonRJRotated), and
+// declined otherwise; p = 0 is declined.
 func cmplxCarlsonRJQuadrature(x, y, z, p complex128, relTol float64) (complex128, bool) {
+	if imag(p) == 0 && real(p) <= 0 {
+		if real(p) < 0 && imag(x) >= 0 && imag(y) >= 0 && imag(z) >= 0 {
+			return cmplxCarlsonRJRotated(x, y, z, p, relTol)
+		}
+		return 0, false
+	}
 	args := [3]complex128{x, y, z}
-	negative := -1
+	singular := [3]bool{}
+	cuts := []float64{0}
 	for i, w := range args {
 		if imag(w) == 0 && real(w) < 0 {
-			if negative >= 0 {
-				return 0, false
-			}
-			negative = i
+			singular[i] = true
+			cuts = append(cuts, -real(w))
+		}
+	}
+	sort.Float64s(cuts)
+	for i := 1; i < len(cuts); i++ {
+		if cuts[i]-cuts[i-1] <= 1e-12*cuts[i] {
+			return 0, false // two singular points at one place: 1/|t - t_k|, not integrable
 		}
 	}
 	root := func(w, t complex128) complex128 { return cmplx.Sqrt(cmplxPlusZeroImag(t + w)) }
-	finish := func(val complex128, ok bool) (complex128, bool) {
-		if !ok || !carlsonUsable(val) {
+	// The integrand times jac at t, with the root of the argument that vanishes at the end `at` of the piece
+	// given as `vanishing` (u or i*u for the substitution of the piece); every other root is formed directly.
+	piece := func(t complex128, at float64, vanishing, jac complex128) complex128 {
+		den := t + p
+		for i, w := range args {
+			if singular[i] && -real(w) == at {
+				den *= vanishing
+				continue
+			}
+			den *= root(w, t)
+		}
+		return jac / den
+	}
+	var total complex128
+	for i := 0; i+1 < len(cuts); i++ {
+		a, b := cuts[i], cuts[i+1]
+		half := math.Sqrt((b - a) / 2)
+		// [a, (a+b)/2]: t = a + u^2, dt = 2u du, and t + w = u^2 for the argument with -w = a.
+		left, ok := adaptiveGauss16(func(u float64) complex128 {
+			return piece(complex(a+u*u, 0), a, complex(u, 0), complex(2*u, 0))
+		}, 0, half, relTol)
+		if !ok {
 			return 0, false
 		}
-		return 1.5 * val, true
-	}
-	if negative < 0 {
-		// t = s^2 (dt = 2 s ds) removes the 1/sqrt(t+x) peak of a small x, and v = s/(1+s) maps [0, inf).
-		integrand := func(v float64) complex128 {
-			oneMinus := 1 - v
-			s := complex(v/oneMinus, 0)
-			jac := complex(1/(oneMinus*oneMinus), 0)
-			t := s * s
-			return 2 * s * jac / ((t + p) * root(x, t) * root(y, t) * root(z, t))
+		// [(a+b)/2, b]: t = b - u^2, dt = -2u du over the reversed range, and t + w = -u^2 for -w = b,
+		// whose root (arg +pi) is i*u.
+		right, ok := adaptiveGauss16(func(u float64) complex128 {
+			return piece(complex(b-u*u, 0), b, complex(0, u), complex(2*u, 0))
+		}, 0, half, relTol)
+		if !ok {
+			return 0, false
 		}
-		return finish(adaptiveGauss16(integrand, 0, 1, relTol))
+		total += left + right
 	}
-	// One argument w < 0 on the real axis (read with arg = +pi, so sqrt(t+w) = i sqrt(-w-t) for t < -w):
-	// the integrand has an integrable 1/sqrt singularity at t0 = -w, removed on each side by t = t0 -+ u^2.
-	w := args[negative]
-	var others []complex128
-	for i, a := range args {
-		if i != negative {
-			others = append(others, a)
-		}
-	}
-	t0 := -real(w)
-	rest := func(t complex128) complex128 {
-		return (t + p) * root(others[0], t) * root(others[1], t)
-	}
-	// [t0/2, t0]: t = t0 - u^2 cancels sqrt(t0 - t); [0, t0/2]: t = u^2 removes a 1/sqrt(t + x) peak.
-	nearPole, ok := adaptiveGauss16(func(u float64) complex128 {
-		return 2 / (1i * rest(complex(t0-u*u, 0)))
-	}, 0, math.Sqrt(t0/2), relTol)
-	if !ok {
-		return 0, false
-	}
-	nearZero, ok := adaptiveGauss16(func(u float64) complex128 {
-		t := complex(u*u, 0)
-		return 2 * complex(u, 0) / (1i * cmplx.Sqrt(complex(t0, 0)-t) * rest(t))
-	}, 0, math.Sqrt(t0/2), relTol)
-	if !ok {
-		return 0, false
-	}
-	below := nearPole + nearZero
-	above, ok := adaptiveGauss16(func(v float64) complex128 {
+	c := cuts[len(cuts)-1]
+	tail, ok := adaptiveGauss16(func(v float64) complex128 {
 		oneMinus := 1 - v
 		u := v / oneMinus
-		return complex(2/(oneMinus*oneMinus), 0) / rest(complex(t0+u*u, 0))
+		return piece(complex(c+u*u, 0), c, complex(u, 0), complex(2*u/(oneMinus*oneMinus), 0))
 	}, 0, 1, relTol)
-	return finish(below+above, ok)
+	if !ok || !carlsonUsable(total+tail) {
+		return 0, false
+	}
+	return 1.5 * (total + tail), true
+}
+
+// cmplxCarlsonRJRotated is R_J(x, y, z, p) for x, y, z, p in the closed upper half-plane, a real value read as
+// its limit from above (w + i0). Every singular point t = -w of the integrand of NIST 19.16.2 then lies in the
+// closed LOWER half-plane, and the path [0, inf), which passes above those on the positive real axis, may be
+// turned to the positive imaginary axis t = i s: the quarter-plane between the two holds no singular point,
+// and the integrand is O(|t|^(-5/2)), so the arc at infinity contributes nothing (Cauchy). Along t = i s every
+// t + w stays in the closed upper half-plane, so the principal roots are continuous on the new path and agree
+// at s = 0 with the w + i0 reading; t + p does not vanish for p != 0. s = u^2 removes the 1/sqrt peak of a
+// small argument and u = v/(1-v) maps [0, inf) to [0, 1).
+func cmplxCarlsonRJRotated(x, y, z, p complex128, relTol float64) (complex128, bool) {
+	if p == 0 || imag(p) < 0 || imag(x) < 0 || imag(y) < 0 || imag(z) < 0 ||
+		(x == 0 && y == 0) || (y == 0 && z == 0) || (x == 0 && z == 0) {
+		return 0, false
+	}
+	integrand := func(v float64) complex128 {
+		oneMinus := 1 - v
+		u := v / oneMinus
+		t := complex(0, u*u)
+		den := (t + p) * cmplx.Sqrt(t+x) * cmplx.Sqrt(t+y) * cmplx.Sqrt(t+z)
+		return complex(0, 2*u/(oneMinus*oneMinus)) / den
+	}
+	val, ok := adaptiveGauss16(integrand, 0, 1, relTol)
+	if !ok || !carlsonUsable(val) {
+		return 0, false
+	}
+	return 1.5 * val, true
 }
 
 // cmplxCarlsonRJChecked is R_J by duplication (cmplxCarlsonRJ), cross-checked against the defining

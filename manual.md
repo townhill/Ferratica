@@ -19,6 +19,8 @@
 - [10. Polynomial Algebra](#10-polynomial-algebra)
 - [11. Number Theory](#11-number-theory)
 - [12. Transforms & Series](#12-transforms--series)
+  - [Z-transforms: `ztrans` and `iztrans` (command line)](#z-transforms-ztrans-and-iztrans-command-line)
+  - [Hilbert transform: `hilbert`](#hilbert-transform-hilbert)
 - [Appendix A. Bronstein Chapter 1 — Worked Examples](#appendix-a-bronstein-chapter-1--worked-examples)
 - [Appendix B. Bronstein Chapter 2 — Integration of Rational Functions](#appendix-b-bronstein-chapter-2--integration-of-rational-functions)
 - [Appendix C. Bronstein Chapter 3 — Differential Fields](#appendix-c-bronstein-chapter-3--differential-fields)
@@ -529,7 +531,7 @@ Decompose a rational function into partial fractions.
 
 ```text
 > apart(1/(x^2 - 1), x)
-1/(2*(x - 1)) + -1/(2*(x + 1))
+1/(2*(x - 1)) - 1/(2*(x + 1))
 ```
 
 ### Padé Approximation: `pade_approx`
@@ -682,7 +684,7 @@ The CRT (Chinese Remainder Theorem) solver finds `x` satisfying multiple simulta
 
 ```text
 > linear_diophantine(6, 10, 14)
-x = 14 + (5)*k, y = -7 - (3)*k, k in Z
+x = 14 + 5*k, y = -7 - 3*k, k in Z
 ```
 
 Finds all integer solutions to $6x + 10y = 14$.
@@ -717,7 +719,77 @@ Other commands: `perm_order`, `perm_sign`, `group_generated`, `conjugacy_class`,
 1 / (s + 2)
 
 > inverse_laplace(1/(s+2), s, t)
-exp((-2)*t)
+exp(-2*t)
+```
+
+### Z-transforms: `ztrans` and `iztrans` (command line)
+These two are subcommands of the `ferratica` program, run from the shell. They are not REPL commands.
+
+**Syntax:**
+```bash
+ferratica ztrans "f(n)" n z      # the transform of the sequence f(n)
+ferratica iztrans "F(z)" z n     # the sequence whose transform is F(z)
+```
+Add `--output json` to get one JSON object with `status` (`ok`, `unsupported` or `error`) and `result`.
+
+**Convention.** Both commands use the unilateral transform $F(z) = \sum_{n \ge 0} f(n) z^{-n}$ of a causal sequence ($f(n) = 0$ for $n < 0$). The series converges outside a circle through the largest pole, $|z| > R$, so $F$ is analytic at infinity, with $F(\infty) = f(0)$. The inverse is the inversion integral $f(n) = \frac{1}{2\pi i} \oint F(z)\, z^{n-1}\, dz$ around all the poles, which is a sum of residues. Source: Debnath and Bhatta, *Integral Transforms and Their Applications*, §12.3-12.5 ((12.3.3) and (12.3.4), p.477; examples pp.487-490) and Table B-12 (pp.671-672).
+
+**`ztrans` supports** any sum of products of these factors:
+- constants and powers of `n`;
+- `a^n` and `exp(a*n)`;
+- `sinh` and `cosh` of a multiple of `n`;
+- `sin` and `cos` of `b*n + c`.
+
+It also takes constant multiples of `kroneckerdelta(n - j)` (1 at `n = j`, 0 elsewhere), whose transform is `z^(-j)`. The result is a rational function of `z`.
+
+**`iztrans` supports** any rational `F(z)` whose numerator degree is at most its denominator degree. Symbolic parameters (`a`, `b`) and constants such as `cos(b)` or `pi` are allowed. The answer is written pole by pole:
+- a pole `a` of order `k` gives a polynomial in `n` of degree `k - 1` times `a^n`;
+- a conjugate pair gives `c^n*cos(w*n)` and `c^n*sin(w*n)` when the angle `w` is exact (a `cos(w)` in the input, a rational cosine, or a special angle such as `pi/3`), and the two roots otherwise;
+- the roots of an irreducible factor of degree 3 or more give a root sum `Σ_{r: q(r) = 0} (...)*r^n`;
+- a pole at 0 gives Kronecker deltas.
+
+**Declined**, with status `unsupported` and a reason (never an unevaluated transform):
+- `ztrans` of any other sequence.
+- `iztrans` of an `F` whose numerator degree exceeds its denominator degree, such as `z^3/(z-1)^2`. That `F` is not analytic at infinity, so it is not the transform of a causal sequence; a bilateral inversion would give a `delta(n+1)` term.
+- `iztrans` of an `F` that is not rational in `z`, such as `exp(1/z)` or `(1+1/z)^m`. These are transforms of sequences, but their inversion is not implemented.
+- `iztrans` when the answer would divide by a constant that may be zero, as in `z/(z-sin(pi))^2`. The exact proof below treats constants such as `sin(pi)` as unknowns, so it cannot see that this one vanishes.
+
+**How answers are proved.** No `iztrans` answer is printed until it has been checked exactly. Let `d` be the degree of `z` times the denominator of `F`. The difference between `F` and the transform of the answer is a fraction over that product whose numerator has degree at most `d`. So if the first `d + 1` coefficients of `F` in powers of `1/z` equal the exact values `f(0)`, ..., `f(d)` of the answer, the numerator is zero and the answer is proved. Sums over the roots of a factor are computed exactly, as traces. When the answer is of a form that `ztrans` handles, it is also transformed back and compared with `F` exactly.
+
+**Examples:** `ztrans`, where the last example inverts the one before it:
+```text
+$ ferratica ztrans "n" n z
+z/(z-1)^2
+
+$ ferratica ztrans "a^n*cos(b*n)" n z
+(-a*z*cos(b)+z^2)/(-2*a*z*cos(b)+a^2+z^2)
+
+$ ferratica ztrans "n*3^n" n z
+3*z/(z-3)^2
+
+$ ferratica iztrans "3*z/(z-3)^2" z n
+n*3^n
+```
+
+**Examples:** `iztrans`. They cover a simple pole, a triple pole (Debnath and Bhatta, Example 12.5.6), a conjugate pair, symbolic parameters, a double pole at the origin, and one decline:
+```text
+$ ferratica iztrans "z/(z-2)" z n
+2^n
+
+$ ferratica iztrans "z*(z+1)/(z-1)^3" z n
+n^2
+
+$ ferratica iztrans "z/(z^2-z+1)" z n
+2/3*sqrt(3)*sin(pi/3*n)
+
+$ ferratica iztrans "z/((z-a)*(z-b))" z n
+1/(a-b)*a^n-1/(a-b)*b^n
+
+$ ferratica iztrans "1/(z^2*(z-1))" z n
+1-kroneckerdelta(n)-kroneckerdelta(n-1)-kroneckerdelta(n-2)
+
+$ ferratica iztrans "z^3/(z-1)^2" z n
+unsupported: not the transform of a sequence with f(n) = 0 for n < 0: the numerator has degree 3 in z and the denominator 2, but a unilateral Z-transform is analytic at infinity (Debnath and Bhatta (12.3.3))
 ```
 
 ### Fourier Transform
@@ -731,6 +803,75 @@ sqrt(pi/(1))*exp(-(w^2)/(4*(1)))
 Compute Fourier coefficients and partial sums for periodic functions.
 
 **Syntax:** `fourier_series(expr, var, N)` — computes up to the `N`th harmonic.
+
+### Hilbert transform: `hilbert`
+`hilbert` is a command-line subcommand: one problem per process, with `--output json` as for the other algebra subcommands.
+
+```bash
+ferratica hilbert "<expression>" t x
+```
+
+The REPL has the same command as `hilbert(expr[, t[, x]])`, with `t` and `x` as the defaults.
+
+**Definition and sign convention.**
+
+$$
+H f(x) = \frac{1}{\pi}\,\mathrm{PV}\!\int_{-\infty}^{\infty} \frac{f(t)}{t - x}\,dt.
+$$
+
+This is NIST DLMF 1.14.41, Debnath and Bhatta (9.2.1) and Erdélyi, *Tables of Integral Transforms* Vol. II, p. 239. Under it, H cos(at) = −sin(ax) and H[1/(t − ρ)] = −i·sgn(Im ρ)/(x − ρ).
+
+**Warning:** Poularikas's *Transforms and Applications Handbook* (§7.2, eq. 7.1) uses the opposite sign. Negate its table entries before comparing them with this command.
+
+**What is supported.**
+- f must be a rational function of `t` whose numerator degree is below its denominator degree, with no pole on the real line.
+- Its coefficients may contain `i` and symbolic parameters.
+- Each pole's half-plane is decided exactly. The denominator is factored over Q(i), and the roots of each factor in the upper half-plane are counted exactly.
+- A quadratic factor with one root in each half-plane gives a square root on the principal branch.
+- Parameters are complex. A half-plane that depends on them is printed as `sgn(re(...))` or `sgn(im(...))`. The answer holds wherever those arguments are nonzero and the expression is defined; where two poles merge, the transform is the limit.
+
+**What is declined, and why.** A declined input gets status `unsupported`, never an unevaluated transform.
+- **A pole on the real line.** The integral is then not a classical principal value.
+- **A polynomial part** (numerator degree at least the denominator degree). The integral does not converge at infinity.
+- **A factor irreducible over Q(i), of degree 3 or more, with roots in both half-planes.** For example `1/(t^4+2)`: splitting it needs an algebraic extension of degree above 2, which is not implemented.
+- **A parametric pole that is not rational in the parameters and `i`.** For example `1/(t^2+a)`: its half-plane cannot be stated exactly.
+- **An input that is not a rational function of `t`.**
+
+**Examples.** These are the examples of `ferratica hilbert --help`. A test runs each one and checks that the help and this section show what it prints.
+
+```text
+$ ferratica hilbert "t/(t^2+a^2)" t x
+a*sgn(re(a))/(x^2 + a^2)
+
+$ ferratica hilbert "1/(t^2+1)" t x
+-x/(x^2 + 1)
+
+$ ferratica hilbert "1/(t^2+1)^2" t x
+-(x^3 + 3*x)/(2*(x^2 + 1)^2)
+
+$ ferratica hilbert "1/(t-a)" t x
+-i*sgn(im(a))/(x - a)
+
+$ ferratica hilbert "1/(1+t^4)" t x
+-sqrt(2)*(x^3 + x)/(2*(x^4 + 1))
+
+$ ferratica hilbert "1/(t-1)" t x
+unsupported: the function has a pole on the real line (a root of t - 1): its Hilbert transform is not a classical principal value
+```
+
+In the REPL:
+
+```text
+> hilbert(1/(s^2+2), s, y)
+hilbert(1/(s^2+2), s, y) = -sqrt(2)*y/(2*(y^2 + 2))
+```
+
+**How answers are checked.** Before an answer g is returned:
+- The half-plane of every pole is counted a second time.
+- For constant coefficients, the defining property is checked exactly: f − i·g has no pole in the closed upper half-plane, and f + i·g none in the closed lower one (Debnath and Bhatta, (9.4.7)).
+- The printed text is read back and compared exactly with the computed result.
+
+The tests also compare answers with Debnath and Bhatta's Table B-7, with Erdélyi 15.2, and with an independently computed numerical principal value.
 
 ### Special Polynomials
 
@@ -895,7 +1036,7 @@ Bronstein's exercises ask for integer solutions to linear equations and modular 
 
 ```text
 > linear_diophantine(12, 19, 1)
-x = 8 + (19)*k, y = -5 - (12)*k, k in Z
+x = 8 + 19*k, y = -5 - 12*k, k in Z
 ```
 
 Checking: $12 \cdot 8 + 19 \cdot (-5) = 96 - 95 = 1$. ✓
@@ -904,7 +1045,7 @@ Checking: $12 \cdot 8 + 19 \cdot (-5) = 96 - 95 = 1$. ✓
 
 ```text
 > linear_diophantine(3, 2, 5)
-x = 5 + (2)*k, y = -5 - (3)*k, k in Z
+x = 5 + 2*k, y = -5 - 3*k, k in Z
 ```
 
 Checking: $3 \cdot 5 + 2 \cdot (-5) = 15 - 10 = 5$. ✓ (With $k = -1$: $x = 3, y = -2$ → $9 - 4 = 5$. ✓)
@@ -948,7 +1089,7 @@ Bronstein factors $x^3 + x = x(x^2 + 1)$, decomposes $\frac{1}{x} - \frac{x}{x^2
 (-1/2)*log(1 + x^2) + log(x)
 
 > apart(1/(x^3 + x), x)
--x/(x^2 + 1) + 1/x
+1/x - x/(x^2 + 1)
 ```
 
 ✓ Both the partial fraction decomposition and the integral match Bronstein.
@@ -1337,6 +1478,8 @@ the denominator $x^2(x^2+2)^3$ has $\nu_x(f) = -2$ and $\nu_{x^2+2}(f) = -3$. Af
     *   `gcd`: [Polynomial Algebra](#10-polynomial-algebra)
     *   `gosper_sum`: [Polynomial Algebra](#10-polynomial-algebra)
     *   `groebner`: [Polynomial Algebra](#10-polynomial-algebra)
+*   **H**
+    *   `hilbert`: [Hilbert transform](#hilbert-transform-hilbert)
 *   **I**
     *   Inconsistent algebraic systems: [System Solver](#61-system-solver-solve)
     *   Initial Value Problems: [Initial Value Problems](#3-initial-value-problems-laplace_solve_ode)

@@ -313,8 +313,15 @@ func formatAffineIntegerFamily(variable string, base, step *big.Int) string {
 		}
 		return variable + " = " + base.String() + " - k"
 	}
-	if step.Sign() > 0 {
-		return variable + " = " + base.String() + " + (" + step.String() + ")*k"
+	// base + step*k in the form the other answers print: 4 + 5*k, -2 - 3*k, 3*k, -2*k.
+	stepText := new(big.Int).Abs(step).String() + "*k"
+	switch {
+	case base.Sign() == 0 && step.Sign() > 0:
+		return variable + " = " + stepText
+	case base.Sign() == 0:
+		return variable + " = -" + stepText
+	case step.Sign() > 0:
+		return variable + " = " + base.String() + " + " + stepText
 	}
-	return variable + " = " + base.String() + " - (" + new(big.Int).Neg(step).String() + ")*k"
+	return variable + " = " + base.String() + " - " + stepText
 }

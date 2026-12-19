@@ -16,10 +16,11 @@ Use 'ferratica integrate' (or 'int' for short) to compute integrals, or
 'ferratica repl' for an interactive session.
 
 The algebra operations are also subcommands, one problem per process: expand,
-factor, simplify, solve, dsolve, laplace, ilaplace, ztrans, apart, limit,
-series, gcd, resultant, factorint, groebner and others listed below. Each takes --output json and then
-prints one JSON object; 'ferratica evalf' evaluates any result, and
-'ferratica compile' evaluates an expression in float64 at many points.
+factor, simplify, solve, dsolve, laplace, ilaplace, ztrans, iztrans, hilbert,
+apart, limit, series, gcd, resultant, factorint, groebner and others listed
+below. Each takes --output json and then prints one JSON object;
+'ferratica evalf' evaluates any result, and 'ferratica compile'
+evaluates an expression in float64 at many points.
 
 Expressions from files. Any expression argument of any subcommand may be written
 @path, which stands for the contents of that file, or @-, which reads standard

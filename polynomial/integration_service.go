@@ -633,7 +633,15 @@ func IntegrateExpr(expr, variable string, opts *IntegrateOptions, tracers ...Tra
 	// per request (Ferratica-k0sqv, dependent_numeric_constants.go): every route and the exact core read them as
 	// independent, so two spellings of one pole became a division by zero.
 	integrand := expr
-	if related, ok := relateIntegrandConstants(expr, variable, opts.Params); ok {
+	// Maple's Zeta(0, s, a) is the Hurwitz zeta(s, a) (maple_zeta_spelling.go): a spelling, read before any route.
+	if hurwitz, ok := rewriteMapleZetaSpelling(integrand); ok {
+		integrand = hurwitz
+	}
+	// ln(u) is log(u) (ln_spelling.go): the dilogarithm routes read only log.
+	if logSpelled, ok := rewriteLnAsLog(integrand); ok {
+		integrand = logSpelled
+	}
+	if related, ok := relateIntegrandConstants(integrand, variable, opts.Params); ok {
 		integrand = related
 	}
 	// (g^p)^n with an integer n is g^(p*n), exactly (integer_power_of_power.go). Only the request as the user wrote
@@ -641,6 +649,14 @@ func IntegrateExpr(expr, variable string, opts *IntegrateOptions, tracers ...Tra
 	if !opts.nestedWork && routeFramesOnStack(integrateExprPipelineFuncName) == 0 {
 		if merged, ok := mergeIntegerPowersOfPowers(integrand); ok {
 			integrand = merged
+		}
+		// N*D^(-k) is N/D^k (reciprocal_power_spelling.go): several routes read a quotient only from its "/". An inner
+		// request is not the user's even when its route was entered outside the pipeline (a route called directly),
+		// so the inner-request frame is checked as well.
+		if routeFramesOnStack(innerOutcomeFuncName) == 0 {
+			if quotient, ok := rewriteNegativePowersAsQuotients(integrand, variable); ok {
+				integrand = quotient
+			}
 		}
 	}
 	outcome, err := integrateExprPipeline(integrand, variable, opts, tracers...)
@@ -1349,6 +1365,12 @@ func integrateExprPipeline(expr, variable string, opts *IntegrateOptions, tracer
 			// RUBI batch 24 5.3. Late in the chain: every route above that answers an arctan integrand keeps it.
 			if arcParts, ok := inverseTrigPowerByPartsFallbackOutcome(expr, variable, outcome, opts, user); ok {
 				return arcParts, nil
+			}
+			// P*w(a + c*x^k) for w = arctan, arccot, arctanh, arccoth and any k free of x, by parts into two 2F1
+			// over the roots of 1 + eps*g^2 (inverse_trig_affine_power_by_parts.go); after the route above, whose
+			// a = 0, integer-k answers it keeps.
+			if affineParts, ok := inverseTrigAffinePowerByPartsFallbackOutcome(expr, variable, outcome, opts, user); ok {
+				return affineParts, nil
 			}
 			if atanRewrite, ok := arctanAtanhRewriteFallbackOutcome(expr, variable, outcome, opts, user); ok {
 				return atanRewrite, nil

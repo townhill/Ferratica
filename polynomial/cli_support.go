@@ -87,7 +87,9 @@ func mapExprAST(e ast.Expr, f func(ast.Expr) ast.Expr) ast.Expr {
 }
 
 // DiffExprString differentiates expr with respect to variable by the chain rule on the parsed
-// expression and removes the neutral elements (0 + u, 1*u, u^1). A power with a non-constant
+// expression and removes the neutral elements of rewriteNeutralElements (0 + u, 1*u, 0*u, u/1),
+// not u^1: dsolve and the Z-transform read this text back, and the diff command tidies it for
+// display with TidyDisplayString (Ferratica-3s89r). A power with a non-constant
 // exponent is differentiated by the general rule d(f^g) = f^g*(g'*log(f) + g*f'/f), with its
 // special cases (standaloneRealDiff).
 func DiffExprString(expr, variable string) (string, error) {

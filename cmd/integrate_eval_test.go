@@ -282,7 +282,9 @@ func TestIntegrateJSONUnsupportedInput(t *testing.T) {
 	evalTestFlags(t)
 	outputSyntaxFlag = "json"
 	var runErr error
-	out := captureStdoutRepl(t, func() { runErr = integrateCmd.RunE(integrateCmd, []string{"Zeta(0,2,x)", "x"}) })
+	// Maple's Zeta(1, s, a) is the derivative in s of the Hurwitz zeta function, which nothing reads; Zeta(0, s, a)
+	// is the Hurwitz function itself and is read (polynomial/maple_zeta_spelling.go).
+	out := captureStdoutRepl(t, func() { runErr = integrateCmd.RunE(integrateCmd, []string{"Zeta(1,2,x)", "x"}) })
 	if runErr == nil {
 		t.Fatal("an unsupported function must fail the command")
 	}
