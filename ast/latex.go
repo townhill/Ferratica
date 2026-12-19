@@ -74,8 +74,16 @@ func latexFuncName(name string) string {
 		return "\\exp"
 	case "sqrt":
 		return "\\sqrt"
-	case "erf", "erfc", "si", "ci", "ei", "li":
-		return "\\" + strings.ToLower(name)
+	case "erf", "erfc", "li":
+		// LaTeX and KaTeX define no \erf, \erfc, \li, \Si, \Ci or \Ei: an undefined command does not
+		// compile, so these are operator names, in their usual spelling (DLMF 7.2.1-7.2.2, 6.2.5, 6.2.8-6.2.11).
+		return "\\operatorname{" + strings.ToLower(name) + "}"
+	case "si":
+		return "\\operatorname{Si}"
+	case "ci":
+		return "\\operatorname{Ci}"
+	case "ei":
+		return "\\operatorname{Ei}"
 	case "digamma":
 		return "\\psi"
 	case "polygamma", "trigamma":

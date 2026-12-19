@@ -24,6 +24,37 @@ func DifferentiateString(expr, variable string, tracers ...Tracer) (string, erro
 	return differentiateStringMode(expr, variable, false, tracers...)
 }
 
+// DifferentiateFunctionString is the derivative of expr as a function of variable on principal
+// branches, for the commands that print it to the user (the REPL's diff).
+//
+// DifferentiateString derives in a differential field, where (x^2)^(3/2) and x^3 are one element
+// and the derivative is 3*x^2; as functions they differ for x < 0, where the derivative of
+// (x^2)^(3/2) = |x|^3 is -3*x^2 (Corless-Jeffrey 1996, Sec 5.2; Ferratica-jarcl). Here the
+// derivation is taken with principal radicals only. When the field builder cannot keep a radical
+// principal, the chain rule is applied to the expression as written (DiffExprString), which is
+// exact on principal branches away from the cuts: d/dx sqrt(x^2) = x/sqrt(x^2).
+func DifferentiateFunctionString(expr, variable string, tracers ...Tracer) (string, error) {
+	out, err := differentiateStringMode(expr, variable, true, tracers...)
+	if err == nil || !errors.Is(err, errBranchUnsafeRadical) {
+		return out, err
+	}
+	variable = normalizeStandaloneVariable(variable, "x")
+	raw, derr := DiffExprString(expr, variable)
+	if derr != nil {
+		return "", derr
+	}
+	out = TidyDisplayString(raw)
+	if len(tracers) > 0 && tracers[0] != nil {
+		tracers[0].PushSection("Differentiate on Principal Branches")
+		tracers[0].AddStep("Chain rule", "A radical of the expression is not a principal root in any differential field built from it, so the chain rule was applied to the expression as written.", out)
+		tracers[0].PopSection()
+		if rt, ok := tracers[0].(*RichConsoleTracer); ok {
+			rt.PrintDifferentiationResult(expr, variable, out)
+		}
+	}
+	return out, nil
+}
+
 // differentiateStringMode is DifferentiateString with the field builder's radical mode chosen by
 // the caller. With branchSafe the derivation is taken only in a tower whose radicals are principal
 // (builder_branch_safe_radicals.go): a refused build (errBranchUnsafeRadical) is returned as an
@@ -53,7 +84,7 @@ func differentiateStringMode(expr, variable string, branchSafe bool, tracers ...
 		tracer.PopSection()
 		return "", err
 	}
-	parsed = normalizeStandaloneExpr(parsed, variable)
+	parsed = normalizeStandaloneExprMode(parsed, variable, branchSafe)
 	tracer.AddStep("Normalized form", "Converted the standalone input into the internal AST used for field construction.", formatExpr(parsed))
 	tracer.PopSection()
 
@@ -70,8 +101,8 @@ func differentiateStringMode(expr, variable string, branchSafe bool, tracers ...
 			tracer.PopSection()
 			return "", err
 		}
-		derivAST = normalizeStandaloneExpr(rewriteNeutralElements(derivAST), variable)
-		derivAST = normalizeStandaloneExpr(simplifyKnownConstantCallsAST(derivAST), variable)
+		derivAST = normalizeStandaloneExprMode(rewriteNeutralElements(derivAST), variable, branchSafe)
+		derivAST = normalizeStandaloneExprMode(simplifyKnownConstantCallsAST(derivAST), variable, branchSafe)
 		tracer.AddStep("Raw derivative", "Applied the standalone real-expression derivative rules for abs/modulus without constructing a differential-field extension.", ast.Format(derivAST))
 		tracer.PopSection()
 
@@ -109,8 +140,8 @@ func differentiateStringMode(expr, variable string, branchSafe bool, tracers ...
 			tracer.PopSection()
 			return "", fmt.Errorf("conversion error: %w", err)
 		}
-		derivAST = normalizeStandaloneExpr(rewriteNeutralElements(derivAST), variable)
-		derivAST = normalizeStandaloneExpr(simplifyKnownConstantCallsAST(derivAST), variable)
+		derivAST = normalizeStandaloneExprMode(rewriteNeutralElements(derivAST), variable, branchSafe)
+		derivAST = normalizeStandaloneExprMode(simplifyKnownConstantCallsAST(derivAST), variable, branchSafe)
 		tracer.AddStep("Raw derivative", "Applied standalone symbolic derivative rules without constructing a differential-field tower.", ast.Format(derivAST))
 		tracer.PopSection()
 
@@ -652,6 +683,23 @@ func SeriesString(expr, variable, pointExpr, orderExpr string) (string, error) {
 		return "", err
 	}
 
+	// The builder's placeholder for a hyperbolic function of the variable is not a coefficient, and
+	// gamma at a non-positive integer is a pole, not a value: expand the same meromorphic function
+	// written through exp and through the Gamma recurrences (limit_hyperbolic_gamma.go,
+	// Ferratica-tssux).
+	if rewritten, changed := seriesRewriteHyperbolicAndGammaPoles(parsedExpr, variable, pointAST); changed {
+		parsedExpr = normalizeStandaloneExpr(rewritten, variable)
+		expr = ast.Format(parsedExpr)
+	}
+
+	// A radical that is not a principal root in the field the engine builds is expanded on its
+	// principal branch, or not at all (series_principal_branch.go, Ferratica-1u0k4).
+	if original, perr := parseStandaloneExpr(expr); perr == nil {
+		if out, handled, err := seriesOnPrincipalBranch(expr, original, variable, pointExpr, pointAST, orderExpr); handled {
+			return out, err
+		}
+	}
+
 	if isRational, err := isSeriesRationalCandidate(parsedExpr, variable); err != nil {
 		return "", err
 	} else if isRational {
@@ -790,7 +838,16 @@ func isSeriesRationalCandidateMode(parsed ast.Expr, variable string, branchSafe 
 	return seriesBuilderHasConstantDerivation(builder), nil
 }
 
+// seriesBuilderHasConstantDerivation reports whether everything the builder made besides the base
+// variable is a constant, so that the built element is a rational function of the base variable
+// over a constant field. A hyperbolic call of the base variable that the builder left as a
+// placeholder indeterminate (sinh(k*x), derivative 0 until the integrator's exp rewrite) is not a
+// constant: reading it as one gave lim sinh(x)/x = 0 at infinity by degree comparison and
+// series(sinh(x)) = "sinh(s)" (Ferratica-x6un5, tssux).
 func seriesBuilderHasConstantDerivation(builder *FieldBuilder) bool {
+	if builder != nil && builder.baseVarHyperbolicPlaceholders > 0 {
+		return false
+	}
 	if builder == nil || builder.Field == nil {
 		return true
 	}
@@ -858,6 +915,11 @@ func seriesTaylorString(parsed ast.Expr, variable string, point ast.Expr, order 
 		// substitution are valid only at a point where the expression is defined.
 		if containsDirectZeroDenominator(evalAtPoint) {
 			return "", fmt.Errorf("series coefficient at order %d is undefined: division by zero at the expansion point", k)
+		}
+		// The same holds for a pole of a named function: tan at a zero of cos, Gamma at a
+		// non-positive integer, zeta at 1 (limitExprProvablyUndefinedAtPoint).
+		if limitExprProvablyUndefinedAtPoint(currentAST, variable, point) {
+			return "", fmt.Errorf("series coefficient at order %d is undefined: a pole at the expansion point", k)
 		}
 		evalExpr := ast.Format(evalAtPoint)
 
@@ -1163,13 +1225,36 @@ func needsStandaloneSeriesCoeffParens(expr string) bool {
 	if expr == "" {
 		return false
 	}
-	if strings.HasPrefix(expr, "(") && strings.HasSuffix(expr, ")") {
+	if seriesCoeffIsOneParenthesizedGroup(expr) {
 		return false
 	}
 	return strings.Contains(expr, " ") ||
 		strings.Contains(expr, "+") ||
 		strings.Contains(expr, "-") ||
 		strings.Contains(expr, "*")
+}
+
+// seriesCoeffIsOneParenthesizedGroup reports whether the opening parenthesis of expr closes at its
+// last character. "(a + b)" is one group; "(1/2)*a + (1/6)*f(2, 1)" starts and ends with a
+// parenthesis and is not, and printing it unwrapped before "*x^3" attached the power to its last
+// term only.
+func seriesCoeffIsOneParenthesizedGroup(expr string) bool {
+	if !strings.HasPrefix(expr, "(") || !strings.HasSuffix(expr, ")") {
+		return false
+	}
+	depth := 0
+	for i, r := range expr {
+		switch r {
+		case '(':
+			depth++
+		case ')':
+			depth--
+			if depth == 0 {
+				return i == len(expr)-1
+			}
+		}
+	}
+	return false
 }
 
 func parsePositiveIntExpr(expr, what string) (int, error) {

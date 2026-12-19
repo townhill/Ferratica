@@ -151,7 +151,6 @@ func TestGfzjsCompareConstants(t *testing.T) {
 			// Function values the exact arithmetic has no relation for.
 			{"atan(1)", "pi/4"},
 			{"cos(pi/5)", "(1+sqrt(5))/4"},
-			{"cos(2*pi)", "1"},
 			// Principal-branch radicals: the field merges them, the values do not agree.
 			{"sqrt(-2)*sqrt(-3)", "sqrt(6)"},
 			{"sqrt(-2)*sqrt(-3)", "-sqrt(6)"},
@@ -200,6 +199,11 @@ func TestGfzjsCompareConstantsBranchVeto(t *testing.T) {
 	got, err = compareConstantTexts("sqrt(2)*sqrt(3)", "sqrt(6)")
 	if err != nil || got.relation != constantsEqual {
 		t.Errorf("sqrt(2)*sqrt(3) vs sqrt(6) = %s, %v; want equal", gfzjsRelationName(got.relation), err)
+	}
+	// cos(k*pi) = (-1)^k is read exactly (foldKnownZeroValues, Ferratica-jv44s).
+	got, err = compareConstantTexts("cos(2*pi)", "1")
+	if err != nil || got.relation != constantsEqual {
+		t.Errorf("cos(2*pi) vs 1 = %s, %v; want equal", gfzjsRelationName(got.relation), err)
 	}
 }
 

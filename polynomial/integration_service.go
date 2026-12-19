@@ -647,6 +647,13 @@ func IntegrateExpr(expr, variable string, opts *IntegrateOptions, tracers ...Tra
 	// (g^p)^n with an integer n is g^(p*n), exactly (integer_power_of_power.go). Only the request as the user wrote
 	// it is rewritten: the images the routes build for their inner requests keep the spelling the route chose.
 	if !opts.nestedWork && routeFramesOnStack(integrateExprPipelineFuncName) == 0 {
+		// 0/0 and 0*(1/0) have no value anywhere, so there is nothing to integrate
+		// (undefined_input.go, Ferratica-ptw84): the routes below cancel the zero numerator
+		// first and would return a verified 0.
+		if err := CheckExpressionDefinedString(integrand); err != nil {
+			endIntegrationRequestTrace(rich, nil, err)
+			return nil, err
+		}
 		if merged, ok := mergeIntegerPowersOfPowers(integrand); ok {
 			integrand = merged
 		}
@@ -1588,7 +1595,11 @@ func integrateExprPipeline(expr, variable string, opts *IntegrateOptions, tracer
 		}
 		// The two hooks below look for an ELEMENTARY answer to an undecided row; a decided verdict
 		// (a proof that no elementary antiderivative exists) is kept as it is.
-		if err != nil || outcome == nil || outcome.Semantics != IntegrationSemanticProvedNonElementary {
+		// A certified partial outcome (status partial, proved_non_elementary since the label follows
+		// the certificate) still reaches them, as it did while it was labelled partial_residual: the
+		// routing is unchanged by the relabelling.
+		if err != nil || outcome == nil || outcome.Semantics != IntegrationSemanticProvedNonElementary ||
+			outcome.Status == IntegrationStatusPartial {
 			// The radicals of one affine radicand in a single-level purely algebraic integrand, pulled
 			// back by y^n = L with the other radicals carried along
 			// (integrate_affine_radical_pullback.go, Ferratica-ayism): last, so that it never
@@ -4051,6 +4062,14 @@ func classifyIntegrationOutcomeSemantics(outcome *IntegrationOutcome) Integratio
 		}
 		return IntegrationSemanticProvedNonElementary
 	case IntegrationStatusPartial:
+		// An elementary part was found and the remainder carries the core's CERTIFIED reason
+		// (certifiedNonElementaryReason threads only proved ones): f = D(g) + w with w proved to have
+		// no elementary integral, so neither has f. That is a proof about the whole integrand, and
+		// publicIntegrationText has always printed it as one; the label now says the same. Status
+		// stays partial: it records that an elementary part exists.
+		if partialOutcomeCarriesCertifiedReason(outcome) {
+			return IntegrationSemanticProvedNonElementary
+		}
 		return IntegrationSemanticPartialResidual
 	case IntegrationStatusUnsupported:
 		if containsNamedSpecialFunction(strings.TrimSpace(outcome.Formatted)) {
@@ -4060,6 +4079,19 @@ func classifyIntegrationOutcomeSemantics(outcome *IntegrationOutcome) Integratio
 	default:
 		return IntegrationSemanticUnsupported
 	}
+}
+
+// partialOutcomeCarriesCertifiedReason reports a partial outcome (an elementary part plus a remainder)
+// whose exact result carries a certified non-elementarity reason for the remainder.
+func partialOutcomeCarriesCertifiedReason(outcome *IntegrationOutcome) bool {
+	if outcome == nil || outcome.ExactResult == nil {
+		return false
+	}
+	status := outcome.Status
+	if status == "" {
+		status = classifyIntegrationOutcome(outcome)
+	}
+	return status == IntegrationStatusPartial && strings.TrimSpace(outcome.ExactResult.NonElementaryReason) != ""
 }
 
 func hasIntegratedStructure(result *IntegrationResult) bool {

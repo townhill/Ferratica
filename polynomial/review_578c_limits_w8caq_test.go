@@ -607,7 +607,7 @@ func Test578c_w8caq_TrigPolesNeverReturnAValue(t *testing.T) {
 		{"sec(x)/2", "pi/2", "-", limitPositiveInfinity},
 		// Away from the poles nothing changes.
 		{"sec(x)", "0", "", "1"},
-		{"tan(x)*cos(x)", "pi/2", "", "sin((1/2)*pi)"},
+		{"tan(x)*cos(x)", "pi/2", "", "1"}, // sin(pi/2), read exactly (Ferratica-jv44s)
 		{"x*cot(x)", "0", "", "1"},
 		{"tan(x)/x", "0", "", "1"},
 		{"sin(x)/x", "0", "", "1"},

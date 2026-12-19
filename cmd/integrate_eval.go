@@ -21,10 +21,20 @@ const evalValueDigits = 25
 type integrateJSON struct {
 	Input    string `json:"input"`
 	Variable string `json:"variable"`
-	// Status is "antiderivative", "non_elementary", "undecided", or "error".
+	// Status is "antiderivative", "non_elementary", "undecided", or "error". It is "non_elementary"
+	// exactly when Semantics is a proof, proved_non_elementary or certified_abelian_integral
+	// (outcomeStatus); an integral with no answer and no proof is "undecided".
 	Status string `json:"status"`
 	Answer string `json:"answer"`
-	Note   string `json:"note"`
+	// AnswerLaTeX is Answer typeset in LaTeX: the antiderivative alone, without `\int ... =` and without
+	// `$` delimiters, rendered from the same answer text (polynomial.FormatExpressionInlineLaTeX), so it is
+	// the right-hand side of the `--output latex` equation. Present exactly when Status is "antiderivative".
+	AnswerLaTeX string `json:"answer_latex,omitempty"`
+	Note        string `json:"note"`
+	// StoppedAtTimeLimit is true exactly when the search was stopped at --time-limit. Status is then
+	// "undecided", as for a search that ran to its end without a verdict (false there): the flag is how
+	// a reader tells the two apart without matching the note's text.
+	StoppedAtTimeLimit bool `json:"stopped_at_time_limit"`
 	// Verified is true exactly when Status is "antiderivative" and the text output prints no unverified
 	// note for the answer (polynomial.AnswerVerified, the predicate behind the note); false otherwise.
 	Verified bool `json:"verified"`
@@ -33,6 +43,9 @@ type integrateJSON struct {
 	Semantics string `json:"semantics,omitempty"`
 	// Verification is the verdict of the outcome's verification record; absent when it has none.
 	Verification *verificationJSON `json:"verification,omitempty"`
+	// Residuals are the outcome's residual integrals, the part of the integrand left unintegrated,
+	// reported when Semantics is partial_residual; absent otherwise, and when the outcome records none.
+	Residuals []residualJSON `json:"residuals,omitempty"`
 	// Values has one entry per point of --eval-points, in order; absent without that flag.
 	Values         []evalValueJSON `json:"values,omitempty"`
 	Error          string          `json:"error,omitempty"`
@@ -49,8 +62,16 @@ type verificationJSON struct {
 	Verdict string `json:"verdict"`
 }
 
+// residualJSON is one residual integral of a partial result (polynomial.IntegrationResidual): the
+// integrand left over, in the engine's own notation, the variable, and why it was left.
+type residualJSON struct {
+	Integrand string `json:"integrand"`
+	Variable  string `json:"variable"`
+	Reason    string `json:"reason,omitempty"`
+}
+
 // reportOutcome sets the fields of out that describe the outcome its answer was computed from:
-// verified, semantics and verification. Every value is read from the outcome, nothing is computed
+// verified, semantics, verification and residuals. Every value is read from the outcome, nothing is computed
 // again. Call it after Status is set. A nil outcome (a search stopped at --time-limit) leaves verified
 // false and the other two absent.
 func (out *integrateJSON) reportOutcome(outcome *polynomial.IntegrationOutcome) {
@@ -59,6 +80,11 @@ func (out *integrateJSON) reportOutcome(outcome *polynomial.IntegrationOutcome) 
 		return
 	}
 	out.Semantics = string(outcome.Semantics)
+	if outcome.Semantics == polynomial.IntegrationSemanticPartialResidual {
+		for _, r := range outcome.Residuals {
+			out.Residuals = append(out.Residuals, residualJSON{Integrand: r.Expr, Variable: r.Variable, Reason: r.Reason})
+		}
+	}
 	if verdict, ok := polynomial.OutcomeVerificationVerdict(outcome); ok {
 		out.Verification = &verificationJSON{Verdict: verdict}
 	}
@@ -69,6 +95,25 @@ type evalValueJSON struct {
 	Re    string `json:"re,omitempty"`
 	Im    string `json:"im,omitempty"`
 	Error string `json:"error,omitempty"`
+}
+
+// outcomeStatus is the "status" of --output json. "non_elementary" is a verdict, so it is taken from
+// what the integrator established and never from the text alone: an integral without an answer is
+// "non_elementary" only when the outcome's semantics is a proof (proved_non_elementary, or
+// certified_abelian_integral, whose certificate proves the same), and "undecided" otherwise. That
+// includes a partial_residual outcome and a search stopped at --time-limit, which has no outcome.
+func outcomeStatus(answer string, outcome *polynomial.IntegrationOutcome) string {
+	status := integrationStatus(answer)
+	if status != "non_elementary" {
+		return status
+	}
+	if outcome != nil {
+		switch outcome.Semantics {
+		case polynomial.IntegrationSemanticProvedNonElementary, polynomial.IntegrationSemanticCertifiedAbelianIntegral:
+			return status
+		}
+	}
+	return "undecided"
 }
 
 // integrationStatus classifies the printed text as the RUBI harness does.

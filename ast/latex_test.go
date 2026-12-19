@@ -88,3 +88,34 @@ func TestLaTeXSymbolName(t *testing.T) {
 		}
 	}
 }
+
+// TestFormatLaTeX_SpecialFunctionNamesAreDefined: LaTeX and KaTeX have no \erf, \erfc, \Si, \Ci, \Ei
+// or \li, so a command of that name does not compile. Every function without a LaTeX command of its
+// own is an \operatorname, in its usual spelling.
+func TestFormatLaTeX_SpecialFunctionNamesAreDefined(t *testing.T) {
+	for _, tc := range []struct{ in, want string }{
+		{"erf(x)", `\operatorname{erf}\left(x\right)`},
+		{"erfc(x)", `\operatorname{erfc}\left(x\right)`},
+		{"Si(x)", `\operatorname{Si}\left(x\right)`},
+		{"Ci(x)", `\operatorname{Ci}\left(x\right)`},
+		{"Ei(x)", `\operatorname{Ei}\left(x\right)`},
+		{"li(x)", `\operatorname{li}\left(x\right)`},
+		// Variations: the neighbours that were already operator names, and a compound answer.
+		{"erfi(x)", `\operatorname{erfi}\left(x\right)`},
+		{"Shi(x)", `\operatorname{Shi}\left(x\right)`},
+		{"Chi(x)", `\operatorname{Chi}\left(x\right)`},
+		{"exp(x)*log(x) - Ei(x)", `e^{x} \cdot \log\left(x\right) - \operatorname{Ei}\left(x\right)`},
+	} {
+		got := ast.FormatLaTeX(mustParseExpr(t, tc.in))
+		if got != tc.want {
+			t.Errorf("FormatLaTeX(%s) = %s, want %s", tc.in, got, tc.want)
+		}
+	}
+	// No function name is written as a command LaTeX does not define.
+	undefined := regexp.MustCompile(`\\(erf|erfc|erfi|si|ci|ei|li|Si|Ci|Ei|Shi|Chi|shi|chi)\b`)
+	for _, in := range []string{"erf(x)+erfc(x)+erfi(x)", "Si(x)*Ci(x)", "Ei(x)/li(x)", "Shi(x)-Chi(x)", "x*erf(Si(Ei(x)))"} {
+		if got := ast.FormatLaTeX(mustParseExpr(t, in)); undefined.MatchString(got) {
+			t.Errorf("FormatLaTeX(%s) = %s has an undefined command", in, got)
+		}
+	}
+}

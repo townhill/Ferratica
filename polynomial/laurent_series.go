@@ -136,6 +136,19 @@ func parseLaurentPointInputs(expr, variable, pointExpr string) (ast.Expr, ast.Ex
 }
 
 func laurentSeriesDataForExpr(exprRaw string, parsed ast.Expr, variable string, pointAST ast.Expr, leftOrder, rightOrder int) (*laurentSeriesData, error) {
+	// Hyperbolic functions through exp, Gamma-family poles through their recurrences
+	// (limit_hyperbolic_gamma.go, Ferratica-tssux).
+	if rewritten, changed := seriesRewriteHyperbolicAndGammaPoles(parsed, variable, pointAST); changed {
+		parsed = normalizeStandaloneExpr(rewritten, variable)
+		exprRaw = ast.Format(parsed)
+	}
+	// 1/sqrt(z^2) is 1/z only in the differential field: it has no Laurent expansion at 0
+	// (series_principal_branch.go, Ferratica-1u0k4).
+	if original, perr := parseStandaloneExpr(exprRaw); perr == nil {
+		if err := laurentBranchDecline(exprRaw, original, variable, pointAST); err != nil {
+			return nil, err
+		}
+	}
 	if isRational, err := isSeriesRationalCandidate(parsed, variable); err == nil && isRational {
 		return rationalLaurentSeriesData(parsed, exprRaw, variable, pointAST, leftOrder, rightOrder)
 	}
@@ -747,6 +760,11 @@ func finitePoleLaurentCoefficients(parsed ast.Expr, variable string, pointAST as
 	pointText := ast.Format(pointAST)
 	corrected := laurentPoleCorrectedExpr(parsed, variable, pointAST, poleOrder)
 	current := corrected
+	// Gamma of a non-constant argument is opaque to the simplifier, so the factor (x - p)^k would
+	// stay uncancelled and every coefficient would need L'Hopital on a growing quotient.
+	if correctedAST, perr := parseStandaloneExpr(corrected); perr == nil {
+		current = ast.Format(gammaFamilyRegularFormAtPoint(correctedAST, variable, pointAST))
+	}
 	coeffs := make(map[int]string)
 	factorial := big.NewInt(1)
 	maxDerivative := rightOrder + poleOrder
@@ -775,6 +793,10 @@ func finitePoleLaurentCoefficients(parsed ast.Expr, variable string, pointAST as
 			current, err = DifferentiateString(current, variable)
 			if err != nil {
 				return nil, err
+			}
+			// Keep the derivative in lowest terms over its Gamma-family kernels.
+			if currentAST, perr := parseStandaloneExpr(current); perr == nil {
+				current = ast.Format(gammaFamilyRegularFormAtPoint(currentAST, variable, pointAST))
 			}
 			factorial.Mul(factorial, big.NewInt(int64(n+1)))
 		}

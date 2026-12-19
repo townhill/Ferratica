@@ -204,6 +204,10 @@ func oneLine(s string) string {
 func needExpr(args ...string) error {
 	for _, a := range args {
 		if err := polynomial.CheckExpressionString(a); err != nil {
+			if errors.Is(err, polynomial.ErrUndefinedInput) {
+				// It reads, and has no value anywhere (0/0).
+				return badInput("%s: %v", quoteBrief(a), err)
+			}
 			return badInput("cannot read %s: %v", quoteBrief(a), err)
 		}
 	}

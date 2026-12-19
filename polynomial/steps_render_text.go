@@ -169,6 +169,8 @@ func RenderStepsText(rep *StepsReport) string {
 		section("VERDICT", "Proved not elementary.", lines...)
 	case d.Verdict == DerivationProvedNotElementary:
 		section("VERDICT", "Withheld: the derivation's claim contradicts the verified shipped answer (see RECONCILE).")
+	case stepsShipProvesNonElementary(rep.Ship):
+		section("VERDICT", "Proved not elementary, by the certificate under RECONCILE. The derivation above did not decide it: "+d.StoppedAt)
 	default:
 		section("VERDICT", "Not decided: "+d.StoppedAt)
 	}

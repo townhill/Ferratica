@@ -269,6 +269,19 @@ func stepsExtensionKind(t ExtensionType) string {
 	return "generator"
 }
 
+// stepsShipProvesNonElementary reports a shipped outcome that prints "Non-elementary integral" as a
+// proof: no antiderivative, and semantics proved_non_elementary or certified_abelian_integral.
+func stepsShipProvesNonElementary(ship *IntegrationOutcome) bool {
+	if ship == nil || ship.Status == IntegrationStatusSuccess {
+		return false
+	}
+	switch classifyIntegrationOutcomeSemantics(ship) {
+	case IntegrationSemanticProvedNonElementary, IntegrationSemanticCertifiedAbelianIntegral:
+		return strings.TrimSpace(publicIntegrationText(ship)) == nonElementaryIntegralSentinel
+	}
+	return false
+}
+
 // stepsReconcile compares the two runs (spec §4.1 step 3 and decision 3 of §8).
 func stepsReconcile(rep *StepsReport) []string {
 	var out []string
@@ -319,6 +332,23 @@ func stepsReconcile(rep *StepsReport) []string {
 		}
 		out = append(out, stepsJoin(lead, fmt.Sprintf("The printed answer came from %s; it is not a Bronstein/Trager derivation.",
 			stepsOr(route, "another route")), stepsRouteTheorem(ship)))
+	case d != nil && d.Verdict != DerivationElementary && d.Verdict != DerivationProvedNotElementary && stepsShipProvesNonElementary(ship):
+		// The printed "Non-elementary integral" is a proof the derivation above did not make (it does
+		// not run the algebraic core's certificates): say where the verdict comes from, so that the
+		// VERDICT line "Not decided", which is about the derivation alone, is not read against it.
+		lead := "The derivation above did not decide this integral, but the printed verdict is a proof: a certificate of " +
+			stepsOr(route, "another route") + " shows that no elementary antiderivative exists."
+		reason := ""
+		if ship.ExactResult != nil {
+			reason = strings.TrimSpace(ship.ExactResult.NonElementaryReason)
+		}
+		if reason == "" && ship.Certificate != nil {
+			reason = strings.TrimSpace(ship.Certificate.Reason)
+		}
+		out = append(out, lead)
+		if reason != "" {
+			out = append(out, "Certificate: "+reason)
+		}
 	case d != nil && d.Verdict == DerivationElementary && ship != nil && ship.Status != IntegrationStatusSuccess:
 		out = append(out, "The derivation verified an antiderivative, but the public run printed none (it can stop at a "+
 			"budget the derivation run did not reach). Please report it.")

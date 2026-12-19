@@ -225,7 +225,7 @@ func TestSplitSignedTermsAtMaxParenDepth_SplitsParenthesizedSumAtDepth1(t *testi
 func TestRenderIntegrationOutput_LaTeXNamedConstants(t *testing.T) {
 	cases := []struct{ in, want string }{
 		{"1/sqrt(2/pi)*FresnelS(sqrt(2/pi)*x)", `\frac{1}{\sqrt{\frac{2}{\pi}}} \cdot \operatorname{FresnelS}\left(\sqrt{\frac{2}{\pi}} \cdot x\right)`},
-		{"(sqrt(π)/2)*erf(x)", `\frac{\sqrt{\pi}}{2} \cdot \erf\left(x\right)`},
+		{"(sqrt(π)/2)*erf(x)", `\frac{\sqrt{\pi}}{2} \cdot \operatorname{erf}\left(x\right)`},
 		// The parser rejects ';' and '?', so these take the fallback.
 		{"pi*x + spin*pi2 + π ;", `\pi \cdot x + spin \cdot pi2 + \pi ;`},
 		{"2pi ? x", `2\pi ? x`},

@@ -34,7 +34,58 @@ import (
 
 // limitNormalize is normalizeStandaloneExpr with the branch-safe radical rewrites.
 func limitNormalize(expr ast.Expr, variable string) ast.Expr {
-	return normalizeStandaloneExprMode(expr, variable, true)
+	return normalizeStandaloneExprMode(splitIntegerPartOfNestedPowers(expr, variable), variable, true)
+}
+
+// splitIntegerPartOfNestedPowers rewrites (b^k)^r, for an integer k and a rational r that is not
+// an integer and lies outside (0, 1), as (b^k)^n * (b^k)^(r - n) with n = floor(r). The identity
+// B^(n + f) = B^n * B^f holds for every complex B on the principal branch, because both sides are
+// exp((n + f)*log B) with one and the same log B. It leaves a fractional power in (0, 1) of the
+// nested base, the form the sign analysis of point 1 reads: ((x^2)^(3/2))/x^3 becomes
+// x^2*sqrt(x^2)/x^3, which is -1 on the left of 0. Without it the branch-safe mode cannot merge
+// the two exponents (that would be x^3) and no step applies (Ferratica-jarcl).
+func splitIntegerPartOfNestedPowers(expr ast.Expr, variable string) ast.Expr {
+	one := big.NewRat(1, 1)
+	return mapExprAST(expr, func(n ast.Expr) ast.Expr {
+		pow, ok := n.(*ast.BinaryExpr)
+		if !ok || pow.Op != ast.BinaryPow || !containsVariable(pow.Left, variable) {
+			return n
+		}
+		inner, ok := pow.Left.(*ast.BinaryExpr)
+		if !ok || inner.Op != ast.BinaryPow {
+			return n
+		}
+		if _, isInt := spSmallInteger(inner.Right); !isInt {
+			return n
+		}
+		lit, ok := pow.Right.(*ast.NumberLiteral)
+		if !ok || lit.Value == nil || lit.Value.IsInt() {
+			if div, isDiv := pow.Right.(*ast.BinaryExpr); isDiv && div.Op == ast.BinaryDiv {
+				num, okN := div.Left.(*ast.NumberLiteral)
+				den, okD := div.Right.(*ast.NumberLiteral)
+				if okN && okD && num.Value != nil && den.Value != nil && den.Value.Sign() != 0 {
+					lit, ok = ast.NewNumberLiteral(new(big.Rat).Quo(num.Value, den.Value)), true
+				}
+			}
+			if !ok || lit == nil || lit.Value == nil || lit.Value.IsInt() {
+				return n
+			}
+		}
+		r := lit.Value
+		if r.Sign() > 0 && r.Cmp(one) < 0 {
+			return n
+		}
+		// floor(r) for a non-integer r: truncate toward zero, and step down when r is negative.
+		whole := new(big.Int).Quo(r.Num(), r.Denom())
+		if r.Sign() < 0 {
+			whole.Sub(whole, big.NewInt(1))
+		}
+		frac := new(big.Rat).Sub(r, new(big.Rat).SetInt(whole))
+		return ast.NewMul(
+			ast.NewPower(pow.Left, ast.NewNumberLiteral(new(big.Rat).SetInt(whole))),
+			ast.NewPower(pow.Left, ast.NewNumberLiteral(frac)),
+		)
+	})
 }
 
 // limitParseRational is parseStandaloneRational in branch-safe mode: the rational model of the

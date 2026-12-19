@@ -269,7 +269,14 @@ func (s *eqSolver) verifyCandidate(fText, variable, candidate string) (bool, err
 	for _, n := range []float64{0, 1, -2} {
 		v := ev.Eval(map[string]complex128{s.param: complex(n, 0)})
 		if v.Err != "" {
-			return false, nil // no value there (a pole of the equation): not a solution
+			if (cdUndefined{v.Err}).valueUndefined() {
+				return false, nil // no value there (a pole of the equation): not a solution
+			}
+			// The evaluator also refuses points where only a DERIVATIVE is singular (arcsin(1) is
+			// pi/2, a branch point with a finite value) and functions it cannot evaluate. Neither
+			// says the equation fails there, so the candidate is not dropped
+			// (Ferratica-lwyy8).
+			return false, fmt.Errorf("%w: the equation cannot be evaluated at candidate %s (%s)", ErrSolveDeclined, candidate, v.Err)
 		}
 		re, _ := v.Re.Float64()
 		im, _ := v.Im.Float64()
@@ -710,6 +717,198 @@ func inverseCircular(name string, table map[string]string, r string) string {
 	return name + "(" + r + ")"
 }
 
+// Exact zero decisions (Ferratica-lwyy8).
+//
+// constantVanishes and cosineVanishes choose between branches of the solution set: a wrong "zero"
+// drops a solution or returns a value that is none. So "zero" is always a proof, and a number
+// that is merely small is never one: atan(x) = pi/2 - 1/10^26 has the solution
+// tan(pi/2 - 1/10^26), and acos(x) = 1/10^26 does not have the solution 1.
+//
+//   - Zero is proved by expansion: the expression is a polynomial in its symbols and kernels
+//     (spFromAST), with i^2 = -1, and every coefficient cancels.
+//   - Nonzero is proved in two ways. A nonzero polynomial in symbols alone is not zero: pi is
+//     transcendental over Q(i) (Lindemann), and free symbols take generic values, as everywhere
+//     in this file. Otherwise the 256-bit value is clearly away from zero (above 1e-10, the bound
+//     verifyCandidate uses).
+//   - A small value of an expression with kernels (sqrt(2)^2 - 2) is neither, and the equation is
+//     declined.
+
+// solveConstantPoly expands a constant expression. symbolsOnly reports that every generator is a
+// plain symbol (pi, i, a parameter), so that a nonzero polynomial is a nonzero number. It is
+// false when both e and pi occur: their algebraic independence is not known.
+func solveConstantPoly(text string) (p *spPoly, g *spGens, symbolsOnly bool, err error) {
+	parsed, err := parseStandaloneExpr(text)
+	if err != nil {
+		return nil, nil, false, err
+	}
+	parsed = mapExprAST(parsed, solveGaussianRationalForm)
+	g = newSpGens()
+	p, err = spFromAST(parsed, g, true)
+	if err != nil {
+		return nil, nil, false, err
+	}
+	if gi, ok := g.index["i"]; ok {
+		p = p.reduceImaginaryUnit(gi)
+	}
+	symbolsOnly = true
+	for j, name := range g.names {
+		if g.inverse[j] || !solveIsIdentifier(name) {
+			symbolsOnly = false
+		}
+	}
+	if _, hasE := g.index["e"]; hasE {
+		if _, hasPi := g.index["pi"]; hasPi {
+			symbolsOnly = false
+		}
+	}
+	return p, g, symbolsOnly, nil
+}
+
+// solveGaussianRationalForm rewrites two subexpressions that spFromAST would keep as opaque
+// generators into Q(i), where the expansion decides them. Both are identities:
+//
+//   - sqrt(q) for a rational q whose absolute value is a rational square s^2: the principal
+//     value is s for q >= 0 and s*i for q < 0.
+//   - u/(a + b*i) with a, b rational and b != 0: u*(a - b*i)/(a^2 + b^2).
+func solveGaussianRationalForm(e ast.Expr) ast.Expr {
+	switch n := e.(type) {
+	case *ast.CallExpr:
+		if n.Callee.Name != "sqrt" || len(n.Args) != 1 {
+			break
+		}
+		q, ok := solveGaussianRational(n.Args[0])
+		if !ok || q[1].Sign() != 0 {
+			break
+		}
+		abs := new(big.Rat).Abs(q[0])
+		num, den := new(big.Int).Sqrt(abs.Num()), new(big.Int).Sqrt(abs.Denom())
+		root := new(big.Rat).SetFrac(num, den)
+		if new(big.Rat).Mul(root, root).Cmp(abs) != 0 {
+			break
+		}
+		text := "(" + root.RatString() + ")"
+		if q[0].Sign() < 0 {
+			text += "*i"
+		}
+		if out, err := parseStandaloneExpr(text); err == nil {
+			return out
+		}
+	case *ast.BinaryExpr:
+		if n.Op != ast.BinaryDiv {
+			break
+		}
+		q, ok := solveGaussianRational(n.Right)
+		if !ok || q[1].Sign() == 0 {
+			break
+		}
+		norm := new(big.Rat).Add(new(big.Rat).Mul(q[0], q[0]), new(big.Rat).Mul(q[1], q[1]))
+		re := new(big.Rat).Quo(q[0], norm)
+		im := new(big.Rat).Quo(new(big.Rat).Neg(q[1]), norm)
+		if out, err := parseStandaloneExpr("(" + re.RatString() + ") + (" + im.RatString() + ")*i"); err == nil {
+			return ast.NewMul(n.Left, out)
+		}
+	}
+	return e
+}
+
+// solveGaussianRational reads e as a + b*i with a and b rational.
+func solveGaussianRational(e ast.Expr) ([2]*big.Rat, bool) {
+	out := [2]*big.Rat{new(big.Rat), new(big.Rat)}
+	g := newSpGens()
+	p, err := spFromAST(e, g, true)
+	if err != nil {
+		return out, false
+	}
+	gi, hasI := g.index["i"]
+	if len(g.names) > 1 || (len(g.names) == 1 && !hasI) {
+		return out, false
+	}
+	if !hasI {
+		gi = -1
+	} else {
+		p = p.reduceImaginaryUnit(gi)
+	}
+	coeffs, deg := spCoefficientsIn(p, gi)
+	if deg > 1 {
+		return out, false
+	}
+	for d, c := range coeffs {
+		if v := c.terms[""]; v != nil {
+			out[d] = new(big.Rat).SetFrac(v, c.den)
+		}
+	}
+	return out, true
+}
+
+func solveIsIdentifier(name string) bool {
+	for j, r := range name {
+		letter := r == '_' || (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z')
+		if !letter && (j == 0 || r < '0' || r > '9') {
+			return false
+		}
+	}
+	return name != ""
+}
+
+// solveClearlyNonzero reads the 256-bit value of a constant expression that expansion could not
+// decide. An expression the evaluator cannot read (free symbols) is generically nonzero.
+func solveClearlyNonzero(text string) error {
+	ev, err := NewAnswerEvaluator(text, "")
+	if err != nil {
+		return nil
+	}
+	v := ev.Eval(map[string]complex128{})
+	if v.Err != "" {
+		return nil
+	}
+	re, _ := v.Re.Float64()
+	im, _ := v.Im.Float64()
+	if size := math.Hypot(re, im); size < 1e-10 {
+		return fmt.Errorf("%w: %s is %.3g, not proved zero and not clearly nonzero", ErrSolveDeclined, text, size)
+	}
+	return nil
+}
+
+// constantVanishes decides whether a constant expression is zero (see above).
+func (s *eqSolver) constantVanishes(text string) (bool, error) {
+	if p, _, symbolsOnly, err := solveConstantPoly(text); err == nil {
+		if p.isZero() {
+			return true, nil
+		}
+		if symbolsOnly {
+			return false, nil
+		}
+	}
+	return false, solveClearlyNonzero(text)
+}
+
+// cosineVanishes decides whether cos(r) = 0, that is whether r = (k + 1/2)*pi for an integer k.
+// For r = c*pi with c rational that is read off c. Any other polynomial in symbols alone differs
+// from every (k + 1/2)*pi by a nonzero polynomial, so cos(r) is not zero.
+func (s *eqSolver) cosineVanishes(r string) (bool, error) {
+	if p, g, symbolsOnly, err := solveConstantPoly(r); err == nil {
+		if gi, ok := g.index["pi"]; ok && spOnlyGenerator(p, gi) {
+			coeffs, deg := spCoefficientsIn(p, gi)
+			if deg == 1 && len(coeffs) == 1 {
+				c := new(big.Rat).SetFrac(coeffs[1].terms[spKey(nil, nil)], coeffs[1].den)
+				c.Sub(c, big.NewRat(1, 2))
+				return c.IsInt(), nil
+			}
+		}
+		if symbolsOnly {
+			return false, nil
+		}
+	}
+	return false, solveClearlyNonzero("cos(" + r + ")")
+}
+
+// tangentOmits reports that r is one of the two values tan never takes. With w = exp(2*i*u),
+// tan(u) = -i*(w - 1)/(w + 1): tan(u) = i forces w = 0 and tan(u) = -i forces w - 1 = w + 1, so
+// tan(u) = r has no solution exactly when r^2 + 1 = 0.
+func (s *eqSolver) tangentOmits(r string) (bool, error) {
+	return s.constantVanishes("(" + r + ")^2 + 1")
+}
+
 // singlePeriod declines a value that already carries the integer parameter when a further period
 // is about to be added to it (see invert).
 func (s *eqSolver) singlePeriod(value string) error {
@@ -769,14 +968,45 @@ func (s *eqSolver) invert(kernel ast.Expr, r, x string) (ast.Expr, []string, err
 			}
 			return u, []string{period(a, "2*pi"), period("-("+a+")", "2*pi")}, nil
 		case "tan":
+			if omitted, err := s.tangentOmits(r); err != nil {
+				return nil, nil, err
+			} else if omitted {
+				return u, nil, nil
+			}
 			return u, []string{period(inverseCircular("arctan", exactArctan, r), "pi")}, nil
 		case "arcsin", "asin":
+			// arcsin(u) = ±pi/2 exactly when u = ±1. These endpoints are branch points, where the
+			// numeric check has no derivative and so no verdict; the step is an equivalence there
+			// and needs none.
+			for _, end := range [][2]string{{"pi/2", "1"}, {"-pi/2", "-1"}} {
+				if hit, err := s.constantVanishes("(" + r + ") - (" + end[0] + ")"); err != nil {
+					return nil, nil, err
+				} else if hit {
+					return u, []string{end[1]}, nil
+				}
+			}
 			s.needsVerify = true
 			return u, []string{"sin(" + r + ")"}, nil
 		case "arccos", "acos":
+			// arccos(u) = 0 exactly when u = 1, and arccos(u) = pi exactly when u = -1 (as above).
+			for _, end := range [][2]string{{"0", "1"}, {"pi", "-1"}} {
+				if hit, err := s.constantVanishes("(" + r + ") - (" + end[0] + ")"); err != nil {
+					return nil, nil, err
+				} else if hit {
+					return u, []string{end[1]}, nil
+				}
+			}
 			s.needsVerify = true
 			return u, []string{"cos(" + r + ")"}, nil
 		case "arctan", "atan":
+			// tan has no value where cos vanishes, so arctan(u) = r has no solution there
+			// (arctan never reaches ±pi/2). The numeric check cannot see it: with pi known to 256
+			// bits, tan(pi/2) is 1e77 and arctan of that is pi/2 to every digit.
+			if pole, err := s.cosineVanishes(r); err != nil {
+				return nil, nil, err
+			} else if pole {
+				return u, nil, nil
+			}
 			s.needsVerify = true
 			return u, []string{"tan(" + r + ")"}, nil
 		}
@@ -876,6 +1106,13 @@ func (s *eqSolver) reduce(f ast.Expr, x string, hasX bool, ks []int, kernels map
 		for _, r := range wRoots {
 			if err := s.singlePeriod(r); err != nil {
 				return nil, err
+			}
+			// w = tan(arg/2) never equals ±i (tangentOmits): such a root is a zero of the 1 + w^2
+			// the substitution divided by, not a solution.
+			if omitted, err := s.tangentOmits(r); err != nil {
+				return nil, err
+			} else if omitted {
+				continue
 			}
 			half := inverseCircular("arctan", exactArctan, r)
 			values = append(values, "2*("+half+") + 2*pi*"+s.param)

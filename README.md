@@ -225,8 +225,8 @@ For example:
 ```console
 $ ./ferratica integrate "exp(sin(x))" x
 Undecided: no elementary antiderivative found
-$ ./ferratica integrate "log(x+sqrt(x^2+1))" x
-x*log(x + sqrt(x^2 + 1)) - sqrt(x^2 + 1)
+$ ./ferratica integrate "arctan(x+sqrt(x^2+1))" x
+x*arctan(x + sqrt(x^2 + 1)) - (-1/2)*log((sqrt(x^2 + 1) - x)/((sqrt(x^2 + 1) - x)^2 + 1))
 Note: unverified: the verifier skipped this answer or could not certify it.
 ```
 
@@ -694,8 +694,8 @@ Use `Semantics` to decide what a result means:
 | `proved_elementary` | Elementary answer, certified |
 | `elementary_pending_review` | Elementary answer that no check confirmed |
 | `certified_special_function`, `certified_abelian_integral` | Certified answer in special functions, or as an integral on an algebraic curve |
-| `proved_non_elementary` | Proof that no elementary antiderivative exists |
-| `partial_residual` | Part of the integral was found; `Residuals` holds the rest |
+| `proved_non_elementary` | Proof that no elementary antiderivative exists. `Status` is `partial` when an elementary part was found and the rest is certified non-elementary |
+| `partial_residual` | Part of the integral was found and nothing is proved about the rest, which `Residuals` holds when it was recorded |
 | `unsupported_special_function`, `unsupported` | No proof either way |
 
 Four traps:

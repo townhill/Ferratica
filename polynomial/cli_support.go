@@ -13,13 +13,17 @@ import (
 // expression directly, without building a differential field, so they stay linear in the size of
 // the input and never rewrite it into the field's generators (tan(x/2) for sin(x), and so on).
 
-// CheckExpressionString reports whether the parser reads expr.
+// CheckExpressionString reports whether the parser reads expr and expr has a value somewhere.
 func CheckExpressionString(expr string) error {
 	if strings.TrimSpace(expr) == "" {
 		return fmt.Errorf("empty expression")
 	}
-	_, err := parseStandaloneExpr(expr)
-	return err
+	parsed, err := parseStandaloneExpr(expr)
+	if err != nil {
+		return err
+	}
+	// 0/0 reads, and has no value anywhere (undefined_input.go).
+	return checkExprDefinedSomewhere(parsed)
 }
 
 // IsIdentifierString reports whether s can name a symbol.

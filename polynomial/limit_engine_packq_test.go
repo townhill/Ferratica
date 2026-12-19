@@ -308,9 +308,18 @@ func TestPackqFoldKnownZeroValues(t *testing.T) {
 		{"tan(3*pi)", "0"},
 		{"cos(pi/2)", "0"},
 		{"cos(3*pi/2)", "0"},
-		// Not zero, or not known to be zero: untouched.
-		{"cos(pi)", "cos(pi)"},
-		{"sin(pi/2)", "sin(pi/2)"},
+		// The other exact values at multiples of pi/2 (Ferratica-jv44s): without them
+		// 1 + cos(pi) is not read as 0 and sin(pi)/sqrt(1 + cos(pi)) passes for defined.
+		{"cos(pi)", "-1"},
+		{"cos(2*pi)", "1"},
+		{"cos(-3*pi)", "-1"},
+		{"sin(pi/2)", "1"},
+		{"sin(3*pi/2)", "-1"},
+		{"sin(-pi/2)", "-1"},
+		{"sin(5*pi/2)", "1"},
+		// Not known: untouched.
+		{"cos(pi/3)", "cos(pi/3)"},
+		{"tan(pi/2)", "tan(pi/2)"},
 		{"sin(1)", "sin(1)"},
 		{"cosh(0)", "cosh(0)"},
 		{"0^0", "0^0"},

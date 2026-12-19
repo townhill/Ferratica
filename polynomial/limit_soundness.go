@@ -47,7 +47,8 @@ func limitSubexprVanishesAtPoint(expr ast.Expr, variable string, point ast.Expr)
 // limitExprProvablyUndefinedAtPoint reports whether some subexpression of expr
 // is provably undefined at variable = point: a division by a quantity that is 0
 // there, a non-positive power of 0, log of 0, or a pole of tan, sec, cot, csc,
-// coth or csch. It never claims an expression is defined; an unknown function,
+// coth, csch, zeta, or of gamma, digamma and polygamma, or the logarithmic singularity of Ei, Ci,
+// Chi and li. It never claims an expression is defined; an unknown function,
 // or a zero test the field cannot decide, is left to the caller as before.
 func limitExprProvablyUndefinedAtPoint(expr ast.Expr, variable string, point ast.Expr) bool {
 	if expr == nil {
@@ -87,6 +88,10 @@ func limitExprProvablyUndefinedAtPoint(expr ast.Expr, variable string, point ast
 				return true
 			}
 		}
+		// gamma, digamma and polygamma at a non-positive integer (limit_hyperbolic_gamma.go).
+		if _, _, pole := limitGammaFamilyPoleAtPoint(n, variable, point); pole {
+			return true
+		}
 		if len(n.Args) != 1 {
 			return false
 		}
@@ -97,6 +102,16 @@ func limitExprProvablyUndefinedAtPoint(expr ast.Expr, variable string, point ast
 			return limitSubexprVanishesAtPoint(arg, variable, point)
 		case "tan", "sec", "cot", "csc", "coth", "csch":
 			return limitTrigCallPoleAtPoint(n, variable, point)
+		case "ei", "ci", "chi", "e1", "expint":
+			// Logarithmic singularity at 0: Ei(x) = gamma + ln|x| + ... (NIST Handbook 6.6.1,
+			// 6.6.2, 6.6.6), and the same for Ci and Chi.
+			return limitSubexprVanishesAtPoint(arg, variable, point)
+		case "li":
+			// li(x) = Ei(ln x) (NIST Handbook 6.2.8) is singular at 1.
+			return limitSubexprVanishesAtPoint(ast.NewSub(cloneExprAST(arg), one), variable, point)
+		case "zeta":
+			// The Riemann zeta function has its only pole at 1 (NIST Handbook 25.2(i)).
+			return limitSubexprVanishesAtPoint(ast.NewSub(cloneExprAST(arg), one), variable, point)
 		case "atanh", "arctanh":
 			return limitSubexprVanishesAtPoint(ast.NewSub(cloneExprAST(arg), one), variable, point) ||
 				limitSubexprVanishesAtPoint(ast.NewAdd(cloneExprAST(arg), one), variable, point)
@@ -105,6 +120,20 @@ func limitExprProvablyUndefinedAtPoint(expr ast.Expr, variable string, point ast
 	default:
 		return false
 	}
+}
+
+// limitSeriesHasUndefinedConstant reports whether a truncated series holds a constant subexpression
+// (one free of the variable) that is provably undefined: a quotient whose divisor is 0, log(0), a
+// pole of a named function. Such a "series" is the expression substituted at a singular point.
+func limitSeriesHasUndefinedConstant(series ast.Expr, variable string, point ast.Expr) bool {
+	found := false
+	mapExprAST(cloneExprAST(series), func(n ast.Expr) ast.Expr {
+		if !found && n != nil && !containsSymbolName(n, variable) && limitExprProvablyUndefinedAtPoint(n, variable, point) {
+			found = true
+		}
+		return n
+	})
+	return found
 }
 
 // limitPiMultiple returns r when expr is the exact constant r*pi (r rational),
@@ -225,10 +254,21 @@ func foldKnownZeroValues(expr ast.Expr) ast.Expr {
 					if r.IsInt() {
 						return zero()
 					}
+					// sin((k + 1/2)*pi) = (-1)^k. Without the value, 1 - sin(pi/2) is not read as
+					// 0 and a quotient over it passes for defined (Ferratica-jv44s).
+					if twice := new(big.Rat).Mul(r, big.NewRat(2, 1)); name == "sin" && twice.IsInt() && twice.Num().Bit(0) == 1 {
+						k := new(big.Int).Rsh(new(big.Int).Sub(twice.Num(), big.NewInt(1)), 1) // floor((2r-1)/2)
+						return ast.NewNumberLiteral(big.NewRat(1-2*int64(k.Bit(0)), 1))
+					}
 				case "cos":
 					// cos(r*pi) = 0 exactly when 2r is an odd integer.
 					if twice := new(big.Rat).Mul(r, big.NewRat(2, 1)); twice.IsInt() && twice.Num().Bit(0) == 1 {
 						return zero()
+					}
+					// cos(k*pi) = (-1)^k: sqrt(1 + cos(pi)) is 0, so sin(pi)/sqrt(1 + cos(pi)) is
+					// 0/0 and not the 0 that direct substitution read.
+					if r.IsInt() {
+						return ast.NewNumberLiteral(big.NewRat(1-2*int64(r.Num().Bit(0)), 1))
 					}
 				}
 			}
@@ -444,7 +484,10 @@ func limitAtInfinityDirect(parsed ast.Expr, variable string, isNegInfinity bool)
 	if out, ok, err := limitAtInfinityGrowthHierarchy(parsed, variable, isNegInfinity); err == nil && ok {
 		return out, true
 	}
-	return "", false
+	if expanded, ok := expandVariableHyperbolicCalls(parsed, variable); ok {
+		return limitAtInfinityDirect(limitNormalize(expanded, variable), variable, isNegInfinity)
+	}
+	return limitInfinityExpPolynomial(parsed, variable, isNegInfinity)
 }
 
 // tryLimitViaReciprocalApproach evaluates a finite-point limit through the

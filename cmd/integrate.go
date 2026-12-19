@@ -74,8 +74,14 @@ never a verdict. With --trace or --steps there is no limit unless the flag is gi
 
 JSON. --output json prints one JSON object on one line:
   input, variable   the integrand and the variable of integration
-  status            "antiderivative", "non_elementary", "undecided" or "error"
+  status            "antiderivative", "non_elementary", "undecided" or "error"; "non_elementary" only
+                    when semantics is proved_non_elementary or certified_abelian_integral
   answer, note      the two lines of the text output (note is "" when none is printed)
+  answer_latex      the answer in LaTeX: the antiderivative alone, without "\int ... =" and without
+                    $ delimiters; with status "antiderivative" only
+  stopped_at_time_limit
+                    true exactly when the search was stopped at --time-limit (status "undecided");
+                    false for a search that ran to its end, whatever its status
   verified          true exactly when an antiderivative is printed with no "unverified" note
   semantics         what the integrator established: proved_elementary, elementary_pending_review,
                     certified_special_function, certified_abelian_integral, proved_non_elementary,
@@ -84,6 +90,9 @@ JSON. --output json prints one JSON object on one line:
   verification      {"verdict": ...}, the verdict of the answer's verification record: verified,
                     refuted, inconclusive, skipped, route-recomputation, pending-review,
                     instantiated or numerically-consistent; absent when there is none
+  residuals         with semantics partial_residual only: the residual integrals the integrator
+                    recorded, [{"integrand", "variable", "reason"}], the integrand in its own
+                    notation; absent when it recorded none
   values            with --eval-points only (below)
   error             with status "error" only (an invalid variable, or a failed integration); the
                     exit status is then non-zero
@@ -187,7 +196,16 @@ Conventions of the evaluator, the ones the integrator's answers are written in:
 				cmd.SilenceErrors = true
 				return fmt.Errorf("integration failed: %w", intErr)
 			}
-			out.Status, out.Answer, out.Note = integrationStatus(text), text, strings.TrimSpace(answer.note)
+			out.Status, out.Answer, out.Note = outcomeStatus(text, answer.outcome), text, strings.TrimSpace(answer.note)
+			if out.Status == "undecided" {
+				// The text is never a verdict the status does not give.
+				out.Answer = polynomial.UndecidedIntegralText
+			}
+			out.StoppedAtTimeLimit = answer.stopped
+			if out.Status == "antiderivative" {
+				// Typeset from the answer already computed: no second integration.
+				out.AnswerLaTeX = polynomial.FormatExpressionInlineLaTeX(text)
+			}
 			out.reportOutcome(answer.outcome)
 			if evalPointsFlag != "" {
 				out.Values = evalAnswerAt(text, varName, evalPoints)

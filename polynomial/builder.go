@@ -100,6 +100,13 @@ type FieldBuilder struct {
 	branchSafeRadicals bool
 	radicalForms       map[string]radicalForm
 
+	// baseVarHyperbolicPlaceholders counts the hyperbolic calls of the base variable that
+	// buildSymbolicHyperbolic returned as an indeterminate with derivative 0 (sinh(k*x)). Such an
+	// indeterminate is not a constant, so a caller that reads the built element as a rational
+	// function of the base variable over constants must refuse it
+	// (seriesBuilderHasConstantDerivation, Ferratica-x6un5).
+	baseVarHyperbolicPlaceholders int
+
 	// rootOfGenerators maps the variable of each RootOf generator to its validated call, whose
 	// minimal polynomial the isolation check certifies (builder_rootof.go).
 	rootOfGenerators map[string]*rootOfGenerator

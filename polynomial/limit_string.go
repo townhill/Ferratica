@@ -249,6 +249,21 @@ func limitAtFinitePointStringCert(parsed ast.Expr, variable string, point ast.Ex
 		return out, cert, err
 	}
 
+	// gamma, digamma and polygamma at a non-positive integer are poles, not values: rewrite them by
+	// their recurrences before anything reads the expression at the point
+	// (limit_hyperbolic_gamma.go, Ferratica-plumu).
+	if nonRealPoint == nil {
+		if rewritten, ok := limitRewriteGammaPoles(parsed, variable, point); ok {
+			rewritten = simplifyLimitWorkingAST(limitNormalize(rewritten, variable), variable)
+			traceLimitStep(traceCtx, "Gamma recurrence", "Read each Gamma-family function at the limit point: a factor Gamma(k) is (k-1)!, and at a pole Gamma(z+1) = z*Gamma(z), psi(z+1) = psi(z) + 1/z are applied until the argument is regular there.", formatExpr(rewritten))
+			out, cert, err := limitAtFinitePointStringCert(rewritten, variable, point, dir, lhopitalBudget, traceCtx)
+			if err != nil {
+				return out, cert, err
+			}
+			return foldGammaAtPositiveIntegers(out, variable), cert, nil
+		}
+	}
+
 	if val, ok := tryEvaluateFiniteLimitDirect(parsed, variable, point); ok {
 		traceLimitStep(traceCtx, "Direct substitution", "The normalized expression is defined at the limit point.", val)
 		return val, false, nil
@@ -282,6 +297,16 @@ func limitAtFinitePointStringCert(parsed ast.Expr, variable string, point ast.Ex
 	if out, cert, ok := limitSimpleTrigPole(parsed, variable, point, dir); ok {
 		traceLimitStep(traceCtx, "Simple trig pole", "The function is N/D with D(p) = 0, N(p) != 0 and D'(p) != 0, so it has a simple pole and the sign of N(p)/D'(p) fixes each side.", out)
 		return out, cert, nil
+	}
+
+	// A hyperbolic function of the variable that direct substitution could not read (a pole of coth
+	// or csch, or a 0/0 with sinh) is replaced by its definition through exp, on which L'Hopital
+	// and the series rules work; the builder's placeholder for it is not a constant
+	// (limit_hyperbolic_gamma.go, Ferratica-plumu).
+	if expanded, ok := expandVariableHyperbolicCalls(parsed, variable); ok {
+		expanded = limitNormalize(expanded, variable)
+		traceLimitStep(traceCtx, "Exponential form", "Rewrote the hyperbolic functions through exp: sinh u = (e^u - e^-u)/2, cosh u = (e^u + e^-u)/2.", formatExpr(expanded))
+		return limitAtFinitePointStringCert(expanded, variable, point, dir, lhopitalBudget, traceCtx)
 	}
 
 	// An abs/sign call that could not be resolved (its argument is not a rational function of x, or
@@ -365,6 +390,13 @@ func limitAtFinitePointStringCert(parsed ast.Expr, variable string, point ast.Ex
 			// the expression, so it is not read for a limit.
 			if limitTrigPoleAtPoint(seriesAST, variable, point) {
 				continue
+			}
+			// The same for a coefficient that divides by a constant equal to 0: exp(sec(x)^2)
+			// about pi/2 comes back with sec written through the half-angle tangent, 1/(t^2 - 1)^2
+			// at t = 1.
+			// A higher order keeps the same coefficient, so the search stops here.
+			if limitSeriesHasUndefinedConstant(seriesAST, variable, point) {
+				break
 			}
 			if out, ok, err := limitAtFinitePointRational(seriesAST, variable, point, dir); err == nil && ok {
 				traceLimitStep(traceCtx, "Series expansion", fmt.Sprintf("Used a truncated series of order %d about %s.", order, pointStr), series)
@@ -1295,6 +1327,12 @@ func limitAtInfinityString(parsed ast.Expr, variable string, isNegInfinity bool)
 
 func limitAtInfinityStringWithTrace(parsed ast.Expr, variable string, isNegInfinity bool, traceCtx *limitTraceContext) (string, error) {
 	parsed = limitRewriteSqrtReciprocalAtInfinity(parsed, variable, isNegInfinity)
+	// Hyperbolic functions grow or decay exponentially: work on their definitions through exp
+	// (limit_hyperbolic_gamma.go, Ferratica-x6un5).
+	if expanded, ok := expandVariableHyperbolicCalls(parsed, variable); ok {
+		parsed = limitNormalize(expanded, variable)
+		traceLimitStep(traceCtx, "Exponential form", "Rewrote the hyperbolic functions through exp: sinh u = (e^u - e^-u)/2, cosh u = (e^u + e^-u)/2.", formatExpr(parsed))
+	}
 	if out, ok, err := limitAtInfinityRational(parsed, variable, isNegInfinity); err != nil {
 		return "", err
 	} else if ok {
@@ -1306,6 +1344,11 @@ func limitAtInfinityStringWithTrace(parsed ast.Expr, variable string, isNegInfin
 		return "", err
 	} else if ok {
 		traceLimitStep(traceCtx, "Growth hierarchy", "Compared rational, logarithmic, and exponential growth rates.", out)
+		return out, nil
+	}
+
+	if out, ok := limitInfinityExpPolynomial(parsed, variable, isNegInfinity); ok {
+		traceLimitStep(traceCtx, "Exponential dominance", "Wrote the expression as a rational function of the variable and E = exp(x/D); the highest powers of E in numerator and denominator decide, because E outgrows every power of the variable.", out)
 		return out, nil
 	}
 
@@ -1401,6 +1444,24 @@ func limitAtInfinityGrowthHierarchy(parsed ast.Expr, variable string, isNegInfin
 			default:
 				return "exp(" + expLim + ")", true, nil
 			}
+		case "atan", "arctan":
+			// arctan u = +-pi/2 - 1/u + ... for real |u| >= 1 (NIST Handbook 4.24.4; the sign is
+			// that of u, by 4.23.12), so arctan(u) -> +-pi/2 as u -> +-infinity. A non-real
+			// argument is left to the other rules.
+			if !isProvablyRealValuedExpr(e.Args[0]) {
+				return "", false, nil
+			}
+			argLim, err := limitAtInfinityString(limitNormalize(e.Args[0], variable), variable, isNegInfinity)
+			if err != nil {
+				return "", false, nil
+			}
+			switch argLim {
+			case limitPositiveInfinity:
+				return "pi/2", true, nil
+			case limitNegativeInfinity:
+				return "-pi/2", true, nil
+			}
+			return "", false, nil
 		case "log":
 			argLim, err := limitAtInfinityString(limitNormalize(e.Args[0], variable), variable, isNegInfinity)
 			if err != nil {

@@ -170,6 +170,9 @@ type gbThrottle struct {
 	start   time.Time     // when the work passed after, or when park was closed; zero before
 	slept   time.Duration // time slept since start
 	parked  time.Duration // time spent parked
+	// parkedAt is when the park began, zero if the run never parked. Nothing reads it but the
+	// tests, which need it to say how long the run must have been parked.
+	parkedAt time.Time
 }
 
 // pause sleeps as long as the run is over its share, or parked; cancellation of ctx ends the run
@@ -185,6 +188,7 @@ func (t *gbThrottle) pause(ctx context.Context, work int64) {
 	}
 	if t.park != nil {
 		now := time.Now()
+		t.parkedAt = now
 		select {
 		case <-ctx.Done():
 			t.parked += time.Since(now)

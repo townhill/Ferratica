@@ -209,6 +209,25 @@ func definiteIntegrateAliasStringInternal(expr, variable, lower, upper string, t
 	tracer.AddStep("Antiderivative", "Verified symbolic antiderivative selected for endpoint evaluation.", outcome.Formatted)
 	tracer.PopSection()
 
+	// F(b) - F(a) needs F continuous on the whole interval. Where it may not be, the jumps are
+	// located and corrected with one-sided limits, or the integral is declined
+	// (definite_jump_corrected.go, Ferratica-jv44s).
+	if primitive, perr := parseStandaloneExpr(outcome.Formatted); perr == nil && definiteAntiderivativeNeedsJumpAnalysis(primitive, variable, lowerExpr, upperExpr) {
+		tracer.PushSection("Evaluate Endpoints")
+		result, ok := definiteIntegralByJumpCorrection(expr, outcome.Formatted, variable, lowerExpr, upperExpr, tracer)
+		if !ok {
+			tracer.AddStep("Outcome", "The antiderivative may be discontinuous or undefined inside the interval, so F(upper) - F(lower) is not the integral; its discontinuities could not all be located and corrected.", "unsupported")
+			tracer.PopSection()
+			return "", fmt.Errorf("definite integration requires limit/singularity analysis for the antiderivative of this integrand: it may be discontinuous on the interval")
+		}
+		tracer.AddStep("Difference", "Fundamental Theorem of Calculus on each subinterval where the antiderivative is continuous: F(upper-) - F(lower+) minus its jumps inside the interval.", result)
+		tracer.PopSection()
+		if richTracer != nil {
+			richTracer.PrintDefiniteIntegralResult(expr, variable, lower, upper, result)
+		}
+		return result, nil
+	}
+
 	tracer.PushSection("Evaluate Endpoints")
 	upperValue, err := substituteSingleVarIntoString(outcome.Formatted, variable, upperExpr)
 	if err != nil {
@@ -307,7 +326,10 @@ func definiteFallbackHasNonRationalBoundRisk(expr ast.Expr, variable string) boo
 		name := strings.ToLower(strings.TrimSpace(t.Callee.Name))
 		if containsSymbolName(t, variable) {
 			switch name {
-			case "log", "ln", "tan", "cot", "sec", "csc":
+			case "log", "ln", "tan", "cot", "sec", "csc", "coth", "csch":
+				return true
+			}
+			if definiteCallIsGammaFamily(name) {
 				return true
 			}
 		}
@@ -355,6 +377,16 @@ func definiteFallbackExprHasSingularityRisk(expr ast.Expr, variable string, lowe
 				if containsSymbolName(t.Args[0], variable) {
 					return true
 				}
+			case "coth", "csch":
+				// Poles where sinh of the argument vanishes: for a real argument, at its zeros
+				// (Ferratica-8w343).
+				if definiteExprMayVanishOnInterval(t.Args[0], variable, lower, upper) {
+					return true
+				}
+			}
+			// gamma, digamma and polygamma have poles at the non-positive integers.
+			if definiteCallIsGammaFamily(name) && definiteExprMayBeNonPositiveOnInterval(t.Args[len(t.Args)-1], variable, lower, upper) {
+				return true
 			}
 		}
 		for _, arg := range t.Args {
@@ -366,10 +398,23 @@ func definiteFallbackExprHasSingularityRisk(expr ast.Expr, variable string, lowe
 	return false
 }
 
+// definiteCallIsGammaFamily reports whether name is a function with poles at the non-positive
+// integers of its (last) argument.
+func definiteCallIsGammaFamily(name string) bool {
+	switch name {
+	case "gamma", "digamma", "psi", "polygamma", "lgamma", "loggamma":
+		return true
+	}
+	return false
+}
+
 func definiteExprMayVanishOnInterval(expr ast.Expr, variable string, lower, upper *big.Rat) bool {
 	coeffs, ok := definitePolynomialCoeffs(expr, variable)
 	if ok {
 		return definitePolynomialMayVanishOnInterval(coeffs, lower, upper)
+	}
+	if definiteExprProvablyPositiveOnInterval(expr, variable, lower, upper) {
+		return false
 	}
 	return containsSymbolName(expr, variable)
 }
@@ -377,9 +422,58 @@ func definiteExprMayVanishOnInterval(expr ast.Expr, variable string, lower, uppe
 func definiteExprMayBeNonPositiveOnInterval(expr ast.Expr, variable string, lower, upper *big.Rat) bool {
 	coeffs, ok := definitePolynomialCoeffs(expr, variable)
 	if !ok {
+		if definiteExprProvablyPositiveOnInterval(expr, variable, lower, upper) {
+			return false
+		}
 		return containsSymbolName(expr, variable)
 	}
 	return definitePolynomialMayBeNonPositiveOnInterval(coeffs, lower, upper)
+}
+
+// definiteExprProvablyPositiveOnInterval reports whether expr is a positive real number at every
+// point of [lower, upper], by structure alone:
+//
+//   - a polynomial with rational coefficients that has no zero and is positive there;
+//   - exp(u) and cosh(u) for a polynomial u with rational coefficients (u is real, so
+//     exp u > 0 and cosh u >= 1);
+//   - a sum, product or quotient of such expressions, and a rational power of one.
+//
+// Anything else is not claimed. It lets the fallback accept log(cosh(x)) and a divisor
+// exp(2*x) + 1, which it used to treat as possibly singular.
+func definiteExprProvablyPositiveOnInterval(expr ast.Expr, variable string, lower, upper *big.Rat) bool {
+	if expr == nil {
+		return false
+	}
+	if coeffs, ok := definitePolynomialCoeffs(expr, variable); ok {
+		return !definitePolynomialMayBeNonPositiveOnInterval(coeffs, lower, upper)
+	}
+	switch t := expr.(type) {
+	case *ast.UnaryExpr:
+		return t != nil && t.Op == ast.UnaryPlus && definiteExprProvablyPositiveOnInterval(t.Expr, variable, lower, upper)
+	case *ast.BinaryExpr:
+		if t == nil {
+			return false
+		}
+		switch t.Op {
+		case ast.BinaryAdd, ast.BinaryMul, ast.BinaryDiv:
+			return definiteExprProvablyPositiveOnInterval(t.Left, variable, lower, upper) &&
+				definiteExprProvablyPositiveOnInterval(t.Right, variable, lower, upper)
+		case ast.BinaryPow:
+			if _, ok := asRatDefinite(t.Right); ok {
+				return definiteExprProvablyPositiveOnInterval(t.Left, variable, lower, upper)
+			}
+		}
+	case *ast.CallExpr:
+		if t == nil || t.Callee == nil || len(t.Args) != 1 {
+			return false
+		}
+		switch strings.ToLower(strings.TrimSpace(t.Callee.Name)) {
+		case "exp", "cosh":
+			_, ok := definitePolynomialCoeffs(t.Args[0], variable)
+			return ok
+		}
+	}
+	return false
 }
 
 func definitePolynomialCoeffs(expr ast.Expr, variable string) (map[int]*big.Rat, bool) {

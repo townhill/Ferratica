@@ -1016,6 +1016,17 @@ func executeStandaloneCommandRepl(input string, outputSyntax polynomial.OutputSy
 	if len(decimalPlacesOpt) > 0 && decimalPlacesOpt[0] > 0 {
 		decimalPlaces = decimalPlacesOpt[0]
 	}
+	// An argument such as 0/0 or 0*(1/0) has no value anywhere, whatever the command
+	// (Ferratica-ptw84). Arguments that are not expressions are left to the command.
+	switch name {
+	case "latex", "from_latex", "parse_latex":
+	default:
+		for _, a := range args {
+			if err := polynomial.CheckExpressionDefinedString(a); err != nil {
+				return "", true, err
+			}
+		}
+	}
 
 	switch name {
 	case "latex":
@@ -1083,7 +1094,7 @@ func executeStandaloneCommandRepl(input string, outputSyntax polynomial.OutputSy
 			tracer = polynomial.NewConsoleTracer()
 			fmt.Println()
 		}
-		res, err := polynomial.DifferentiateString(args[0], varName, tracer)
+		res, err := polynomial.DifferentiateFunctionString(args[0], varName, tracer)
 		if err != nil {
 			return "", true, err
 		}

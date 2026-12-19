@@ -33,6 +33,7 @@ func (fb *FieldBuilder) buildSymbolicHyperbolic(funcName string, c *ast.CallExpr
 				return fb.Build(def)
 			}
 		}
+		fb.baseVarHyperbolicPlaceholders++
 	}
 	varName := fmt.Sprintf("%s(%s)", funcName, argStr)
 	return NewRationalFunc(NewPolyVar(varName), polyOne), nil

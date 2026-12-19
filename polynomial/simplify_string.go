@@ -37,6 +37,13 @@ func simplifyStringInternal(expr string, variable string, tracers ...Tracer) (st
 // (sqrtMergeIsBranchSafe, rewriteSqrtRationalArgumentBranchSafe; Ferratica-d0i8):
 // sqrt(x)*sqrt(x+1) is not sqrt(x^2+x) for x < -1.
 func simplifyStringInternalMode(expr string, variable string, branchSafe bool, tracers ...Tracer) (string, error) {
+	if branchSafe {
+		// The public simplifier answers for the expression as a function: 0/0 is none
+		// (undefined_input.go, Ferratica-ptw84).
+		if err := CheckExpressionDefinedString(expr); err != nil {
+			return "", err
+		}
+	}
 	if strings.TrimSpace(variable) == "" {
 		variable = "x"
 	}
@@ -57,6 +64,12 @@ func simplifyStringInternalMode(expr string, variable string, branchSafe bool, t
 		tracer.PopSection()
 		return "", fmt.Errorf("parse error: %s", strings.Join(msgs, "; "))
 	}
+
+	// sin, cos and tan at a multiple of pi/2 have exact values (foldKnownZeroValues). Read them
+	// before the field is built: its half-angle generator sin(c)/(1 + cos(c)) is 0/0 at c = pi, so
+	// 1 + cos(pi) came out as 2/((sin(pi)/(1 + cos(pi)))^2 + 1), an expression with no value for
+	// the number 0, and int(sin(x), x, 0, pi) likewise (Ferratica-jv44s).
+	parsed = foldKnownZeroValues(parsed)
 
 	if branchSafe {
 		// sqrt(1/z) -> 1/sqrt(z) and sqrt(cot u) -> 1/sqrt(tan u) are wrong exactly when z (resp.

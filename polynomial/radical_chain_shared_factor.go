@@ -47,8 +47,6 @@ package polynomial
 // post-failure radicand-square-factor route, for the outermost request, after all of them have declined.
 
 import (
-	"strings"
-
 	"ferratica/ast"
 )
 
@@ -163,6 +161,5 @@ func outcomeCarriesNonElementaryCertificate(o *IntegrationOutcome) bool {
 	if outcomeProvesNonElementary(o) {
 		return true
 	}
-	return o != nil && classifyIntegrationOutcomeSemantics(o) == IntegrationSemanticPartialResidual &&
-		o.ExactResult != nil && strings.TrimSpace(o.ExactResult.NonElementaryReason) != ""
+	return partialOutcomeCarriesCertifiedReason(o)
 }

@@ -311,39 +311,55 @@ func TestGroebnerExactPark(t *testing.T) {
 		t.Fatal(err)
 	}
 	const hold = 30 * time.Millisecond
-	closeLater := func(c chan struct{}) { time.AfterFunc(hold, func() { close(c) }) }
+	// The park begins at the run's first pause, a little after the timer below is armed, so the
+	// time parked is not hold itself: it is at least the time from the start of the park to the
+	// moment the channel was closed (or the context cancelled), which the callback records.
+	closeLater := func(at *time.Time, c chan struct{}) {
+		time.AfterFunc(hold, func() { *at = time.Now(); close(c) })
+	}
+	parkedUntil := func(name string, th *gbThrottle, closed time.Time) {
+		t.Helper()
+		if th.parkedAt.IsZero() || !th.parkedAt.Before(closed) {
+			t.Errorf("%s: not parked when its wait ended (park began %v, wait ended %v)", name, th.parkedAt, closed)
+			return
+		}
+		if least := closed.Sub(th.parkedAt); th.parked < least {
+			t.Errorf("%s: parked %v, want at least %v", name, th.parked, least)
+		}
+	}
 
 	park := make(chan struct{})
 	unparked := &gbThrottle{release: make(chan struct{}), park: park}
-	closeLater(park)
+	var closed time.Time
+	closeLater(&closed, park)
 	got, err := groebnerBuchbergerStrings(inputs, vars, MonomialOrderGrevlex, nil, &gbMeter{ctx: context.Background(), throttle: unparked})
 	if err != nil || strings.Join(got, "; ") != strings.Join(want, "; ") {
 		t.Fatalf("unparked run: %v, %v", got, err)
 	}
-	if unparked.parked < hold || unparked.slept == 0 {
-		t.Errorf("unparked run: parked %v (want at least %v), then slept %v (want some)", unparked.parked, hold, unparked.slept)
+	parkedUntil("unparked run", unparked, closed)
+	if unparked.slept == 0 {
+		t.Errorf("unparked run: slept %v after the park, want some", unparked.slept)
 	}
 
 	release := make(chan struct{})
 	released := &gbThrottle{release: release, park: make(chan struct{})}
-	closeLater(release)
+	closeLater(&closed, release)
 	got, err = groebnerBuchbergerStrings(inputs, vars, MonomialOrderGrevlex, nil, &gbMeter{ctx: context.Background(), throttle: released})
 	if err != nil || strings.Join(got, "; ") != strings.Join(want, "; ") {
 		t.Fatalf("released run: %v, %v", got, err)
 	}
-	if released.parked < hold || released.slept != 0 {
-		t.Errorf("released run: parked %v (want at least %v), then slept %v (want none)", released.parked, hold, released.slept)
+	parkedUntil("released run", released, closed)
+	if released.slept != 0 {
+		t.Errorf("released run: slept %v after the park, want none", released.slept)
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
-	time.AfterFunc(hold, cancel)
+	time.AfterFunc(hold, func() { closed = time.Now(); cancel() })
 	cancelled := &gbThrottle{release: make(chan struct{}), park: make(chan struct{})}
 	if _, err := groebnerBuchbergerStrings(inputs, vars, MonomialOrderGrevlex, nil, &gbMeter{ctx: ctx, throttle: cancelled}); !errors.Is(err, context.Canceled) {
 		t.Errorf("cancelled parked run gave %v, want context.Canceled", err)
 	}
-	if cancelled.parked < hold {
-		t.Errorf("cancelled parked run: parked %v, want at least %v", cancelled.parked, hold)
-	}
+	parkedUntil("cancelled parked run", cancelled, closed)
 }
 
 // TestGroebnerRaceOneCPU runs the race as on one CPU on small bench G systems, where the exact

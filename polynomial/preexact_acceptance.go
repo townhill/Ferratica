@@ -2188,6 +2188,35 @@ func exactFieldCertificateForShippedString(expr, formatted, variable string) (ce
 // odd_radical_field_x6img.go (Lang VI Thm 9.1); any other non-square radical makes the Kummer check
 // return false (a decline, not a verdict).
 func preExactExactFieldCertificate(expr, formatted, variable string) (cert *VerificationResult, ok bool) {
+	return preExactExactFieldCertificateWith(expr, formatted, variable, false)
+}
+
+// preExactExactFieldCertificateWith is preExactExactFieldCertificate, and with integrandLogs it also
+// admits log, ln and arcsinh/asinh/arsinh calls in the INTEGRAND. Only
+// certifySkippedAnswerExactly asks for that: the answer of log(x+sqrt(x^2+1)) comes out of the exact
+// algebraic core, its string re-verification is skipped, and without this the outcome stayed
+// "unsupported".
+//
+// WHY A LOG IN THE INTEGRAND IS SOUND. The certificate's builder adjoins every primitive FREE
+// (Field.AdjoinDependentPrimitivesForZeroTest): log(u) is one transcendental generator t with
+// D(t) = D(u)/u, and two log calls share a generator only when their arguments are the same element of
+// the field below, which the branch-safe radical build decides exactly. No identity between logs
+// (log(u^2) = 2*log(u), log(u*v) = log(u) + log(v), log(1/u) = -log(u)) is used, and those are the ones
+// that fail on the principal branch by a multiple of 2*pi*i (Corless-Jeffrey 1996, Theorems 1-3,
+// pp.30-31). D(answer) - integrand = 0 in the free field is an identity of rational functions in the
+// generators, so it holds after each generator is replaced by the principal log it stands for, wherever
+// both sides are defined. That is the argument that already admits logs in the answer; in the integrand
+// it matters more, because there a wrong identification by a constant c would certify an answer off by
+// c*x, and the free adjunction excludes it: log(x^2) against 2*x*log(x) - 2*x is declined.
+// asinh(u) is built as log(u + sqrt(u^2+1)), an equality of principal values (DLMF 4.37.16), not an
+// identity up to a constant, so it is exact in the integrand as well.
+//
+// CLAUDE.md section 7 work cap: a pair with such an integrand call is tried only without an exp call,
+// with at most one parameter and at most preExactLogIntegrandCertMaxNodes nodes per side. The field
+// build of a log tower over radicals has no cost bound, and this certificate runs on every skipped
+// answer. A larger pair is declined, which leaves the skip in place; it is never a verdict. The
+// complete version would bound the build by its work, not by the size of the text.
+func preExactExactFieldCertificateWith(expr, formatted, variable string, integrandLogs bool) (cert *VerificationResult, ok bool) {
 	defer func() {
 		if r := recover(); r != nil {
 			cert, ok = nil, false
@@ -2223,7 +2252,17 @@ func preExactExactFieldCertificate(expr, formatted, variable string) (cert *Veri
 	// (Ferratica-cllv): the field build reads one as an opaque constant, so the exact verdict
 	// would certify x*f(x) as the antiderivative of f(x). The exclusion is lifted once the builder
 	// adjoins hyperbolics as genuine exp extensions. arctanh/atanh are genuine extensions.
-	if !astCallsWithin(iAST, "sqrt", "exp") || !astCallsWithin(aAST, "sqrt", "exp", "log", "ln", "arcsin", "asin", "arccos", "acos", "arctan", "atan", "arctanh", "atanh", "arcsinh", "asinh", "arsinh") {
+	integrandHasLog := false
+	if !astCallsWithin(iAST, "sqrt", "exp") {
+		if !integrandLogs || !astCallsWithin(iAST, "sqrt", "exp", "log", "ln", "arcsinh", "asinh", "arsinh") {
+			return nil, false
+		}
+		integrandHasLog = true
+	}
+	if !astCallsWithin(aAST, "sqrt", "exp", "log", "ln", "arcsin", "asin", "arccos", "acos", "arctan", "atan", "arctanh", "atanh", "arcsinh", "asinh", "arsinh") {
+		return nil, false
+	}
+	if integrandHasLog && (hasExp || astNodeCount(iAST) > preExactLogIntegrandCertMaxNodes || astNodeCount(aAST) > preExactLogIntegrandCertMaxNodes) {
 		return nil, false
 	}
 	// arcsinh/asinh/arsinh are admitted in the ANSWER only (Ferratica-x6img): the builder models
@@ -2245,7 +2284,7 @@ func preExactExactFieldCertificate(expr, formatted, variable string) (cert *Veri
 		return nil, false
 	}
 	maxParams := 2
-	if hasExp {
+	if hasExp || integrandHasLog {
 		maxParams = 1
 	}
 	if len(radicalTransportParams(variable, iAST, aAST)) > maxParams {
@@ -2284,6 +2323,10 @@ func exactFieldCertificateTower(expr, formatted string) string {
 
 // preExactExpCertMaxNodes is the per-side node cap when an exp carrier appears next to a radical.
 const preExactExpCertMaxNodes = 90
+
+// preExactLogIntegrandCertMaxNodes is the per-side node cap when the integrand has a log or asinh call
+// (preExactExactFieldCertificateWith; a work cap, not a clock).
+const preExactLogIntegrandCertMaxNodes = 90
 
 // astHasCall reports whether e contains a call to the named function (case-insensitive).
 func astHasCall(e ast.Expr, name string) bool {

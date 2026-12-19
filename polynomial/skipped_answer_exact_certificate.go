@@ -32,6 +32,13 @@ func certifySkippedAnswerExactly(outcome *IntegrationOutcome, expr, variable str
 		return false
 	}
 	cert, how, ok := exactFieldCertificateForShippedString(expr, formatted, variable)
+	if !ok {
+		// An integrand with a log or asinh call (log(x+sqrt(x^2+1))): the same
+		// certificate with those calls admitted on the integrand's side as free generators.
+		if cert, ok = preExactExactFieldCertificateWith(expr, formatted, variable, true); ok {
+			how = exactFieldCertificateTower(expr, formatted)
+		}
+	}
 	if !ok || !cert.Certifies() {
 		return false
 	}

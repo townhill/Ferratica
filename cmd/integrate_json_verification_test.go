@@ -70,7 +70,10 @@ func TestIntegrateJSONVerificationFields(t *testing.T) {
 	}{
 		{"verified antiderivative", "x*exp(x)", "antiderivative", true, false, "proved_elementary", "verified"},
 		{"certified special function", "sin(x^2)", "antiderivative", true, false, "certified_special_function", "verified"},
-		{"unverified antiderivative", "log(x+sqrt(x^2+1))", "antiderivative", false, true, "", "*"},
+		{"unverified antiderivative", "arctan(x+sqrt(x^2+1))", "antiderivative", false, true, "unsupported", "skipped"},
+		// Certified since the skipped-answer upgrade admits a log in the integrand (it was "unsupported").
+		{"log of a radical", "log(x+sqrt(x^2+1))", "antiderivative", true, false, "proved_elementary", "verified"},
+		{"asinh", "asinh(x)", "antiderivative", true, false, "proved_elementary", "verified"},
 		{"pending review", "1/(1+4*x^4)^(1/4)", "antiderivative", false, true, "elementary_pending_review", "*"},
 		{"non-elementary", "x^x", "non_elementary", false, false, "proved_non_elementary", ""},
 		{"undecided", "exp(sin(x))", "undecided", false, false, "unsupported", ""},
@@ -114,7 +117,7 @@ func TestIntegrateJSONVerificationFields(t *testing.T) {
 // TestIntegrateJSONVerificationMatchesTheOutcome: the three fields are read from the outcome that the
 // text and the note come from, and an answer with a note is never reported verified.
 func TestIntegrateJSONVerificationMatchesTheOutcome(t *testing.T) {
-	for _, expr := range []string{"x*exp(x)", "log(x+sqrt(x^2+1))", "1/(1+4*x^4)^(1/4)", "exp(x^3)", "x^x"} {
+	for _, expr := range []string{"x*exp(x)", "log(x+sqrt(x^2+1))", "arctan(x+sqrt(x^2+1))", "1/(1+4*x^4)^(1/4)", "exp(x^3)", "x^x"} {
 		evalTestFlags(t)
 		outputSyntaxFlag = "json"
 		var runErr error
