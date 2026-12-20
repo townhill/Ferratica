@@ -1,10 +1,12 @@
-# Ferratica
+# Ferratica – Computer Algebra System and Symbolic Integration Engine
 
-A computer algebra system written in Go, built around one question: **does this function have an elementary antiderivative, and if so, what is it?**
+Ferratica is a computer algebra system (CAS) written in Go (Golang), with symbolic integration at its centre. It is built around one question: **does this function have an elementary antiderivative, and if so, what is it?**
 
-It implements a large part of the Risch algorithm, though not all of it (see [Known limits](#known-limits)), following Manuel Bronstein's *Symbolic Integration I* for exponentials, logarithms and trigonometric functions, and Barry Trager's thesis for algebraic functions (roots and other algebraic curves). Around that core sits an interactive shell with more than 1,000 commands for calculus, algebra, number theory, linear algebra, numerical analysis and more.
+For indefinite integrals it implements a large part of the Risch algorithm, though not all of it (see [Known limits](#known-limits)). It follows Manuel Bronstein's *Symbolic Integration I* for exponentials, logarithms and trigonometric functions, and Barry Trager's thesis for the integration of algebraic functions (roots and other algebraic curves).
 
-The command-line program and the Go module are both called `ferratica`.
+Around that core sits an interactive shell with more than 1,000 commands for symbolic mathematics beyond integration: differentiation, limits and series, equation solving, Gröbner bases, linear algebra, number theory, numerical analysis and more.
+
+Ferratica runs as a command-line program or an interactive shell (REPL), and can be called from Go as a library. The program and the Go module are both called `ferratica`.
 
 > **Built with AI.** Ferratica was developed using AI coding agents, mainly Anthropic's Claude models, working under human direction. The agents wrote code, tests and documentation to the rules under [Development](#development), which require each algorithm to follow its published source and any deviation from it to be documented. Each antiderivative the program prints has either passed a check (differentiation, exact or numerical, or a proof certificate) or comes with a note saying that it is unverified. Check any answer that matters to you.
 
@@ -546,7 +548,7 @@ Without `--vars`, `solve` takes one equation and one unknown and prints what it 
 
 Every answer here is the program's own output. All of them are in `x`, and you can run any of them with `./ferratica integrate "<integrand>" x`.
 
-### Elementary answers
+### Elementary antiderivatives
 
 | Integrand | Answer |
 |---|---|
@@ -835,7 +837,7 @@ The [manual](manual.md) goes through these commands in more depth, with the work
 
 ## Using it from Go
 
-The module is named `ferratica`, with no domain, so `go get` cannot fetch it. Point to a local checkout in your `go.mod`:
+The integrator and the rest of the engine can be used as a computer algebra library in Go programs. The module is named `ferratica`, with no domain, so `go get` cannot fetch it. Point to a local checkout in your `go.mod`:
 
 ```text
 module example
@@ -1067,9 +1069,9 @@ go test ./cmd/... -count=1 -timeout 0
 
 ## Benchmarks
 
-### The RUBI corpus
+### The RUBI integration test suite
 
-The main benchmark is the [RUBI](https://rulebasedintegration.org/) test suite: 72,944 integrals in 562 suites, split into 26 batches. This is the last full run, on 14 December 2026:
+The main benchmark is the integration test suite of [RUBI](https://rulebasedintegration.org/), the rule-based integrator: 72,944 integrals in 562 suites, split into 26 batches. This is the last full run, on 14 December 2026:
 
 | Result | Cases | Share | Meaning |
 |---|---:|---:|---|
