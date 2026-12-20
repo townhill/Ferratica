@@ -45,6 +45,7 @@ func TestSumCLIExistingOutputUnchanged(t *testing.T) {
 		if obj.Status != "ok" || obj.Result != tc.want {
 			t.Errorf("sum %v: status %q, result %q, want %q", tc.args, obj.Status, obj.Result, tc.want)
 		}
+		delete(fields, "result_latex") // the result once more, in LaTeX (algebra_latex_test.go)
 		var names []string
 		for _, name := range []string{"command", "input", "status", "result", "elapsed_seconds", "version"} {
 			if _, ok := fields[name]; ok {

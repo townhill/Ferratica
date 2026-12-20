@@ -27,8 +27,9 @@ type integrateJSON struct {
 	Status string `json:"status"`
 	Answer string `json:"answer"`
 	// AnswerLaTeX is Answer typeset in LaTeX: the antiderivative alone, without `\int ... =` and without
-	// `$` delimiters, rendered from the same answer text (polynomial.FormatExpressionInlineLaTeX), so it is
-	// the right-hand side of the `--output latex` equation. Present exactly when Status is "antiderivative".
+	// `$` delimiters, rendered from the same answer text by polynomial.AnswerLaTeX: the notation of the
+	// algebra subcommands' *_latex fields, and the form of the `--output latex` equation where that
+	// notation declines. Present exactly when Status is "antiderivative".
 	AnswerLaTeX string `json:"answer_latex,omitempty"`
 	Note        string `json:"note"`
 	// StoppedAtTimeLimit is true exactly when the search was stopped at --time-limit. Status is then

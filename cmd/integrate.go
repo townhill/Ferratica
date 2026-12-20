@@ -78,7 +78,9 @@ JSON. --output json prints one JSON object on one line:
                     when semantics is proved_non_elementary or certified_abelian_integral
   answer, note      the two lines of the text output (note is "" when none is printed)
   answer_latex      the answer in LaTeX: the antiderivative alone, without "\int ... =" and without
-                    $ delimiters; with status "antiderivative" only
+                    $ delimiters; with status "antiderivative" only. It is written in the notation
+                    of the other subcommands' *_latex fields (abs(x) as |x|, cbrt(x) as a cube
+                    root, C1 as C_{1}), which --output latex does not use
   stopped_at_time_limit
                     true exactly when the search was stopped at --time-limit (status "undecided");
                     false for a search that ran to its end, whatever its status
@@ -204,7 +206,7 @@ Conventions of the evaluator, the ones the integrator's answers are written in:
 			out.StoppedAtTimeLimit = answer.stopped
 			if out.Status == "antiderivative" {
 				// Typeset from the answer already computed: no second integration.
-				out.AnswerLaTeX = polynomial.FormatExpressionInlineLaTeX(text)
+				out.AnswerLaTeX = polynomial.AnswerLaTeX(text)
 			}
 			out.reportOutcome(answer.outcome)
 			if evalPointsFlag != "" {

@@ -67,7 +67,9 @@ func runLinalgJSON(t *testing.T, args ...string) linalgRun {
 	if !linalgVolatile.MatchString(out) {
 		t.Fatalf("%v: no elapsed_seconds and version: %s", args, out)
 	}
-	run.raw = strings.TrimSpace(linalgVolatile.ReplaceAllString(out, ""))
+	// The tests below pin the fields this file's subcommands had before the *_latex fields were
+	// added beside them; those are tested in algebra_latex_test.go and removed here.
+	run.raw = withoutLaTeXFields(t, strings.TrimSpace(linalgVolatile.ReplaceAllString(out, "")))
 	return run
 }
 

@@ -243,7 +243,7 @@ func catalogueIntegral(input string, out *algebraJSON, capture *catalogueTracer)
 		detail.Answer = polynomial.UndecidedIntegralText
 	}
 	if detail.Status == "antiderivative" {
-		detail.AnswerLaTeX = polynomial.FormatExpressionInlineLaTeX(answer)
+		detail.AnswerLaTeX = polynomial.AnswerLaTeX(answer)
 	}
 	detail.reportOutcome(oc)
 	out.Integration = detail

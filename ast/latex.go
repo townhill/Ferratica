@@ -8,8 +8,18 @@ import (
 
 // FormatLaTeX renders an AST expression as inline LaTeX (without surrounding $...$).
 func FormatLaTeX(e Expr) string {
-	return formatLaTeX(e, precLowest, false)
+	return latexPrinter{}.format(e, precLowest, false)
 }
+
+// FormatLaTeXNotation renders an expression as FormatLaTeX does, by the same printer, with the
+// usual notation where FormatLaTeX prints a name as written: see latex_notation.go. Its output
+// uses only commands KaTeX defines, and different symbols never print alike.
+func FormatLaTeXNotation(e Expr) string {
+	return latexPrinter{notation: true}.format(e, precLowest, false)
+}
+
+// latexPrinter is the one LaTeX printer. notation selects the forms of latex_notation.go.
+type latexPrinter struct{ notation bool }
 
 func formatRatLaTeX(r *big.Rat) string {
 	if r == nil {
@@ -54,8 +64,12 @@ func latexFuncName(name string) string {
 	switch strings.ToLower(name) {
 	case "sin", "cos", "tan", "sec", "csc", "cot":
 		return "\\" + strings.ToLower(name)
-	case "sinh", "cosh", "tanh", "sech", "csch", "coth":
+	case "sinh", "cosh", "tanh", "coth":
 		return "\\" + strings.ToLower(name)
+	case "sech", "csch":
+		// Neither LaTeX nor KaTeX defines \sech or \csch (amsmath has \sinh, \cosh, \tanh and
+		// \coth only), so these are operator names, like erf below.
+		return "\\operatorname{" + strings.ToLower(name) + "}"
 	case "arcsin":
 		return "\\arcsin"
 	case "arccos":
@@ -95,7 +109,7 @@ func latexFuncName(name string) string {
 	}
 }
 
-func formatLaTeX(e Expr, parentPrec int, isRightChild bool) string {
+func (p latexPrinter) format(e Expr, parentPrec int, isRightChild bool) string {
 	if e == nil {
 		return "0"
 	}
@@ -110,8 +124,16 @@ func formatLaTeX(e Expr, parentPrec int, isRightChild bool) string {
 		if n == nil || n.Name == "" {
 			return "<?>"
 		}
+		if p.notation {
+			return notationSymbolName(n.Name)
+		}
 		return LaTeXSymbolName(n.Name)
 	case *ComplexLiteral:
+		if p.notation {
+			if out, ok := notationComplex(n, parentPrec); ok {
+				return out
+			}
+		}
 		real := formatFloatForParser(n.Real)
 		imag := formatFloatForParser(n.Imag)
 		if strings.HasPrefix(imag, "-") {
@@ -119,7 +141,7 @@ func formatLaTeX(e Expr, parentPrec int, isRightChild bool) string {
 		}
 		return fmt.Sprintf("(%s + %si)", real, imag)
 	case *UnaryExpr:
-		inner := formatLaTeX(n.Expr, precUnary, true)
+		inner := p.format(n.Expr, precUnary, true)
 		switch n.Op {
 		case UnaryPlus:
 			if precedenceOf(n) < parentPrec {
@@ -127,7 +149,9 @@ func formatLaTeX(e Expr, parentPrec int, isRightChild bool) string {
 			}
 			return inner
 		case UnaryMinus:
-			if needsParenUnaryInner(n.Expr) {
+			// An operand that binds looser than the sign has put itself in parentheses already;
+			// the notation forms do not add a second pair, -((x^{2})).
+			if needsParenUnaryInner(n.Expr) && !(p.notation && precedenceOf(n.Expr) < precUnary) {
 				inner = "(" + inner + ")"
 			}
 			out := "-" + inner
@@ -143,8 +167,8 @@ func formatLaTeX(e Expr, parentPrec int, isRightChild bool) string {
 
 		switch n.Op {
 		case BinaryAdd, BinarySub:
-			left := formatLaTeX(n.Left, opPrec, false)
-			right := formatLaTeX(n.Right, opPrec, true)
+			left := p.format(n.Left, opPrec, false)
+			right := p.format(n.Right, opPrec, true)
 			if needsParenBinaryLeft(n, n.Left) {
 				left = "(" + left + ")"
 			}
@@ -161,8 +185,8 @@ func formatLaTeX(e Expr, parentPrec int, isRightChild bool) string {
 			}
 			return out
 		case BinaryMul:
-			left := formatLaTeX(n.Left, opPrec, false)
-			right := formatLaTeX(n.Right, opPrec, true)
+			left := p.format(n.Left, opPrec, false)
+			right := p.format(n.Right, opPrec, true)
 			if needsParenBinaryLeft(n, n.Left) {
 				left = "(" + left + ")"
 			}
@@ -175,17 +199,17 @@ func formatLaTeX(e Expr, parentPrec int, isRightChild bool) string {
 			}
 			return out
 		case BinaryDiv:
-			num := formatLaTeX(n.Left, precLowest, false)
-			den := formatLaTeX(n.Right, precLowest, true)
+			num := p.format(n.Left, precLowest, false)
+			den := p.format(n.Right, precLowest, true)
 			out := "\\frac{" + num + "}{" + den + "}"
 			if opPrec < parentPrec {
 				return "(" + out + ")"
 			}
 			return out
 		case BinaryPow:
-			base := formatLaTeX(n.Left, opPrec, false)
-			exp := formatLaTeX(n.Right, precLowest, true)
-			if needsParenBinaryLeft(n, n.Left) {
+			base := p.format(n.Left, opPrec, false)
+			exp := p.format(n.Right, precLowest, true)
+			if needsParenBinaryLeft(n, n.Left) || latexBaseHasScript(n.Left, p.notation) {
 				base = "(" + base + ")"
 			}
 			out := base + "^{" + exp + "}"
@@ -201,22 +225,47 @@ func formatLaTeX(e Expr, parentPrec int, isRightChild bool) string {
 			return "<?>"
 		}
 		name := strings.ToLower(n.Callee.Name)
+		if p.notation {
+			if out, ok := p.notationCall(n); ok {
+				return out
+			}
+		}
 		latexName := latexFuncName(n.Callee.Name)
+		if p.notation {
+			latexName = notationFuncName(n.Callee.Name, len(n.Args))
+		}
 		if name == "sqrt" && len(n.Args) == 1 {
-			arg := formatLaTeX(n.Args[0], precLowest, false)
+			arg := p.format(n.Args[0], precLowest, false)
 			return "\\sqrt{" + arg + "}"
 		}
 		if name == "exp" && len(n.Args) == 1 {
-			arg := formatLaTeX(n.Args[0], precLowest, false)
+			arg := p.format(n.Args[0], precLowest, false)
 			return "e^{" + arg + "}"
 		}
 
 		args := make([]string, 0, len(n.Args))
 		for _, a := range n.Args {
-			args = append(args, formatLaTeX(a, precLowest, false))
+			args = append(args, p.format(a, precLowest, false))
 		}
 		return latexName + "\\left(" + strings.Join(args, ", ") + "\\right)"
 	default:
 		return "<?>"
 	}
+}
+
+// latexBaseHasScript reports whether the base of a power prints with a superscript or a postfix
+// mark of its own, so that it needs parentheses: exp(x)^2 is (e^{x})^{2}, since e^{x}^{2} is a
+// double superscript, which neither LaTeX nor KaTeX accepts, and factorial(n)^2 is (n!)^{2}.
+func latexBaseHasScript(base Expr, notation bool) bool {
+	call, ok := base.(*CallExpr)
+	if !ok || call == nil || call.Callee == nil || len(call.Args) != 1 {
+		return false
+	}
+	switch strings.ToLower(call.Callee.Name) {
+	case "exp":
+		return true
+	case "factorial":
+		return notation
+	}
+	return false
 }

@@ -1,0 +1,348 @@
+package cmd
+
+import (
+	"fmt"
+	"strings"
+
+	"ferratica/polynomial"
+)
+
+// LaTeX in the JSON object of the algebra subcommands: for each field that holds mathematics, a
+// field of the same name with _latex appended and the same shape, each string replaced by its
+// LaTeX. A consumer renders these (with KaTeX, say) instead of typesetting the text itself.
+//
+// Every string is typeset by polynomial.ResultLaTeX, which reads it with the engine's parser and
+// prints the tree with the one LaTeX printer (ast/latex.go); "conditions" go through
+// polynomial.ConditionLaTeX. "result" is typeset whole when it is one expression. When it is a list,
+// a matrix or another arrangement of the structured fields, it is put together again from them
+// (resultPieces), and used only if that gives back the text of "result" exactly.
+//
+// A field is all or nothing: if one string of it cannot be typeset faithfully, the _latex field is
+// absent, never shorter than its partner and never holding a placeholder. Text output is untouched:
+// attachLaTeX runs for --output json only.
+//
+// A new subcommand gets its LaTeX by adding its name to latexCommands; a new field by adding its
+// partner to algebraLaTeX and one line to attachLaTeX.
+
+// algebraLaTeX holds the _latex fields; algebraJSON embeds it, so they are members of the one
+// JSON object. Each is absent when its partner is, or when it cannot be typeset.
+type algebraLaTeX struct {
+	// ResultLaTeX is "result" in LaTeX, without delimiters and without a left-hand side; oo is
+	// \infty, and "undefined" has none.
+	ResultLaTeX string `json:"result_latex,omitempty"`
+	UnitLaTeX   string `json:"unit_latex,omitempty"`
+	// SolutionsLaTeX to ParticularLaTeX have the shape of their partners: a list of strings, a
+	// list of lists, or objects keyed by unknown.
+	SolutionsLaTeX  any `json:"solutions_latex,omitempty"`
+	ParametersLaTeX any `json:"parameters_latex,omitempty"`
+	// ConditionsLaTeX keeps the "" of a solution without a condition.
+	ConditionsLaTeX        any        `json:"conditions_latex,omitempty"`
+	ConstantsLaTeX         any        `json:"constants_latex,omitempty"`
+	BasisLaTeX             any        `json:"basis_latex,omitempty"`
+	ParticularLaTeX        any        `json:"particular_latex,omitempty"`
+	SingularSolutionsLaTeX []string   `json:"singular_solutions_latex,omitempty"`
+	MatrixLaTeX            [][]string `json:"matrix_latex,omitempty"`
+	DeterminantLaTeX       string     `json:"determinant_latex,omitempty"`
+	CoefficientsLaTeX      []string   `json:"coefficients_latex,omitempty"`
+	LeftLaTeX              string     `json:"left_latex,omitempty"`
+	RightLaTeX             string     `json:"right_latex,omitempty"`
+	AntiderivativeLaTeX    string     `json:"antiderivative_latex,omitempty"`
+}
+
+// latexCommands names the subcommands whose results are exact mathematics in the input syntax.
+// The numeric commands (nsolve, nintegrate, compile) print decimal numbers, which are their own
+// notation, and call prints what the REPL prints, which is not always an expression: none of
+// them gets LaTeX.
+var latexCommands = func() map[string]bool {
+	names := map[string]bool{}
+	for _, n := range strings.Fields(`apart charpoly defint det diff diophantine discriminant dsolve eigenvalues
+		eigenvectors expand factor factorint gcd groebner hilbert ilaplace inverse iztrans laplace limit linsolve
+		nullspace resultant rref series simplify solve subs sum trigsimp ztrans`) {
+		names[n] = true
+	}
+	return names
+}()
+
+// attachLaTeX fills the _latex fields of a successful result of the subcommand named.
+func attachLaTeX(command string, out *algebraJSON) {
+	if out.Status != "ok" || !latexCommands[command] {
+		return
+	}
+	l := &out.algebraLaTeX
+	l.ResultLaTeX = resultLaTeX(out)
+	l.UnitLaTeX = latexString(out.Unit)
+	l.SolutionsLaTeX = latexLike(out.Solutions, polynomial.ResultLaTeX)
+	l.ParametersLaTeX = latexLike(out.Parameters, polynomial.ResultLaTeX)
+	l.ConditionsLaTeX = latexLike(out.Conditions, conditionOrNone)
+	l.ConstantsLaTeX = latexLike(out.Constants, polynomial.ResultLaTeX)
+	l.BasisLaTeX = latexLike(out.Basis, polynomial.ResultLaTeX)
+	l.ParticularLaTeX = latexLike(out.Particular, polynomial.ResultLaTeX)
+	l.SingularSolutionsLaTeX, _ = latexStrings(out.SingularSolutions, polynomial.ResultLaTeX)
+	l.MatrixLaTeX, _ = latexRows(out.Matrix, polynomial.ResultLaTeX)
+	l.DeterminantLaTeX = latexString(out.Determinant)
+	l.CoefficientsLaTeX, _ = latexStrings(out.Coefficients, polynomial.ResultLaTeX)
+	l.LeftLaTeX, l.RightLaTeX = latexString(out.Left), latexString(out.Right)
+	l.AntiderivativeLaTeX = latexString(out.Antiderivative)
+
+	switch factors := out.Factors.(type) {
+	case []factorJSON:
+		typeset, ok := make([]string, len(factors)), true
+		for i, f := range factors {
+			if typeset[i], ok = polynomial.ResultLaTeX(f.Factor); !ok {
+				break
+			}
+		}
+		for i := range factors {
+			if ok {
+				factors[i].FactorLaTeX = typeset[i]
+			}
+		}
+	}
+	switch spaces := out.Eigenspaces.(type) {
+	case []eigenspaceJSON:
+		values, bases, ok := make([]string, len(spaces)), make([][][]string, len(spaces)), true
+		for i, s := range spaces {
+			if values[i], ok = polynomial.ResultLaTeX(s.Eigenvalue); !ok {
+				break
+			}
+			if bases[i], ok = latexRows(s.Basis, polynomial.ResultLaTeX); !ok {
+				break
+			}
+		}
+		for i := range spaces {
+			if ok {
+				spaces[i].EigenvalueLaTeX, spaces[i].BasisLaTeX = values[i], bases[i]
+			}
+		}
+	}
+}
+
+// conditionOrNone typesets one entry of "conditions"; solve writes "" for a solution without one.
+func conditionOrNone(text string) (string, bool) {
+	if text == "" {
+		return "", true
+	}
+	return polynomial.ConditionLaTeX(text)
+}
+
+func latexString(text string) string {
+	latex, _ := polynomial.ResultLaTeX(text)
+	return latex
+}
+
+// latexStrings typesets every string of a list, or none: ok is false if one of them fails.
+func latexStrings(texts []string, leaf func(string) (string, bool)) ([]string, bool) {
+	if texts == nil {
+		return nil, true
+	}
+	out := make([]string, len(texts))
+	for i, t := range texts {
+		var ok bool
+		if out[i], ok = leaf(t); !ok {
+			return nil, false
+		}
+	}
+	return out, true
+}
+
+func latexRows(rows [][]string, leaf func(string) (string, bool)) ([][]string, bool) {
+	if rows == nil {
+		return nil, true
+	}
+	out := make([][]string, len(rows))
+	for i, row := range rows {
+		var ok bool
+		if out[i], ok = latexStrings(row, leaf); !ok {
+			return nil, false
+		}
+		if out[i] == nil {
+			out[i] = []string{}
+		}
+	}
+	return out, true
+}
+
+// latexLike returns a value of the shape of v with each string typeset, or nil when v is absent,
+// has a shape this function does not know, or holds a string that cannot be typeset.
+func latexLike(v any, leaf func(string) (string, bool)) any {
+	switch x := v.(type) {
+	case []string:
+		if out, ok := latexStrings(x, leaf); ok && out != nil {
+			return out
+		}
+	case [][]string:
+		if out, ok := latexRows(x, leaf); ok && out != nil {
+			return out
+		}
+	case orderedValues:
+		if values, ok := latexStrings(x.values, leaf); ok {
+			return orderedValues{keys: x.keys, values: values}
+		}
+	case []orderedValues:
+		out := make([]orderedValues, len(x))
+		for i, o := range x {
+			values, ok := latexStrings(o.values, leaf)
+			if !ok {
+				return nil
+			}
+			out[i] = orderedValues{keys: o.keys, values: values}
+		}
+		return out
+	}
+	return nil
+}
+
+// shown is a piece of a result in both printings: its text and its LaTeX. ok is false once a
+// part could not be typeset.
+type shown struct {
+	text, latex string
+	ok          bool
+}
+
+func shownLeaf(text string) shown {
+	latex, ok := polynomial.ResultLaTeX(text)
+	return shown{text, latex, ok}
+}
+
+func shownLeaves(texts []string) []shown {
+	out := make([]shown, len(texts))
+	for i, t := range texts {
+		out[i] = shownLeaf(t)
+	}
+	return out
+}
+
+// shownList is the list [a, b, c] of vectorText.
+func shownList(items []shown) shown {
+	texts, latex, ok := make([]string, len(items)), make([]string, len(items)), true
+	for i, it := range items {
+		texts[i], latex[i], ok = it.text, it.latex, ok && it.ok
+	}
+	return shown{vectorText(texts), polynomial.LaTeXList(latex), ok}
+}
+
+func shownRows(rows [][]string) shown {
+	items := make([]shown, len(rows))
+	for i, row := range rows {
+		items[i] = shownList(shownLeaves(row))
+	}
+	return shownList(items)
+}
+
+// shownAffine is particular + c1*v1 + ... + ck*vk of affineText.
+func shownAffine(particular []string, basis [][]string) shown {
+	out := shownList(shownLeaves(particular))
+	for k, v := range basis {
+		vector := shownList(shownLeaves(v))
+		out.text += fmt.Sprintf(" + c%d*%s", k+1, vector.text)
+		out.latex += fmt.Sprintf(` + c_{%d} \cdot %s`, k+1, vector.latex)
+		out.ok = out.ok && vector.ok
+	}
+	return out
+}
+
+// resultPieces rebuilds the arrangements of the structured fields that the subcommands print as
+// "result", in both printings at once. The caller keeps the one whose text is "result".
+func resultPieces(out *algebraJSON) []shown {
+	var pieces []shown
+	lists := func(v any) {
+		switch x := v.(type) {
+		case []string:
+			pieces = append(pieces, shownList(shownLeaves(x)))
+		case [][]string:
+			pieces = append(pieces, shownRows(x))
+			if len(x) == 1 {
+				pieces = append(pieces, shownList(shownLeaves(x[0]))) // linsolve: the one solution
+			}
+		case []orderedValues:
+			rows := make([][]string, len(x))
+			for i, o := range x {
+				rows[i] = o.values
+			}
+			pieces = append(pieces, shownRows(rows))
+		}
+	}
+	lists(out.Solutions)
+	lists(out.Basis)
+
+	// solve: a solution with its condition beside it, "2*n*pi (n != 0)".
+	if solutions, ok := out.Solutions.([]string); ok {
+		if conditions, ok := out.Conditions.([]string); ok && len(conditions) == len(solutions) {
+			items := shownLeaves(solutions)
+			for i, c := range conditions {
+				if c == "" {
+					continue
+				}
+				latex, ok := polynomial.ConditionLaTeX(c)
+				items[i].text += " (" + c + ")"
+				items[i].latex += ` \quad \left(` + latex + `\right)`
+				items[i].ok = items[i].ok && ok
+			}
+			pieces = append(pieces, shownList(items))
+		}
+	}
+
+	// dsolve --vars: each function with its solution, "x(t) = ...". The variable is the last argument.
+	if systems, ok := out.Solutions.([]orderedValues); ok && len(systems) == 1 {
+		if args, ok := out.Input.([]string); ok && len(args) > 0 {
+			variable := strings.TrimSpace(args[len(args)-1])
+			items := make([]shown, len(systems[0].values))
+			for i, value := range systems[0].values {
+				function, solution := shownLeaf(systems[0].keys[i]+"("+variable+")"), shownLeaf(value)
+				items[i] = shown{function.text + " = " + solution.text, function.latex + " = " + solution.latex, function.ok && solution.ok}
+			}
+			pieces = append(pieces, shownList(items))
+		}
+	}
+
+	// inverse and rref: the matrix itself.
+	if out.Matrix != nil {
+		piece := shown{text: matrixText(out.Matrix)}
+		if rows, ok := latexRows(out.Matrix, polynomial.ResultLaTeX); ok {
+			piece.latex, piece.ok = polynomial.LaTeXMatrix(rows)
+		}
+		pieces = append(pieces, piece)
+	}
+
+	// linsolve and solve --vars with infinitely many solutions.
+	switch particular := out.Particular.(type) {
+	case []string:
+		if basis, ok := out.Basis.([][]string); ok {
+			pieces = append(pieces, shownAffine(particular, basis))
+		}
+	case orderedValues:
+		if basis, ok := out.Basis.([]orderedValues); ok {
+			rows := make([][]string, len(basis))
+			for i, o := range basis {
+				rows[i] = o.values
+			}
+			pieces = append(pieces, shownAffine(particular.values, rows))
+		}
+	}
+
+	// eigenvectors: [eigenvalue, multiplicity, basis] for each eigenvalue.
+	if spaces, ok := out.Eigenspaces.([]eigenspaceJSON); ok {
+		items := make([]shown, len(spaces))
+		for i, s := range spaces {
+			items[i] = shownList([]shown{shownLeaf(s.Eigenvalue), shownLeaf(fmt.Sprint(s.Multiplicity)), shownRows(s.Basis)})
+		}
+		pieces = append(pieces, shownList(items))
+	}
+	return pieces
+}
+
+// resultLaTeX typesets "result": as the arrangement of the structured fields whose text it is, so
+// that a matrix is set as a matrix and a condition beside its solution, or else as one value. ""
+// when it is neither, or when a part cannot be typeset.
+func resultLaTeX(out *algebraJSON) string {
+	for _, piece := range resultPieces(out) {
+		if piece.text == out.Result {
+			if piece.ok {
+				return piece.latex
+			}
+			return ""
+		}
+	}
+	latex, _ := polynomial.ResultLaTeX(out.Result)
+	return latex
+}

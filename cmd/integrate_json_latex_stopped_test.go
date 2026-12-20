@@ -59,7 +59,7 @@ func TestIntegrateJSONAnswerLaTeX(t *testing.T) {
 		if got.AnswerLaTeX != tc.want {
 			t.Errorf("%s: answer_latex = %q, want %q", tc.expr, got.AnswerLaTeX, tc.want)
 		}
-		if got.AnswerLaTeX != polynomial.FormatExpressionInlineLaTeX(got.Answer) {
+		if got.AnswerLaTeX != polynomial.AnswerLaTeX(got.Answer) {
 			t.Errorf("%s: answer_latex %q is not the answer %q typeset", tc.expr, got.AnswerLaTeX, got.Answer)
 		}
 		if strings.Contains(got.AnswerLaTeX, `\int`) || strings.Contains(got.AnswerLaTeX, "$") {
@@ -69,7 +69,8 @@ func TestIntegrateJSONAnswerLaTeX(t *testing.T) {
 }
 
 // TestIntegrateJSONAnswerLaTeXMatchesLaTeXOutput: the field is what --output latex prints after "= ",
-// for elementary, special-function and unverified-shape answers alike.
+// for elementary, special-function and unverified-shape answers alike. That holds for answers the
+// two notations write alike, as these are; TestIntegrateJSONAnswerLaTeXNotation has the others.
 func TestIntegrateJSONAnswerLaTeXMatchesLaTeXOutput(t *testing.T) {
 	evalTestFlags(t)
 	for _, expr := range []string{"x*exp(x)", "1/(x^3+1)", "exp(-x^2)", "sin(x)/x", "sqrt(x^2+1)", "x^a*(1-x)^b"} {
@@ -93,6 +94,28 @@ func TestIntegrateJSONAnswerLaTeXMatchesLaTeXOutput(t *testing.T) {
 		}
 		if rhs := strings.TrimSuffix(strings.TrimPrefix(line, prefix), "$"); rhs != got.AnswerLaTeX {
 			t.Errorf("%s: answer_latex %q differs from the --output latex right-hand side %q", expr, got.AnswerLaTeX, rhs)
+		}
+	}
+}
+
+// TestIntegrateJSONAnswerLaTeXNotation: "answer_latex" is written in the notation of the algebra
+// subcommands' *_latex fields (polynomial.AnswerLaTeX), so an absolute value, a cube root and a sum
+// over roots look the same whichever command produced them. The text output of --output latex
+// keeps its own form.
+func TestIntegrateJSONAnswerLaTeXNotation(t *testing.T) {
+	evalTestFlags(t)
+	for _, tc := range []struct{ expr, want string }{
+		{"abs(x)", `\frac{1}{2} \cdot x \cdot \left|x\right|`},
+		{"x^(1/3)", `\frac{3}{4} \cdot x \cdot \sqrt[3]{x}`},
+		{"1/(x^5-x+1)", `\sum_{z \,:\, -2869 \cdot z^{5} - 160 \cdot z^{3} + 80 \cdot z^{2} - 15 \cdot z + 1 = 0} z \cdot \log\left((-4 \cdot z + 1) \cdot x + 5 \cdot z\right)`},
+	} {
+		got, out, err := runIntegrateJSON(t, tc.expr, 0)
+		if err != nil || got.Status != "antiderivative" {
+			t.Errorf("%s: unexpected object (%v): %s", tc.expr, err, out)
+			continue
+		}
+		if got.AnswerLaTeX != tc.want {
+			t.Errorf("%s: answer_latex\n got %s\nwant %s", tc.expr, got.AnswerLaTeX, tc.want)
 		}
 	}
 }

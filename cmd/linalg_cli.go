@@ -59,6 +59,9 @@ type eigenspaceJSON struct {
 	Multiplicity          int        `json:"multiplicity"`
 	GeometricMultiplicity int        `json:"geometric_multiplicity"`
 	Basis                 [][]string `json:"basis"`
+	// The eigenvalue and the basis once more, in LaTeX (algebra_latex.go).
+	EigenvalueLaTeX string     `json:"eigenvalue_latex,omitempty"`
+	BasisLaTeX      [][]string `json:"basis_latex,omitempty"`
 }
 
 // exactErr turns an input the operation cannot be applied to into status "error"; anything else

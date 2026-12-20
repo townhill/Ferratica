@@ -509,6 +509,69 @@ conditions: a != 0, b != 0, c != 0, d != 0
 
 Without `--vars`, `solve` takes one equation and one unknown and prints what it always printed.
 
+### LaTeX in JSON output
+
+With `--output json`, the algebra subcommands also give their results as LaTeX, so that a frontend can show the formula without typesetting the text itself. A frontend should render the LaTeX it is given and fall back to the text field only when the LaTeX field is absent.
+
+```console
+$ ./ferratica diff "x*sin(x)" x --output json
+{"command":"diff","input":["x*sin(x)","x"],"status":"ok","result":"sin(x) + x*cos(x)","result_latex":"\\sin\\left(x\\right) + x \\cdot \\cos\\left(x\\right)","elapsed_seconds":0.000210268,"version":"..."}
+```
+
+`result_latex` is the value of `result`, typeset. Every other field that holds expressions has a partner whose name ends in `_latex`, with the same shape, the same length and the same order:
+
+| Field | Beside | Subcommands |
+|---|---|---|
+| `result_latex` | `result` | all those listed below |
+| `solutions_latex` | `solutions` | `solve`, `dsolve`, `diophantine`, `eigenvalues`, `linsolve`; objects keyed by unknown for `solve --vars` and `dsolve --vars` |
+| `parameters_latex`, `constants_latex` | `parameters`, `constants` | `solve`, `dsolve`, `diophantine` (`C1` is `C_{1}`) |
+| `conditions_latex` | `conditions` | `sum`, `solve`, `dsolve` and the matrix subcommands. A condition is a relation, such as `r \neq 1`; an entry is `""` where `conditions` has `""` |
+| `singular_solutions_latex` | `singular_solutions` | `dsolve` |
+| `factor_latex`, `unit_latex` | `factor` in each entry of `factors`, and `unit` | `factor`; `factor_latex` also for `factorint` |
+| `basis_latex` | `basis` | `groebner`, `nullspace`, `linsolve`, `solve --vars` |
+| `matrix_latex`, `determinant_latex` | `matrix`, `determinant` | `inverse`, `rref`. `matrix_latex` is an array of rows, one string per entry; the whole matrix is in `result_latex` as a `bmatrix` |
+| `particular_latex` | `particular` | `linsolve`, `solve --vars` |
+| `eigenvalue_latex`, `basis_latex` | `eigenvalue` and `basis` in each entry of `eigenspaces` | `eigenvectors` |
+| `coefficients_latex` | `coefficients` | `charpoly` |
+| `left_latex`, `right_latex` | `left`, `right` | `limit`, when the two-sided limit is `undefined` |
+| `antiderivative_latex` | `antiderivative` | `defint` |
+
+The subcommands are `apart`, `charpoly`, `defint`, `det`, `diff`, `diophantine`, `discriminant`, `dsolve`, `eigenvalues`, `eigenvectors`, `expand`, `factor`, `factorint`, `gcd`, `groebner`, `hilbert`, `ilaplace`, `inverse`, `iztrans`, `laplace`, `limit`, `linsolve`, `nullspace`, `resultant`, `rref`, `series`, `simplify`, `solve`, `subs`, `sum`, `trigsimp` and `ztrans`. The numeric subcommands (`nsolve`, `nintegrate`, `compile`, `evalf`) have no LaTeX fields: their results are decimal numbers. `integrate` has its own field, `answer_latex`, in the same notation.
+
+**What the LaTeX contains.** The expression alone: no `$`, `$$`, `\(` or `\[` around it, no left-hand side such as `y(t) =`, and no words. The JSON encoder escapes it, so a backslash arrives as `\\` in the JSON text and as one backslash after decoding; decode it with a JSON parser and pass the string to the renderer in display or inline mode. It uses only commands that KaTeX reads (`\frac`, `\sqrt`, `\left`, `\right`, `\cdot`, `\operatorname`, `\binom`, `\sum`, `\infty`, `bmatrix`, Greek letters and the named functions), and every example in the test suite is rendered with KaTeX 0.19 in strict mode.
+
+**How it relates to the text.** The LaTeX is the same expression as the text field, read by the same parser and printed by the engine's LaTeX printer; nothing is simplified, expanded or reordered. A factorisation stays a product of its factors with their multiplicities, and a list keeps its order. Notation only is changed: `pi` is `\pi`, a name such as `C1` is `C_{1}`, a Greek name such as `alpha` is `\alpha`, `abs(x)` is `\left|x\right|`, `cbrt(x)` is `\sqrt[3]{x}`, `binomial(n, k)` is `\binom{n}{k}`, a list is in square brackets, and a sum over the roots of a polynomial is `\sum_{z \,:\, p(z) = 0}`.
+
+**Infinity and undefined.** `oo` is `\infty` and `-oo` is `-\infty`. A result of `undefined` has no `result_latex`.
+
+```console
+$ ./ferratica limit "1/x^2" x 0 --output json
+{"command":"limit","input":["1/x^2","x","0"],"status":"ok","result":"oo","result_latex":"\\infty","elapsed_seconds":0.000568746,"version":"..."}
+$ ./ferratica limit "sin(1/x)" x 0 --output json
+{"command":"limit","input":["sin(1/x)","x","0"],"status":"ok","result":"undefined","elapsed_seconds":0.001698855,"version":"..."}
+```
+
+**When a field is absent.** A LaTeX field is present only when the whole of its text field was typeset faithfully. There is never a placeholder or a partly typeset list: if one entry of a list cannot be typeset, the list has no partner at all. A field is absent when
+
+- the status is not `ok`;
+- the result is `undefined`, a sentence, or empty;
+- the text contains a decimal number, a symbol that is not written in ASCII letters, digits, `_` and `$` (other than `π`), or `oo` inside a larger expression;
+- a sum over roots is followed by further terms, so that its reach is not certain;
+- the text is longer than 20,000 characters. The result itself is complete; only its LaTeX is left out.
+
+**Lists.** A list result has the whole list in `result_latex` and one entry per solution in the partner field:
+
+```console
+$ ./ferratica solve "cos(x)=1/2" x --output json
+{"command":"solve","input":["cos(x)=1/2","x"],"status":"ok","result":"[2*n*pi + 1/3*pi, 2*n*pi - 1/3*pi]","result_latex":"\\left[2 \\cdot n \\cdot \\pi + \\frac{1}{3} \\cdot \\pi, 2 \\cdot n \\cdot \\pi - \\frac{1}{3} \\cdot \\pi\\right]","solutions_latex":["2 \\cdot n \\cdot \\pi + \\frac{1}{3} \\cdot \\pi","2 \\cdot n \\cdot \\pi - \\frac{1}{3} \\cdot \\pi"],"parameters_latex":["n"],"solutions":["2*n*pi + 1/3*pi","2*n*pi - 1/3*pi"],"parameters":["n"],"elapsed_seconds":0.000229073,"version":"..."}
+$ ./ferratica factor "12*k^3-5*k^2-6*k-1" --output json
+{"command":"factor","input":"12*k^3-5*k^2-6*k-1","status":"ok","result":"(3*k + 1)*(4*k + 1)*(k - 1)","result_latex":"(3 \\cdot k + 1) \\cdot (4 \\cdot k + 1) \\cdot (k - 1)","unit_latex":"1","unit":"1","factors":[{"factor":"3*k + 1","factor_latex":"3 \\cdot k + 1","multiplicity":1},{"factor":"4*k + 1","factor_latex":"4 \\cdot k + 1","multiplicity":1},{"factor":"k - 1","factor_latex":"k - 1","multiplicity":1}],"elapsed_seconds":0.000925973,"version":"..."}
+```
+
+**Limits of the notation.** Products are written with `\cdot` throughout. Fractions are stacked wherever the text has a division, however deep. A name with several letters is printed upright as written, and a function the printer has no command for is set with `\operatorname`. `answer_latex` of `integrate` uses this notation too. It is never left out for an antiderivative: where a `_latex` field would be absent (a decimal number, a sum over roots inside a larger expression, a very long answer), `answer_latex` is typeset as it was before these fields existed, with names as written.
+
+**Changed notation in `answer_latex`.** Up to version 0.1.5, `answer_latex` printed `abs(x)` as `\operatorname{abs}\left(x\right)`, `cbrt(x)` as `\operatorname{cbrt}\left(x\right)`, `C1` and Greek names as written, the imaginary unit as `(0 + 1i)`, and the condition of a sum over roots as text. It now prints `\left|x\right|`, `\sqrt[3]{x}`, `C_{1}`, `\alpha`, `i`, and `\sum_{z \,:\, p(z) = 0}`. The mathematics is the same; a program that compared `answer_latex` with a stored string needs the new string. Two forms that KaTeX rejected are gone as well: `\sech` and `\csch` are now `\operatorname{sech}` and `\operatorname{csch}` (also in `--output latex`), and a power of `exp` is `(e^{x})^{2}`.
+
 ## Writing expressions
 
 | Write | Meaning |

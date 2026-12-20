@@ -35,11 +35,13 @@ type algebraJSON struct {
 	Input       any             `json:"input"`
 	Status      string          `json:"status"` // ok, unsupported or error
 	Result      string          `json:"result"`
-	Error       string          `json:"error,omitempty"`
-	Unit        string          `json:"unit,omitempty"`
-	Factors     any             `json:"factors,omitempty"`
-	Solutions   any             `json:"solutions,omitempty"`
-	Parameters  any             `json:"parameters,omitempty"`
+	// The _latex fields: the mathematical fields once more, in LaTeX (algebra_latex.go).
+	algebraLaTeX
+	Error      string `json:"error,omitempty"`
+	Unit       string `json:"unit,omitempty"`
+	Factors    any    `json:"factors,omitempty"`
+	Solutions  any    `json:"solutions,omitempty"`
+	Parameters any    `json:"parameters,omitempty"`
 	// Conditions is parallel to Solutions: the values of the integer parameter that a general
 	// solution excludes ("n != 0"), "" for none. Present only when some solution has one.
 	// For sum it lists what the result needs ("r != 1", "abs(r) < 1"), and is absent for none.
@@ -87,7 +89,9 @@ type algebraJSON struct {
 }
 
 type factorJSON struct {
-	Factor       string `json:"factor"`
+	Factor string `json:"factor"`
+	// FactorLaTeX is Factor in LaTeX (algebra_latex.go); the multiplicity is not part of it.
+	FactorLaTeX  string `json:"factor_latex,omitempty"`
 	Multiplicity int    `json:"multiplicity"`
 }
 
@@ -116,6 +120,12 @@ func newAlgebraCommand(use, short, long string, minArgs, maxArgs int, op algebra
 --output json prints one JSON object: input, status ("ok", "unsupported" when the program
 declines the problem, "error" when it cannot read the input), result, elapsed_seconds, version,
 and the structured fields of the operation. The exit status is 1 only for status "error".
+Where the results are exact expressions, each also comes as LaTeX in a field of the same name
+with _latex added: result_latex beside result, solutions_latex beside solutions, factor_latex in
+each entry of factors, and so on. The LaTeX is the same expression as the text, has no $ or \[
+around it, and is what a frontend should render. oo is \infty. A LaTeX field is left out when
+its text cannot be typeset faithfully: "undefined", a decimal number, or more than 20000
+characters.
 An expression that starts with a minus sign goes after "--"; flags may still follow it.
 
 ` + exprFileHelp,
@@ -198,6 +208,7 @@ func runAlgebraCommand(cmd *cobra.Command, args []string, minArgs, maxArgs int, 
 		out.Status, out.Error, out.Result = "unsupported", oneLine(runErr.Error()), ""
 	}
 	if jsonOutput {
+		attachLaTeX(cmd.Name(), &out) // algebra_latex.go
 		if err := newStdoutJSONEncoder().Encode(out); err != nil {
 			return err
 		}
