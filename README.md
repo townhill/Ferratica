@@ -798,6 +798,39 @@ dsolve(y'' - 3*y' + 2*y - exp(3*x), y, x) = {
 }
 ```
 
+Linear equations with constant coefficients are solved at any order. The characteristic polynomial is factored over the rationals; factors of degree one to four are solved exactly:
+
+```console
+$ ferratica dsolve "12*y''' - 5*y'' - 6*y' - y = 0" y t
+y(t) = C1*exp(t) + C2*exp(-1/4*t) + C3*exp(-1/3*t)
+$ ferratica dsolve "y'''' + 2*y'' + y = 0" y t
+y(t) = C1*cos(t) + C2*sin(t) + C3*t*cos(t) + C4*t*sin(t)
+$ ferratica dsolve "y''' + y' = sin(t)" y t
+y(t) = C1 + C2*cos(t) + C3*sin(t) - 1/2*t*sin(t)
+$ ferratica dsolve "y''' + y' = 0" y t --ic "y(0) = 1" --ic "y'(0) = 2" --ic "y''(0) = 3"
+y(t) = 4 - 3*cos(t) + 2*sin(t)
+$ ferratica dsolve "y''' + y' = 0" y t --ic "y(0) = 1" --ic "y'(0) = 2"
+y(t) = C2*(-1 + cos(t)) + 1 + 2*sin(t)
+```
+
+Euler-Cauchy equations of any order are solved for `t > 0`, a linear equation with variable coefficients is solved by reduction of order when `--known` gives one solution of its homogeneous equation, and `--vars` solves a first-order linear system with constant coefficients:
+
+```console
+$ ferratica dsolve "t^3*y''' - 3*t^2*y'' + 6*t*y' - 6*y = t^4*log(t)" y t
+y(t) = C1*t^3 + C2*t^2 + C3*t + 1/6*t^4*log(t) - 11/36*t^4
+$ ferratica dsolve "(t^2 - t)*y'' - t*y' + y = 0" y t --known t
+y(t) = t*C1 + (log(t)*t + 1)*C2
+$ ferratica dsolve "x' = 3*x - 4*y" "y' = x - y" t --vars x,y
+x(t) = C1*(2*t*exp(t) + exp(t)) - 4*C2*t*exp(t)
+y(t) = C1*t*exp(t) + C2*(-2*t*exp(t) + exp(t))
+```
+
+- A forcing function that is a sum of polynomials times exponentials, sines and cosines is handled by undetermined coefficients, resonance included. Other forcing functions are tried by variation of parameters, and the result is printed only when it satisfies the equation.
+- `--ic` takes a derivative of any order (`y'''(0) = 1`). Fewer conditions than the order leave the remaining constants in the result. Redundant conditions are accepted. Conditions that no solution satisfies, and conditions at a point where the equation is not defined, are declined with the reason.
+- With `--output json`, `order` is the order of the equation and `constants` lists the constants that remain.
+- Ferratica declines (`unsupported`) when a characteristic factor has no exact roots here, and names the factor: `dsolve "y''''' - y' - y = 0" y t` reports `r^5 - r - 1`. It also declines coefficients with parameters unless one formula is valid for every value of them (`y''' - 3*a*y'' + 3*a^2*y' - a^3*y = 0` is solved, `y''' - a^3*y = 0` is not, because its three roots coincide at `a = 0`).
+- For a Bernoulli equation the solution `y = 0`, which is outside the family, is printed on its own line and listed in `singular_solutions`; `conditions` says where the family is valid.
+
 **Algebra**
 
 ```console

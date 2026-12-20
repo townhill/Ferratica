@@ -6,7 +6,7 @@ func init() {
 			Name:        "dsolve",
 			Usage:       "dsolve(ode, y, x)",
 			Description: "Classify and solve supported symbolic ODE families",
-			Theory:      "Recognizes first-order linear, separable, exact, Bernoulli, homogeneous first-order forms, plus exact constant-coefficient linear equations of order one and two. Unsupported families return an explicit classification instead of a fake closed form.",
+			Theory:      "Recognizes first-order linear, separable, exact, Bernoulli, homogeneous first-order forms, plus constant-coefficient linear equations of any order whose characteristic polynomial factors over the rationals into factors of degree at most four (exact roots, undetermined coefficients, variation of parameters), and Euler-Cauchy equations of any order. Unsupported families return an explicit classification instead of a fake closed form.",
 			Example:     "dsolve(diff(y(x), x) + y(x) = x, y, x)",
 			Output:      "general_solution = y = (C1 + (x - 1)*exp(x)) / exp(x)",
 			Topic:       "calculus",

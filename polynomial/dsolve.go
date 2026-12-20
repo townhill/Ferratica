@@ -8,11 +8,10 @@ import (
 )
 
 const (
-	dsolveConst       = "C1"
-	dsolveConstTwo    = "C2"
-	dsolveAuxVar      = "_v"
-	dsolveConvVar     = "_tau"
-	dsolveMaxLinOrder = 6
+	dsolveConst    = "C1"
+	dsolveConstTwo = "C2"
+	dsolveAuxVar   = "_v"
+	dsolveConvVar  = "_tau"
 )
 
 // DSolveString classifies and solves supported symbolic ODE families.
@@ -105,6 +104,12 @@ func dsolveTryLinear(ctx dsolveContext, classifyOnly bool) (string, bool) {
 
 	if dsolveLinearCoefficientsAreConstant(part, ctx.Variable) {
 		if out, ok := dsolveSolveConstantCoefficientLinear(ctx, part, order, classifyOnly); ok {
+			return out, true
+		}
+	}
+
+	if order >= 2 {
+		if out, ok := dsolveSolveEulerCauchy(ctx, part, order, classifyOnly); ok {
 			return out, true
 		}
 	}
@@ -340,10 +345,19 @@ func dsolveTrySeparable(ctx dsolveContext, M, N string, classifyOnly bool) (stri
 }
 
 func dsolveTryBernoulli(ctx dsolveContext, M, N string, classifyOnly bool) (string, bool) {
+	// The equation is M + N*y' = 0. Kreyszig Sec. 1.5 (9) is y' + p*y = g*y^a, so M is divided
+	// by N, which must not involve y; the solution then holds where N != 0.
 	if !symbolicIsOne(N) {
+		parsedN, err := parseStandaloneExpr(N)
+		if err != nil || containsSymbolName(parsedN, ctx.DepName) {
+			return "", false
+		}
+	}
+	parsedM, err := parseStandaloneExpr(M)
+	if err != nil {
 		return "", false
 	}
-	terms := dsolveAdditiveTerms(M)
+	terms := dsolveDistributedTerms(parsedM, ctx.DepName)
 	var linearCoeff string
 	var nonlinearCoeff string
 	var nText string
@@ -369,6 +383,10 @@ func dsolveTryBernoulli(ctx dsolveContext, M, N string, classifyOnly bool) (stri
 	if linearCoeff == "" || nonlinearCoeff == "" {
 		return "", false
 	}
+	if !symbolicIsOne(N) {
+		linearCoeff = "(" + linearCoeff + ")/(" + N + ")"
+		nonlinearCoeff = "(" + nonlinearCoeff + ")/(" + N + ")"
+	}
 	nRat, ok := dsolveParseRat(nText)
 	if !ok || nRat.Cmp(big.NewRat(0, 1)) == 0 || nRat.Cmp(big.NewRat(1, 1)) == 0 {
 		return "", false
@@ -392,6 +410,14 @@ func dsolveTryBernoulli(ctx dsolveContext, M, N string, classifyOnly bool) (stri
 		"n = " + nText,
 		"substitution = v = " + ctx.DepName + "^(1-n)",
 		"linearized = v' + (" + vP + ")*v = " + vQ,
+	}
+	if !symbolicIsOne(N) {
+		fields = append(fields, "valid_where = "+N+" != 0")
+	}
+	if nRat.Sign() > 0 {
+		// Dividing by y^n loses y = 0, which solves the equation when n > 0 and belongs to
+		// the family for no value of the constant.
+		fields = append(fields, "singular_solution = "+ctx.DepName+" = 0")
 	}
 	if classifyOnly {
 		fields = append(fields, "solution = not_requested")
@@ -466,48 +492,156 @@ func dsolveTryHomogeneousFirstOrder(ctx dsolveContext, M, N string, classifyOnly
 	return formatBlumFields(fields...), true
 }
 
+// dsolveSolveConstantCoefficientLinear solves a linear equation with constant coefficients of any
+// order. dsolve_linear_cc.go has the mathematics and its sources.
+//
+// Orders 1 and 2 with rational coefficients keep the basis texts they always had. A coefficient
+// with a parameter is accepted from order 3 on, and only when the roots are a common shift of
+// constant roots; order 2 with parameters is left to the second-order routes that follow.
 func dsolveSolveConstantCoefficientLinear(ctx dsolveContext, part dsolveLinearComponent, order int, classifyOnly bool) (string, bool) {
-	if order > 2 {
-		return formatBlumFields(
-			"type = constant_coefficient_linear",
-			"order = "+fmt.Sprint(order),
-			"linear = true",
-			"solution = unsupported",
-			"reason = exact characteristic-basis construction currently supports orders 1 and 2",
-		), true
-	}
-	coeffs := make([]*big.Rat, order+1)
-	for i := 0; i <= order; i++ {
-		r, ok := dsolveCoeffRat(part, i, ctx.Variable)
-		if !ok {
-			return "", false
-		}
-		coeffs[i] = r
-	}
-	forcing := dsolveNegText(dsolveFreeText(part, ctx.Variable), ctx.Variable)
-	fields := []string{
+	head := []string{
 		"type = constant_coefficient_linear",
 		"order = " + fmt.Sprint(order),
 		"linear = true",
-		"characteristic = " + dsolveCharacteristicText(coeffs, ctx.Variable),
-		"forcing = " + forcing,
 	}
+	coeffs := make([]*big.Rat, order+1)
+	rational := true
+	for i := 0; i <= order; i++ {
+		r, ok := dsolveCoeffRat(part, i, ctx.Variable)
+		if !ok {
+			rational = false
+			break
+		}
+		coeffs[i] = r
+	}
+	shift := ""
+	if !rational {
+		if order <= 2 {
+			return "", false
+		}
+		lead, ok := dsolveCoeffRat(part, order, ctx.Variable)
+		if !ok || lead.Sign() == 0 {
+			return formatBlumFields(append(head, "solution = unsupported",
+				"reason = the leading coefficient "+dsolveComponentCoeffText(part, order, ctx.Variable)+
+					" contains a parameter: where it vanishes the order of the equation drops, so no single solution formula holds")...), true
+		}
+		texts := make([]string, order+1)
+		for i := range texts {
+			texts[i] = dsolveComponentCoeffText(part, i, ctx.Variable)
+		}
+		var reason string
+		if coeffs, shift, reason = dsolveCCShiftedCoefficients(texts, ctx.Variable); coeffs == nil {
+			return formatBlumFields(append(head, "solution = unsupported", "reason = "+reason)...), true
+		}
+	}
+	forcing := dsolveNegText(dsolveFreeText(part, ctx.Variable), ctx.Variable)
+	// The forcing function as it was written. The text above went through the simplifier, which
+	// turns cos(t) into a quotient in tan(t/2): correct, but no longer recognisable as a sum of
+	// exponentials, sines and cosines.
+	written := ast.Format(&ast.UnaryExpr{Op: ast.UnaryMinus, Expr: odeExprOrZero(part.free)})
+	characteristic := dsolveCharacteristicText(coeffs, ctx.Variable)
+	if shift != "" {
+		characteristic = "Q(r - (" + shift + ")) with Q(" + ctx.Variable + ") = " + characteristic
+	}
+	fields := append(head, "characteristic = "+characteristic, "forcing = "+forcing)
 	if classifyOnly {
 		fields = append(fields, "solution = not_requested")
 		return formatBlumFields(fields...), true
 	}
-	basis, err := dsolveConstantCoeffBasis(coeffs, ctx.Variable)
+	var basis []string
+	var roots []dsCCRoot
+	var err error
+	legacy := order <= 2 && shift == ""
+	if legacy {
+		basis, err = dsolveConstantCoeffBasis(coeffs, ctx.Variable)
+	} else if roots, err = dsolveCCRoots(coeffs); err == nil {
+		basis = dsolveCCBasisTexts(roots, shift, ctx.Variable)
+	}
 	if err != nil {
 		fields = append(fields, "solution = unsupported", "reason = "+err.Error())
 		return formatBlumFields(fields...), true
 	}
-	hom := dsolveLinearCombinationBasis(basis)
+	hom := dsolveCCLinearCombination(basis)
+	if legacy {
+		hom = dsolveLinearCombinationBasis(basis)
+	}
 	fields = append(fields, "homogeneous_basis = "+formatStringList(basis), "homogeneous_solution = "+hom)
 	if symbolicIsZero(forcing) {
 		fields = append(fields, "general_solution = "+ctx.DepName+" = "+hom)
 		return formatBlumFields(fields...), true
 	}
-	particular, viaGreen := dsolveParticularConstantCoefficient(order, coeffs, basis, forcing, ctx.Variable)
+	if shift != "" {
+		fields = append(fields,
+			"particular_solution = unsupported",
+			"general_solution = "+ctx.DepName+" = "+hom+" + y_p",
+			"reason = a particular solution is not computed when the coefficients contain parameters",
+		)
+		return formatBlumFields(fields...), true
+	}
+	// Orders one and two had a closed-form rule for a few forcing functions before the general
+	// method existed (a polynomial, one exponential off resonance). Its answers are kept as they
+	// were, so that those results do not change.
+	settled := false
+	if legacy {
+		earlier, viaGreen := dsolveParticularConstantCoefficient(order, coeffs, basis, forcing, ctx.Variable)
+		settled = earlier != "" && !viaGreen
+	}
+	// Otherwise undetermined coefficients first: exact, certified in the exponential-polynomial
+	// ring, and printed term by term.
+	if particular, ok := dsolveUCParticular(coeffs, written, ctx.Variable); ok && !settled {
+		fields = append(fields,
+			"particular_solution = "+particular,
+			"particular_method = undetermined_coefficients",
+			"general_solution = "+ctx.DepName+" = "+dsolveJoinSum(dsolveCCLinearCombination(basis), particular),
+		)
+		return formatBlumFields(fields...), true
+	}
+	if !legacy {
+		particular, ok := dsolveVoPParticular(coeffs, roots, written, ctx.Variable)
+		if !ok {
+			fields = append(fields,
+				"particular_solution = unsupported",
+				"general_solution = "+ctx.DepName+" = "+hom+" + y_p",
+				"reason = the forcing function is not a sum of polynomials times exponentials, sines and cosines, and variation of parameters did not produce a verified closed form",
+			)
+			return formatBlumFields(fields...), true
+		}
+		fields = append(fields,
+			"particular_solution = "+particular,
+			"particular_method = variation_of_parameters",
+			"general_solution = "+ctx.DepName+" = "+dsolveJoinSum(hom, particular),
+		)
+		return formatBlumFields(fields...), true
+	}
+	// Order two, forcing outside the exponential polynomials: the Green's function of the
+	// printed basis, on the forcing as written, then as the simplifier wrote it. When neither
+	// gives a closed form, variation of parameters on the roots themselves is tried.
+	closed := func(particular string) bool { return particular != "" && !strings.Contains(particular, "int(") }
+	particular, viaGreen := dsolveParticularConstantCoefficient(order, coeffs, basis, written, ctx.Variable)
+	if settled {
+		particular, viaGreen = dsolveParticularConstantCoefficient(order, coeffs, basis, forcing, ctx.Variable)
+	}
+	if !closed(particular) {
+		if again, green := dsolveParticularConstantCoefficient(order, coeffs, basis, forcing, ctx.Variable); closed(again) || particular == "" {
+			particular, viaGreen = again, green
+		}
+	}
+	// When neither is closed, or the closed form is the difference F(x) - F(0) of an
+	// antiderivative that is not real at 0 (it then carries log(-1)), variation of parameters on
+	// the roots themselves is used: its integrands are put in a normal form first
+	// (dsolveNormalizeProduct), which gives logarithms that are real on the real line.
+	if (!closed(particular) || strings.Contains(particular, "log(-1)")) && order == 2 && !settled {
+		if roots, err := dsolveCCRoots(coeffs); err == nil {
+			if byVoP, ok := dsolveVoPParticular(coeffs, roots, written, ctx.Variable); ok {
+				fields = append(fields,
+					"particular_solution = "+byVoP,
+					"particular_method = variation_of_parameters",
+					"general_solution = "+ctx.DepName+" = "+dsolveJoinSum(dsolveCCLinearCombination(basis), byVoP),
+				)
+				return formatBlumFields(fields...), true
+			}
+		}
+	}
 	if particular == "" {
 		fields = append(fields,
 			"particular_solution = unsupported",
@@ -528,6 +662,14 @@ func dsolveSolveConstantCoefficientLinear(ctx dsolveContext, part dsolveLinearCo
 		"general_solution = "+ctx.DepName+" = "+general,
 	)
 	return formatBlumFields(fields...), true
+}
+
+// dsolveJoinSum is a + b for two sums printed with " + " and " - ", without "+ -".
+func dsolveJoinSum(a, b string) string {
+	if strings.HasPrefix(b, "-") {
+		return a + " - " + strings.TrimPrefix(b, "-")
+	}
+	return a + " + " + b
 }
 
 // dsolveMentionsTrig reports whether any text names a circular function call.
@@ -719,7 +861,13 @@ func dsolveEvaluateConvolution(coeffs []*big.Rat, pair dsolveFundamentalPair, fo
 	weight := dsolveExpRoot(damping, variable)
 	denominator := "(" + formatRat(a2) + ")*(" + pair.w0 + ")"
 	antiderivative := func(y string) (atX, atOrigin string, ok bool) {
+		// The products are put into normal form first (sin*sec -> tan, cos*sec -> 1): the
+		// integrator answers sin(3*t)*sec(3*t) in half-angle logarithms whose value at the
+		// origin is log(-1).
 		integrand := "(" + y + ")*(" + forcing + ")*(" + weight + ")/(" + denominator + ")"
+		if forcingAST, err := parseStandaloneExpr(forcing); err == nil {
+			integrand = dsolveForcingIntegrand("("+y+")*("+weight+")/("+denominator+")", forcingAST, variable)
+		}
 		outcome, err := IntegrateExpr(integrand, variable, &IntegrateOptions{
 			AllowSplit:      true,
 			AllowHeuristics: true,
@@ -753,6 +901,11 @@ func dsolveEvaluateConvolution(coeffs []*big.Rat, pair dsolveFundamentalPair, fo
 		if strings.TrimSpace(atOrigin) == "0" {
 			return "(" + f + ")"
 		}
+		if parsed, err := parseStandaloneExpr(atOrigin); err == nil {
+			if r, ok := evalNumericRat(parsed); ok && r != nil && r.Sign() < 0 {
+				return "((" + f + ")+" + formatRat(new(big.Rat).Neg(r)) + ")"
+			}
+		}
 		return "((" + f + ")-(" + atOrigin + "))"
 	}
 	raw := "(" + pair.y2 + ")*" + subtractOrigin(f1, f1At0) + " - (" + pair.y1 + ")*" + subtractOrigin(f2, f2At0)
@@ -776,21 +929,29 @@ func dsolveEvaluateConvolution(coeffs []*big.Rat, pair dsolveFundamentalPair, fo
 	return "", false
 }
 
-// dsolveParticularSatisfiesODE checks a2*D^2(y) + a1*D(y) + a0*y - f == 0 exactly by
+// dsolveParticularSatisfiesODE checks a_n*D^n(y) + ... + a_0*y - f == 0 exactly by
 // differentiation and simplification. A residual the simplifier cannot reduce to 0
 // is NOT accepted: this is a certificate, not a heuristic.
 func dsolveParticularSatisfiesODE(coeffs []*big.Rat, particular, forcing, variable string) bool {
-	d1, err := DifferentiateString(particular, variable)
-	if err != nil {
-		return false
+	terms := make([]string, 0, len(coeffs)+1)
+	derivative := particular
+	for k, c := range coeffs {
+		if k > 0 {
+			next, err := DifferentiateString(derivative, variable)
+			if err != nil {
+				return false
+			}
+			derivative = next
+		}
+		if c != nil && c.Sign() != 0 {
+			terms = append(terms, "("+formatRat(c)+")*("+derivative+")")
+		}
 	}
-	d2, err := DifferentiateString(d1, variable)
-	if err != nil {
-		return false
+	// Highest derivative first, as the check has always been written.
+	for i, j := 0, len(terms)-1; i < j; i, j = i+1, j-1 {
+		terms[i], terms[j] = terms[j], terms[i]
 	}
-	residual := "(" + formatRat(coeffs[2]) + ")*(" + d2 + ") + (" + formatRat(coeffs[1]) + ")*(" + d1 + ") + (" +
-		formatRat(coeffs[0]) + ")*(" + particular + ") - (" + forcing + ")"
-	return dsolveExprIsZero(residual, variable)
+	return dsolveExprIsZero(strings.Join(terms, " + ")+" - ("+forcing+")", variable)
 }
 
 // dsolveExprIsZero reports whether the package simplifier reduces expr to 0.
@@ -1344,29 +1505,96 @@ type dsolveCoeffPower struct {
 }
 
 func dsolveMatchCoeffTimesYPower(term ast.Expr, depName, variable string) (dsolveCoeffPower, bool) {
-	factors := dsolveMulFactors(term)
-	coeffFactors := make([]string, 0, len(factors))
+	// The term is a product of factors, some of them in a denominator and some carrying a sign:
+	// -(y^2)*t^2 parses as (-(y^2))*t^2, and y/t as a quotient. Exactly one factor is a power of
+	// y, and it is in the numerator.
+	var numerator, denominator []string
 	power := ""
-	for _, factor := range factors {
-		p, ok := dsolveYPower(factor, depName)
-		if ok {
-			if power != "" {
-				return dsolveCoeffPower{}, false
+	var walk func(e ast.Expr, inverted bool) bool
+	walk = func(e ast.Expr, inverted bool) bool {
+		switch n := e.(type) {
+		case *ast.UnaryExpr:
+			if n.Op == ast.UnaryMinus {
+				numerator = append(numerator, "(-1)")
+			}
+			return walk(n.Expr, inverted)
+		case *ast.BinaryExpr:
+			switch n.Op {
+			case ast.BinaryMul:
+				return walk(n.Left, inverted) && walk(n.Right, inverted)
+			case ast.BinaryDiv:
+				return walk(n.Left, inverted) && walk(n.Right, !inverted)
+			}
+		}
+		if p, ok := dsolveYPower(e, depName); ok {
+			if power != "" || inverted {
+				return false
 			}
 			power = p
-			continue
+			return true
 		}
-		coeffFactors = append(coeffFactors, ast.Format(factor))
+		if containsSymbolName(e, depName) {
+			return false // y inside the coefficient: not a*y^n
+		}
+		if inverted {
+			denominator = append(denominator, "("+ast.Format(e)+")")
+		} else {
+			numerator = append(numerator, "("+ast.Format(e)+")")
+		}
+		return true
 	}
-	if power == "" {
+	if !walk(term, false) || power == "" {
 		return dsolveCoeffPower{}, false
 	}
 	coeff := "1"
-	if len(coeffFactors) > 0 {
-		coeff = strings.Join(coeffFactors, "*")
+	if len(numerator) > 0 {
+		coeff = strings.Join(numerator, "*")
+	}
+	if len(denominator) > 0 {
+		coeff = "(" + coeff + ")/(" + strings.Join(denominator, "*") + ")"
 	}
 	coeff = dsolveClean(coeff, variable)
 	return dsolveCoeffPower{Coeff: coeff, Power: power}, true
+}
+
+// dsolveDistributedTerms lists the terms of a sum, multiplying out a factor or a divisor that is
+// free of y: (y - t^2*y^3)/t has the terms y/t and -(t^2*y^3)/t.
+func dsolveDistributedTerms(e ast.Expr, depName string) []ast.Expr {
+	mapTerms := func(terms []ast.Expr, f func(ast.Expr) ast.Expr) []ast.Expr {
+		out := make([]ast.Expr, len(terms))
+		for i, term := range terms {
+			out[i] = f(term)
+		}
+		return out
+	}
+	negate := func(term ast.Expr) ast.Expr { return &ast.UnaryExpr{Op: ast.UnaryMinus, Expr: term} }
+	switch n := e.(type) {
+	case *ast.UnaryExpr:
+		inner := dsolveDistributedTerms(n.Expr, depName)
+		if n.Op == ast.UnaryMinus {
+			return mapTerms(inner, negate)
+		}
+		return inner
+	case *ast.BinaryExpr:
+		switch n.Op {
+		case ast.BinaryAdd:
+			return append(dsolveDistributedTerms(n.Left, depName), dsolveDistributedTerms(n.Right, depName)...)
+		case ast.BinarySub:
+			return append(dsolveDistributedTerms(n.Left, depName), mapTerms(dsolveDistributedTerms(n.Right, depName), negate)...)
+		case ast.BinaryDiv:
+			if !containsSymbolName(n.Right, depName) {
+				return mapTerms(dsolveDistributedTerms(n.Left, depName), func(term ast.Expr) ast.Expr { return ast.NewDiv(term, n.Right) })
+			}
+		case ast.BinaryMul:
+			if !containsSymbolName(n.Right, depName) {
+				return mapTerms(dsolveDistributedTerms(n.Left, depName), func(term ast.Expr) ast.Expr { return ast.NewMul(term, n.Right) })
+			}
+			if !containsSymbolName(n.Left, depName) {
+				return mapTerms(dsolveDistributedTerms(n.Right, depName), func(term ast.Expr) ast.Expr { return ast.NewMul(n.Left, term) })
+			}
+		}
+	}
+	return []ast.Expr{e}
 }
 
 func dsolveYPower(expr ast.Expr, depName string) (string, bool) {

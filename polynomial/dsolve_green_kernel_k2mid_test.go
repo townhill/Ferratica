@@ -262,14 +262,16 @@ func TestDSolveConstantCoefficientEvaluatedFamiliesAreNotFormal(t *testing.T) {
 // The tower simplifier rewrites sin/cos as tan(x/2)-type rational functions, so a merged
 // general solution would print C1*cos(x) as a degree-6 rational function in tan. With
 // circular basis functions the general solution is printed as the exact sum of the two
-// parts shown above it.
+// parts shown above it: (homogeneous)+(particular) when the particular solution comes from the
+// Green's function, and one sum C1*cos(2*x) + C2*sin(2*x) + 1/4*x when it comes from
+// undetermined coefficients.
 func TestDSolveConstantCoefficientTrigGeneralSolutionStaysReadable(t *testing.T) {
 	for _, ode := range []string{"y''+4*y=x", "y''+y=sin(x)", "y''+9*y=sin(x)"} {
 		out, err := DSolveString(ode, "y", "x")
 		if err != nil {
 			t.Fatalf("DSolveString(%q): %v", ode, err)
 		}
-		var hom, particular, general string
+		var hom, particular, general, method string
 		for _, line := range strings.Split(out, "\n") {
 			line = strings.TrimSuffix(strings.TrimSpace(line), ",")
 			switch {
@@ -279,9 +281,16 @@ func TestDSolveConstantCoefficientTrigGeneralSolutionStaysReadable(t *testing.T)
 				particular = strings.TrimPrefix(line, "particular_solution = ")
 			case strings.HasPrefix(line, "general_solution = y = "):
 				general = strings.TrimPrefix(line, "general_solution = y = ")
+			case strings.HasPrefix(line, "particular_method = "):
+				method = strings.TrimPrefix(line, "particular_method = ")
 			}
 		}
-		if want := "(" + hom + ")+(" + particular + ")"; general != want {
+		want := "(" + hom + ")+(" + particular + ")"
+		if method == "undetermined_coefficients" {
+			basis := strings.NewReplacer("*(", "*", "))", ")").Replace(hom)
+			want = dsolveJoinSum(basis, particular)
+		}
+		if strings.Contains(general, "tan(") || general != want {
 			t.Fatalf("%s: general_solution = %q, want the exact sum %q", ode, general, want)
 		}
 	}

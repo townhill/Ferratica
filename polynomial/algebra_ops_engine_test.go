@@ -298,10 +298,10 @@ func TestDSolveExplicitString(t *testing.T) {
 		conditions []ODECondition
 	}{
 		{"y' = sin(x*y)", nil},
-		{"y''' = y", nil},
+		{"y''''' = y' + y", nil},
 		{"y = x", nil},
-		{"y' = y", []ODECondition{{0, "0", "1"}, {1, "0", "1"}}},
-		{"y'' + y = 0", []ODECondition{{0, "0", "1"}}},
+		// Inconsistent: y(0) = 1 forces y'(0) = 1.
+		{"y' = y", []ODECondition{{0, "0", "1"}, {1, "0", "2"}}},
 		{"y' = C1*y", nil},
 		// No solution through this point: x = 0 is a singular point of the equation.
 		{"y' + y/x = 0", []ODECondition{{0, "0", "1"}}},

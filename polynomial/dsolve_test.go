@@ -179,16 +179,18 @@ func TestDSolveConstantCoefficientAndUnsupported(t *testing.T) {
 		},
 		{
 			// Ferratica-k2mid: the formal convolution
-			// int(sin(x-_tau)*sin(_tau), _tau, 0, x) is now evaluated. The particular
-			// solution is certified exactly (L[y_p] - f reduces to 0) by
-			// TestDSolveConstantCoefficientParticularSolvesODE rather than by pinning
-			// the integrator's rendering here.
+			// Resonant forcing: undetermined coefficients with the modification rule
+			// (Kreyszig 10th ed. section 3.3) gives -x*cos(x)/2, certified exactly by
+			// applying the operator. Before, the Green's-function integral
+			// int(sin(x-_tau)*sin(_tau), _tau, 0, x) was evaluated instead.
 			name: "forced oscillator evaluated particular",
 			ode:  "diff(y(x),x,2)+y(x)=sin(x)",
 			contains: []string{
 				"forcing = sin(x)",
 				"homogeneous_solution = C1*(cos(x)) + C2*(sin(x))",
-				"general_solution = y = (C1*(cos(x)) + C2*(sin(x)))+(",
+				"particular_solution = -1/2*x*cos(x)",
+				"particular_method = undetermined_coefficients",
+				"general_solution = y = C1*cos(x) + C2*sin(x) - 1/2*x*cos(x)",
 			},
 		},
 		{

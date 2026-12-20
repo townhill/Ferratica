@@ -47,6 +47,11 @@ type algebraJSON struct {
 	Constants  any    `json:"constants,omitempty"`
 	Family     string `json:"family,omitempty"`
 	Basis      any    `json:"basis,omitempty"`
+	// Order and SingularSolutions are those of dsolve: the order of the equation, and solutions
+	// outside the family in Solutions (y = 0 of a Bernoulli equation). For dsolve, Conditions
+	// lists what the solution needs ("t != 0").
+	Order             *int     `json:"order,omitempty"`
+	SingularSolutions []string `json:"singular_solutions,omitempty"`
 	// Matrix to Variables are those of the matrix commands and of solve --vars (linalg_cli.go);
 	// there Conditions is a list of conditions on the symbols under which the whole result holds.
 	Matrix       [][]string `json:"matrix,omitempty"`
@@ -492,7 +497,7 @@ exactly against the series of the transform in 1/z before it is printed.
 			return err
 		})
 
-	dsolveCmd := newAlgebraCommand(`dsolve ["equation"] [y] [t]`, "Solve an ordinary differential equation",
+	dsolveCmd := newAlgebraCommand(`dsolve ["equation"] [y] [t]`, "Solve an ordinary differential equation, or a linear system with --vars",
 		`Solves the equation for the function y of t. Derivatives are written y', y'' (or
 diff(y(t), t) and diff(y(t), t, 2)); an expression without "=" is solved as expression = 0.
 Text output prints the solution as an equation, y(t) = ..., one line for each branch:
@@ -500,18 +505,46 @@ Text output prints the solution as an equation, y(t) = ..., one line for each br
   y(t) = C1 + (1/2)*t^2
 In --output json, "result" is the solution y(t) as an expression in t, without "y(t) =".
   ferratica dsolve "y' = -2*y" y t --ic "y(0) = 1" --output json
---ic gives an initial condition, y(t0) = value or y'(t0) = value, and is repeated for an
-equation of higher order:
+--ic gives a condition, y(t0) = value or a derivative of any order, y'(t0) = value,
+y''(t0) = value, and is repeated for an equation of higher order:
   ferratica dsolve "y'' + y = 0" y t --ic "y(0) = 1" --ic "y'(0) = 0"
 Without --ic the result is the general solution, and "constants" names its arbitrary constants
-(C1, C2). "solutions" lists the solution, or each branch when there are several, and "family" is
-the class that was recognised.
+(C1, C2, ...). "solutions" lists the solution, or each branch when there are several, "family" is
+the class that was recognised and "order" the order of the equation.
 The classes are those of the REPL's dsolve: first-order linear, separable, exact, Bernoulli and
-homogeneous equations, and linear equations with constant coefficients of order one and two. A
-separable or exact equation is solved for y from its implicit solution; when that fails, or the
-equation is outside these classes, the status is "unsupported". Every solution printed was
-substituted into the equation and into the conditions and checked numerically at several points.`,
-		3, 3, func(cmd *cobra.Command, args []string, out *algebraJSON) error {
+homogeneous equations, and linear equations with constant coefficients of any order:
+  ferratica dsolve "y''' + y' = sin(t)" y t
+  y(t) = C1 + C2*cos(t) + C3*sin(t) - 1/2*t*sin(t)
+There the characteristic polynomial is factored over the rationals, and factors of degree one
+to four are solved exactly, in radicals; an equation with a factor of higher degree is
+declined, and the reason names the factor. Coefficients with parameters are accepted
+when the solution has one form for every value of the parameters. The forcing function may be
+a sum of polynomials times exponentials, sines and cosines; other forcing functions are tried
+by variation of parameters. For a linear equation fewer conditions than the order leave the
+remaining constants in the result, redundant conditions are accepted, and conditions that no
+solution satisfies, or that are given where the equation is not defined, are declined.
+For a Bernoulli equation "singular_solutions" lists y = 0, which no member of the family
+equals, and "conditions" says where the family is valid (t != 0 when the equation was divided
+by t). A separable or exact equation is solved for y from its implicit solution; when that
+fails, or the equation is outside these classes, the status is "unsupported".
+Euler-Cauchy equations of any order, a_n*t^n*y^(n) + ... + a_1*t*y' + a_0*y = f(t), are solved
+for t > 0 through the roots of their auxiliary polynomial:
+  ferratica dsolve "t^2*y'' - 5*t*y' + 9*y = 0" y t
+  y(t) = C1*t^3 + C2*t^3*log(t)
+--known gives one solution of the homogeneous equation of a linear equation with variable
+coefficients, which is then solved by reduction of order:
+  ferratica dsolve "(t^2 - t)*y'' - t*y' + y = 0" y t --known t
+  y(t) = t*C1 + (log(t)*t + 1)*C2
+`+dsolveSystemHelp+`
+Every solution printed was substituted into the equation and into the conditions and checked
+numerically at several points.`,
+		2, -1, func(cmd *cobra.Command, args []string, out *algebraJSON) error {
+			if cmd.Flags().Changed("vars") {
+				return dsolveSystemOp(cmd, args, out) // dsolve_system_cli.go
+			}
+			if len(args) != 3 {
+				return errAlgebraInput{fmt.Errorf("usage: %s %s", rootCmd.Name(), cmd.Use)}
+			}
 			if err := needVar(args[1], args[2]); err != nil {
 				return err
 			}
@@ -531,7 +564,13 @@ substituted into the equation and into the conditions and checked numerically at
 				}
 				conditions = append(conditions, cond)
 			}
-			res, err := polynomial.DSolveExplicitString(args[0], dependent, variable, conditions)
+			var res *polynomial.DSolveSolution
+			var err error
+			if known, _ := cmd.Flags().GetString("known"); strings.TrimSpace(known) != "" {
+				res, err = polynomial.DSolveWithKnownSolutionString(args[0], dependent, variable, known, conditions)
+			} else {
+				res, err = polynomial.DSolveExplicitString(args[0], dependent, variable, conditions)
+			}
 			if err != nil {
 				return err
 			}
@@ -540,15 +579,24 @@ substituted into the equation and into the conditions and checked numerically at
 				constants = []string{}
 			}
 			out.Solutions, out.Constants, out.Family = res.Solutions, constants, res.Type
+			if res.Order > 0 {
+				out.Order = &res.Order
+			}
+			out.SingularSolutions = res.Singular
+			if len(res.ValidWhere) > 0 {
+				out.Conditions = res.ValidWhere
+			}
 			if len(res.Solutions) == 1 {
 				out.Result = res.Solutions[0]
 			} else {
 				out.Result = "[" + strings.Join(res.Solutions, ", ") + "]"
 			}
-			out.Text = dsolveSolutionLines(dependent, variable, res.Solutions)
+			out.Text = dsolveSolutionLines(dependent, variable, append(append([]string(nil), res.Solutions...), res.Singular...))
 			return nil
 		})
 	dsolveCmd.Flags().StringArray("ic", nil, `Initial condition such as "y(0) = 1" or "y'(0) = 0" (repeatable)`)
+	dsolveCmd.Flags().String("vars", "", "The unknown functions of a system, in order: x,y (the arguments are then the equations and the variable)")
+	dsolveCmd.Flags().String("known", "", "One solution of the homogeneous linear equation, such as x: the equation is solved by reduction of order")
 
 	newAlgebraCommand("apart [expression] [x]", "Partial fraction decomposition",
 		`  ferratica apart "x/(x^2-1)" x`,

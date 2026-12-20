@@ -77,6 +77,50 @@ The `dsolve` command is the workhorse for closed-form symbolic solutions. It aut
 ```
 *The engine finds the homogeneous basis $\{e^x, e^{2x}\}$ and applies exact variation of parameters to find the particular solution for the forcing term $e^{3x}$.*
 
+### 2.4 Constant Coefficients of Any Order
+Linear equations with constant coefficients are solved at any order, provided the characteristic polynomial factors over the rationals into factors of degree one to four. Real roots give $t^j e^{rt}$, complex pairs give $t^j e^{at}\cos(bt)$ and $t^j e^{at}\sin(bt)$, and a root of multiplicity $m$ contributes $j = 0, \ldots, m-1$.
+
+```console
+$ ferratica dsolve "y'''' - 2*y'' + y = 0" y t
+y(t) = C1*exp(t) + C2*t*exp(t) + C3*exp(-t) + C4*t*exp(-t)
+$ ferratica dsolve "y''' - 3*y'' + 3*y' - y = exp(t)" y t
+y(t) = C1*exp(t) + C2*t*exp(t) + C3*t^2*exp(t) + 1/6*t^3*exp(t)
+$ ferratica dsolve "y'''' - y = 0" y t --ic "y(0) = 1" --ic "y'(0) = 0" --ic "y''(0) = 0" --ic "y'''(0) = 0"
+y(t) = 1/2*cos(t) + 1/4*exp(t) + 1/4*exp(-t)
+```
+
+*   **Forcing.** Sums of polynomials times exponentials, sines and cosines are solved by undetermined coefficients, including resonance (the second example). Other forcing functions, such as `sec(t)`, are tried by variation of parameters.
+*   **Conditions.** `--ic` accepts derivatives of any order. With fewer conditions than the order the remaining constants stay in the answer; inconsistent conditions are reported as such.
+*   **Limits.** An irreducible factor of degree five or more has no exact roots here: the command answers `unsupported` and names the factor. A quartic factor is solved by Ferrari's method, and its roots can be long. Coefficients with parameters are accepted only when one formula holds for every value of the parameters.
+
+### 2.5 Euler-Cauchy Equations, Reduction of Order and Linear Systems
+**Euler-Cauchy equations** $a_n t^n y^{(n)} + \cdots + a_1 t y' + a_0 y = f(t)$ are solved at any order for $t > 0$. The roots $m$ of the auxiliary polynomial $\sum a_k\, m(m-1)\cdots(m-k+1)$ give $t^m \ln^j t$, and a complex pair $a \pm bi$ gives $t^a\cos(b\ln t)$ and $t^a\sin(b\ln t)$. A right-hand side that is a sum of powers of $t$ times powers of $\ln t$ is solved by undetermined coefficients.
+
+```console
+$ ferratica dsolve "t^2*y'' - 5*t*y' + 9*y = 0" y t
+y(t) = C1*t^3 + C2*t^3*log(t)
+$ ferratica dsolve "t^3*y''' - 3*t^2*y'' + 6*t*y' - 6*y = t^4*log(t)" y t
+y(t) = C1*t^3 + C2*t^2 + C3*t + 1/6*t^4*log(t) - 11/36*t^4
+```
+
+**Reduction of order.** For a linear equation with variable coefficients, `--known` gives one solution of the homogeneous equation. The substitution $y = y_1 u$ leaves an equation of order $n-1$ for $u'$, which is solved in turn; the command declines when that equation, or an integral it needs, has no closed form.
+
+```console
+$ ferratica dsolve "(t^2 - t)*y'' - t*y' + y = 0" y t --known t
+y(t) = t*C1 + (log(t)*t + 1)*C2
+```
+
+**Linear systems.** With `--vars` the arguments are the equations of a first-order linear system with constant coefficients, then the variable. Different eigenvalues give the eigenvector solutions; repeated rational or Gaussian-rational eigenvalues are solved through the matrix exponential. Forcing terms may be sums of polynomials times exponentials, sines and cosines, and a condition is written on a function, `--ic "x(0) = 1"`.
+
+```console
+$ ferratica dsolve "x' = -3*x + y" "y' = x - 3*y" t --vars x,y
+x(t) = C1*exp(-2*t) - C2*exp(-4*t)
+y(t) = C1*exp(-2*t) + C2*exp(-4*t)
+$ ferratica dsolve "x' = -y" "y' = x" t --vars x,y --ic "x(0) = 1" --ic "y(0) = 0"
+x(t) = cos(t)
+y(t) = sin(t)
+```
+
 ---
 
 ## 3. Initial Value Problems: `laplace_solve_ode`

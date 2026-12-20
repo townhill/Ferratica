@@ -45,6 +45,8 @@ type algebraOutput struct {
 	Conditions     []string        `json:"conditions"`
 	Constants      []string        `json:"constants"`
 	Family         string          `json:"family"`
+	Order          *int            `json:"order"`
+	Singular       []string        `json:"singular_solutions"`
 	Basis          []string        `json:"basis"`
 	Terms          *int            `json:"terms"`
 	ElapsedSeconds float64         `json:"elapsed_seconds"`

@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"encoding/json"
 	"math/big"
 	"math/cmplx"
 	"strings"
@@ -338,13 +339,97 @@ func TestAlgebraCLIDSolveTextOutput(t *testing.T) {
 	}
 }
 
+// TestAlgebraCLIDSolveHigherOrder: constant-coefficient linear equations of any order. The JSON
+// keeps "family" and gains the integer "order"; "constants" lists what is left after --ic.
+func TestAlgebraCLIDSolveHigherOrder(t *testing.T) {
+	for _, tc := range []struct {
+		args      []string
+		result    string
+		order     int
+		constants string
+	}{
+		{[]string{"12*y''' - 5*y'' - 6*y' - y = 0"}, "C1*exp(t) + C2*exp(-1/4*t) + C3*exp(-1/3*t)", 3, "C1,C2,C3"},
+		{[]string{"y'''' - 2*y'' + y = 0"}, "C1*exp(t) + C2*t*exp(t) + C3*exp(-t) + C4*t*exp(-t)", 4, "C1,C2,C3,C4"},
+		{[]string{"y''' + y' = sin(t)"}, "C1 + C2*cos(t) + C3*sin(t) - 1/2*t*sin(t)", 3, "C1,C2,C3"},
+		{[]string{"y''' + y' = 0", "--ic", "y(0) = 1", "--ic", "y'(0) = 2", "--ic", "y''(0) = 3"}, "4 - 3*cos(t) + 2*sin(t)", 3, ""},
+		{[]string{"y''' + y' = 0", "--ic", "y(0) = 1", "--ic", "y'(0) = 2"}, "C2*(-1 + cos(t)) + 1 + 2*sin(t)", 3, "C2"},
+		{[]string{"y'''' - y = 0", "--ic", "y(0) = 1", "--ic", "y'(0) = 0", "--ic", "y''(0) = 0", "--ic", "y'''(0) = 0"}, "1/2*cos(t) + 1/4*exp(t) + 1/4*exp(-t)", 4, ""},
+		// Orders one and two carry the field as well.
+		{[]string{"16*y'' + 8*y' + 145*y = 0"}, "C1*(exp(-1/4*t)*cos(3*t)) + C2*(exp(-1/4*t)*sin(3*t))", 2, "C1,C2"},
+	} {
+		args := append(append([]string{"dsolve", tc.args[0], "y", "t"}, tc.args[1:]...), "--output", "json")
+		got := runAlgebraOK(t, args...)
+		if got.Result != tc.result || got.Family != "constant_coefficient_linear" || got.Order == nil || *got.Order != tc.order ||
+			strings.Join(got.Constants, ",") != tc.constants || len(got.Solutions) != 1 {
+			t.Errorf("%v: %+v, want %q of order %d with constants %q", tc.args, got, tc.result, tc.order, tc.constants)
+		}
+	}
+	// Declined, with the reason: an irreducible quintic, inconsistent conditions, a condition
+	// at a pole of the forcing function, a parameter that changes the root structure.
+	for _, tc := range []struct {
+		args   []string
+		reason string
+	}{
+		{[]string{"y''''' - y' - y = 0"}, "r^5 - r - 1"},
+		{[]string{"y''' + y' = 0", "--ic", "y(0) = 1", "--ic", "y'(0) = 2", "--ic", "y''(0) = 3", "--ic", "y'''(0) = 5"}, "inconsistent"},
+		{[]string{"y'' + y = sec(t)", "--ic", "y(pi/2) = 1"}, "not defined at t = pi/2"},
+		{[]string{"y''' - a^3*y = 0"}, "parameters"},
+		{[]string{"t*y''' + y = 0"}, "variable-coefficient"},
+	} {
+		got := requireUnsupported(t, append([]string{"dsolve", tc.args[0], "y", "t"}, tc.args[1:]...)...)
+		if !strings.Contains(got.Error, tc.reason) {
+			t.Errorf("%v: reason %q, want it to mention %q", tc.args, got.Error, tc.reason)
+		}
+	}
+	requireInputError(t, "dsolve", "y''' + y' = 0", "y", "t", "--ic", "y(0 = 1")
+	requireInputError(t, "dsolve", "y''' + y' = 0", "y", "t", "--ic", "y''(0)")
+}
+
+// TestAlgebraCLIDSolveBernoulliSingular: y = 0 solves every Bernoulli equation with a positive
+// exponent and is in no member of the family, so it is reported next to it; the division by the
+// coefficient of y' is reported as a condition.
+func TestAlgebraCLIDSolveBernoulliSingular(t *testing.T) {
+	got := runAlgebraOK(t, "dsolve", "t*y' + y = t^2*y^2", "y", "t", "--output", "json")
+	if got.Result != "1/(t*C1 - t^2)" || got.Family != "bernoulli_first_order" || got.Order == nil || *got.Order != 1 ||
+		strings.Join(got.Singular, ",") != "0" || strings.Join(got.Conditions, ",") != "t != 0" || strings.Join(got.Constants, ",") != "C1" {
+		t.Errorf("t*y' + y = t^2*y^2: %+v", got)
+	}
+	out, err := runAlgebraText(t, "dsolve", "t*y' + y = t^2*y^2", "y", "t")
+	if err != nil || out != "y(t) = 1/(t*C1 - t^2)\ny(t) = 0\n" {
+		t.Errorf("t*y' + y = t^2*y^2: text %q (%v)", out, err)
+	}
+	// An equation that is not Bernoulli has neither field.
+	got = runAlgebraOK(t, "dsolve", "y' = -2*y", "y", "t", "--output", "json")
+	if len(got.Singular) != 0 || len(got.Conditions) != 0 {
+		t.Errorf("y' = -2*y: %+v", got)
+	}
+}
+
+// TestAlgebraCLIDSolveReadableForms: the three results of the task that were correct but hard to
+// read, or not real.
+func TestAlgebraCLIDSolveReadableForms(t *testing.T) {
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"y'' + 9*y = sec(3*t)", "y"}, "C1*cos(3*t) + C2*sin(3*t) + 1/3*t*sin(3*t) - 1/18*cos(3*t)*log(1+tan(3*t)^2)"},
+		{[]string{"4*y'' - y = t - 2 - 5*cos(t) - exp(-t/2)", "y"}, "C1*exp(1/2*t) + C2*exp(-1/2*t) - t + 2 + cos(t) + 1/4*t*exp(-1/2*t)"},
+		{[]string{"v' = 32 - v", "v", "--ic", "v(0) = 0"}, "32 - 32*exp(-t)"},
+	} {
+		args := append(append([]string{"dsolve", tc.args[0], tc.args[1], "t"}, tc.args[2:]...), "--output", "json")
+		if got := runAlgebraOK(t, args...); got.Result != tc.want {
+			t.Errorf("%v: %q, want %q", tc.args, got.Result, tc.want)
+		}
+	}
+}
+
 func TestAlgebraCLIDSolveDeclinesAndErrors(t *testing.T) {
 	// Outside the solver's classes.
 	requireUnsupported(t, "dsolve", "y' = sin(x*y)", "y", "x")
-	requireUnsupported(t, "dsolve", "y'''' - y = 0", "y", "x")
-	requireUnsupported(t, "dsolve", "x^2*y'' + x*y' - y = 0", "y", "x")
+	requireUnsupported(t, "dsolve", "y''''' - y' - y = 0", "y", "x")
+	requireUnsupported(t, "dsolve", "x^2*y'' + x*y' + (x^2 - 1)*y = 0", "y", "x")
 	requireUnsupported(t, "dsolve", "y = 2*t", "y", "t")
-	// More conditions than constants.
+	// More conditions than constants, and no solution satisfies both.
 	requireUnsupported(t, "dsolve", "y' = -2*y", "y", "t", "--ic", "y(0) = 1", "--ic", "y'(0) = 5")
 	// The name of the arbitrary constant is taken.
 	requireUnsupported(t, "dsolve", "y' = C1*y", "y", "t")
@@ -424,4 +509,63 @@ func TestAlgebraCLINewOperationsHelp(t *testing.T) {
 	if c.Flags().Lookup("ic") == nil {
 		t.Error("dsolve has no --ic flag")
 	}
+}
+
+// dsolve beyond constant coefficients: Euler-Cauchy equations, reduction of order with
+// --known, a general quartic factor, and linear systems with --vars.
+func TestAlgebraCLIDSolveExtensions(t *testing.T) {
+	for _, tc := range []struct {
+		args           []string
+		result, family string
+		order          int
+	}{
+		{[]string{"t^2*y'' - 5*t*y' + 9*y = 0"}, "C1*t^3 + C2*t^3*log(t)", "euler_cauchy_linear", 2},
+		{[]string{"t^3*y''' - 3*t^2*y'' + 6*t*y' - 6*y = t^4*log(t)"}, "C1*t^3 + C2*t^2 + C3*t + 1/6*t^4*log(t) - 11/36*t^4", "euler_cauchy_linear", 3},
+		{[]string{"t^3*y''' - 3*t^2*y'' + 6*t*y' - 6*y = 0", "--ic", "y(1) = 2", "--ic", "y'(1) = 1", "--ic", "y''(1) = -4"}, "-t^3 + t^2 + 2*t", "euler_cauchy_linear", 3},
+		{[]string{"(t^2 - t)*y'' - t*y' + y = 0", "--known", "t"}, "t*C1 + (log(t)*t + 1)*C2", "reduction_of_order", 2},
+		{[]string{"y'''' + 4*y''' + 6*y'' + 4*y' + 5*y = 0"}, "C1*cos(t) + C2*sin(t) + C3*exp(-2*t)*cos(t) + C4*exp(-2*t)*sin(t)", "constant_coefficient_linear", 4},
+	} {
+		args := append(append([]string{"dsolve", tc.args[0], "y", "t"}, tc.args[1:]...), "--output", "json")
+		got := runAlgebraOK(t, args...)
+		if got.Result != tc.result || got.Family != tc.family || got.Order == nil || *got.Order != tc.order {
+			t.Errorf("%v: %+v, want %q in %s of order %d", tc.args, got, tc.result, tc.family, tc.order)
+		}
+		if tc.family == "euler_cauchy_linear" && strings.Join(got.Conditions, ",") != "t > 0" {
+			t.Errorf("%v: conditions %v, want t > 0", tc.args, got.Conditions)
+		}
+	}
+	got := requireUnsupported(t, "dsolve", "(t^2 - t)*y'' - t*y' + y = 0", "y", "t", "--known", "t^2")
+	if !strings.Contains(got.Error, "could not be confirmed as a solution") {
+		t.Errorf("--known t^2: reason %q", got.Error)
+	}
+
+	// A system: text output is one line per function, and JSON holds one object.
+	text, err := runAlgebraText(t, "dsolve", "x' = -3*x + y", "y' = x - 3*y", "t", "--vars", "x,y")
+	if want := "x(t) = C1*exp(-2*t) - C2*exp(-4*t)\ny(t) = C1*exp(-2*t) + C2*exp(-4*t)"; err != nil || strings.TrimSpace(text) != want {
+		t.Errorf("system text output %q, %v; want %q", text, err, want)
+	}
+	raw, err := runAlgebraText(t, "dsolve", "x' = -y", "y' = x", "t", "--vars", "x,y", "--ic", "x(0) = 1", "--ic", "y(0) = 0", "--output", "json")
+	var system struct {
+		Status    string              `json:"status"`
+		Solutions []map[string]string `json:"solutions"`
+		Variables []string            `json:"variables"`
+		Constants []string            `json:"constants"`
+		Family    string              `json:"family"`
+	}
+	if err != nil || json.Unmarshal([]byte(raw), &system) != nil {
+		t.Fatalf("system JSON output %q, %v", raw, err)
+	}
+	if system.Status != "ok" || len(system.Solutions) != 1 || system.Solutions[0]["x"] != "cos(t)" || system.Solutions[0]["y"] != "sin(t)" ||
+		strings.Join(system.Variables, ",") != "x,y" || len(system.Constants) != 0 || system.Family != "linear_system_constant_coefficients" {
+		t.Errorf("system JSON %+v", system)
+	}
+	if !strings.Contains(raw, `"solutions":[{"x":"cos(t)","y":"sin(t)"}]`) {
+		t.Errorf("the functions are not in the order of --vars: %s", raw)
+	}
+	raw, _ = runAlgebraText(t, "dsolve", "x' = x*y", "y' = x", "t", "--vars", "x,y", "--output", "json")
+	if !strings.Contains(raw, `"status":"unsupported"`) || !strings.Contains(raw, "not linear") {
+		t.Errorf("a nonlinear system: %s", raw)
+	}
+	requireInputError(t, "dsolve", "y' = y", "y")
+	requireInputError(t, "dsolve", "x' = y", "t", "--vars", "")
 }
