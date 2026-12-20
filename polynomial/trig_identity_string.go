@@ -17,7 +17,7 @@ func TrigExpandString(expr, variable string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	parsed = normalizeStandaloneExpr(parsed, variable)
+	parsed = normalizeTrigIdentityExpr(parsed, variable)
 	expanded := fixedPointTrigRewrite(parsed, variable, trigExpandAST)
 	return formatTrigIdentityStandaloneExpr(expanded, variable), nil
 }
@@ -31,7 +31,7 @@ func TrigSimplifyString(expr, variable string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	parsed = normalizeStandaloneExpr(parsed, variable)
+	parsed = normalizeTrigIdentityExpr(parsed, variable)
 	simplified := fixedPointTrigRewrite(parsed, variable, trigSimplifyAST)
 	return formatTrigIdentityStandaloneExpr(simplified, variable), nil
 }
@@ -40,15 +40,25 @@ func formatTrigIdentityStandaloneExpr(expr ast.Expr, variable string) string {
 	if expr == nil {
 		return "0"
 	}
-	cleaned := normalizeStandaloneExpr(rewriteNeutralElements(simplifyOutputAST(cloneExprAST(expr), variable)), variable)
-	return formatExpr(cleaned)
+	return formatExpr(normalizeTrigIdentityExpr(cloneExprAST(expr), variable))
+}
+
+// normalizeTrigIdentityExpr is the cleanup pass of trigsimp and trigexpand. Their output is read
+// as an identity on the real line with principal roots, so it runs the branch-safe modes of the
+// output simplifier and the standalone normalizer: sqrt(1 - cos(u)^2) is |sin u|, not sin u, and
+// (b^p)^q is b^(p*q) only where that is exact (Corless-Jeffrey, The Unwinding Number, p.32,
+// Aslaksen test 2: sqrt(z^2) = z only for arg z in (-pi/2, pi/2]). The radicand may still be
+// simplified under the root (Ferratica-82v4w).
+func normalizeTrigIdentityExpr(expr ast.Expr, variable string) ast.Expr {
+	cleaned := rewriteNeutralElements(simplifyOutputASTMode(expr, variable, true))
+	return normalizeStandaloneExprMode(cleaned, variable, true)
 }
 
 func fixedPointTrigRewrite(expr ast.Expr, variable string, rewrite func(ast.Expr, string) ast.Expr) ast.Expr {
 	current := cloneExprAST(expr)
 	for i := 0; i < 12; i++ {
 		next := rewrite(current, variable)
-		next = normalizeStandaloneExpr(rewriteNeutralElements(simplifyOutputAST(next, variable)), variable)
+		next = normalizeTrigIdentityExpr(next, variable)
 		if ast.FormatS(next) == ast.FormatS(current) {
 			return next
 		}

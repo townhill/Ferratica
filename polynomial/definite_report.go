@@ -1,0 +1,303 @@
+package polynomial
+
+import (
+	"math"
+	"math/cmplx"
+	"strings"
+
+	"ferratica/ast"
+)
+
+// A definite integral with the way its value was established, for callers that must report it
+// (the `defint` command). DefiniteIntegrateString and the int(f, x, a, b) alias of the REPL return
+// the value alone and are unchanged by this file.
+
+// DefiniteIntegralMethod names how the value of a definite integral was established.
+type DefiniteIntegralMethod string
+
+const (
+	// DefiniteMethodCuratedFamily: the integrand and bounds matched a direct definite-integral
+	// family of the curated exact library (definiteIntegrateSpecialCasesStringParsed). No
+	// antiderivative is used.
+	DefiniteMethodCuratedFamily DefiniteIntegralMethod = "curated_family"
+	// DefiniteMethodFTC: F(upper) - F(lower) for a verified antiderivative F, after the structural
+	// rules of definiteFallbackRequiresLimitAnalysis found no possible singularity of the integrand
+	// on the interval and those of definiteAntiderivativeNeedsJumpAnalysis no possible
+	// discontinuity of F there.
+	DefiniteMethodFTC DefiniteIntegralMethod = "ftc"
+	// DefiniteMethodFTCJumpCorrected: F may be discontinuous on the interval; its jumps were located
+	// and subtracted with one-sided limits (definiteIntegralByJumpCorrection).
+	DefiniteMethodFTCJumpCorrected DefiniteIntegralMethod = "ftc_jump_corrected"
+	// DefiniteMethodFTCEntire: F(upper) - F(lower) with symbolic parameters, for an integrand and an
+	// antiderivative that are entire functions of the variable by structure
+	// (definiteExprEntireByStructure). The theorem then holds for every value of the bounds.
+	DefiniteMethodFTCEntire DefiniteIntegralMethod = "ftc_entire"
+)
+
+// DefiniteIntegralReport is the value of a definite integral and how it was established.
+type DefiniteIntegralReport struct {
+	// Value is the exact value, as DefiniteIntegrateString returns it.
+	Value string
+	// Antiderivative is the verified antiderivative the value was computed from. It is empty for
+	// DefiniteMethodCuratedFamily.
+	Antiderivative string
+	Method         DefiniteIntegralMethod
+}
+
+// DefiniteIntegrateReport computes a definite integral as DefiniteIntegrateString does and reports
+// the method. It differs from DefiniteIntegrateString in three guarded ways, all of which only
+// apply here:
+//
+//   - x^n on [0, 1] with a symbolic n not known to exceed -1 is declined
+//     (definiteUnitMonomialExponentUnguarded);
+//   - an integral with symbolic parameters, which DefiniteIntegrateString declines unless a curated
+//     family matches, is answered by endpoint subtraction when the integrand and the antiderivative
+//     are entire in the variable by structure (DefiniteMethodFTCEntire);
+//   - a value from plain endpoint subtraction (DefiniteMethodFTC) is compared with F(upper) -
+//     F(lower) evaluated numerically (definiteEndpointValuesRefute) and with a numerical
+//     quadrature of the integrand (definiteQuadratureRefutes), and declined on a clear
+//     disagreement with either. The rules that look for a discontinuity of the antiderivative are
+//     structural and know a fixed list of constructs, and the simplifier of the difference does
+//     not keep to principal branches everywhere, so these are a second line of defence. They can
+//     only reject: agreement proves nothing.
+func DefiniteIntegrateReport(expr, variable, lower, upper string) (*DefiniteIntegralReport, error) {
+	report := &DefiniteIntegralReport{}
+	value, err := definiteIntegrateReported(expr, variable, lower, upper, NoOpTracer{}, nil, report)
+	if err != nil {
+		return nil, err
+	}
+	report.Value = value
+	return report, nil
+}
+
+// definiteUnitMonomialExponentUnguarded reports whether the integral is x^n on [0, 1] with an
+// exponent that is not a number and not known to exceed -1. tryDefiniteUnitMonomialRecurrence
+// answers 1/(n+1) for it without that condition, which is the convention of the REPL (and pinned
+// by TestDefiniteIntegrateString_UnitMonomialRecurrence); for n <= -1 the integral diverges, so
+// DefiniteIntegrateReport declines where the condition is not established. The other families
+// with a symbolic order check their conditions against the assumptions themselves (see
+// tryDefiniteBetaFamily).
+func definiteUnitMonomialExponentUnguarded(parsed ast.Expr, variable, lower, upper string) bool {
+	if !isZeroBound(lower) || !isOneBound(upper) {
+		return false
+	}
+	pow, ok := parsed.(*ast.BinaryExpr)
+	if !ok || pow == nil || pow.Op != ast.BinaryPow || !isSymbol(pow.Left, variable) || containsSymbolName(pow.Right, variable) {
+		return false
+	}
+	if _, isRat := asRatDefinite(pow.Right); isRat {
+		return false
+	}
+	return !isGreaterThanMinusOneDefiniteExpr(pow.Right)
+}
+
+// definiteExprEntireByStructure reports whether expr is an entire function of the variable for
+// every value of its other symbols, by structure alone:
+//
+//   - a number or a symbol;
+//   - a sum, difference or product of such expressions, and a quotient of one by a nonzero
+//     rational number;
+//   - a nonnegative integer power of one;
+//   - exp, sin, cos, sinh or cosh of one.
+//
+// Anything else is not claimed: a division by a parameter (exp(a*x)/a is not defined at a = 0), a
+// fractional or symbolic power, and every other function.
+func definiteExprEntireByStructure(expr ast.Expr) bool {
+	switch t := expr.(type) {
+	case *ast.NumberLiteral:
+		return t != nil
+	case *ast.Symbol:
+		return t != nil && !isInfiniteBound(t.Name)
+	case *ast.UnaryExpr:
+		return t != nil && (t.Op == ast.UnaryPlus || t.Op == ast.UnaryMinus) && definiteExprEntireByStructure(t.Expr)
+	case *ast.BinaryExpr:
+		if t == nil {
+			return false
+		}
+		switch t.Op {
+		case ast.BinaryAdd, ast.BinarySub, ast.BinaryMul:
+			return definiteExprEntireByStructure(t.Left) && definiteExprEntireByStructure(t.Right)
+		case ast.BinaryDiv:
+			den, ok := asRatDefinite(t.Right)
+			return ok && den.Sign() != 0 && definiteExprEntireByStructure(t.Left)
+		case ast.BinaryPow:
+			_, ok := definiteNonNegativeInteger(t.Right)
+			return ok && definiteExprEntireByStructure(t.Left)
+		}
+	case *ast.CallExpr:
+		if t == nil || t.Callee == nil || len(t.Args) != 1 {
+			return false
+		}
+		switch strings.ToLower(strings.TrimSpace(t.Callee.Name)) {
+		case "exp", "sin", "cos", "sinh", "cosh":
+			return definiteExprEntireByStructure(t.Args[0])
+		}
+	}
+	return false
+}
+
+// definiteQuadratureMaxEvaluations bounds the integrand evaluations of definiteQuadratureRefutes.
+// Past it nothing is concluded.
+const definiteQuadratureMaxEvaluations = 20000
+
+// definiteQuadratureRefutes reports whether value clearly disagrees with an adaptive quadrature of
+// the integrand between the bounds. The integrand and the value are evaluated on principal
+// branches by the answer evaluator (answer_numeric_eval.go), the integrand exactly as written, and
+// both may be complex: x^(1/3) on [-1, 1] is integrated as the principal cube root, which is what
+// the numeric value of the result is computed with. Nothing is concluded, and false is returned,
+// when a bound is not a real number the evaluator can compute, when the value or the integrand at
+// a sample point is not a finite number it can compute, or when the quadrature does not converge
+// within its budget (definiteAdaptiveGauss).
+func definiteQuadratureRefutes(integrand, variable string, lowerExpr, upperExpr ast.Expr, value string) bool {
+	constant := func(text string) (complex128, bool) {
+		ev, err := NewAnswerEvaluator(text, "")
+		if err != nil {
+			return 0, false
+		}
+		return definiteFiniteValue(ev.Eval(map[string]complex128{}))
+	}
+	realConstant := func(text string) (float64, bool) {
+		z, ok := constant(text)
+		if !ok || math.Abs(imag(z)) > 1e-12*(1+math.Abs(real(z))) {
+			return 0, false
+		}
+		return real(z), true
+	}
+	lo, okLo := realConstant(ast.Format(lowerExpr))
+	hi, okHi := realConstant(ast.Format(upperExpr))
+	exact, okValue := constant(value)
+	if !okLo || !okHi || !okValue {
+		return false
+	}
+	flip := complex(1, 0)
+	if lo > hi {
+		lo, hi, flip = hi, lo, -1
+	}
+	ev, err := NewAnswerEvaluator(integrand, variable)
+	if err != nil {
+		return false
+	}
+	approx, ok := definiteAdaptiveGauss(func(t float64) (complex128, bool) {
+		return definiteFiniteValue(ev.Eval(map[string]complex128{variable: complex(t, 0)}))
+	}, lo, hi)
+	if !ok {
+		return false
+	}
+	approx *= flip
+	return cmplx.Abs(exact-approx) > 1e-4*(1+cmplx.Abs(approx))
+}
+
+// definiteEndpointValuesRefute reports whether value clearly differs from F(upper) - F(lower)
+// evaluated numerically on principal branches, F being the antiderivative as it was printed. The
+// value is that difference after the simplifier has worked on it, and the simplifier does not keep
+// to principal branches everywhere: it rewrites (-1)^(4/3) to 1, the real cube root, where the
+// evaluator and the integrand x^(1/3) mean exp(4*pi*i/3). Nothing is concluded, and false is
+// returned, when a bound, the value or F at a bound has no finite value the evaluator can compute
+// (arcsin at 1 is a branch point it declines).
+func definiteEndpointValuesRefute(primitive, variable string, lowerExpr, upperExpr ast.Expr, value string) bool {
+	constant := func(text string) (complex128, bool) {
+		ev, err := NewAnswerEvaluator(text, "")
+		if err != nil {
+			return 0, false
+		}
+		return definiteFiniteValue(ev.Eval(map[string]complex128{}))
+	}
+	lo, okLo := constant(ast.Format(lowerExpr))
+	hi, okHi := constant(ast.Format(upperExpr))
+	exact, okValue := constant(value)
+	ev, err := NewAnswerEvaluator(primitive, variable)
+	if !okLo || !okHi || !okValue || err != nil {
+		return false
+	}
+	atHi, okHi := definiteFiniteValue(ev.Eval(map[string]complex128{variable: hi}))
+	atLo, okLo := definiteFiniteValue(ev.Eval(map[string]complex128{variable: lo}))
+	if !okHi || !okLo {
+		return false
+	}
+	return cmplx.Abs(exact-(atHi-atLo)) > 1e-8*(1+cmplx.Abs(atHi)+cmplx.Abs(atLo))
+}
+
+// definiteAdaptiveGauss integrates a complex-valued f over [lo, hi]: the 4-point Gauss-Legendre
+// rule on 16 equal panels, each bisected until the rule on a panel and on its two halves agree to
+// 1e-9 (relative to the first estimate of the whole integral). The tolerance is not divided with
+// the depth, so the error is at most that tolerance times the number of final panels, far below
+// what definiteQuadratureRefutes compares against. The rule has no node at an end or at the middle
+// of a panel, so the bounds and the points that halve the interval repeatedly are never evaluated;
+// a kink (abs(x) at 0) or a branch point (x^(1/3) at 0) inside the interval costs a few dozen
+// bisections around it. ok = false when f has no value at a node, or when the evaluation budget or
+// the depth limit is reached first.
+func definiteAdaptiveGauss(f func(float64) (complex128, bool), lo, hi float64) (complex128, bool) {
+	nodes, weights, err := gaussianTable(4)
+	if err != nil {
+		return 0, false
+	}
+	evaluations := 0
+	rule := func(a, b float64) (complex128, bool) {
+		var sum complex128
+		for i, node := range nodes {
+			evaluations++
+			if evaluations > definiteQuadratureMaxEvaluations {
+				return 0, false
+			}
+			z, ok := f((a+b)/2 + node*(b-a)/2)
+			if !ok {
+				return 0, false
+			}
+			sum += complex(weights[i], 0) * z
+		}
+		return sum * complex((b-a)/2, 0), true
+	}
+	const panels = 16
+	h := (hi - lo) / panels
+	coarse := make([]complex128, panels)
+	var estimate complex128
+	for k := range coarse {
+		var ok bool
+		if coarse[k], ok = rule(lo+float64(k)*h, lo+float64(k+1)*h); !ok {
+			return 0, false
+		}
+		estimate += coarse[k]
+	}
+	tolerance := 1e-9 * (1 + cmplx.Abs(estimate))
+	var refine func(a, b float64, whole complex128, depth int) (complex128, bool)
+	refine = func(a, b float64, whole complex128, depth int) (complex128, bool) {
+		mid := (a + b) / 2
+		left, okLeft := rule(a, mid)
+		right, okRight := rule(mid, b)
+		if !okLeft || !okRight {
+			return 0, false
+		}
+		if cmplx.Abs(left+right-whole) <= tolerance {
+			return left + right, true
+		}
+		if depth == 0 {
+			return 0, false
+		}
+		left, okLeft = refine(a, mid, left, depth-1)
+		right, okRight = refine(mid, b, right, depth-1)
+		return left + right, okLeft && okRight
+	}
+	var total complex128
+	for k := range coarse {
+		part, ok := refine(lo+float64(k)*h, lo+float64(k+1)*h, coarse[k], 40)
+		if !ok {
+			return 0, false
+		}
+		total += part
+	}
+	return total, true
+}
+
+// definiteFiniteValue is the value of an evaluation as a complex128, and ok = false for an error
+// or a value that is not finite.
+func definiteFiniteValue(v AnswerValue) (complex128, bool) {
+	if v.Err != "" || v.Re == nil || v.Im == nil {
+		return 0, false
+	}
+	re, _ := v.Re.Float64()
+	im, _ := v.Im.Float64()
+	if math.IsNaN(re) || math.IsInf(re, 0) || math.IsNaN(im) || math.IsInf(im, 0) {
+		return 0, false
+	}
+	return complex(re, im), true
+}

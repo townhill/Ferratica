@@ -16,12 +16,18 @@ func LaplaceString(expr, timeVar, transformVar string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	raw := parsed
 	parsed = normalizeStandaloneExpr(parsed, timeVar)
 	out, err := laplaceExprString(parsed, timeVar, transformVar)
 	if err != nil {
 		return "", err
 	}
-	return normalizeLaplaceRepeatedDenominatorDisplay(out, transformVar), nil
+	out = normalizeLaplaceRepeatedDenominatorDisplay(out, transformVar)
+	// Ferratica-xxn1u: a generated name (t1, cexp2) must never reach the caller.
+	if err := laplaceCheckAnswerSymbols(out, []ast.Expr{raw, parsed}, transformVar); err != nil {
+		return "", err
+	}
+	return out, nil
 }
 
 // InverseLaplaceString computes a supported symbolic inverse one-sided Laplace transform.
@@ -61,6 +67,14 @@ func laplaceExprString(expr ast.Expr, timeVar, transformVar string) (string, err
 	if out, ok, err := laplaceAdditive(expr, timeVar, transformVar); ok {
 		return out, err
 	}
+	// Ferratica-xxn1u: steps and absolute values are first reduced to their values on
+	// t > 0; the shift theorem below then sees only H(t-c) with c > 0.
+	if out, ok, err := laplaceStepSupportRule(expr, timeVar, transformVar); ok {
+		return out, err
+	}
+	if out, ok, err := laplaceAbsRule(expr, timeVar, transformVar); ok {
+		return out, err
+	}
 	if out, ok := laplaceDeltaRule(expr, timeVar, transformVar); ok {
 		return out, nil
 	}
@@ -88,8 +102,14 @@ func laplaceExprString(expr ast.Expr, timeVar, transformVar string) (string, err
 	if out, ok := laplaceTable(expr, timeVar, transformVar); ok {
 		return out, nil
 	}
+	if out, ok := laplaceSpecialTable(expr, timeVar, transformVar); ok {
+		return out, nil
+	}
 	if out, ok := laplaceAbstractFunction(expr, timeVar, transformVar); ok {
 		return out, nil
+	}
+	if out, ok, err := laplaceCanonicalRationalRule(expr, timeVar, transformVar); ok {
+		return out, err
 	}
 	return "", fmt.Errorf("laplace currently supports linear combinations of tables, shifts, t-multiplication, supported derivative/integral/convolution forms, and simple abstract calls")
 }
@@ -464,6 +484,10 @@ func laplaceAbstractFunction(expr ast.Expr, timeVar, transformVar string) (strin
 	if !ok || arg == nil || arg.Name != timeVar {
 		return "", false
 	}
+	// Ferratica-xxn1u: L_f(s) names the transform of an unknown f only.
+	if transformKnowsFunction(call.Callee.Name) {
+		return "", false
+	}
 	return "L_" + call.Callee.Name + "(" + transformVar + ")", true
 }
 
@@ -784,8 +808,14 @@ func differentiateTransformString(expr, variable string, order int) (string, err
 }
 
 func normalizeLaplaceRepeatedDenominatorDisplay(expr, variable string) string {
-	rf, _, err := parseStandaloneRational(expr, variable)
+	rf, builder, err := parseStandaloneRational(expr, variable)
 	if err != nil || rf == nil || rf.Den == nil || rf.Num == nil {
+		return expr
+	}
+	// Ferratica-xxn1u: with a tower variable or a named constant in the field (exp(-s) as
+	// t1, exp(-1) as cexp2, pi as c1) the polynomials below print those generated names, so the
+	// regrouping applies only to a rational function of the symbols as typed.
+	if builder == nil || len(builder.VarToExpr) > 0 {
 		return expr
 	}
 	denPoly, err := polyMVToPolyOverFieldByVar(rf.Den, variable)

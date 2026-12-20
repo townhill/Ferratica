@@ -118,6 +118,13 @@ func definiteIntegrateSpecialOnlyInternal(expr, variable, lower, upper string, t
 }
 
 func definiteIntegrateAliasStringInternal(expr, variable, lower, upper string, tracer Tracer, richTracer *RichConsoleTracer) (string, error) {
+	return definiteIntegrateReported(expr, variable, lower, upper, tracer, richTracer, nil)
+}
+
+// definiteIntegrateReported is definiteIntegrateAliasStringInternal, and with a non-nil report it
+// also records the method and the antiderivative and applies the guarded differences of
+// DefiniteIntegrateReport (definite_report.go). With a nil report it is unchanged.
+func definiteIntegrateReported(expr, variable, lower, upper string, tracer Tracer, richTracer *RichConsoleTracer, report *DefiniteIntegralReport) (string, error) {
 	variable = normalizeStandaloneVariable(variable, "x")
 	if tracer == nil {
 		tracer = NoOpTracer{}
@@ -163,6 +170,10 @@ func definiteIntegrateAliasStringInternal(expr, variable, lower, upper string, t
 	}
 
 	tracer.PushSection("Method Selection")
+	if report != nil && definiteUnitMonomialExponentUnguarded(parsed, variable, lower, upper) {
+		tracer.PopSection()
+		return "", fmt.Errorf("definite integration of %s^n on [0, 1] is 1/(n+1) only for n > -1, which is not established for this symbolic exponent", variable)
+	}
 	if direct, ok, err := definiteIntegrateSpecialCasesStringParsed(parsed, variable, lower, upper, upperExpr); err != nil {
 		tracer.PopSection()
 		return "", err
@@ -172,6 +183,9 @@ func definiteIntegrateAliasStringInternal(expr, variable, lower, upper string, t
 		if richTracer != nil {
 			richTracer.PrintDefiniteIntegralResult(expr, variable, lower, upper, direct)
 		}
+		if report != nil {
+			report.Method = DefiniteMethodCuratedFamily
+		}
 		return direct, nil
 	}
 	tracer.AddStep("Strategy", "No direct definite-integral family matched; fall back to a verified symbolic antiderivative and endpoint subtraction.", "F(b) - F(a)")
@@ -180,11 +194,19 @@ func definiteIntegrateAliasStringInternal(expr, variable, lower, upper string, t
 	if isInfiniteBound(lower) || isInfiniteBound(upper) {
 		return "", fmt.Errorf("definite integration unsupported for these bounds")
 	}
+	// With symbolic parameters the rules below cannot place a singularity or a jump. Endpoint
+	// subtraction is still the integral, for every value of the bounds, when the integrand and the
+	// antiderivative are entire in the variable; only DefiniteIntegrateReport takes that route.
+	entireRoute := false
 	if definiteFallbackHasSymbolicParameters(variable, parsed, lowerExpr, upperExpr) {
+		entireRoute = report != nil && definiteExprEntireByStructure(parsed) &&
+			!definiteExprNamesInfinity(lowerExpr) && !definiteExprNamesInfinity(upperExpr)
+	}
+	if !entireRoute && definiteFallbackHasSymbolicParameters(variable, parsed, lowerExpr, upperExpr) {
 		tracer.AddStep("Outcome", "The FTC endpoint-substitution fallback is only used for parameter-free finite integrals; symbolic parameters need a guarded direct theorem or explicit assumptions.", "unsupported")
 		return "", fmt.Errorf("definite integration fallback does not support symbolic parameters without a matched guarded formula")
 	}
-	if definiteFallbackRequiresLimitAnalysis(parsed, variable, lowerExpr, upperExpr) {
+	if !entireRoute && definiteFallbackRequiresLimitAnalysis(parsed, variable, lowerExpr, upperExpr) {
 		tracer.AddStep("Outcome", "Endpoint substitution would require one-sided limit or singularity analysis before the Fundamental Theorem of Calculus can be applied.", "unsupported")
 		return "", fmt.Errorf("definite integration requires limit/singularity analysis for this integrand")
 	}
@@ -208,11 +230,19 @@ func definiteIntegrateAliasStringInternal(expr, variable, lower, upper string, t
 	}
 	tracer.AddStep("Antiderivative", "Verified symbolic antiderivative selected for endpoint evaluation.", outcome.Formatted)
 	tracer.PopSection()
+	if report != nil {
+		report.Antiderivative = outcome.Formatted
+	}
+	if entireRoute {
+		if primitive, perr := parseStandaloneExpr(outcome.Formatted); perr != nil || !definiteExprEntireByStructure(primitive) {
+			return "", fmt.Errorf("definite integration fallback does not support symbolic parameters without a matched guarded formula")
+		}
+	}
 
 	// F(b) - F(a) needs F continuous on the whole interval. Where it may not be, the jumps are
 	// located and corrected with one-sided limits, or the integral is declined
 	// (definite_jump_corrected.go, Ferratica-jv44s).
-	if primitive, perr := parseStandaloneExpr(outcome.Formatted); perr == nil && definiteAntiderivativeNeedsJumpAnalysis(primitive, variable, lowerExpr, upperExpr) {
+	if primitive, perr := parseStandaloneExpr(outcome.Formatted); !entireRoute && perr == nil && definiteAntiderivativeNeedsJumpAnalysis(primitive, variable, lowerExpr, upperExpr) {
 		tracer.PushSection("Evaluate Endpoints")
 		result, ok := definiteIntegralByJumpCorrection(expr, outcome.Formatted, variable, lowerExpr, upperExpr, tracer)
 		if !ok {
@@ -225,34 +255,61 @@ func definiteIntegrateAliasStringInternal(expr, variable, lower, upper string, t
 		if richTracer != nil {
 			richTracer.PrintDefiniteIntegralResult(expr, variable, lower, upper, result)
 		}
+		if report != nil {
+			report.Method = DefiniteMethodFTCJumpCorrected
+		}
 		return result, nil
 	}
 
 	tracer.PushSection("Evaluate Endpoints")
-	upperValue, err := substituteSingleVarIntoString(outcome.Formatted, variable, upperExpr)
+	// Principal branches at the endpoints, not real odd roots (Ferratica-2je1n).
+	upperValue, err := definiteEndpointValueBranchSafe(outcome.Formatted, variable, upperExpr)
 	if err != nil {
 		tracer.PopSection()
 		return "", fmt.Errorf("upper endpoint evaluation failed: %w", err)
 	}
-	lowerValue, err := substituteSingleVarIntoString(outcome.Formatted, variable, lowerExpr)
+	lowerValue, err := definiteEndpointValueBranchSafe(outcome.Formatted, variable, lowerExpr)
 	if err != nil {
 		tracer.PopSection()
 		return "", fmt.Errorf("lower endpoint evaluation failed: %w", err)
 	}
 	tracer.AddStep("Upper endpoint", fmt.Sprintf("Substituted %s = %s into F(%s).", variable, ast.Format(upperExpr), variable), upperValue)
 	tracer.AddStep("Lower endpoint", fmt.Sprintf("Substituted %s = %s into F(%s).", variable, ast.Format(lowerExpr), variable), lowerValue)
-	result, err := subtractStandaloneStrings(upperValue, lowerValue, variable)
+	result, err := definiteSubtractBranchSafe(upperValue, lowerValue, variable)
 	if err != nil {
 		tracer.PopSection()
 		return "", fmt.Errorf("endpoint subtraction failed: %w", err)
 	}
 	tracer.AddStep("Difference", "Applied the Fundamental Theorem of Calculus: F(upper) - F(lower).", result)
 	tracer.PopSection()
+	if report != nil {
+		report.Method = DefiniteMethodFTC
+		if entireRoute {
+			report.Method = DefiniteMethodFTCEntire
+		} else if definiteEndpointValuesRefute(outcome.Formatted, variable, lowerExpr, upperExpr, result) {
+			return "", fmt.Errorf("definite integration declined: the simplified value differs from F(upper) - F(lower) evaluated on principal branches, so it is not reported")
+		} else if definiteQuadratureRefutes(expr, variable, lowerExpr, upperExpr, result) {
+			return "", fmt.Errorf("definite integration declined: the value F(upper) - F(lower) disagrees with a numerical quadrature of the integrand, so the antiderivative is not continuous on the interval or is on another branch there")
+		}
+	}
 
 	if richTracer != nil {
 		richTracer.PrintDefiniteIntegralResult(expr, variable, lower, upper, result)
 	}
 	return result, nil
+}
+
+// definiteExprNamesInfinity reports whether a bound mentions one of the names of infinity
+// (isInfiniteBound) inside a larger expression, such as oo + 1.
+func definiteExprNamesInfinity(expr ast.Expr) bool {
+	symbols := make(map[string]bool)
+	collectSymbolNames(expr, symbols)
+	for name := range symbols {
+		if isInfiniteBound(name) {
+			return true
+		}
+	}
+	return false
 }
 
 func integrationOutcomeStatusText(outcome *IntegrationOutcome) string {

@@ -2255,7 +2255,10 @@ func normalizeForVerification(expr ast.Expr, variable string) ast.Expr {
 	expr = rewriteSqrtQuotientForVar(expr, variable)
 	expr = rewriteCbrtCallsToPowers(expr)
 	expr = rewriteNestedRationalPowers(expr)
-	expr = rewriteInverseHyperbolicLogForms(expr)
+	// (1/2)*log((1+u)/(1-u)) is not rewritten to arctanh(u) (rewriteInverseHyperbolicLogForms): the
+	// two differ by i*pi for real u > 1, and with the rewrite x*((1/2)*log((1+x)/(1-x))) + ... was
+	// certified as an antiderivative of arctanh(x), whose conjugate it differentiates to there
+	// (Ferratica-ry8rt).
 	expr = rewriteTrigInverseTrigCompositions(expr)
 	expr = simplifyPythagoreanIdentityAST(expr, variable)
 	expr = rewriteCommonNegatedQuotientsForVerification(expr)

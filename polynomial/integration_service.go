@@ -3814,7 +3814,9 @@ func normalizeIntegrationServiceASTWith(parsed ast.Expr, variable string, square
 	if squareClassMerge {
 		parsed = rewriteRadicalProductSquareClass(parsed, variable)
 	}
-	parsed = rewriteInverseHyperbolicLogForms(parsed)
+	// (1/2)*log((1+u)/(1-u)) is NOT rewritten to arctanh(u) here (rewriteInverseHyperbolicLogForms):
+	// the principal logarithm is the conjugate of 2*arctanh(u) for real u > 1, and the builder now
+	// prints the two differently (builder_atanh_display_ry8rt.go, Ferratica-ry8rt).
 	parsed = rewriteTrigInverseTrigCompositions(parsed)
 	parsed = rewriteInverseTrigCofunctionIdentities(parsed)
 	parsed = simplifyPythagoreanIdentityAST(parsed, variable)

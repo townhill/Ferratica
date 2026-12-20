@@ -178,15 +178,9 @@ func LaplaceTransformIntegralOperatorString(expr, transformVar, timeVar string) 
 }
 
 func laplaceDeltaRule(expr ast.Expr, timeVar, transformVar string) (string, bool) {
-	shift, ok := matchDeltaShift(expr, timeVar)
-	if !ok {
-		return "", false
-	}
-	if isZeroStandaloneExpr(shift) {
-		return "1", true
-	}
-	shiftText := simplifyStandaloneFormattedExpr(shift, timeVar)
-	return "exp(-(" + shiftText + ")*" + transformVar + ")", true
+	// Ferratica-xxn1u: an impulse left of the origin is outside [0, oo), and a scaled
+	// argument carries 1/|a| (laplace_step_xxn1u.go).
+	return laplaceImpulseTransform(expr, timeVar, transformVar)
 }
 
 func inverseLaplaceDistributionShift(expr ast.Expr, transformVar, timeVar string) (string, bool, error) {
@@ -303,26 +297,6 @@ func inverseLaplaceTransformIntegralFromBase(base ast.Expr, transformVar, timeVa
 		return "", err
 	}
 	return "((" + baseOut + "))/(" + timeVar + ")", nil
-}
-
-func matchDeltaShift(expr ast.Expr, timeVar string) (ast.Expr, bool) {
-	call, ok := expr.(*ast.CallExpr)
-	if !ok || call == nil || call.Callee == nil || len(call.Args) != 1 {
-		return nil, false
-	}
-	name := strings.ToLower(strings.TrimSpace(call.Callee.Name))
-	if name != "delta" && name != "dirac" && name != "impulse" {
-		return nil, false
-	}
-	arg := normalizeStandaloneExpr(cloneExprAST(call.Args[0]), timeVar)
-	if sym, ok := arg.(*ast.Symbol); ok && sym != nil && sym.Name == timeVar {
-		return zeroExprAST(), true
-	}
-	a, b, ok := affineCoeff(arg, timeVar)
-	if !ok || a.Cmp(big.NewRat(1, 1)) != 0 {
-		return nil, false
-	}
-	return ast.NewNumberLiteral(new(big.Rat).Neg(b)), true
 }
 
 func polynomialPartToDistributionString(poly *PolyOverField, _ string, timeVar string, shift ast.Expr) (string, error) {

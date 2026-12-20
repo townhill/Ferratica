@@ -241,6 +241,12 @@ Some points to keep in mind:
 
 ```text
 ferratica integrate [expression] [variable] [flags]
+ferratica defint [expression] [variable] [a] [b] [flags]
+ferratica nsolve ["lhs = rhs"] [x] [--start x0 | --interval a,b]
+ferratica nintegrate [expression] [x] [a] [b]
+ferratica inverse|rref|nullspace|charpoly|eigenvectors --matrix "[[..],[..]]"
+ferratica linsolve --matrix "[[..],[..]]" --rhs "[..]"
+ferratica solve [equation]... --vars x,y
 ferratica repl
 ferratica demo
 ferratica completion [bash|zsh|fish|powershell]
@@ -332,6 +338,174 @@ TOWER      K₀ = ℚ(x), D = d/dx.
              Output ∫f dx = (x - 1)*t1
 [...]
 ```
+
+### `defint`
+
+`defint` computes a definite integral. The bounds are expressions: numbers, constants such as `pi/2`, a symbol, or `oo` and `-oo`.
+
+```console
+$ ./ferratica defint "sqrt(1+4*x^2)" x 0 1
+(1/4)*log(sqrt(5) + 2) + (1/2)*sqrt(5)
+```
+
+A bound that starts with a minus sign goes after `--`, and flags may come before it:
+
+```console
+$ ./ferratica defint "abs(x)" x --output json -- -1 2
+{"command":"defint","value":{"re":"2.500000000000000000000000e+00","im":"0.0"},"input":["abs(x)","x","-1","2"],"status":"ok","result":"5/2","antiderivative":"(1/2)*x*abs(x)","method":"ftc","elapsed_seconds":0.003,"version":"v0.1.5"}
+```
+
+A value is printed only when it is established. Otherwise the integral is declined, with the reason, and the exit status is still 0:
+
+```console
+$ ./ferratica defint "1/x^2" x -- -1 1
+unsupported: definite integration requires limit/singularity analysis for this integrand
+```
+
+Declining says nothing about the integral: it may converge or diverge. `--output json` prints one object with these fields:
+
+| Field | Meaning |
+|---|---|
+| `input` | The four arguments |
+| `status` | `ok`; `unsupported` when the integral is declined; `error` when an argument cannot be read (exit status 1) |
+| `result` | The exact value, in the input syntax. Empty unless the status is `ok` |
+| `value` | The numeric value, `{"re": "...", "im": "..."}` with 25 significant digits, as `evalf` prints it. Absent when the result has a free symbol or a function `evalf` cannot evaluate, such as `arcsin(1)` |
+| `antiderivative` | The verified antiderivative the value was computed from. Absent for the method `curated_family` |
+| `method` | How the value was established (below) |
+| `error` | The reason, for `unsupported` and `error` |
+| `elapsed_seconds`, `version` | As for `integrate` |
+
+| `method` | Meaning |
+|---|---|
+| `curated_family` | The integrand and bounds matched a definite-integral family of the exact library. Most answered integrals over `[0, oo)` are of this kind |
+| `ftc` | `F(b) - F(a)`, after structural rules found no possible singularity of the integrand and no possible discontinuity of the antiderivative `F` on the interval. The value was also compared with a numerical quadrature of the integrand, which can only reject it |
+| `ftc_jump_corrected` | `F` may jump inside the interval. Every jump was located and subtracted with one-sided limits, and the value agreed with a numerical quadrature |
+| `ftc_entire` | `F(b) - F(a)` with symbolic parameters, for an integrand and antiderivative that are entire in the variable (polynomials, `exp`, `sin`, `cos`, `sinh`, `cosh`). The formula then holds for every value of the bounds |
+
+These are declined:
+
+- a possible singularity of the integrand on the interval: a divisor that may vanish, a logarithm of a possibly non-positive argument, or `tan`, `cot`, `sec` or `csc` of the variable. This includes convergent cases such as `1/sqrt(x)` on `[0, 1]`;
+- a divisor that depends on the variable, when a bound is not a rational number, for example `1/(2+cos(x))` on `[0, 2*pi]`;
+- an antiderivative whose discontinuities cannot all be located, for example one written with `tan(x/2)`;
+- an infinite bound, unless a family of the exact library matches: `exp(-x)` on `[0, oo)` is answered, and `1/(1+x^2)` or `exp(-x^2)` over an infinite range is not;
+- symbolic parameters outside the entire case, for example `exp(a*x)` on `[0, 1]`, whose antiderivative divides by `a`;
+- an integrand with no verified antiderivative;
+- a value that disagrees with a numerical check. Real odd roots are the known case: `x^(1/3)` on `[-1, 1]` is declined, because the numeric values use the principal (complex) cube root of a negative number.
+
+`--time-limit` stops a computation that has not finished (20 seconds unless given; `0` means no limit). The integral is then `unsupported`.
+
+### Numeric answers: `nsolve` and `nintegrate`
+
+When there is no exact answer, these two commands give a numeric one. Both print text by default and one JSON object with `--output json`. A number is printed only when the method established it; otherwise the status is `unsupported` and the reason is given.
+
+`nsolve` finds roots of an equation in one unknown. The equation may contain no other symbol.
+
+```console
+$ ./ferratica nsolve "x^5-x-1" x --start 1
+[1.1673039782614187]
+$ ./ferratica nsolve "cos(x) = x" x --interval 0,1
+[0.7390851332151607]
+$ ./ferratica nsolve "x^5-x-1" x
+[1.1673039782614187, -0.7648844336005848 - 0.35247154603172626*i, -0.7648844336005848 + 0.35247154603172626*i, 0.18123244446987538 - 1.0839541013177107*i, 0.18123244446987538 + 1.0839541013177107*i]
+$ ./ferratica nsolve "x^2+1 = 0" x --start 1
+unsupported: Newton's iteration from 1 stopped at x = 0, where |f| = 1 and the function does not change sign; the derivative vanishes there: no real root was established from this starting value
+```
+
+| Form | Method | What is established |
+| --- | --- | --- |
+| `--start x0` | `newton`: Newton's iteration, each step halved until \|f\| decreases | The point it stops at is printed only if f is zero there, or f changes sign next to it (the sign change is then bisected), or f touches zero without changing sign (a root of even multiplicity). |
+| `--interval a,b` | `bisection`, down to two neighbouring float64 numbers | f has opposite signs at a and b, and the sign change is checked not to be a pole or a jump. For a continuous f this locates a root to the last digit of float64. |
+| neither | `polynomial-roots`: every root, real and complex, of a polynomial of degree at most 18 with numeric coefficients | As many roots as the degree, pairwise separated, each with a residual below 2^-190 of the size of the polynomial's terms at 256 bits. These are numerical checks, not a proved enclosure of each root. A repeated root is declined. |
+
+The JSON object has `solutions` (the roots as strings), `roots` (each root as `{"re", "im"}`), `method`, `iterations`, `residual` (the largest \|f\| at the numbers printed, as measured) and `converged`, which is true for every result printed.
+
+`nintegrate`, or `nint` for short, integrates over a finite interval. The bounds are expressions with a real value, and a negative bound goes after `--`.
+
+```console
+$ ./ferratica nintegrate "exp(-x^2)*cos(x^3)" x 0 "pi^(1/3)"
+0.701565695632942
+$ ./ferratica nint "sin(x)/x" x 0 1
+0.946083070367183
+$ ./ferratica nintegrate "exp(x)" x -- -1 1
+2.3504023872876
+$ ./ferratica nintegrate "1/x" x -- -1 1
+unsupported: the integrand has no real value at x = 0, between the bounds: division by zero
+```
+
+The method is adaptive Gauss-Kronrod quadrature (the 7-point and 15-point rules). The JSON object has `value`, `method`, `error_estimate` and `evaluations`. The error estimate is the sum over the panels of the difference between the two rules. It is an estimate, not a bound, and the value is printed with only the digits it supports. A pole inside the interval or at a bound, a complex-valued integrand and an infinite bound are declined.
+
+Both commands evaluate the function in the 256-bit arithmetic of `evalf`, with its functions (special functions included) and its principal branches, and round each value to float64. The iteration and the quadrature sums are float64, so no result carries more than the 17 digits of a float64. `ferratica nsolve --help` and `ferratica nintegrate --help` give the exact acceptance rules.
+
+### Matrices and systems of equations
+
+Six subcommands do exact linear algebra on a matrix given as `--matrix "[[a,b],[c,d]]"`, and `solve` takes a system of equations with `--vars`. All arithmetic is exact: entries are rational numbers, symbols, and rational functions of symbols. An entry with a radical, a function or the imaginary unit `i` is declined.
+
+```console
+$ ./ferratica inverse --matrix "[[1,2],[3,4]]"
+[[-2, 1], [3/2, -1/2]]
+$ ./ferratica inverse --matrix "[[a,b],[c,d]]"
+[[d/(a*d - b*c), -b/(a*d - b*c)], [-c/(a*d - b*c), a/(a*d - b*c)]]
+conditions: a*d - b*c != 0
+$ ./ferratica inverse --matrix "[[1,2],[2,4]]"
+unsupported: singular
+$ ./ferratica rref --matrix "[[1,2,5],[3,4,6]]"
+[[1, 0, -4], [0, 1, 9/2]]
+$ ./ferratica nullspace --matrix "[[1,2],[2,4]]"
+[[-2, 1]]
+$ ./ferratica charpoly --matrix "[[2,1],[1,2]]"
+lambda^2 - 4*lambda + 3
+$ ./ferratica eigenvectors --matrix "[[2,1],[1,2]]"
+eigenvalue 1, multiplicity 1: [[-1, 1]]
+eigenvalue 3, multiplicity 1: [[1, 1]]
+$ ./ferratica linsolve --matrix "[[1,1],[1,-1]]" --rhs "[3,1]"
+[2, 1]
+$ ./ferratica linsolve --matrix "[[1,1],[2,2]]" --rhs "[3,6]"
+[3, 0] + c1*[-1, 1]
+$ ./ferratica linsolve --matrix "[[1,1],[2,2]]" --rhs "[3,7]"
+no solution
+$ ./ferratica solve "x + y = 3" "x - y = 1" --vars x,y
+x = 2, y = 1
+$ ./ferratica solve "x^2 + y^2 = 2" "x = y" --vars x,y
+x = -1, y = -1
+x = 1, y = 1
+$ ./ferratica solve "a*x - b*x*y = 0" "d*x*y - c*y = 0" --vars x,y
+x = c/d, y = a/b
+x = 0, y = 0
+conditions: a != 0, b != 0, c != 0, d != 0
+```
+
+| Subcommand | Result |
+|---|---|
+| `inverse` | The inverse and the determinant. A singular matrix gives status `unsupported` with the reason `singular` |
+| `rref` | The reduced row echelon form, the rank and the pivot columns, counted from 0 |
+| `nullspace` | A basis of the vectors `v` with `A*v = 0`; an empty list when only the zero vector qualifies |
+| `charpoly` | `det(lambda*I - A)`, the convention of the shell's `matrix_charpoly`. `--var t` names the variable |
+| `eigenvectors` | Each distinct eigenvalue with its algebraic multiplicity and a basis of its eigenspace. Eigenvalues are written as `solve` writes roots, so the imaginary unit prints as `sqrt(-1)`. Eigenvalues with no expression in radicals are declined |
+| `linsolve` | The solutions of `A*x = b`, with `--rhs "[3,1]"`: one solution, none, or a particular solution plus a basis of the homogeneous solutions |
+| `solve ... --vars x,y` | The solutions of a system. Every argument is then an equation |
+
+**Conditions.** A symbol is never assumed to be non-zero. Whenever the computation divides by an expression that contains a symbol, or prints one in a denominator, the irreducible factors of that expression are listed as conditions, such as `a*d - b*c != 0`. The result holds for every complex value of the symbols that satisfies all of them. Where a condition fails the result may be different: the matrix may be singular, the rank lower, or the solution set infinite. The conditions are sufficient, not always necessary.
+
+**Systems.** A system that is linear in the unknowns is solved by row reduction. A polynomial system with finitely many solutions is solved from a lexicographic Gröbner basis, one unknown at a time, and every solution is substituted into the equations and checked exactly; solutions are complex, as for a single equation. The list printed is always the complete solution set. A system that cannot be solved completely is declined with status `unsupported`: a polynomial system with infinitely many solutions, roots with no expression in radicals, an unknown in a denominator, and equations that are not polynomial (`sin`, `exp`, a root of an unknown). Nothing is solved numerically.
+
+`--output json` prints one object. Exact values are strings in the input syntax, and `result` is the answer on one line.
+
+| Field | Subcommands | Meaning |
+|---|---|---|
+| `matrix` | `inverse`, `rref` | The resulting matrix, an array of rows of strings |
+| `determinant` | `inverse` | The determinant of the input |
+| `rank` | `rref`, `nullspace`, `linsolve` | The rank of the matrix, a number |
+| `pivots` | `rref` | The pivot columns, counted from 0 |
+| `basis` | `nullspace`, `linsolve`, `solve --vars` | Basis vectors: of the null space, or of the homogeneous solutions when there are infinitely many. Arrays of strings; for `solve --vars`, objects keyed by unknown |
+| `variable`, `coefficients` | `charpoly` | The variable, and the coefficients from the constant term up; the last is `"1"` |
+| `eigenspaces` | `eigenvectors` | One object for each distinct eigenvalue: `eigenvalue`, `multiplicity` (algebraic), `geometric_multiplicity`, and `basis` |
+| `consistent` | `linsolve`, `solve --vars` | `false` when there is no solution |
+| `solutions` | `linsolve`, `solve --vars` | Present when the solutions are finitely many; `[]` when there is none. For `linsolve`, arrays of strings; for `solve --vars`, objects keyed by unknown, such as `[{"x": "2", "y": "1"}]`, also for one unknown |
+| `particular` | `linsolve`, `solve --vars` | One solution, when there are infinitely many. Every solution is `particular` plus a combination of `basis` |
+| `variables`, `method` | `solve --vars` | The unknowns in the order of `--vars`, and `linear` or `groebner` |
+| `conditions` | all | The conditions above, as strings. Absent when there are none |
+
+Without `--vars`, `solve` takes one equation and one unknown and prints what it always printed.
 
 ## Writing expressions
 
@@ -546,6 +720,64 @@ laplace(exp(-2*t), t, s) = 1 / (s + 2)
 >>> residue(exp(z)/z^2, z, 0)
 residue(exp(z)/z^2, z, 0) = 1
 ```
+
+**One-sided limits.** At a finite point, use `left` or `right` as the fourth argument in the REPL, as in `limit(abs(x)/x, x, 0, right)`. On the command line, use `--direction` with `left` (or `-`) or `right` (or `+`). Omit the flag for a two-sided limit or at `oo` and `-oo`.
+
+```console
+$ ferratica limit "abs(x)/x" x 0
+undefined
+$ ferratica limit "abs(x)/x" x 0 --direction right
+1
+$ ferratica limit "1/(x+2)" x -- -2 --direction left
+-oo
+```
+
+With `--output json`, only directed requests include `direction` (`"left"` or `"right"`). When a two-sided result is `undefined`, Ferratica adds both one-sided values if available, such as `"left":"-1","right":"1"` for the first example. An undecided limit returns `unsupported` with a reason. Roots, logarithms and fractional powers use principal complex values, so even from the left `sqrt(x)` tends to zero at zero.
+
+**Sums.** `sum` takes the summand, the index, and the two limits, both inclusive. The upper limit may be `oo`. The summand is a sum of *hypergeometric terms* in the index: rational functions, powers such as `r^k` or `3^(-k)` with a numeric or symbolic base, `factorial(a*k + b)` and `binomial(a*k + b, c*k + d)`, and products of these. Write `factorial(k)`, not `k!`.
+
+```console
+$ ferratica sum "k^2" k 1 n
+1/3*n^3 + 1/2*n^2 + 1/6*n
+$ ferratica sum "k*2^k" k 1 n
+(n - 1)*2^(n+1) + 2
+$ ferratica sum "k*factorial(k)" k 1 n
+factorial(n+1) - 1
+$ ferratica sum "a*r^k" k 0 n
+(a*r^(n+1) - a)/(r - 1)
+Note: this holds for r != 1.
+```
+
+A result that holds only for some values of the parameters is followed by a second line with the conditions. With `--output json` they are listed in `conditions`, which is absent when there are none:
+
+```console
+$ ferratica sum "a*r^k" k 0 n --output json
+{"command":"sum","input":["a*r^k","k","0","n"],"status":"ok","result":"(a*r^(n+1) - a)/(r - 1)","conditions":["r != 1"],...}
+```
+
+With an upper limit of `oo`, the result is the limit of the partial sums, and it is given only when convergence is established. JSON adds `convergence`, which is `convergent`, `divergent` or `oscillating`:
+
+```console
+$ ferratica sum "9*(1/10)^k" k 1 oo
+1
+$ ferratica sum "k*3^(-k)" k 1 oo
+3/4
+$ ferratica sum "r^k" k 0 oo
+-1/(r - 1)
+Note: this holds for abs(r) < 1.
+$ ferratica sum "1/k^2" k 1 oo
+pi^2/6
+$ ferratica sum "2^k" k 0 oo
+oo
+Note: the series diverges; its partial sums tend to oo.
+$ ferratica sum "(-1)^(k+1)" k 1 oo
+undefined
+Note: the series diverges; its partial sums have no limit.
+```
+
+A divergent series is never given a finite value: `sum "2^k" k 0 oo` is `oo`, not the `-1` that the formula `1/(1 - r)` would give at `r = 2`. Every closed form is checked before it is printed, exactly, against the terms added one by one.
+
+Ferratica declines a sum (`unsupported`, with the reason) rather than guess. That covers a summand that is not hypergeometric (`sin(k)`, `k^k`), a sum with no hypergeometric closed form (`sum "1/k" k 1 n`: there is no harmonic-number function), a convergent series whose value has no closed form here (`sum "1/k^3" k 1 oo`), a series whose convergence depends on a parameter in a way it cannot state (`sum "x^k/factorial(k)" k 0 oo`), and a summand with no value somewhere in the range. With two integer limits and no closed form, up to 5000 terms are added one by one: `sum "1/k" k 1 10` is `7381/2520`.
 
 **Differential equations.** Write the equation as an expression equal to zero:
 

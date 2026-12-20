@@ -46,7 +46,10 @@ func (fb *FieldBuilder) FormatWithSubstitution(result string) string {
 	var subs []varSub
 	for varName, info := range fb.VarToExpr {
 		var display string
-		if info.FuncName == "pow" {
+		if info.Display != "" {
+			// An atanh/acoth logarithm prints as 2*atanh(u) (builder_atanh_display_ry8rt.go).
+			display = info.Display
+		} else if info.FuncName == "pow" {
 			// For rational powers, ArgStr is already the power expression like "x^(1/3)"
 			display = info.ArgStr
 		} else if info.FuncName == "const" {

@@ -42,9 +42,14 @@ import (
 var ErrSolveDeclined = errors.New("solve declined")
 
 // SolveResult lists the solutions; Parameters names the integer parameter of a general solution.
+//
+// Conditions is parallel to Solutions: Conditions[j] names the values of the integer parameter
+// that Solutions[j] excludes ("n != 0"), and is empty for a solution that excludes none
+// (Ferratica-dh7bu).
 type SolveResult struct {
 	Solutions  []string
 	Parameters []string
+	Conditions []string
 }
 
 type eqSolver struct {
@@ -55,6 +60,8 @@ type eqSolver struct {
 	// cot, csc (and their hyperbolic forms).
 	guards []string
 	fresh  int
+	// guardZeroCache holds the zeros of each guard (nil: the solver declined); see guardZeros.
+	guardZeroCache map[string]*SolveResult
 }
 
 const solveMaxDepth = 8
@@ -113,23 +120,24 @@ func SolveEquationString(equation, variable string) (*SolveResult, error) {
 			free = true
 		}
 	}
-	res := &SolveResult{Solutions: []string{}, Parameters: []string{}}
+	res := &SolveResult{Solutions: []string{}, Parameters: []string{}, Conditions: []string{}}
 	fText := "(" + lhs + ") - (" + rhs + ")"
 	for _, c := range unique {
+		families := []solveFamily{{text: c}}
 		if free {
 			if s.needsVerify {
 				return nil, fmt.Errorf("%w: the candidates cannot be checked with free symbols in the equation", ErrSolveDeclined)
 			}
 		} else if s.needsVerify {
-			keep, err := s.verifyCandidate(fText, variable, c)
-			if err != nil {
+			// A family may lose members, or split into residue classes (Ferratica-dh7bu).
+			if families, err = s.verifyFamilies(fText, variable, c); err != nil {
 				return nil, err
 			}
-			if !keep {
-				continue
-			}
 		}
-		res.Solutions = append(res.Solutions, c)
+		for _, f := range families {
+			res.Solutions = append(res.Solutions, f.text)
+			res.Conditions = append(res.Conditions, f.condition(s.param))
+		}
 	}
 	for _, c := range res.Solutions {
 		names := map[string]bool{}
@@ -223,8 +231,13 @@ func splitEquation(equation string) (lhs, rhs string, err error) {
 	return lhs, rhs, nil
 }
 
-// verifyCandidate evaluates the equation at a candidate (and at a few values of the parameter).
-func (s *eqSolver) verifyCandidate(fText, variable, candidate string) (bool, error) {
+// verifyCandidate evaluates the equation at a candidate, at the given values of the parameter.
+//
+// A guard that vanishes at every sample drops the candidate. One that vanishes at some samples
+// and not at others declines: the members at which it vanishes were not excluded exactly
+// (excludeGuardZeros), and neither dropping the family nor keeping it whole would be right
+// (Ferratica-dh7bu).
+func (s *eqSolver) verifyCandidate(fText, variable, candidate string, samples []float64) (bool, error) {
 	// The candidate itself must have a value, or "no value" below would not mean a pole.
 	if own, err := NewAnswerEvaluator(candidate, ""); err != nil {
 		return false, fmt.Errorf("%w: candidate %s cannot be evaluated: %v", ErrSolveDeclined, candidate, err)
@@ -243,19 +256,27 @@ func (s *eqSolver) verifyCandidate(fText, variable, candidate string) (bool, err
 		if err != nil {
 			return false, fmt.Errorf("%w: %v", ErrSolveDeclined, err)
 		}
-		for _, n := range []float64{0, 1, -2} {
+		vanished := 0
+		for _, n := range samples {
 			v := gev.Eval(map[string]complex128{s.param: complex(n, 0)})
 			if v.Err != "" {
-				return false, nil
+				vanished++
+				continue
 			}
 			re, _ := v.Re.Float64()
 			im, _ := v.Im.Float64()
 			switch size := math.Hypot(re, im); {
 			case size < 1e-25 || math.IsNaN(size):
-				return false, nil
+				vanished++
 			case size < 1e-10:
 				return false, fmt.Errorf("%w: at candidate %s the divisor %s is %.3g, neither zero nor clearly nonzero", ErrSolveDeclined, candidate, guard, size)
 			}
+		}
+		switch {
+		case vanished == len(samples):
+			return false, nil
+		case vanished > 0:
+			return false, fmt.Errorf("%w: the divisor %s vanishes at some members of the family %s, and they could not be excluded exactly", ErrSolveDeclined, guard, candidate)
 		}
 	}
 	substituted, err := SubsExprString(fText, map[string]string{variable: candidate})
@@ -266,7 +287,7 @@ func (s *eqSolver) verifyCandidate(fText, variable, candidate string) (bool, err
 	if err != nil {
 		return false, fmt.Errorf("%w: %v", ErrSolveDeclined, err)
 	}
-	for _, n := range []float64{0, 1, -2} {
+	for _, n := range samples {
 		v := ev.Eval(map[string]complex128{s.param: complex(n, 0)})
 		if v.Err != "" {
 			if (cdUndefined{v.Err}).valueUndefined() {
@@ -311,8 +332,8 @@ func normalizeForSolve(f ast.Expr, x string) ast.Expr {
 			switch e.Callee.Name {
 			case "sqrt":
 				return ast.NewPower(u, rat(1, 2))
-			case "cot":
-				return ast.NewDiv(rat(1, 1), ast.NewCall("tan", u))
+			// cot stays a kernel of its own: as 1/tan(u) it would have no zeros, and cot(u) = 0
+			// where cos(u) = 0 (Ferratica-dh7bu).
 			case "sec":
 				return ast.NewDiv(rat(1, 1), ast.NewCall("cos", u))
 			case "csc":
@@ -929,7 +950,7 @@ func (s *eqSolver) invert(kernel ast.Expr, r, x string) (ast.Expr, []string, err
 	// result has one unrestricted parameter, so such an equation is declined.
 	if call, ok := kernel.(*ast.CallExpr); ok {
 		switch call.Callee.Name {
-		case "exp", "sin", "cos", "tan":
+		case "exp", "sin", "cos", "tan", "cot":
 			if err := s.singlePeriod(r); err != nil {
 				return nil, nil, err
 			}
@@ -974,6 +995,9 @@ func (s *eqSolver) invert(kernel ast.Expr, r, x string) (ast.Expr, []string, err
 				return u, nil, nil
 			}
 			return u, []string{period(inverseCircular("arctan", exactArctan, r), "pi")}, nil
+		case "cot":
+			values, err := s.invertCotangent(r)
+			return u, values, err
 		case "arcsin", "asin":
 			// arcsin(u) = ±pi/2 exactly when u = ±1. These endpoints are branch points, where the
 			// numeric check has no derivative and so no verdict; the step is an equivalence there
@@ -1067,8 +1091,17 @@ func (s *eqSolver) reduce(f ast.Expr, x string, hasX bool, ks []int, kernels map
 	}
 	rat := func(a, b int64) ast.Expr { return ast.NewNumberLiteral(big.NewRat(a, b)) }
 
-	// sin, cos, tan of one argument: w = tan(arg/2).
-	if !hasX && allCalls("sin", "cos", "tan") {
+	// tan and cot of one argument, and nothing else: cot(u) = 1/tan(u) wherever both have a value,
+	// and the equation has none elsewhere (the guards sin(u) and cos(u) remove those points).
+	if !hasX && allCalls("tan", "cot") {
+		if rewritten, ok := solveCotangentAsTangent(f, kernels, ks); ok {
+			s.needsVerify = true
+			return s.solve(rewritten, x, depth+1)
+		}
+	}
+
+	// sin, cos, tan, cot of one argument: w = tan(arg/2).
+	if !hasX && allCalls("sin", "cos", "tan", "cot") {
 		_, arg := callName(kernels[ks[0]])
 		argText := ast.Format(arg)
 		for _, gi := range ks {
@@ -1078,21 +1111,13 @@ func (s *eqSolver) reduce(f ast.Expr, x string, hasX bool, ks []int, kernels map
 		}
 		w := s.freshSymbol("solveHalfTangent")
 		wSym := ast.NewVariable(w)
-		w2 := ast.NewPower(wSym, rat(2, 1))
-		twoW := ast.NewMul(rat(2, 1), wSym)
-		plus, minus := ast.NewAdd(rat(1, 1), w2), ast.NewSub(rat(1, 1), w2)
 		inW := mapExprAST(f, func(n ast.Expr) ast.Expr {
 			name, a := callName(n)
 			if a == nil || ast.Format(a) != argText {
 				return n
 			}
-			switch name {
-			case "sin":
-				return ast.NewDiv(twoW, plus)
-			case "cos":
-				return ast.NewDiv(minus, plus)
-			case "tan":
-				return ast.NewDiv(twoW, minus)
+			if form := solveHalfTangentForm(name, wSym); form != nil {
+				return form
 			}
 			return n
 		})

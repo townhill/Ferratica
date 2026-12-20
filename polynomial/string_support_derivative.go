@@ -2387,7 +2387,10 @@ func derivativeOfCall(e *ast.CallExpr, variable string) string {
 	case "arcsinh", "asinh", "arsinh":
 		return withInner("1/sqrt(" + innerSq + "+1)")
 	case "arccosh", "acosh", "arcosh":
-		return withInner("1/sqrt(" + innerSq + "-1)")
+		// Ferratica-ry8rt: D acosh(u) = 1/sinh(acosh u) = 1/(sqrt(u-1)*sqrt(u+1)) with both roots
+		// principal (NIST 4.37.19; Corless-Jeffrey p.31: sqrt(u^2-1) differs from the product by the
+		// unit exp(pi*i*K), which is -1 for real u < -1, where acosh falls along the real line).
+		return withInner("1/(sqrt(" + innerOp + "-1)*sqrt(" + innerOp + "+1))")
 	case "arctanh", "atanh", "artanh", "arccoth", "acoth", "arcoth":
 		return withInner("1/(1-" + innerSq + ")")
 	case "asech", "arcsech", "arsech":

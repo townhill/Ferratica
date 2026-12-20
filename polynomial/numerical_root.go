@@ -2354,6 +2354,13 @@ func evalNumericExprFloat64(expr ast.Expr, bindings map[string]float64) (float64
 			}
 			return math.Sqrt(arg), nil
 		case "cbrt":
+			// cbrt is the PRINCIPAL cube root (Ferratica-2je1n): of a negative real it is
+			// not real, so this real evaluator has no value for it, exactly as for sqrt and for
+			// the power arg^(1/3) (math.Pow gives NaN). It used to return the real root, which
+			// let the real-sample verifier pass Cardano answers that are wrong as printed.
+			if arg < 0 {
+				return 0, fmt.Errorf("cbrt of negative value")
+			}
 			return math.Cbrt(arg), nil
 		case "exp":
 			v := math.Exp(arg)

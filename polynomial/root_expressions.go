@@ -11,8 +11,8 @@ type ExactRootExpression struct {
 	Expr   string
 	Branch string
 	// RealPart and ImagPart, when both are set, are REAL-radical expressions for Re(Expr) and
-	// Im(Expr) under the repository's root convention (principal sqrt; cbrt of a negative real
-	// constant is the real cube root, see realizeConstantCubeRoots). They are supplied only where
+	// Im(Expr) under the repository's root convention (principal sqrt and cbrt; the real cube
+	// root of a negative constant r is printed -cbrt(-r), cardano_real_cbrt_2je1n.go). They are supplied only where
 	// such expressions exist: Cardano with Δ > 0 (one real root, so u and v are real) and the
 	// binomial cubic. The explicit-root LogToReal display (explicit_root_log_to_real.go,
 	// Ferratica-t9nj8) uses them for the a + ib split of Bronstein's LogToReal (p.69).
@@ -168,6 +168,14 @@ func buildCubicRoots(coeffs map[int]*big.Rat) ExactRootExpressionResult {
 
 	u := fmt.Sprintf("cbrt(%s + sqrt(%s))", ratExpr(minusQHalf), ratExpr(delta))
 	v := fmt.Sprintf("cbrt(%s - sqrt(%s))", ratExpr(minusQHalf), ratExpr(delta))
+	if delta.Sign() >= 0 {
+		// Real radicands: Cardano needs the REAL cube roots, and cbrt is the principal one, so a
+		// negative radicand r is printed as -cbrt(-r) (Ferratica-2je1n). For delta < 0 the
+		// radicands are complex conjugates off the cut, the principal roots are conjugates too, and
+		// u*v = |u|^2 = -p/3 > 0 as required: those stay as printed.
+		u = realCbrtOfRatPlusSqrtText(minusQHalf, 1, delta)
+		v = realCbrtOfRatPlusSqrtText(minusQHalf, -1, delta)
+	}
 	shift := ratExpr(new(big.Rat).Quo(new(big.Rat).Set(a), big.NewRat(3, 1)))
 	omega := "(-1 + sqrt(-3))/2"
 	omega2 := "(-1 - sqrt(-3))/2"
@@ -372,10 +380,12 @@ func buildBinomialRoots(deg int, c *big.Rat) ExactRootExpressionResult {
 	case 2:
 		return ExactRootExpressionResult{Supported: true, Roots: []ExactRootExpression{{Expr: fmt.Sprintf("sqrt(%s)", mExpr), Branch: "branch_0"}, {Expr: fmt.Sprintf("-sqrt(%s)", mExpr), Branch: "branch_1"}}}
 	case 3:
-		r := fmt.Sprintf("cbrt(%s)", mExpr)
+		// The real cube root of -c, printed so that the principal cbrt has that value
+		// (Ferratica-2je1n): RealPart and ImagPart below are real only for a real r.
+		r := realCbrtOfRatText(minusC)
 		omega := "(-1 + sqrt(-3))/2"
 		omega2 := "(-1 - sqrt(-3))/2"
-		// cbrt of the rational -c is real under the repository convention, so ω·r and ω²·r are
+		// r is the real cube root of the rational -c, so ω·r and ω²·r are
 		// conjugates with real part -r/2 and imaginary parts ±√3·r/2.
 		re := fmt.Sprintf("-(%s)/2", r)
 		im := fmt.Sprintf("sqrt(3)*(%s)/2", r)

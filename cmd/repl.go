@@ -391,8 +391,17 @@ Examples:
 
   >>> diff(x^3*sin(x), x, trace)
   [Shows differentiation steps, then result]`,
-	Run: func(cmd *cobra.Command, args []string) {
-		runRepl()
+	RunE: func(cmd *cobra.Command, args []string) error {
+		output, _ := cmd.Flags().GetString("output")
+		switch output {
+		case "json":
+			return streamCatalogue(cmd)
+		case "text":
+			runRepl()
+			return nil
+		default:
+			return fmt.Errorf("--output takes text or json")
+		}
 	},
 }
 
@@ -1012,6 +1021,11 @@ func executeStandaloneCommandRepl(input string, outputSyntax polynomial.OutputSy
 	if err != nil {
 		return "", true, err
 	}
+	return dispatchStandalone(name, args, outputSyntax, nil, decimalPlacesOpt...)
+}
+
+func dispatchStandalone(name string, args []string, outputSyntax polynomial.OutputSyntax, capture polynomial.Tracer, decimalPlacesOpt ...int) (string, bool, error) {
+	var err error
 	decimalPlaces := 50
 	if len(decimalPlacesOpt) > 0 && decimalPlacesOpt[0] > 0 {
 		decimalPlaces = decimalPlacesOpt[0]
@@ -1091,8 +1105,7 @@ func executeStandaloneCommandRepl(input string, outputSyntax polynomial.OutputSy
 		}
 		var tracer polynomial.Tracer
 		if enableTrace {
-			tracer = polynomial.NewConsoleTracer()
-			fmt.Println()
+			tracer = standaloneTracer(capture, true)
 		}
 		res, err := polynomial.DifferentiateFunctionString(args[0], varName, tracer)
 		if err != nil {
@@ -2338,7 +2351,9 @@ func executeStandaloneCommandRepl(input string, outputSyntax polynomial.OutputSy
 				return "", true, err
 			}
 		}
-		res, err := polynomial.ExpandString(args[0], varName)
+		// The REPL reads the result as an identity, so no radical is merged or dropped unless that
+		// is exact on principal branches (Ferratica-82v4w).
+		res, err := polynomial.ExpandStringBranchSafe(args[0], varName)
 		if err != nil {
 			return "", true, err
 		}
@@ -3078,8 +3093,7 @@ func executeStandaloneCommandRepl(input string, outputSyntax polynomial.OutputSy
 		}
 		var tracer polynomial.Tracer
 		if enableTrace {
-			tracer = polynomial.NewConsoleTracer()
-			fmt.Println()
+			tracer = standaloneTracer(capture, true)
 		}
 		var res string
 		if enableTrace {
@@ -14092,7 +14106,7 @@ func executeStandaloneCommandRepl(input string, outputSyntax polynomial.OutputSy
 		}
 		var tracer polynomial.Tracer
 		if enableTrace {
-			tracer = polynomial.NewConsoleTracer()
+			tracer = standaloneTracer(capture, false)
 		}
 		var res string
 		if enableTrace {

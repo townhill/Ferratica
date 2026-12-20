@@ -25,6 +25,9 @@ func SimplifyStringWithRenderMode(expr string, variable string, syntax OutputSyn
 	if syntax == OutputSyntaxPNG {
 		return "", fmt.Errorf("png output is not supported for simplify; use text or latex")
 	}
+	if syntax == OutputSyntaxText {
+		out = complexLiteralPublicNotation(out) // (1+1i) -> (1 + i), Ferratica-3cyz1
+	}
 	return RenderIntegrationOutput(out, syntax), nil
 }
 
@@ -70,6 +73,12 @@ func simplifyStringInternalMode(expr string, variable string, branchSafe bool, t
 	// 1 + cos(pi) came out as 2/((sin(pi)/(1 + cos(pi)))^2 + 1), an expression with no value for
 	// the number 0, and int(sin(x), x, 0, pi) likewise (Ferratica-jv44s).
 	parsed = foldKnownZeroValues(parsed)
+	// Rational values at the other multiples of pi/12: tan(pi/4) = 1, cos(pi/3) = 1/2
+	// (Ferratica-3cyz1).
+	parsed = foldRationalTrigValues(parsed)
+	if branchSafe {
+		parsed = foldGaussianConstants(parsed) // (1+i)^2 = 2*i, exactly (Ferratica-3cyz1)
+	}
 
 	if branchSafe {
 		// sqrt(1/z) -> 1/sqrt(z) and sqrt(cot u) -> 1/sqrt(tan u) are wrong exactly when z (resp.
@@ -94,7 +103,7 @@ func simplifyStringInternalMode(expr string, variable string, branchSafe bool, t
 	} else {
 		parsed = rewriteSqrtQuotientForVar(parsed, variable)
 	}
-	parsed = rewriteTrigInverseTrigCompositions(parsed)
+	parsed = rewriteTrigInverseTrigCompositionsMode(parsed, branchSafe)
 	if !branchSafe {
 		// sqrt(1-sin(u)^2) -> cos(u) and sqrt(1 +- sin u) -> sin(u/2) +- cos(u/2) are |cos u| and
 		// |sin(u/2) +- cos(u/2)| on the real line (Ferratica-64obz).

@@ -170,7 +170,7 @@ func dsolveSolveFirstOrderLinear(ctx dsolveContext, part dsolveLinearComponent, 
 		fields = append(fields, "solution = not_requested")
 		return formatBlumFields(fields...), true
 	}
-	intP, err := integrateStringSentinel(P, ctx.Variable)
+	intP, err := dsolveIntegrate(P, ctx.Variable)
 	if err != nil {
 		fields = append(fields, "solution = unsupported", "reason = integrating factor integral failed: "+err.Error())
 		return formatBlumFields(fields...), true
@@ -184,7 +184,7 @@ func dsolveSolveFirstOrderLinear(ctx dsolveContext, part dsolveLinearComponent, 
 	if err != nil {
 		return "", false
 	}
-	particularIntegral, err := integrateStringSentinel(muQ, ctx.Variable)
+	particularIntegral, err := dsolveIntegrate(muQ, ctx.Variable)
 	if err != nil {
 		fields = append(fields,
 			"integrating_factor = "+mu,
@@ -263,7 +263,7 @@ func dsolveTryExact(ctx dsolveContext, M, N string, classifyOnly bool) (string, 
 		fields = append(fields, "solution = not_requested")
 		return formatBlumFields(fields...), true
 	}
-	F0, err := integrateStringSentinel(M, ctx.Variable)
+	F0, err := dsolveIntegrate(M, ctx.Variable)
 	if err != nil {
 		fields = append(fields, "implicit_solution = unsupported", "reason = failed to integrate M with respect to "+ctx.Variable+": "+err.Error())
 		return formatBlumFields(fields...), true
@@ -280,7 +280,7 @@ func dsolveTryExact(ctx dsolveContext, M, N string, classifyOnly bool) (string, 
 	gyPrime = dsolveClean(gyPrime, ctx.Variable)
 	gy := "0"
 	if !symbolicIsZero(gyPrime) {
-		gy, err = integrateStringSentinel(gyPrime, ctx.DepName)
+		gy, err = dsolveIntegrate(gyPrime, ctx.DepName)
 		if err != nil {
 			fields = append(fields, "implicit_solution = "+F0+" + int("+gyPrime+", "+ctx.DepName+") = "+dsolveConst)
 			return formatBlumFields(fields...), true
@@ -324,8 +324,8 @@ func dsolveTrySeparable(ctx dsolveContext, M, N string, classifyOnly bool) (stri
 	if err != nil {
 		return "", false
 	}
-	left, leftErr := integrateStringSentinel(leftIntegrand, ctx.DepName)
-	right, rightErr := integrateStringSentinel(gx, ctx.Variable)
+	left, leftErr := dsolveIntegrate(leftIntegrand, ctx.DepName)
+	right, rightErr := dsolveIntegrate(gx, ctx.Variable)
 	if leftErr != nil || rightErr != nil {
 		fields = append(fields, "implicit_solution = int(1/("+hy+"), "+ctx.DepName+") = int("+gx+", "+ctx.Variable+") + "+dsolveConst)
 		return formatBlumFields(fields...), true
@@ -443,8 +443,8 @@ func dsolveTryHomogeneousFirstOrder(ctx dsolveContext, M, N string, classifyOnly
 	if err != nil {
 		return "", false
 	}
-	left, leftErr := integrateStringSentinel(leftIntegrand, v)
-	right, rightErr := integrateStringSentinel("1/"+ctx.Variable, ctx.Variable)
+	left, leftErr := dsolveIntegrate(leftIntegrand, v)
+	right, rightErr := dsolveIntegrate("1/"+ctx.Variable, ctx.Variable)
 	if leftErr != nil || rightErr != nil {
 		fields = append(fields, "implicit_solution = int(1/("+denom+"), "+v+") = log("+ctx.Variable+") + "+dsolveConst+" with "+v+" = "+ctx.DepName+"/"+ctx.Variable)
 		return formatBlumFields(fields...), true
@@ -1677,7 +1677,7 @@ func dsolveCharacteristicText(coeffs []*big.Rat, variable string) string {
 }
 
 func dsolveSolveLinearNormalFormForUnknown(P, Q, variable, unknown string) (string, error) {
-	intP, err := integrateStringSentinel(P, variable)
+	intP, err := dsolveIntegrate(P, variable)
 	if err != nil {
 		return "", err
 	}
@@ -1690,7 +1690,7 @@ func dsolveSolveLinearNormalFormForUnknown(P, Q, variable, unknown string) (stri
 	if err != nil {
 		return "", err
 	}
-	part, err := integrateStringSentinel(muQ, variable)
+	part, err := dsolveIntegrate(muQ, variable)
 	if err != nil {
 		return "", err
 	}

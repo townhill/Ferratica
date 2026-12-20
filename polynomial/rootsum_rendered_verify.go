@@ -1268,9 +1268,9 @@ func rsAgreementOn(integrandExpr, answerExpr ast.Expr, blocks []numericRootSumBl
 // (preExactIndependentRefutationLimits in preexact_acceptance.go, cdEval, and the extended 256-bit
 // evaluator), on the integrand, the answer and every part of every block:
 //
-//   - cbrt(c) of a constant c (numbers, pi, e and arithmetic and roots of them) that is a negative
-//     real number is the REAL cube root -cbrt(-c) (realizeConstantCubeRoots);
-//   - every other cbrt(u) is the PRINCIPAL root, written as the power u^(1/3).
+//   - every cbrt(u), constant or not, is the PRINCIPAL root, written as the power u^(1/3). Until
+//     Ferratica-2je1n a negative real constant was read as its REAL cube root here, which
+//     certified Cardano answers that are wrong as printed; the emitters now print -cbrt(-c) for it.
 //
 // WHY A REWRITE AND NOT A NEW FUNCTION. rsEval and the 256-bit evaluator had no cbrt at all, so a
 // root-sum answer that prints a cubic generator y^3 = M(x) as cbrt(M) -- which is how the algebraic
@@ -1287,7 +1287,7 @@ func rsPrincipalCubeRootsOf(integrandExpr, answerExpr ast.Expr, blocks []numeric
 		if e == nil || !astHasCall(e, "cbrt") {
 			return e
 		}
-		return rsCubeRootsAsPowers(realizeConstantCubeRoots(e))
+		return rsCubeRootsAsPowers(e)
 	}
 	out := make([]numericRootSumBlock, len(blocks))
 	for i, b := range blocks {

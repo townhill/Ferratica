@@ -193,6 +193,11 @@ func SimplifyAutoString(expr string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	// Constants of Q(i) are evaluated exactly before anything else: (1+i)^2 = 2*i, abs(i) = 1
+	// (gaussian_constants_3cyz1.go, Ferratica-3cyz1).
+	if folded := foldGaussianConstants(parsed); !sameExprAST(folded, parsed) {
+		parsed, expr = folded, ast.Format(folded)
+	}
 	variable := "x"
 	pick := func(list []string) bool {
 		if len(list) == 0 {
@@ -245,7 +250,7 @@ func SimplifyAutoString(expr string) (string, error) {
 		}
 		best, found = c, true
 	}
-	return best, nil
+	return complexLiteralPublicNotation(best), nil
 }
 
 func anyAssumptionInForce() bool {

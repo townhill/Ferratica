@@ -53,28 +53,28 @@ func TestLCMRadicalBaseVarDeclinesBranchInexactNestedPowers23vv(t *testing.T) {
 	}
 }
 
-// cbrt of a negative real constant is the real cube root; the refuter must not read the principal
-// (complex) value, or a correct Cardano-constant answer is refuted.
-func TestRefuterReadsCbrtOfNegativeConstantsAsRealRoots23vv(t *testing.T) {
-	// d/dx[x*cbrt(-8)] = -2: a correct antiderivative of the constant -2 under the real-root reading.
-	if refuted, d := preExactIndependentRefutation("-2", "x*cbrt(-8)", "x", nil); refuted {
-		t.Fatalf("x*cbrt(-8) is -2*x under the real cube root: %s", d)
+// cbrt is the principal cube root, of a negative real constant too (one notation,
+// Ferratica-2je1n and Ferratica-h65e2; this test pinned the opposite, real-root
+// reading until then, under which the gate certified Cardano answers that are wrong as printed).
+// The CLI's evalf gives cbrt(-8) = 1 + sqrt(3)*i, so d/dx[x*cbrt(-8)] is not -2.
+func TestRefuterReadsCbrtOfNegativeConstantsAsPrincipalRoots23vv(t *testing.T) {
+	if refuted, _ := preExactIndependentRefutation("-2", "x*cbrt(-8)", "x", nil); !refuted {
+		t.Fatalf("x*cbrt(-8) is (1+sqrt(3)*i)*x under the principal cube root: -2 must be refuted")
 	}
-	// ... and the principal reading would make it wrong, so a different constant is still refuted.
+	// The real cube root of -8 is written -cbrt(8).
+	if refuted, d := preExactIndependentRefutation("-2", "x*(-cbrt(8))", "x", nil); refuted {
+		t.Fatalf("x*(-cbrt(8)) is -2*x: %s", d)
+	}
+	if refuted, d := preExactIndependentRefutation("1+sqrt(-3)", "x*cbrt(-8)", "x", nil); refuted {
+		t.Fatalf("x*cbrt(-8) is (1+sqrt(-3))*x under the principal cube root: %s", d)
+	}
 	if refuted, _ := preExactIndependentRefutation("-3", "x*cbrt(-8)", "x", nil); !refuted {
 		t.Fatalf("a wrong constant must still be refuted")
 	}
-	// A cbrt that involves the variable keeps the principal reading (the identity cbrt(x) = x^(1/3)
-	// that the display rewrite relies on).
+	// A cbrt that involves the variable has the same principal reading (the identity
+	// cbrt(x) = x^(1/3) that the display rewrite relies on).
 	if refuted, d := preExactIndependentRefutation("1/(3*x^(2/3))", "cbrt(x)", "x", nil); refuted {
 		t.Fatalf("cbrt(x) is x^(1/3) off the axis: %s", d)
-	}
-	// The unmodified input tree is not mutated.
-	e, _ := parser.Parse("cbrt(-8)+x")
-	before := formatExpr(e)
-	_ = realizeConstantCubeRoots(e)
-	if formatExpr(e) != before {
-		t.Fatalf("realizeConstantCubeRoots mutated its input")
 	}
 }
 

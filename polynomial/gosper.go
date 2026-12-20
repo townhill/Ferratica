@@ -51,7 +51,7 @@ func GosperDenominatorMultiple(a, b *PolyOverField) (*GosperDenominatorMultipleR
 	}
 	R = normalizePolyOverFieldInput(R)
 
-	roots, err := azPositiveIntegerRoots(R)
+	roots, err := gosperPositiveIntegerRoots(R)
 	if err != nil {
 		return nil, fmt.Errorf("GosperDenominatorMultiple: integer root extraction failed: %w", err)
 	}
@@ -152,6 +152,109 @@ func GosperDenominatorMultiple(a, b *PolyOverField) (*GosperDenominatorMultipleR
 		ParamVar:  paramVar,
 		MaxRoot:   d,
 	}, nil
+}
+
+// gosperPositiveIntegerRoots returns the positive integers d with R(d) = 0 in the coefficient
+// field F, which is what step 2 of MCA Algorithm 23.20 asks for.
+//
+// For rational number coefficients that is azPositiveIntegerRoots. When F = Q(parameters), as
+// for the summand k*r^k, clear the denominators and write R = sum_m m * q_m(y) over the monomials
+// m in the parameters, with q_m in Q[y]. The monomials are linearly independent over Q, so
+// R(d) = 0 exactly when every q_m(d) = 0: the roots are those of gcd_m q_m.
+func gosperPositiveIntegerRoots(R *PolyOverField) ([]int, error) {
+	R = normalizePolyOverFieldInput(R)
+	if R == nil || R.IsZero() || R.Degree() <= 0 {
+		return nil, nil
+	}
+	numeric := true
+	for i := 0; i <= R.Degree(); i++ {
+		if _, ok := rationalFuncAsRat(getCoefficientForNonlinear(R, i).Simplify()); !ok {
+			numeric = false
+			break
+		}
+	}
+	if numeric {
+		return azPositiveIntegerRoots(R)
+	}
+	whole, err := polyOverFieldToRationalFuncMultivariate(R)
+	if err != nil {
+		return nil, err
+	}
+	whole = whole.Simplify()
+	if polyMVDependsOnVar(whole.Den, R.Var) {
+		return nil, fmt.Errorf("the resultant is not a polynomial in %s", R.Var)
+	}
+	symbols, _, err := ExprSymbolsString(whole.Num.String())
+	if err != nil {
+		return nil, err
+	}
+	params := symbols[:0]
+	for _, s := range symbols {
+		if s != R.Var {
+			params = append(params, s)
+		}
+	}
+	var parts []*PolyOverField
+	var split func(p *PolyMV, rest []string) error
+	split = func(p *PolyMV, rest []string) error {
+		if p == nil || p.IsZero() {
+			return nil
+		}
+		if len(rest) == 0 {
+			q, err := polyMVToPolyOverFieldByVar(p, R.Var)
+			if err != nil {
+				return err
+			}
+			q = normalizePolyOverFieldInput(q)
+			if q.Var == "" {
+				q.Var = R.Var
+			}
+			parts = append(parts, q)
+			return nil
+		}
+		byParam, err := polyMVToPolyOverFieldByVar(p, rest[0])
+		if err != nil {
+			return err
+		}
+		byParam = normalizePolyOverFieldInput(byParam)
+		for i := 0; i <= max(byParam.Degree(), 0); i++ {
+			c := getCoefficientForNonlinear(byParam, i).Simplify()
+			if c.IsZero() {
+				continue
+			}
+			if !c.Den.IsConstant() {
+				return fmt.Errorf("unexpected coefficient %s of the resultant", c.String())
+			}
+			if err := split(c.Num, rest[1:]); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	if err := split(whole.Num, params); err != nil {
+		return nil, err
+	}
+	var g *PolyOverField
+	for _, q := range parts {
+		if q.Degree() <= 0 {
+			return nil, nil // a nonzero constant part: no root at all
+		}
+		if g == nil {
+			g = q
+			continue
+		}
+		if g, err = PolyGCD(g, q); err != nil {
+			return nil, err
+		}
+		g = normalizePolyOverFieldInput(g)
+		if g.Degree() <= 0 {
+			return nil, nil
+		}
+	}
+	if g == nil {
+		return nil, nil
+	}
+	return azPositiveIntegerRoots(g)
 }
 
 // GosperSummationFromRatio implements MCA Algorithm 23.25.
@@ -287,6 +390,13 @@ func GosperSummationForRationalTerm(g *RationalFunc, varName string) (*RationalF
 		return nil, false, fmt.Errorf("GosperSummationForRationalTerm: shifted term is zero")
 	}
 
+	// A term c that does not depend on the variable has the ratio 1, whose polynomials carry no
+	// main variable for MCA Algorithm 23.25 to work in. Its sum is c*x: E(c*x) - c*x = c
+	// (Ferratica-3cyz1).
+	if Eg.Sub(g).Simplify().IsZero() {
+		return g.Mul(xRF).Simplify(), true, nil
+	}
+
 	sigma := Eg.Div(g).Simplify()
 	if sigma == nil || sigma.IsZero() {
 		return nil, false, fmt.Errorf("GosperSummationForRationalTerm: term ratio is zero")
@@ -349,11 +459,13 @@ func gosperPrepareRatioInput(a, b *PolyOverField) (*PolyOverField, *PolyOverFiel
 		return nil, nil, fmt.Errorf("Gosper: coefficients must lie in F and not depend on %q", varName)
 	}
 
-	bMonic, _, err := PolyMonic(b)
+	// b is made monic by dividing BOTH a and b by its leading coefficient: the algorithm works on
+	// the ratio a/b, and dropping lc(b) alone doubled the ratio of 2*k+1, (2*k+3)/(2*k+1), so the
+	// result failed its verification (Ferratica-3cyz1).
+	a, b, err := gosperMonicDenominator(a, b)
 	if err != nil {
 		return nil, nil, fmt.Errorf("Gosper: monic normalization of b failed: %w", err)
 	}
-	b = normalizePolyOverFieldInput(bMonic)
 
 	g, err := PolyGCD(a, b)
 	if err != nil {
@@ -368,15 +480,26 @@ func gosperPrepareRatioInput(a, b *PolyOverField) (*PolyOverField, *PolyOverFiel
 		if err != nil || !bRem.IsZero() {
 			return nil, nil, fmt.Errorf("Gosper: failed dividing b by gcd")
 		}
-		a = aQ
-		b = bQ
-		b, _, err = PolyMonic(b)
+		a, b, err = gosperMonicDenominator(aQ, bQ)
 		if err != nil {
 			return nil, nil, fmt.Errorf("Gosper: monic normalization of b after gcd failed: %w", err)
 		}
 	}
 
 	return normalizePolyOverFieldInput(a), normalizePolyOverFieldInput(b), nil
+}
+
+// gosperMonicDenominator divides a and b by the leading coefficient of b, which leaves a/b
+// unchanged and makes b monic.
+func gosperMonicDenominator(a, b *PolyOverField) (*PolyOverField, *PolyOverField, error) {
+	bMonic, lc, err := PolyMonic(b)
+	if err != nil {
+		return nil, nil, err
+	}
+	if lc != nil && !lc.IsZero() && !lc.IsOne() {
+		a = a.Mul(NewPolyOverFieldConst(lc.Inv()))
+	}
+	return normalizePolyOverFieldInput(a), normalizePolyOverFieldInput(bMonic), nil
 }
 
 func gosperShiftPolyByInt(p *PolyOverField, k int) (*PolyOverField, error) {

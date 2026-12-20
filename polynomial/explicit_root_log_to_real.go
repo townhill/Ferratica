@@ -43,9 +43,9 @@ package polynomial
 //
 // ROOT CHOICE. The root expressions are those of BuildExactRootExpressions (Cardano, Ferrari,
 // binomial), read with the repository's convention: sqrt and every other fractional power are
-// principal (Corless-Jeffrey p.28), EXCEPT cbrt of a negative real constant, which is the REAL cube
-// root (realizeConstantCubeRoots, preexact_acceptance.go). Cardano's u + v is a root of its cubic
-// only under that reading when Δ > 0, so it is not optional. Which expressions are complex
+// principal (Corless-Jeffrey p.28), cbrt included. Cardano's u + v is a root of its cubic only
+// with REAL cube roots when Δ > 0, so the emitter prints the real cube root of a negative radicand
+// r as -cbrt(-r) (cardano_real_cbrt_2je1n.go, Ferratica-2je1n). Which expressions are complex
 // conjugates of one another is decided by evaluating every root at 256 bits under exactly that
 // convention: each root must satisfy R to working precision, and conj(r_j) must lie within 1e-6
 // times the minimum root separation of exactly one root r_k (a numerically separated, not
@@ -394,13 +394,13 @@ func erFinish(terms []string, variable string) (string, bool) {
 }
 
 // erEvalConstantExpr evaluates a constant root expression at 256 bits under the repository's root
-// convention (principal powers, real cube roots of negative real constants).
+// convention (principal powers, cbrt included: Ferratica-2je1n).
 func erEvalConstantExpr(expr string) (complex128, bool) {
 	e, errs := parser.Parse(expr)
 	if len(errs) > 0 || e == nil {
 		return 0, false
 	}
-	e = rsCubeRootsAsPowers(realizeConstantCubeRoots(e))
+	e = rsCubeRootsAsPowers(e)
 	env, ok := newRsBigEnv(nil)
 	if !ok {
 		return 0, false

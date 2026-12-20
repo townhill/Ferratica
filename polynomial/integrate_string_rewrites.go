@@ -340,6 +340,16 @@ func containsTranscendentalCall(expr ast.Expr) bool {
 //	sinh(arctanh(u)) → u / sqrt(1 - u^2)
 //	cosh(arctanh(u)) → 1 / sqrt(1 - u^2)
 func rewriteTrigInverseTrigCompositions(expr ast.Expr) ast.Expr {
+	return rewriteTrigInverseTrigCompositionsMode(expr, false)
+}
+
+// rewriteTrigInverseTrigCompositionsMode is rewriteTrigInverseTrigCompositions with the radical of
+// sinh(acosh u) chosen by the caller. With principal it is sqrt(u-1)*sqrt(u+1), both roots principal
+// (NIST 4.37.19): the function itself on the whole real line, for the commands that print a value
+// (simplify, the REPL's diff). Without, it is the merged sqrt(u^2-1) that the integration routes
+// match and transport back to the integrand's radicals; as a function it is the negative for real
+// u < -1 (Corless-Jeffrey p.31), where exp(acosh u) = u - sqrt(u^2-1) (Ferratica-ry8rt).
+func rewriteTrigInverseTrigCompositionsMode(expr ast.Expr, principal bool) ast.Expr {
 	sqrt1MinusSq := func(u ast.Expr) ast.Expr {
 		return ast.NewCall("sqrt", ast.NewSub(ast.NewNumberLiteral(big.NewRat(1, 1)), ast.NewPower(u, ast.NewNumberLiteral(big.NewRat(2, 1)))))
 	}
@@ -347,7 +357,11 @@ func rewriteTrigInverseTrigCompositions(expr ast.Expr) ast.Expr {
 		return ast.NewCall("sqrt", ast.NewAdd(ast.NewNumberLiteral(big.NewRat(1, 1)), ast.NewPower(u, ast.NewNumberLiteral(big.NewRat(2, 1)))))
 	}
 	sqrtSqMinus1 := func(u ast.Expr) ast.Expr {
-		return ast.NewCall("sqrt", ast.NewSub(ast.NewPower(u, ast.NewNumberLiteral(big.NewRat(2, 1))), ast.NewNumberLiteral(big.NewRat(1, 1))))
+		one := ast.NewNumberLiteral(big.NewRat(1, 1))
+		if principal {
+			return ast.NewMul(ast.NewCall("sqrt", ast.NewSub(u, one)), ast.NewCall("sqrt", ast.NewAdd(cloneExprAST(u), cloneExprAST(one))))
+		}
+		return ast.NewCall("sqrt", ast.NewSub(ast.NewPower(u, ast.NewNumberLiteral(big.NewRat(2, 1))), one))
 	}
 
 	switch e := expr.(type) {
@@ -357,7 +371,7 @@ func rewriteTrigInverseTrigCompositions(expr ast.Expr) ast.Expr {
 		}
 		args := make([]ast.Expr, len(e.Args))
 		for i, a := range e.Args {
-			args[i] = rewriteTrigInverseTrigCompositions(a)
+			args[i] = rewriteTrigInverseTrigCompositionsMode(a, principal)
 		}
 
 		if len(args) == 1 && args[0] != nil {
@@ -437,11 +451,11 @@ func rewriteTrigInverseTrigCompositions(expr ast.Expr) ast.Expr {
 	case *ast.BinaryExpr:
 		return &ast.BinaryExpr{
 			Op:    e.Op,
-			Left:  rewriteTrigInverseTrigCompositions(e.Left),
-			Right: rewriteTrigInverseTrigCompositions(e.Right),
+			Left:  rewriteTrigInverseTrigCompositionsMode(e.Left, principal),
+			Right: rewriteTrigInverseTrigCompositionsMode(e.Right, principal),
 		}
 	case *ast.UnaryExpr:
-		return &ast.UnaryExpr{Op: e.Op, Expr: rewriteTrigInverseTrigCompositions(e.Expr)}
+		return &ast.UnaryExpr{Op: e.Op, Expr: rewriteTrigInverseTrigCompositionsMode(e.Expr, principal)}
 	default:
 		return expr
 	}

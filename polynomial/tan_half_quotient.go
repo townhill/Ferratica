@@ -695,6 +695,11 @@ func replaceHalfAngleTanCallsText(s, baseVar string) string {
 		if !halfLike || sameExprAST(angle, ast.NewVariable(baseVar)) {
 			continue
 		}
+		// At an odd multiple of pi the divisor 1 + cos(angle) is exactly zero: tan(angle/2) is
+		// at a pole, and the call stays as written (Ferratica-3cyz1).
+		if trigPoleAtPiMultiple("tan", inner) {
+			continue
+		}
 		angleText := formatExprRoundTrip(angle)
 		b.WriteString(s[last:i])
 		b.WriteString("((sin(" + angleText + "))/(1+cos(" + angleText + ")))")

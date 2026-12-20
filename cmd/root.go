@@ -22,6 +22,9 @@ below. Each takes --output json and then prints one JSON object;
 'ferratica evalf' evaluates any result, and 'ferratica compile'
 evaluates an expression in float64 at many points.
 
+Use call 'name(arg, ...)' --output json for any standalone REPL operation.
+Use call --list for the full catalogue, or repl --output json for one call per line.
+
 Expressions from files. Any expression argument of any subcommand may be written
 @path, which stands for the contents of that file, or @-, which reads standard
 input (once per command). No expression starts with @, so this changes the
@@ -39,6 +42,7 @@ func init() {
 
 // Execute runs the root command and handles errors.
 func Execute() {
+	registerCatalogue()
 	if err := rootCmd.Execute(); err != nil {
 		os.Exit(1)
 	}

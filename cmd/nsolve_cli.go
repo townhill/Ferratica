@@ -1,0 +1,183 @@
+package cmd
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"math"
+	"strconv"
+	"strings"
+
+	"ferratica/polynomial"
+
+	"github.com/spf13/cobra"
+)
+
+// numericJSON holds the fields of the numeric subcommands (nsolve, nintegrate) in algebraJSON. Every
+// number in it is what the method measured, printed as a JSON number with no more digits than a
+// float64 carries.
+type numericJSON struct {
+	// Iterations counts the steps of nsolve's method; absent where the method does not count them.
+	Iterations *int `json:"iterations,omitempty"`
+	// Residual is the largest |f| at the roots nsolve prints.
+	Residual json.RawMessage `json:"residual,omitempty"`
+	// Converged is true for every result nsolve prints: a method that did not converge is declined.
+	Converged *bool `json:"converged,omitempty"`
+	// Roots holds the roots of nsolve once more, each as {"re", "im"} in the form of evalf's values.
+	Roots []evalValueJSON `json:"roots,omitempty"`
+	// ErrorEstimate is nintegrate's estimate of the absolute error of its value.
+	ErrorEstimate json.RawMessage `json:"error_estimate,omitempty"`
+	// Evaluations counts nintegrate's evaluations of the integrand.
+	Evaluations *int `json:"evaluations,omitempty"`
+}
+
+// numericOpError sorts an error of the numeric engine into an unreadable input (status "error") and
+// a declined problem (status "unsupported").
+func numericOpError(err error) error {
+	if errors.Is(err, polynomial.ErrNumericInput) {
+		return badInput("%s", strings.TrimPrefix(err.Error(), polynomial.ErrNumericInput.Error()+": "))
+	}
+	return err
+}
+
+// float64Text prints a float64 with the fewest digits that read back as the same number.
+func float64Text(v float64) string { return strconv.FormatFloat(v, 'g', -1, 64) }
+
+// splitTopLevelComma splits s at the commas outside parentheses.
+func splitTopLevelComma(s string) []string {
+	var parts []string
+	depth, start := 0, 0
+	for i, r := range s {
+		switch r {
+		case '(', '[':
+			depth++
+		case ')', ']':
+			depth--
+		case ',':
+			if depth == 0 {
+				parts = append(parts, s[start:i])
+				start = i + 1
+			}
+		}
+	}
+	return append(parts, s[start:])
+}
+
+// nsolveRootText writes a root as nsolve's "solutions" do: a real number, or re + im*i, which the
+// engine reads back as an expression.
+func nsolveRootText(r polynomial.NSolveRoot) string {
+	if r.Im == 0 {
+		return float64Text(r.Re)
+	}
+	sign := " + "
+	if r.Im < 0 {
+		sign = " - "
+	}
+	return float64Text(r.Re) + sign + float64Text(math.Abs(r.Im)) + "*i"
+}
+
+func init() {
+	c := newAlgebraCommand(`nsolve ["lhs = rhs"] [x]`, "Solve an equation for one unknown numerically",
+		`Finds roots as float64 numbers, for an equation that solve declines or whose exact solution
+is not wanted. An expression without "=" is solved as expression = 0. The equation may contain
+no symbol but the unknown.
+  ferratica nsolve "x^5-x-1" x --start 1        one root near a starting value
+  ferratica nsolve "cos(x) = x" x --interval 0,1 one root bracketed by a sign change
+  ferratica nsolve "x^5-x-1" x                   every root of a polynomial
+--start and --interval take expressions with a real value (1, pi/2, -3/2).
+
+"solutions" lists the roots as strings, as solve does: a real root such as
+"1.1673039782614187", a complex one as "0.5 - 0.25*i". "roots" lists them again, each as an
+object {"re": "...", "im": "..."} in the form of evalf's values, and "result" is the list as
+text. "method" names the algorithm, "iterations" counts its steps, "residual" is the largest
+|f| at the numbers printed, as measured, and "converged" is true for every result printed: a
+method that did not establish a root is declined with status "unsupported" and the reason,
+never answered with a number.
+
+Arithmetic. The function is evaluated in the 256-bit complex arithmetic of evalf, with evalf's
+functions and principal branches, and each value is rounded to float64; the iteration itself
+runs on float64 numbers, and a root is printed with the digits of a float64 and no more.
+A point where the value is not real is treated as outside the domain.
+
+--interval a,b (method "bisection"). The function must have opposite signs at a and b. The
+interval is halved until no float64 number lies between its ends, and the end with the smaller
+|f| is printed. The sign change is then checked not to be a pole or a jump: the change of f
+across the final bracket must be at most a quarter of its change between two probes at
+relative distance 1.5e-8 on either side. For a continuous function this locates a root to the
+last digit of float64. No sign change, or no value at an end or at a midpoint: declined.
+
+--start x0 (method "newton", or "newton-finite-difference" when the derivative had to be taken
+by a central difference). Newton's iteration with the symbolic derivative, each step halved
+until |f| decreases, for at most 200 iterations. The point it stops at is printed only if (1) f
+is exactly zero there, or (2) f changes sign within 2^26 rounding units of it, in which case
+that sign change is bisected and checked as for --interval, or (3) f does not change sign and
+|f| there is below 1e-10 of |f| at relative distance 1.5e-8 on both sides (a root of even
+multiplicity; this shows that f comes that close to zero, not that it reaches it). Otherwise
+it is declined: an equation with no real root, such as x^2 + 1 = 0, is declined from every
+real start.
+
+Neither flag (method "polynomial-roots"): every root, real and complex, of a polynomial of
+degree at most 18 with numeric coefficients, by the root isolation of evalf's sums over roots:
+Durand-Kerner starting values, each polished by Newton's iteration at 256 bits. It returns
+exactly as many roots as the degree, pairwise separated by at least 1e-6 of the largest
+modulus, each with a residual below 2^-190 of the size of the polynomial's terms there; a
+polynomial with a repeated root is declined. These are numerical checks at 256 bits, not a
+proved enclosure of each root. The roots are rounded to float64, real roots first, and
+"residual" is measured at the rounded numbers; "iterations" is absent.`,
+		2, 2, runNSolve)
+	c.Flags().String("start", "", "Starting value for Newton's iteration")
+	c.Flags().String("interval", "", "Interval a,b with a sign change, for bisection")
+}
+
+func runNSolve(cmd *cobra.Command, args []string, out *algebraJSON) error {
+	if err := needVar(args[1]); err != nil {
+		return err
+	}
+	sides := strings.Split(args[0], "=")
+	if len(sides) > 2 {
+		return badInput("more than one = in %s", quoteBrief(args[0]))
+	}
+	if err := needExpr(sides...); err != nil {
+		return err
+	}
+	var opts polynomial.NSolveOptions
+	if opts.HasStart = cmd.Flags().Changed("start"); opts.HasStart {
+		opts.Start, _ = cmd.Flags().GetString("start")
+		if err := needExpr(opts.Start); err != nil {
+			return badInput("--start: %v", err)
+		}
+	}
+	if opts.HasInterval = cmd.Flags().Changed("interval"); opts.HasInterval {
+		raw, _ := cmd.Flags().GetString("interval")
+		ends := splitTopLevelComma(raw)
+		if len(ends) != 2 {
+			return badInput("--interval takes two ends separated by a comma, such as 1,2, got %q", raw)
+		}
+		if err := needExpr(ends...); err != nil {
+			return badInput("--interval: %v", err)
+		}
+		opts.IntervalLo, opts.IntervalHi = ends[0], ends[1]
+	}
+	res, err := polynomial.NSolveString(args[0], args[1], opts)
+	if err != nil {
+		return numericOpError(err)
+	}
+	if math.IsNaN(res.Residual) || math.IsInf(res.Residual, 0) {
+		return fmt.Errorf("the residual at the root found is not finite")
+	}
+	solutions := make([]string, len(res.Roots))
+	roots := make([]evalValueJSON, len(res.Roots))
+	for i, r := range res.Roots {
+		solutions[i] = nsolveRootText(r)
+		roots[i] = evalValueJSON{Re: float64Text(r.Re), Im: float64Text(r.Im)}
+	}
+	converged := true
+	out.Solutions = solutions
+	out.Result = "[" + strings.Join(solutions, ", ") + "]"
+	out.Method = res.Method
+	out.numericJSON = &numericJSON{Residual: json.RawMessage(float64Text(res.Residual)), Converged: &converged, Roots: roots}
+	if res.Iterations >= 0 {
+		out.Iterations = &res.Iterations
+	}
+	return nil
+}

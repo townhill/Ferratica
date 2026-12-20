@@ -196,6 +196,12 @@ func differentiateStringMode(expr, variable string, branchSafe bool, tracers ...
 // GCDString computes gcd(p, q) for polynomial expressions in variable.
 func GCDString(pExpr, qExpr, variable string) (string, error) {
 	variable = normalizeStandaloneVariable(variable, "x")
+	// Polynomials over Q get the normalised gcd of the gcd command (primitive, positive leading
+	// term) instead of the Euclidean remainder's unit: gcd(x^2-1, x^2+2*x+1) was -2*x - 2
+	// (Ferratica-3cyz1). Other coefficients take the field route below, normalised monic.
+	if out, err := GCDExprString(pExpr, qExpr, variable); err == nil {
+		return out, nil
+	}
 	p, err := parseStandalonePoly(pExpr, variable)
 	if err != nil {
 		return "", err
@@ -208,7 +214,7 @@ func GCDString(pExpr, qExpr, variable string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return g.String(), nil
+	return monicPolyOverField(g).String(), nil
 }
 
 // XGCDString computes the extended gcd and returns textual bezout coefficients.
@@ -236,6 +242,11 @@ func XGCDString(pExpr, qExpr, variable string) (*XGCDStringResult, error) {
 // LCMString computes lcm(p, q) for polynomial expressions in variable.
 func LCMString(pExpr, qExpr, variable string) (string, error) {
 	variable = normalizeStandaloneVariable(variable, "x")
+	// Polynomials over Q: the normalised lcm (lcm_normalized_3cyz1.go). Coefficients that are not
+	// polynomials in symbols take the field route below, normalised monic.
+	if out, err := LCMExprString(pExpr, qExpr, variable); err == nil {
+		return out, nil
+	}
 	p, err := parseStandalonePoly(pExpr, variable)
 	if err != nil {
 		return "", err
@@ -248,7 +259,7 @@ func LCMString(pExpr, qExpr, variable string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return l.String(), nil
+	return monicPolyOverField(l).String(), nil
 }
 
 // SquarefreeString computes square-free factorization and formats it as a product.
@@ -661,6 +672,18 @@ func DecomposeString(expr, rExpr, variable string) (string, error) {
 // up to order n. This includes Laurent principal parts whenever a finite pole is
 // certified at the expansion point.
 func SeriesString(expr, variable, pointExpr, orderExpr string) (string, error) {
+	out, err := seriesStringUnguarded(expr, variable, pointExpr, orderExpr)
+	if err != nil {
+		return "", err
+	}
+	// No coefficient may divide by an exact zero or sit on a pole (Ferratica-pidcf).
+	if err := laurentGuardText(out); err != nil {
+		return "", err
+	}
+	return out, nil
+}
+
+func seriesStringUnguarded(expr, variable, pointExpr, orderExpr string) (string, error) {
 	variable = normalizeStandaloneVariable(variable, "x")
 
 	parsedExpr, err := parseStandaloneExpr(expr)
@@ -681,6 +704,12 @@ func SeriesString(expr, variable, pointExpr, orderExpr string) (string, error) {
 	order, err := parseSeriesOrderExpr(orderExpr)
 	if err != nil {
 		return "", err
+	}
+
+	// oo is not a number to substitute: expand in powers of 1/variable, or decline
+	// (laurent_algebraic_point_pidcf.go, Ferratica-pidcf).
+	if laurentPointIsInfinite(pointAST) {
+		return seriesAtInfinityString(parsedExpr, variable, order)
 	}
 
 	// The builder's placeholder for a hyperbolic function of the variable is not a coefficient, and
@@ -863,37 +892,14 @@ func seriesBuilderHasConstantDerivation(builder *FieldBuilder) bool {
 }
 
 func seriesRationalLaurentString(parsed ast.Expr, variable string, point ast.Expr, order int) (string, error) {
-	combined := ast.NewAdd(parsed, point)
-	shiftVar := chooseFreshAuxVar(combined, "s")
-	shifted := substituteSymbolAST(parsed, variable, ast.NewAdd(ast.NewVariable(shiftVar), point))
-
-	shiftedRF, shiftedBuilder, err := parseStandaloneRational(ast.Format(shifted), shiftVar)
-	if err != nil {
-		return "", fmt.Errorf("series conversion error: %w", err)
-	}
-	if shiftedRF == nil {
-		return "0", nil
-	}
-	if !seriesBuilderHasConstantDerivation(shiftedBuilder) {
-		return "", fmt.Errorf("series Laurent mode currently requires a rational expression in %s", variable)
-	}
-
-	numPoly, err := PolyMVToPolyOverFieldSafe(shiftedRF.Num, shiftVar)
-	if err != nil {
-		return "", fmt.Errorf("series numerator conversion failed: %w", err)
-	}
-	denPoly, err := PolyMVToPolyOverFieldSafe(shiftedRF.Den, shiftVar)
-	if err != nil {
-		return "", fmt.Errorf("series denominator conversion failed: %w", err)
-	}
-
-	coeffs, err := seriesLaurentCoefficients(numPoly, denPoly, order)
+	// Coefficients canonical over the constant field, zero tests certified
+	// (laurent_algebraic_point_pidcf.go, Ferratica-pidcf).
+	expansion, err := laurentRationalExpansionAt(parsed, variable, point, order, "series")
 	if err != nil {
 		return "", err
 	}
-
 	base := formatSeriesBase(variable, point)
-	return formatSeriesFromCoefficients(coeffs, base, shiftedBuilder, variable), nil
+	return formatSeriesFromCoefficients(expansion.coeffs, base, expansion.builder, variable), nil
 }
 
 func seriesTaylorString(parsed ast.Expr, variable string, point ast.Expr, order int) (string, error) {
@@ -1419,8 +1425,10 @@ func normalizeStandaloneExprMode(parsed ast.Expr, variable string, branchSafe bo
 	} else {
 		parsed = rewriteNestedRationalPowers(parsed)
 	}
-	parsed = rewriteInverseHyperbolicLogForms(parsed)
-	parsed = rewriteTrigInverseTrigCompositions(parsed)
+	// (1/2)*log((1+u)/(1-u)) is NOT rewritten to arctanh(u) here (rewriteInverseHyperbolicLogForms):
+	// the principal logarithm is the conjugate of 2*arctanh(u) for real u > 1, and the builder now
+	// prints the two differently (builder_atanh_display_ry8rt.go, Ferratica-ry8rt).
+	parsed = rewriteTrigInverseTrigCompositionsMode(parsed, branchSafe)
 	if !branchSafe {
 		parsed = simplifyPythagoreanIdentityAST(parsed, variable)
 	}

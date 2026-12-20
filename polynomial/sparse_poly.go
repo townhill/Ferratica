@@ -470,6 +470,18 @@ func spFromAST(e ast.Expr, g *spGens, kernels bool) (*spPoly, error) {
 			}
 			return spGen(i), nil
 		}
+		// a + b*i with exact rational a, b (Ferratica-3cyz1).
+		if z, ok := complexLiteralExact(n); ok && kernels {
+			i, err := g.intern("i", false, true)
+			if err != nil {
+				return nil, err
+			}
+			imag, err := spGen(i).mul(spConst(z.im))
+			if err != nil {
+				return nil, err
+			}
+			return spConst(z.re).add(imag, 1), nil
+		}
 		return nil, fmt.Errorf("unsupported numeric literal %s", ast.Format(e))
 	case *ast.UnaryExpr:
 		inner, err := spFromAST(n.Expr, g, kernels)

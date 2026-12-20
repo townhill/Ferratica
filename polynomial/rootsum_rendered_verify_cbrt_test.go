@@ -5,9 +5,8 @@ package polynomial
 // The algebraic core prints a cubic generator y^3 = M(x) as cbrt(M), and neither evaluator behind
 // verifyRenderedRootSumNumeric had a cbrt, so every root-sum answer of a cube-root integrand was
 // Decline: the independent refuter of the acceptance gate could never refute one and
-// RubiResultEquivalent could never confirm one. These tests pin the reading (principal root of a
-// non-constant argument, real root of a negative constant: the gate's own convention,
-// realizeConstantCubeRoots) and, above all, that the verdict is now DECISIVE in both directions:
+// RubiResultEquivalent could never confirm one. These tests pin the reading (the principal root,
+// of constants too since Ferratica-2je1n) and, above all, that the verdict is now DECISIVE in both directions:
 // a correct answer is a Match and a corrupted one is a Mismatch, not a Decline.
 
 import (
@@ -99,19 +98,22 @@ func TestRenderedRootSumVerifierRefutesCorruptedCubeRootAnswers(t *testing.T) {
 	}
 }
 
-// The reading of a CONSTANT cube root is the gate's: cbrt of a negative real number is the real
-// root. With cbrt(-8) = -2 the answer below is correct; the principal value 1 + i*sqrt(3) would
-// make it wrong, and a spelling with the real root's negative must be refuted.
-func TestRenderedRootSumVerifierRealizesConstantCubeRoots(t *testing.T) {
-	const integrand = "1/(x^2+1) - 2"
+// The reading of a CONSTANT cube root is the principal one, like every other cbrt
+// (Ferratica-2je1n; until then this test pinned the real reading cbrt(-8) = -2, under
+// which Cardano answers that are wrong as printed were certified). cbrt(-8) = 1 + i*sqrt(3) as the
+// CLI's evalf gives it, and the real cube root of -8 is spelled -cbrt(8).
+func TestRenderedRootSumVerifierReadsConstantCubeRootsAsPrincipal(t *testing.T) {
 	const rootSum = "Σ_{z:z^2+1=0} (1/(2*z))*log(x - z)"
-	if v := verifyRenderedRootSumNumeric(integrand, rootSum+" + cbrt(-8)*x", "x"); v != renderedMatch {
-		t.Fatalf("cbrt(-8) read as the real root -2: verdict %v, want Match", v)
+	if v := verifyRenderedRootSumNumeric("1/(x^2+1) - 2", rootSum+" + cbrt(-8)*x", "x"); v != renderedMismatch {
+		t.Fatalf("cbrt(-8) is not -2 under the principal reading: verdict %v, want Mismatch", v)
 	}
-	if v := verifyRenderedRootSumNumeric(integrand, rootSum+" - cbrt(8)*x", "x"); v != renderedMatch {
+	if v := verifyRenderedRootSumNumeric("1/(x^2+1) + 1 + sqrt(-3)", rootSum+" + cbrt(-8)*x", "x"); v != renderedMatch {
+		t.Fatalf("cbrt(-8) = 1 + sqrt(-3): verdict %v, want Match", v)
+	}
+	if v := verifyRenderedRootSumNumeric("1/(x^2+1) - 2", rootSum+" - cbrt(8)*x", "x"); v != renderedMatch {
 		t.Fatalf("-cbrt(8): verdict %v, want Match", v)
 	}
-	if v := verifyRenderedRootSumNumeric(integrand, rootSum+" + cbrt(8)*x", "x"); v != renderedMismatch {
+	if v := verifyRenderedRootSumNumeric("1/(x^2+1) - 2", rootSum+" + cbrt(8)*x", "x"); v != renderedMismatch {
 		t.Fatalf("+cbrt(8) = +2 is the wrong sign: verdict %v, want Mismatch", v)
 	}
 }

@@ -165,11 +165,12 @@ func (c *simplifyCertifier) exp(arg *spFraction) (*spFraction, error) {
 			power *= common.Int64() / q.Int64()
 			unit := &spPoly{terms: map[string]*big.Int{key: big.NewInt(1)}, den: new(big.Int).Set(common)}
 			name, _ := unit.format(c.g)
-			kernel, _, err := c.generator("exp(" + name + ")")
+			kernel, kernelGen, err := c.generator("exp(" + name + ")")
 			if err != nil {
 				return nil, err
 			}
-			factor = kernel
+			// exp(i*pi/common) is a root of unity (Ferratica-3cyz1).
+			factor = c.unitRootKernel(key, common.Int64(), kernel, kernelGen)
 		}
 		powered, err := c.pow(factor, int(power))
 		if err != nil {
@@ -483,6 +484,9 @@ func simplifyCertified(a, b ast.Expr) bool {
 	fb, err := c.fraction(b)
 	if err != nil {
 		return false
+	}
+	if !c.denominatorNotZero(fa) || !c.denominatorNotZero(fb) {
+		return false // a 0/0 form certifies nothing (Ferratica-3cyz1)
 	}
 	l, err := fa.num.mul(fb.den)
 	if err != nil {

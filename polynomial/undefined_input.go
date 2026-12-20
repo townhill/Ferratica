@@ -67,7 +67,9 @@ func checkExprDefinedSomewhere(e ast.Expr) error {
 			}
 			switch node.Op {
 			case ast.BinaryDiv:
-				if exprIsIdenticallyZero(node.Right) {
+				// The second test reads the exact zeros of sin and cos at multiples of pi/2:
+				// 1 + cos(pi) is 0 (foldKnownZeroValues; Ferratica-3cyz1).
+				if exprIsIdenticallyZero(node.Right) || exprIsIdenticallyZero(foldKnownZeroValues(node.Right)) {
 					found = fmt.Errorf("%w: division by zero in %s", ErrUndefinedInput, ast.Format(node))
 				}
 			case ast.BinaryPow:
@@ -86,6 +88,12 @@ func checkExprDefinedSomewhere(e ast.Expr) error {
 			case "log", "ln":
 				if exprIsIdenticallyZero(node.Args[0]) {
 					found = fmt.Errorf("%w: %s is the logarithm of zero", ErrUndefinedInput, ast.Format(node))
+				}
+			default:
+				// tan(pi/2), cot(0), ...: a pole at a rational multiple of pi, decided exactly
+				// (trig_constant_poles_3cyz1.go, Ferratica-3cyz1).
+				if trigPoleAtPiMultiple(node.Callee.Name, node.Args[0]) {
+					found = fmt.Errorf("%w: %s is at a pole of %s", ErrUndefinedInput, ast.Format(node), node.Callee.Name)
 				}
 			}
 		}

@@ -395,13 +395,11 @@ func preExactIndependentRefutationOutcome(expr, formatted, variable string, para
 		answerCarriesSquareSignCarrier(formatted, variable) {
 		return preExactRefuterReport{}
 	}
-	// cbrt of a negative real CONSTANT is the real cube root (the repo's convention: the real-axis
-	// evaluators use math.Cbrt, and a Cardano constant cbrt(A)+cbrt(B) is a root of its cubic only
-	// with real roots). cdEval and the 256-bit evaluator read cbrt as the principal power, which for
-	// such a constant is a different complex number and would refute a correct answer
-	// (found on lcm-radical-basevar, Ferratica-23vv). Realize those constants on both sides.
-	// A cbrt whose argument involves the variable or a parameter keeps the principal reading.
-	aAST, iAST = realizeConstantCubeRoots(aAST), realizeConstantCubeRoots(iAST)
+	// ONE notation (Ferratica-2je1n, Ferratica-h65e2): cbrt is the PRINCIPAL cube
+	// root, of constants too, which is how cdEval, the 256-bit evaluator and the CLI's evalf read it.
+	// This gate used to read cbrt of a negative real constant as the real root, which certified
+	// Cardano answers that are wrong as printed (1/(x^3-x+1)^2). The emitters now print the real
+	// cube root of a negative r as -cbrt(-r) (cardano_real_cbrt_2je1n.go), so nothing is rewritten.
 	// An answer that divides by the exact constant 0 is undefined everywhere: a refutation by
 	// inspection (the evaluators would report NaN, i.e. "inconclusive"). W12: the rational route shipped
 	// (1)/((1/2 - 2/4))*log(x - 1/2) + ... for 1/((x-1/2)*(x-2/4)).
@@ -428,66 +426,11 @@ func preExactIndependentRefutationOutcome(expr, formatted, variable string, para
 	if transported, _, ok := transportAnswerRadicalsToIntegrandCore(formatted, expr, variable, false); ok {
 		tAST, terrs := parser.Parse(transported)
 		if len(terrs) == 0 && tAST != nil && astNodeCount(tAST) <= limits.maxNodes {
-			return preExactRefuteParsedReport(realizeConstantCubeRoots(tAST), iAST, variable, params, limits)
+			return preExactRefuteParsedReport(tAST, iAST, variable, params, limits)
 		}
 		return preExactRefuterReport{}
 	}
 	return rep
-}
-
-// realizeConstantCubeRoots rewrites cbrt(c), c a constant (no variable, no parameter, only numbers,
-// pi, e and arithmetic and roots of them) that evaluates to a negative REAL number, to
-// -cbrt(-c): the real cube root, whose argument is positive so that the principal reading agrees.
-// Every other node is returned as is (a new tree; the input is not mutated).
-func realizeConstantCubeRoots(e ast.Expr) ast.Expr {
-	switch n := e.(type) {
-	case *ast.CallExpr:
-		args := make([]ast.Expr, len(n.Args))
-		changed := false
-		for i, a := range n.Args {
-			args[i] = realizeConstantCubeRoots(a)
-			if args[i] != a {
-				changed = true
-			}
-		}
-		if n.Callee != nil && strings.EqualFold(n.Callee.Name, "cbrt") && len(args) == 1 {
-			syms := map[string]bool{}
-			collectSymbolNames(args[0], syms)
-			constant := true
-			for name := range syms {
-				switch strings.ToLower(name) {
-				case "pi", "e":
-				default:
-					constant = false
-				}
-			}
-			if constant {
-				if v, err := cdEval(args[0], "", map[string]complex128{}); err == nil && imag(v.v) == 0 && real(v.v) < 0 {
-					return &ast.UnaryExpr{Op: ast.UnaryMinus, Expr: &ast.CallExpr{
-						Callee: n.Callee,
-						Args:   []ast.Expr{&ast.UnaryExpr{Op: ast.UnaryMinus, Expr: args[0]}},
-					}}
-				}
-			}
-		}
-		if !changed {
-			return e
-		}
-		return &ast.CallExpr{Callee: n.Callee, Args: args}
-	case *ast.BinaryExpr:
-		l, r := realizeConstantCubeRoots(n.Left), realizeConstantCubeRoots(n.Right)
-		if l == n.Left && r == n.Right {
-			return e
-		}
-		return &ast.BinaryExpr{Op: n.Op, Left: l, Right: r}
-	case *ast.UnaryExpr:
-		x := realizeConstantCubeRoots(n.Expr)
-		if x == n.Expr {
-			return e
-		}
-		return &ast.UnaryExpr{Op: n.Op, Expr: x}
-	}
-	return e
 }
 
 // exprHasRealVariableSemantics reports whether e calls abs, sgn, sign or signum: functions that

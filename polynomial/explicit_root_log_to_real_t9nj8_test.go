@@ -28,8 +28,9 @@ import (
 //
 // Every constant subexpression of the formula is folded with the 256-bit evaluator of the
 // rendered-answer verifier, and the result is evaluated by complex AD (cdEval), under the
-// repository's root convention: principal sqrt/log/powers, and cbrt of a negative real CONSTANT
-// is the real cube root (realizeConstantCubeRoots), which is what Cardano's u + v requires.
+// repository's root convention: principal sqrt/log/powers and principal cbrt, of constants too
+// (Ferratica-2je1n: the emitter prints the real cube root Cardano's u + v requires as
+// -cbrt(-r) when r < 0, so the answer is checked exactly as printed).
 
 type t9nj8Case struct {
 	integrand string
@@ -48,7 +49,7 @@ func t9nj8PrepAnswer(t *testing.T, answer string) ast.Expr {
 	if len(errs) > 0 || e == nil {
 		t.Fatalf("answer does not parse: %v\n%s", errs, answer)
 	}
-	return t9nj8FoldConstants(t, rsCubeRootsAsPowers(realizeConstantCubeRoots(e)), "x")
+	return t9nj8FoldConstants(t, rsCubeRootsAsPowers(e), "x")
 }
 
 // t9nj8FoldConstants replaces every subtree free of the variable by its value, computed at 256 bits

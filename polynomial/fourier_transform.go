@@ -73,6 +73,9 @@ func fourierExprString(expr ast.Expr, timeVar, freqVar string) (string, error) {
 	if out, ok := fourierTable(expr, timeVar, freqVar); ok {
 		return out, nil
 	}
+	if out, ok := fourierImpulseTransform(expr, timeVar, freqVar); ok {
+		return out, nil
+	}
 	if out, ok := fourierAbstractFunction(expr, timeVar, freqVar); ok {
 		return out, nil
 	}
@@ -389,6 +392,10 @@ func fourierAbstractFunction(expr ast.Expr, timeVar, freqVar string) (string, bo
 	name := strings.ToLower(strings.TrimSpace(call.Callee.Name))
 	switch name {
 	case "u", "step", "heaviside", "sin", "cos", "sinh", "cosh", "exp", "sqrt", "log", "ln", "abs", "diff", "conv", "convolution":
+		return "", false
+	}
+	// Ferratica-xxn1u: F_f(w) names the transform of an unknown f only.
+	if transformKnowsFunction(call.Callee.Name) {
 		return "", false
 	}
 	coeff, constant, ok := symbolicAffine(call.Args[0], timeVar)

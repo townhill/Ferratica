@@ -322,7 +322,8 @@ func definiteIntegralByJumpCorrection(integrand, primitive, variable string, low
 	if err != nil {
 		return "", false
 	}
-	result := simplifyStandaloneFormattedExpr(normalizeStandaloneExpr(parsedTotal, variable), variable)
+	// Branch-safe: an odd root of a negative constant is principal, not real (Ferratica-2je1n).
+	result := simplifyStandaloneFormattedExprMode(parsedTotal, variable, true)
 	if !definiteValueAgreesWithQuadrature(integrand, variable, lower, upper, result) {
 		return "", false
 	}

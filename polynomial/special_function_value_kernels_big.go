@@ -561,16 +561,17 @@ func lambertWPrincipalRegion(z, w complex128, onCut bool) bool {
 	if math.Abs(y) >= math.Pi {
 		return false
 	}
-	if math.Abs(y) < 1e-12 {
-		return real(w) >= -1-1e-7
-	}
-	if y*imag(z) < 0 {
+	// Enforce the sheet before applying any tolerance near the real axis.
+	if onCut && y <= 0 || imag(z) > 0 && y < 0 || imag(z) < 0 && y > 0 {
 		return false
+	}
+	if !onCut && math.Abs(y) < 1e-12 {
+		return real(w) >= -1-1e-7
 	}
 	bound := -y / math.Tan(y)
 	slack := 1e-12 * (1 + math.Abs(bound))
 	if onCut {
-		return y > 0 && math.Abs(real(w)-bound) <= 1e-9*(1+math.Abs(bound))
+		return math.Abs(real(w)-bound) <= 1e-9*(1+math.Abs(bound))
 	}
 	return real(w) > bound-slack
 }
@@ -604,6 +605,10 @@ func lambertWSeed(z complex128, onCut bool) (complex128, bool) {
 				break
 			}
 			if cmplx.Abs(step) <= 4e-16*(1+cmplx.Abs(w)) {
+				// The two boundary values are conjugates for real z.
+				if onCut && imag(w) < 0 {
+					w = cmplx.Conj(w)
+				}
 				if lambertWPrincipalRegion(z, w, onCut) {
 					return w, true
 				}
@@ -614,8 +619,39 @@ func lambertWSeed(z complex128, onCut bool) (complex128, bool) {
 	return 0, false
 }
 
+// lambertWBranchSeed starts Newton on the principal sheet with -1+p,
+// p = sqrt(2(1+ez)) (DLMF §4.13, branch point expansion). Compute the larger component of p
+// without cancellation, then use Re(p) Im(p) = Im(1+ez) for the other.
+// A real negative offset takes the upper lip, including signed zero.
+func lambertWBranchSeed(z bigC, work uint) (bigC, bool, bool) {
+	one := bigCInt(work, 1)
+	e, ok := bigCExp(one, work)
+	if !ok {
+		return bigC{}, false, false
+	}
+	d := one.add(z.mul(e))
+	if d.isZero() {
+		return bigC{}, false, false
+	}
+	r := new(big.Float).Mul(d.re, d.re)
+	r.Add(r, new(big.Float).Mul(d.im, d.im))
+	r.Sqrt(r)
+	a := new(big.Float).Abs(d.re)
+	a.Add(a, r)
+	a.Sqrt(a)
+	b := new(big.Float).Quo(d.im, a)
+	p := bigC{a, b}
+	if d.re.Sign() < 0 {
+		if d.im.Sign() < 0 {
+			a.Neg(a)
+		}
+		p = bigC{b.Abs(b), a}
+	}
+	return p.sub(one), d.re.Sign() < 0 && d.im.Sign() == 0, true
+}
+
 // bigLambertW is the principal branch W_0(z) (NIST Handbook 4.13.1): Newton's iteration on w exp(w) = z from
-// the float64 value. On the cut (-inf, -1/e) it is the value from above, Im W in (0, pi). At the branch
+// the local expansion or a float64 seed. On the cut (-inf, -1/e) it is the value from above, Im W in (0, pi). At the branch
 // point -1/e the root is double and the iteration only linear, so the count of steps is generous.
 func bigLambertW(z bigC, prec uint) (bigC, bool) {
 	if z.isZero() {
@@ -625,14 +661,26 @@ func bigLambertW(z bigC, prec uint) (bigC, bool) {
 	if cmplx.IsNaN(c) || cmplx.IsInf(c) {
 		return bigC{}, false
 	}
-	onCut := imag(c) == 0 && z.im.Sign() == 0 && real(c) < -1/math.E
-	seed, ok := lambertWSeed(c, onCut)
+	work := prec + bigKernelGuard
+	var w bigC
+	var onCut, ok bool
+	// The float64 distance selects the algorithm only. Near the double
+	// root cancellation in 1+ez and the Newton residual costs up to the
+	// input precision. Keep those bits in addition to the requested ones.
+	if cmplx.Abs(1+math.E*c) < 0.01 {
+		work += z.re.Prec()
+		z = z.withPrec(work)
+		w, onCut, ok = lambertWBranchSeed(z, work)
+	} else {
+		onCut = z.im.Sign() == 0 && real(c) < -1/math.E
+		var seed complex128
+		seed, ok = lambertWSeed(c, onCut)
+		w = newBigC(work, seed)
+		z = z.withPrec(work)
+	}
 	if !ok {
 		return bigC{}, false
 	}
-	work := prec + bigKernelGuard
-	z = z.withPrec(work)
-	w := newBigC(work, seed)
 	one := bigCInt(work, 1)
 	for it := 0; it < 600; it++ {
 		e, ok := bigCExp(w, work)
@@ -646,6 +694,9 @@ func bigLambertW(z bigC, prec uint) (bigC, bool) {
 		}
 		w = w.sub(step).withPrec(work)
 		if step.isZero() || step.log2Abs() < w.log2Abs()-float64(prec)-8 {
+			if onCut && w.im.Sign() <= 0 || z.im.Sign()*w.im.Sign() < 0 {
+				return bigC{}, false
+			}
 			return w.withPrec(prec), true
 		}
 	}

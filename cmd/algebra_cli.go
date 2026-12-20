@@ -26,18 +26,50 @@ import (
 
 // algebraJSON is the object every algebra subcommand prints with --output json.
 type algebraJSON struct {
-	Input      any    `json:"input"`
-	Status     string `json:"status"` // ok, unsupported or error
-	Result     string `json:"result"`
-	Error      string `json:"error,omitempty"`
-	Unit       string `json:"unit,omitempty"`
-	Factors    any    `json:"factors,omitempty"`
-	Solutions  any    `json:"solutions,omitempty"`
-	Parameters any    `json:"parameters,omitempty"`
+	Integration *integrateJSON  `json:"integration,omitempty"`
+	Steps       string          `json:"steps,omitempty"`
+	Command     string          `json:"command,omitempty"`
+	Arguments   []string        `json:"arguments,omitempty"`
+	Value       any             `json:"value,omitempty"`
+	Trace       []catalogueStep `json:"trace,omitempty"`
+	Input       any             `json:"input"`
+	Status      string          `json:"status"` // ok, unsupported or error
+	Result      string          `json:"result"`
+	Error       string          `json:"error,omitempty"`
+	Unit        string          `json:"unit,omitempty"`
+	Factors     any             `json:"factors,omitempty"`
+	Solutions   any             `json:"solutions,omitempty"`
+	Parameters  any             `json:"parameters,omitempty"`
+	// Conditions is parallel to Solutions: the values of the integer parameter that a general
+	// solution excludes ("n != 0"), "" for none. Present only when some solution has one.
+	// For sum it lists what the result needs ("r != 1", "abs(r) < 1"), and is absent for none.
+	Conditions any    `json:"conditions,omitempty"`
 	Constants  any    `json:"constants,omitempty"`
 	Family     string `json:"family,omitempty"`
 	Basis      any    `json:"basis,omitempty"`
-	Terms      *int   `json:"terms,omitempty"`
+	// Matrix to Variables are those of the matrix commands and of solve --vars (linalg_cli.go);
+	// there Conditions is a list of conditions on the symbols under which the whole result holds.
+	Matrix       [][]string `json:"matrix,omitempty"`
+	Determinant  string     `json:"determinant,omitempty"`
+	Rank         *int       `json:"rank,omitempty"`
+	Pivots       any        `json:"pivots,omitempty"`
+	Consistent   *bool      `json:"consistent,omitempty"`
+	Particular   any        `json:"particular,omitempty"`
+	Eigenspaces  any        `json:"eigenspaces,omitempty"`
+	Variable     string     `json:"variable,omitempty"`
+	Coefficients []string   `json:"coefficients,omitempty"`
+	Variables    []string   `json:"variables,omitempty"`
+	Terms        *int       `json:"terms,omitempty"`
+	Direction    string     `json:"direction,omitempty"`
+	Left         string     `json:"left,omitempty"`
+	Right        string     `json:"right,omitempty"`
+	// Antiderivative and Method are those of defint (defint.go).
+	Antiderivative string `json:"antiderivative,omitempty"`
+	Method         string `json:"method,omitempty"`
+	// The fields of nsolve and nintegrate (nsolve_cli.go). Their method is Method, above.
+	*numericJSON
+	// Convergence is that of sum with an infinite upper limit (sum_cli.go).
+	Convergence string `json:"convergence,omitempty"`
 	// Values, CompileSeconds and EvalSeconds are those of compile.
 	Values         []json.RawMessage `json:"values,omitempty"`
 	CompileSeconds *float64          `json:"compile_seconds,omitempty"`
@@ -122,7 +154,7 @@ func splitFlagsAfterDash(cmd *cobra.Command, args []string) ([]string, error) {
 }
 
 func runAlgebraCommand(cmd *cobra.Command, args []string, minArgs, maxArgs int, op algebraOp) error {
-	out := algebraJSON{Version: buildVersion()}
+	out := algebraJSON{Command: cmd.Name(), Version: buildVersion()}
 	var runErr error
 	args, runErr = splitFlagsAfterDash(cmd, args)
 	if len(args) == 1 {
@@ -223,7 +255,7 @@ func needVar(args ...string) error {
 	return nil
 }
 
-// evalfReadable normalises what the string APIs print into text the parser and evalf read.
+// limitResultText translates the REPL's limit values to the CLI spelling.
 func limitResultText(s string) string {
 	switch strings.TrimSpace(s) {
 	case "Infinity", "+Infinity":
@@ -311,12 +343,22 @@ syntax of the REPL's assume, and may be repeated:
 			return err
 		})
 
-	newAlgebraCommand(`solve ["lhs = rhs"] [x]`, "Solve an equation for one unknown",
+	solveCmd := newAlgebraCommand(`solve ["lhs = rhs"] [x]`, "Solve an equation for one unknown, or a system with --vars",
 		`"solutions" lists the solutions. An equation with infinitely many solutions gets its general
 solution, with the integer parameter named in "parameters":
   ferratica solve "cos(x) = 1/2" x
-An expression without "=" is solved as expression = 0.`,
-		2, 2, func(cmd *cobra.Command, args []string, out *algebraJSON) error {
+A general solution that leaves out some values of the parameter prints them beside it,
+"2*n*pi (n != 0)", and "conditions" lists them, one entry per solution:
+  ferratica solve "sin(x)/x = 0" x
+An expression without "=" is solved as expression = 0.
+`+solveSystemHelp,
+		1, -1, func(cmd *cobra.Command, args []string, out *algebraJSON) error {
+			if cmd.Flags().Changed("vars") {
+				return solveSystemOp(cmd, args, out) // linalg_cli.go
+			}
+			if len(args) != 2 {
+				return errAlgebraInput{fmt.Errorf("usage: %s %s", rootCmd.Name(), cmd.Use)}
+			}
 			if err := needVar(args[1]); err != nil {
 				return err
 			}
@@ -332,9 +374,22 @@ An expression without "=" is solved as expression = 0.`,
 				return err
 			}
 			out.Solutions, out.Parameters = res.Solutions, res.Parameters
-			out.Result = "[" + strings.Join(res.Solutions, ", ") + "]"
+			// An excluded member is printed beside its family: "2*n*pi (n != 0)"
+			// (Ferratica-dh7bu).
+			shown, conditional := make([]string, len(res.Solutions)), false
+			for j, sol := range res.Solutions {
+				shown[j] = sol
+				if j < len(res.Conditions) && res.Conditions[j] != "" {
+					shown[j], conditional = sol+" ("+res.Conditions[j]+")", true
+				}
+			}
+			if conditional {
+				out.Conditions = res.Conditions
+			}
+			out.Result = "[" + strings.Join(shown, ", ") + "]"
 			return nil
 		})
+	solveCmd.Flags().String("vars", "", "The unknowns of a system, in order: x,y (every argument is then an equation)")
 
 	newAlgebraCommand("laplace [expression] [t] [s]", "Laplace transform",
 		`  ferratica laplace "exp(-2*t)*sin(3*t)" t s`,
@@ -510,18 +565,7 @@ substituted into the equation and into the conditions and checked numerically at
 			return err
 		})
 
-	newAlgebraCommand("limit [expression] [x] [point]", "Limit of an expression",
-		`The point may be oo or -oo. An infinite limit prints as oo or -oo, and a limit that does not
-exist as undefined.
-  ferratica limit "(1+1/x)^x" x oo`,
-		3, 3, func(cmd *cobra.Command, args []string, out *algebraJSON) error {
-			if err := errors.Join(needExpr(args[0]), needVar(args[1]), needLimitPoint(args[2])); err != nil {
-				return errAlgebraInput{err}
-			}
-			res, err := polynomial.LimitString(args[0], args[1], args[2])
-			out.Result = limitResultText(res)
-			return err
-		})
+	registerLimitCommand()
 
 	newAlgebraCommand("series [expression] [x] [point] [order]", "Truncated series expansion",
 		`The result is the series up to and including (x - point)^order, without an order term.
@@ -735,32 +779,7 @@ The lex order and moduli of 2^31 and above always use Buchberger's algorithm.`,
 	groebnerCmd.Flags().String("modulus", "", "Compute over GF(p) for this prime p")
 	groebnerCmd.Flags().String("method", polynomial.GroebnerMethodF4, "Algorithm: f4 (modular over Q, checked probabilistically) | buchberger (exact)")
 
-	newAlgebraCommand("sum [expression] [k] [lo] [hi]", "Closed form of a sum",
-		`The sum of the expression for k from lo to hi, both inclusive, by Gosper's algorithm.
-  ferratica sum "k^2" k 1 n`,
-		4, 4, func(cmd *cobra.Command, args []string, out *algebraJSON) error {
-			if err := errors.Join(needExpr(args[0], args[2], args[3]), needVar(args[1])); err != nil {
-				return errAlgebraInput{err}
-			}
-			// S with S(k+1) - S(k) = term, so the sum is S(hi + 1) - S(lo).
-			anti, ok, err := polynomial.GosperSummationString(args[0], args[1])
-			if err != nil {
-				return err
-			}
-			if !ok {
-				return fmt.Errorf("no closed form found by Gosper's algorithm")
-			}
-			upper, err := polynomial.SubsExprString(anti, map[string]string{args[1]: "(" + args[3] + ") + 1"})
-			if err != nil {
-				return err
-			}
-			lower, err := polynomial.SubsExprString(anti, map[string]string{args[1]: args[2]})
-			if err != nil {
-				return err
-			}
-			out.Result = expandedOr("(" + upper + ") - (" + lower + ")")
-			return nil
-		})
+	newAlgebraCommand("sum [expression] [k] [lo] [hi]", "Closed form of a sum", sumLongHelp, 4, 4, runSum)
 
 	newAlgebraCommand("diophantine [a] [b] [c]", "Integer solutions of a*x + b*y = c",
 		`"solutions" holds x and y, in that order, in terms of the integer parameter.

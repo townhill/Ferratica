@@ -15,6 +15,9 @@ import (
 type ExtensionInfo struct {
 	FuncName string // "sqrt", "exp", or "log"
 	ArgStr   string // The formatted argument string (e.g., "x", "2*x")
+	// Display, when set, is how the generator prints in place of FuncName(ArgStr). Only the
+	// logarithm built for an inverse hyperbolic tangent uses it (builder_atanh_display_ry8rt.go).
+	Display string
 }
 
 // FieldBuilder traverses an AST expression and dynamically constructs
@@ -46,6 +49,10 @@ type FieldBuilder struct {
 
 	// sinCosDisplay stores display info for sin/cos expressions.
 	sinCosDisplay map[string]ExtensionInfo
+
+	// pendingAtanhLog is the log((1+u)/(1-u)) call buildAtanh is building, so that buildLog can
+	// give the generator it returns the display 2*atanh(u) (builder_atanh_display_ry8rt.go).
+	pendingAtanhLog *atanhLogRequest
 
 	// varCounter tracks the next variable number for auto-generated names
 	varCounter int
@@ -925,11 +932,29 @@ func (fb *FieldBuilder) buildCall(c *ast.CallExpr) (*RationalFunc, error) {
 //	acosh(u) = log(u + sqrt(u^2-1))
 //
 // This lets the existing algebraic + primitive (log) machinery handle them.
+//
+// The logarithm t = log((1+u)/(1-u)) prints as 2*arctanh(u) (builder_atanh_display_ry8rt.go): on the cut the
+// two differ by a locally constant i*pi, which an x-dependent coefficient of t would not absorb.
 func (fb *FieldBuilder) buildAtanh(c *ast.CallExpr) (*RationalFunc, error) {
 	if len(c.Args) != 1 {
 		return nil, fmt.Errorf("atanh requires exactly 1 argument, got %d", len(c.Args))
 	}
-	u := c.Args[0]
+	return fb.buildAtanhLog(c.Args[0], atanhMonomialDisplay("arctanh", c.Args[0]))
+}
+
+// buildAcoth is atanh(1/u) (arccoth z = arctanh(1/z), NIST Handbook 4.37.9); its logarithm prints as
+// 2*arccoth(u).
+func (fb *FieldBuilder) buildAcoth(c *ast.CallExpr) (*RationalFunc, error) {
+	if len(c.Args) != 1 {
+		return nil, fmt.Errorf("acoth requires exactly 1 argument, got %d", len(c.Args))
+	}
+	reciprocal := ast.NewDiv(ast.NewNumberLiteral(big.NewRat(1, 1)), c.Args[0])
+	return fb.buildAtanhLog(reciprocal, atanhMonomialDisplay("arccoth", c.Args[0]))
+}
+
+// buildAtanhLog builds (1/2)*log((1+u)/(1-u)), and asks buildLog to print a new generator for that
+// logarithm as display.
+func (fb *FieldBuilder) buildAtanhLog(u ast.Expr, display string) (*RationalFunc, error) {
 	one := ast.NewNumberLiteral(big.NewRat(1, 1))
 	half := ast.NewNumberLiteral(big.NewRat(1, 2))
 
@@ -937,16 +962,10 @@ func (fb *FieldBuilder) buildAtanh(c *ast.CallExpr) (*RationalFunc, error) {
 	den := ast.NewSub(one, u)    // 1-u
 	quot := ast.NewDiv(num, den) // (1+u)/(1-u)
 	logExpr := ast.NewLog(quot)
+	saved := fb.pendingAtanhLog
+	fb.pendingAtanhLog = &atanhLogRequest{call: logExpr, display: display}
+	defer func() { fb.pendingAtanhLog = saved }()
 	return fb.Build(ast.NewMul(half, logExpr))
-}
-
-// buildAcoth is atanh(1/u) (arccoth z = arctanh(1/z), NIST Handbook 4.37.9).
-func (fb *FieldBuilder) buildAcoth(c *ast.CallExpr) (*RationalFunc, error) {
-	if len(c.Args) != 1 {
-		return nil, fmt.Errorf("acoth requires exactly 1 argument, got %d", len(c.Args))
-	}
-	reciprocal := ast.NewDiv(ast.NewNumberLiteral(big.NewRat(1, 1)), c.Args[0])
-	return fb.buildAtanh(ast.NewCall("atanh", reciprocal))
 }
 
 // buildReciprocalInverseHyperbolic reads asech(u) as acosh(1/u) and acsch(u) as asinh(1/u) (NIST Handbook
@@ -3368,8 +3387,9 @@ func rebuildMulExpr(factors []ast.Expr) ast.Expr {
 	return expr
 }
 
-// buildLog handles log(f) by creating a logarithmic extension t = log(f).
-func (fb *FieldBuilder) buildLog(c *ast.CallExpr) (*RationalFunc, error) {
+// buildLogFor handles log(f) by creating a logarithmic extension t = log(f). atanhReq is set when c is
+// the logarithm of an atanh or acoth (buildLog, builder_atanh_display_ry8rt.go).
+func (fb *FieldBuilder) buildLogFor(c *ast.CallExpr, atanhReq *atanhLogRequest) (*RationalFunc, error) {
 	if len(c.Args) != 1 {
 		return nil, fmt.Errorf("log requires exactly 1 argument, got %d", len(c.Args))
 	}
@@ -3378,7 +3398,9 @@ func (fb *FieldBuilder) buildLog(c *ast.CallExpr) (*RationalFunc, error) {
 	// derivative-0 placeholder: the constancy tests below would otherwise turn log(cosh(x)) into a
 	// constant (expandBaseVarHyperbolicCalls).
 	if expanded, changed := fb.expandBaseVarHyperbolicCalls(c.Args[0]); changed {
-		return fb.buildLog(&ast.CallExpr{Callee: c.Callee, Args: []ast.Expr{expanded}})
+		next := &ast.CallExpr{Callee: c.Callee, Args: []ast.Expr{expanded}}
+		fb.forwardAtanhLogRequest(atanhReq, next)
+		return fb.buildLog(next)
 	}
 
 	if isEulerSymbolExpr(c.Args[0]) {
@@ -3478,20 +3500,20 @@ func (fb *FieldBuilder) buildLog(c *ast.CallExpr) (*RationalFunc, error) {
 		return nil, fmt.Errorf("log canonicalization failed: %w", err)
 	}
 	if replacement != nil {
-		return replacement, nil
+		return fb.atanhAwareLogValue(replacement, argRat, atanhReq), nil
 	}
 
 	// Semantic cache: stable under commutativity and other simplifications in Build().
 	semKey := fb.semanticFuncKey("log", argRat)
 	if varName, exists := fb.ExprMap[semKey]; exists {
 		fb.ExprMap[exprKey] = varName
-		return NewRationalFunc(NewPolyVar(varName), polyOne), nil
+		return fb.atanhAwareLogValue(NewRationalFunc(NewPolyVar(varName), polyOne), argRat, atanhReq), nil
 	}
 	// Legacy fallback: exact syntactic duplicate. This is intentionally after
 	// structure rewrite + semantic cache so dependent forms cannot bypass
 	// canonicalization through a stale syntactic cache entry.
 	if varName, exists := fb.ExprMap[exprKey]; exists {
-		return NewRationalFunc(NewPolyVar(varName), polyOne), nil
+		return fb.atanhAwareLogValue(NewRationalFunc(NewPolyVar(varName), polyOne), argRat, atanhReq), nil
 	}
 
 	// 2. Generate new variable name
@@ -3516,6 +3538,7 @@ func (fb *FieldBuilder) buildLog(c *ast.CallExpr) (*RationalFunc, error) {
 	fb.VarToExpr[newVar] = ExtensionInfo{
 		FuncName: "log",
 		ArgStr:   fb.FormatWithSubstitution(argRat.String()),
+		Display:  atanhLogDisplay(atanhReq),
 	}
 
 	// 5. Return t (the variable itself)

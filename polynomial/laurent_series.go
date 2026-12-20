@@ -132,10 +132,25 @@ func parseLaurentPointInputs(expr, variable, pointExpr string) (ast.Expr, ast.Ex
 		return nil, nil, err
 	}
 	pointAST = normalizeStandaloneExpr(rewriteComplexLiteralsForDisplay(pointAST), variable)
+	if laurentPointIsInfinite(pointAST) {
+		return nil, nil, fmt.Errorf("Laurent data at infinity is not supported: the expansion point must be a finite constant")
+	}
 	return parsed, pointAST, nil
 }
 
 func laurentSeriesDataForExpr(exprRaw string, parsed ast.Expr, variable string, pointAST ast.Expr, leftOrder, rightOrder int) (*laurentSeriesData, error) {
+	data, err := laurentSeriesDataUnguarded(exprRaw, parsed, variable, pointAST, leftOrder, rightOrder)
+	if err != nil {
+		return nil, err
+	}
+	// No coefficient may divide by an exact zero or sit on a pole (Ferratica-pidcf).
+	if err := laurentGuardCoefficients(data.coeffs); err != nil {
+		return nil, err
+	}
+	return data, nil
+}
+
+func laurentSeriesDataUnguarded(exprRaw string, parsed ast.Expr, variable string, pointAST ast.Expr, leftOrder, rightOrder int) (*laurentSeriesData, error) {
 	// Hyperbolic functions through exp, Gamma-family poles through their recurrences
 	// (limit_hyperbolic_gamma.go, Ferratica-tssux).
 	if rewritten, changed := seriesRewriteHyperbolicAndGammaPoles(parsed, variable, pointAST); changed {
@@ -151,6 +166,14 @@ func laurentSeriesDataForExpr(exprRaw string, parsed ast.Expr, variable string, 
 	}
 	if isRational, err := isSeriesRationalCandidate(parsed, variable); err == nil && isRational {
 		return rationalLaurentSeriesData(parsed, exprRaw, variable, pointAST, leftOrder, rightOrder)
+	}
+
+	// A circular function or exp whose argument is a multiple of pi/12 (times i for exp) at the
+	// point is expanded at the origin of s = variable - point through the addition theorems
+	// (laurent_special_argument_utlly.go, Ferratica-utlly).
+	if shifted, shiftVar, ok := laurentShiftSpecialArguments(parsed, variable, pointAST); ok {
+		origin := ast.NewNumberLiteral(big.NewRat(0, 1))
+		return laurentSeriesDataForExpr(ast.Format(shifted), shifted, shiftVar, origin, leftOrder, rightOrder)
 	}
 
 	// Limit data can never certify meromorphy: x*sin(1/x) tends to 0 and
@@ -199,15 +222,14 @@ func laurentSeriesDataForExpr(exprRaw string, parsed ast.Expr, variable string, 
 }
 
 func rationalLaurentSeriesData(parsed ast.Expr, exprRaw, variable string, pointAST ast.Expr, leftOrder, rightOrder int) (*laurentSeriesData, error) {
-	combined := ast.NewAdd(parsed, pointAST)
-	shiftVar := chooseFreshAuxVar(combined, "s")
-	shifted := substituteSymbolAST(parsed, variable, ast.NewAdd(ast.NewVariable(shiftVar), pointAST))
-
-	shiftedRF, shiftedBuilder, err := parseStandaloneRational(ast.Format(shifted), shiftVar)
+	// Coefficients canonical over the constant field, zero tests certified
+	// (laurent_algebraic_point_pidcf.go, Ferratica-pidcf).
+	expansion, err := laurentRationalExpansionAt(parsed, variable, pointAST, rightOrder, "Laurent")
 	if err != nil {
-		return nil, fmt.Errorf("Laurent conversion error: %w", err)
+		return nil, err
 	}
-	if shiftedRF == nil {
+	rawCoeffs, shiftedBuilder := expansion.coeffs, expansion.builder
+	if len(rawCoeffs) == 0 {
 		return &laurentSeriesData{
 			coeffs:      map[int]string{0: "0"},
 			poleOrder:   0,
@@ -215,22 +237,6 @@ func rationalLaurentSeriesData(parsed ast.Expr, exprRaw, variable string, pointA
 			definedAtZ0: true,
 			meromorphic: true,
 		}, nil
-	}
-	if !seriesBuilderHasConstantDerivation(shiftedBuilder) {
-		return nil, fmt.Errorf("laurent_series rational mode requires a rational expression in %s", variable)
-	}
-
-	numPoly, err := PolyMVToPolyOverFieldSafe(shiftedRF.Num, shiftVar)
-	if err != nil {
-		return nil, fmt.Errorf("Laurent numerator conversion failed: %w", err)
-	}
-	denPoly, err := PolyMVToPolyOverFieldSafe(shiftedRF.Den, shiftVar)
-	if err != nil {
-		return nil, fmt.Errorf("Laurent denominator conversion failed: %w", err)
-	}
-	rawCoeffs, err := seriesLaurentCoefficients(numPoly, denPoly, rightOrder)
-	if err != nil {
-		return nil, err
 	}
 
 	coeffs := make(map[int]string)
@@ -811,7 +817,7 @@ func expressionDefinedAtPoint(exprRaw, variable string, pointAST ast.Expr) bool 
 	}
 	parsed = normalizeStandaloneExpr(parsed, variable)
 	substituted := substituteSymbolAST(cloneExprAST(parsed), variable, cloneExprAST(pointAST))
-	if containsDirectZeroDenominator(substituted) {
+	if containsDirectZeroDenominator(substituted) || laurentConstantUndefined(substituted) {
 		return false
 	}
 	value := ast.Format(substituted)
