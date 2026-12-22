@@ -69,8 +69,13 @@ func evaluateCatalogue(input string, out *algebraJSON) error {
 	out.Command = name
 	out.Arguments = args
 	trace := &catalogueTracer{out: out, variable: "x"}
-	if name == "int" {
+	switch name {
+	case "int":
 		return catalogueIntegral(input, out, trace)
+	case "defint":
+		return catalogueDefint(args, out, trace)
+	case "iterated_integral", "double_integral", "triple_integral", "volume_integral":
+		return catalogueIterated(name, args, out)
 	}
 	rendered, handled, err := dispatchStandalone(name, args, polynomial.OutputSyntaxText, trace)
 	if err != nil {
@@ -221,17 +226,23 @@ func catalogueIntegral(input string, out *algebraJSON, capture *catalogueTracer)
 	}
 	mode := polynomial.AlgebraicLogDisplayExplicit
 	var steps *polynomial.StepsReport
+	var stepsText string
 	if req.EnableSteps {
 		steps, err = polynomial.IntegrateSteps(req.Expr, req.VarName, mode)
 		if err != nil {
 			return err
 		}
-		out.Steps = polynomial.RenderStepsText(steps)
+		stepsText = polynomial.RenderStepsText(steps)
+		out.Steps = stepsText
 	}
 	if req.HasBounds {
-		out.Result, err = polynomial.DefiniteIntegrateAliasStringWithTrace(req.Expr, req.VarName, req.Lower, req.Upper, tracer)
-		out.Value = out.Result
-		return err
+		report, err := shellDefinite(req.Expr, req.VarName, req.Lower, req.Upper, tracer)
+		if err != nil {
+			out.Value = ""
+			return err
+		}
+		catalogueDefinite(report, out)
+		return nil
 	}
 	start := time.Now()
 	answer, note, oc, err := integrationAnswerOutcome(steps, req.Expr, req.VarName, mode, polynomial.OutputSyntaxText, req.EnableTrace, tracer)
@@ -249,6 +260,6 @@ func catalogueIntegral(input string, out *algebraJSON, capture *catalogueTracer)
 	out.Integration = detail
 	out.Result = detail.Answer
 	out.Value = detail.Answer
-	out.Text = strings.TrimSpace(out.Steps + "\n" + out.Result + "\n" + note)
+	out.Text = strings.TrimSpace(stepsText + "\n" + out.Result + "\n" + note)
 	return nil
 }

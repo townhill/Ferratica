@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"math"
@@ -12,20 +13,27 @@ import (
 )
 
 func init() {
-	c := newAlgebraCommand("nintegrate [expression] [x] [a] [b]", "Integrate numerically over a finite interval",
+	c := newAlgebraCommand("nintegrate [expression] [x] [a] [b] [y] [c] [d] ...", "Integrate numerically in one or several variables",
 		`The value of the definite integral of the expression for x from a to b, as a float64 number,
 for an integral that integrate cannot do in closed form. nint is another name for the command.
   ferratica nintegrate "exp(-x^2)*cos(x^3)" x 0 "pi^(1/3)"
   ferratica nint "sin(x)/x" x 0 1
   ferratica nintegrate "exp(x)" x -- -1 1
-The bounds are expressions with a finite real value (0, pi/2, pi^(1/3)); a negative bound goes
-after "--". The expression may contain no symbol but x. Infinite bounds are declined.
+  ferratica nintegrate "exp(-x^2)" x -- -oo oo
+More variables with their bounds give a multiple integral, the innermost first, as for multint. The
+bounds of a variable may use the variables after it:
+  ferratica nintegrate "exp(sin(x*y))" x 0 pi y 0 pi
+  ferratica nintegrate "3*x^2+y^3" y 0 x x 0 1
+The bounds are expressions with a finite real value (0, pi/2, pi^(1/3)), or infinite (oo, -oo); a
+negative bound goes after "--". The expression may contain no symbol but the variables.
 
 "value" is the number and "result" the same number as text. "method" is
-"adaptive-gauss-kronrod-7-15", "error_estimate" is the method's estimate of the absolute error
+"adaptive-gauss-kronrod-7-15" in one variable between finite bounds,
+"transformed-adaptive-gauss-kronrod-10-21" in one variable with an infinite bound, and
+"iterated-adaptive-gauss-kronrod-10-21" in several variables. "error_estimate" is the method's estimate of the absolute error
 of the value, and "evaluations" counts the evaluations of the integrand.
 
-Method. Each panel is integrated by the 15-point Kronrod rule, and the difference from the
+Method in one variable between finite bounds. Each panel is integrated by the 15-point Kronrod rule, and the difference from the
 embedded 7-point Gauss rule is the panel's error estimate (never less than 50 rounding units of
 the panel's integral of |f|). The panel with the largest estimate is halved until the estimates
 add up to at most 1e-12 times the integral of |f|. "error_estimate" is that sum. It is an
@@ -46,16 +54,60 @@ branch where the value is complex), and an estimate that does not reach the tole
 200000 evaluations or before the panel with the largest estimate is 128 rounding units wide (a
 pole or another non-integrable singularity that no sample hits, such as 1/x on -1..2 or tan(x)
 on 0..2, or an integrand that oscillates too fast). An integrable singularity inside the
-interval should be made a bound: integrate the two parts and add them.`,
-		4, 4, runNIntegrate)
+interval should be made a bound: integrate the two parts and add them.
+
+Infinite bounds and several variables. Each integral is taken over (0, 1) after a change of
+variable, which carries an infinite range to a finite one and makes a square root at a finite bound
+smooth. The panels are halved as above, with the 21-point Kronrod and the 10-point Gauss rule. In
+several variables each sample of an integral is the integral over the variables before it, and its
+error estimate is added to that of the panel: "error_estimate" covers the errors of the inner
+integrals. The tolerance is 1e-12 times the integral of |f| in one variable, 1e-10 in two and 1e-8
+in three or more, and ten times smaller for each integral further in. The integrand is evaluated in
+float64 where a bound on the rounding error shows that this is as good, and in 256-bit arithmetic
+elsewhere.
+
+There the integral is declined as well when an estimate stops decreasing (the integral diverges, or
+has a singularity inside its bounds), when an integral over an infinite range does not converge
+absolutely (sin(x)/x from 0 to oo), when every sample is 0, and when the tolerance is not reached
+within 200000 evaluations in one variable or 100000000 in several, or within --time-limit (20s
+unless given; 0 means no limit). In one variable between finite bounds there is no time limit
+unless --time-limit is given.`,
+		4, -1, runNIntegrate)
 	c.Aliases = []string{"nint"}
+	c.Flags().Duration("time-limit", defaultIntegrateTimeLimit, "Stop the computation after this long and decline the integral (0: no limit; one variable between finite bounds has none unless the flag is given)")
 }
 
-func runNIntegrate(_ *cobra.Command, args []string, out *algebraJSON) error {
-	if err := errors.Join(needExpr(args[0], args[2], args[3]), needVar(args[1])); err != nil {
+func runNIntegrate(cmd *cobra.Command, args []string, out *algebraJSON) error {
+	if (len(args)-1)%3 != 0 {
+		return badInput("each variable needs two bounds: nintegrate EXPR x a b y c d")
+	}
+	problems := []error{needExpr(args[0])}
+	var ranges []polynomial.IntegrationRange
+	finite := true
+	for i := 1; i < len(args); i += 3 {
+		problems = append(problems, needVar(args[i]))
+		for _, bound := range args[i+1 : i+3] {
+			if polynomial.NIntegrateInfiniteBound(bound) {
+				finite = false
+			} else {
+				problems = append(problems, needExpr(bound))
+			}
+		}
+		ranges = append(ranges, polynomial.IntegrationRange{Variable: args[i], Lower: args[i+1], Upper: args[i+2]})
+	}
+	if err := errors.Join(problems...); err != nil {
 		return errAlgebraInput{err}
 	}
-	res, err := polynomial.NIntegrateString(args[0], args[1], args[2], args[3])
+	limit, _ := cmd.Flags().GetDuration("time-limit")
+	if len(ranges) == 1 && finite && !cmd.Flags().Changed("time-limit") {
+		limit = 0
+	}
+	// The cancellation ends the computation that withinTimeLimit leaves behind when it stops waiting.
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	res, err := withinTimeLimit(limit, func() (*polynomial.NIntegrateResult, error) {
+		return polynomial.NIntegrateRanges(ctx, args[0], ranges)
+	})
 	if err != nil {
 		return numericOpError(err)
 	}

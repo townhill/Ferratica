@@ -26,15 +26,20 @@ import (
 
 // algebraJSON is the object every algebra subcommand prints with --output json.
 type algebraJSON struct {
-	Integration *integrateJSON  `json:"integration,omitempty"`
-	Steps       string          `json:"steps,omitempty"`
-	Command     string          `json:"command,omitempty"`
-	Arguments   []string        `json:"arguments,omitempty"`
-	Value       any             `json:"value,omitempty"`
-	Trace       []catalogueStep `json:"trace,omitempty"`
-	Input       any             `json:"input"`
-	Status      string          `json:"status"` // ok, unsupported or error
-	Result      string          `json:"result"`
+	Integration *integrateJSON `json:"integration,omitempty"`
+	// Steps is the text of the steps of an integral for call, and a list with one entry per
+	// variable for multint (multint_cli.go).
+	Steps     any      `json:"steps,omitempty"`
+	Command   string   `json:"command,omitempty"`
+	Arguments []string `json:"arguments,omitempty"`
+	Value     any      `json:"value,omitempty"`
+	// NumericValue is the value of an iterated integral as a number, for call, whose Value is the
+	// exact result.
+	NumericValue any             `json:"numeric_value,omitempty"`
+	Trace        []catalogueStep `json:"trace,omitempty"`
+	Input        any             `json:"input"`
+	Status       string          `json:"status"` // ok, unsupported or error
+	Result       string          `json:"result"`
 	// The _latex fields: the mathematical fields once more, in LaTeX (algebra_latex.go).
 	algebraLaTeX
 	Error      string `json:"error,omitempty"`
@@ -44,7 +49,8 @@ type algebraJSON struct {
 	Parameters any    `json:"parameters,omitempty"`
 	// Conditions is parallel to Solutions: the values of the integer parameter that a general
 	// solution excludes ("n != 0"), "" for none. Present only when some solution has one.
-	// For sum it lists what the result needs ("r != 1", "abs(r) < 1"), and is absent for none.
+	// For sum, defint and multint it lists what the result needs ("r != 1", "abs(r) < 1"), and is
+	// absent for none.
 	Conditions any    `json:"conditions,omitempty"`
 	Constants  any    `json:"constants,omitempty"`
 	Family     string `json:"family,omitempty"`
@@ -56,26 +62,33 @@ type algebraJSON struct {
 	SingularSolutions []string `json:"singular_solutions,omitempty"`
 	// Matrix to Variables are those of the matrix commands and of solve --vars (linalg_cli.go);
 	// there Conditions is a list of conditions on the symbols under which the whole result holds.
-	Matrix       [][]string `json:"matrix,omitempty"`
-	Determinant  string     `json:"determinant,omitempty"`
-	Rank         *int       `json:"rank,omitempty"`
-	Pivots       any        `json:"pivots,omitempty"`
-	Consistent   *bool      `json:"consistent,omitempty"`
-	Particular   any        `json:"particular,omitempty"`
-	Eigenspaces  any        `json:"eigenspaces,omitempty"`
-	Variable     string     `json:"variable,omitempty"`
-	Coefficients []string   `json:"coefficients,omitempty"`
-	Variables    []string   `json:"variables,omitempty"`
-	Terms        *int       `json:"terms,omitempty"`
-	Direction    string     `json:"direction,omitempty"`
-	Left         string     `json:"left,omitempty"`
-	Right        string     `json:"right,omitempty"`
+	Matrix      [][]string `json:"matrix,omitempty"`
+	Determinant string     `json:"determinant,omitempty"`
+	Rank        *int       `json:"rank,omitempty"`
+	Pivots      any        `json:"pivots,omitempty"`
+	Consistent  *bool      `json:"consistent,omitempty"`
+	Particular  any        `json:"particular,omitempty"`
+	// Free and SolutionConditions are those of solve --vars, one list for each entry of Solutions:
+	// the unknowns it leaves free, and what it needs of them and of the integer parameters.
+	Free               [][]string `json:"free,omitempty"`
+	SolutionConditions [][]string `json:"solution_conditions,omitempty"`
+	Eigenspaces        any        `json:"eigenspaces,omitempty"`
+	// Points are the critical points of critical (vector_calculus_cli.go).
+	Points       any      `json:"points,omitempty"`
+	Variable     string   `json:"variable,omitempty"`
+	Coefficients []string `json:"coefficients,omitempty"`
+	Variables    []string `json:"variables,omitempty"`
+	Terms        *int     `json:"terms,omitempty"`
+	Direction    string   `json:"direction,omitempty"`
+	Left         string   `json:"left,omitempty"`
+	Right        string   `json:"right,omitempty"`
 	// Antiderivative and Method are those of defint (defint.go).
 	Antiderivative string `json:"antiderivative,omitempty"`
 	Method         string `json:"method,omitempty"`
 	// The fields of nsolve and nintegrate (nsolve_cli.go). Their method is Method, above.
 	*numericJSON
-	// Convergence is that of sum with an infinite upper limit (sum_cli.go).
+	// Convergence is that of sum with an infinite upper limit (sum_cli.go) and of an improper integral
+	// (defint.go).
 	Convergence string `json:"convergence,omitempty"`
 	// Values, CompileSeconds and EvalSeconds are those of compile.
 	Values         []json.RawMessage `json:"values,omitempty"`
@@ -271,6 +284,26 @@ func needVar(args ...string) error {
 	return nil
 }
 
+// transformVariablesInput checks the two variables of a transform subcommand: the variable of
+// the function and the variable of the answer must differ, and the function must not contain
+// the variable of the answer. With the same name for both, the parameter and the new variable
+// would be one symbol in the answer: laplace "s*t" t s read s*t as a function of t with the
+// parameter s and printed s/s^2 as 1/s.
+func transformVariablesInput(expr, inVar, outVar, what, outRole string) error {
+	in, out := strings.TrimSpace(inVar), strings.TrimSpace(outVar)
+	if in == out {
+		return badInput("the variable of the %s and the %s are both %q", what, outRole, in)
+	}
+	if symbols, _, err := polynomial.ExprSymbolsString(expr); err == nil {
+		for _, sym := range symbols {
+			if sym == out {
+				return badInput("the %s already contains the %s %q: name another one", what, outRole, sym)
+			}
+		}
+	}
+	return nil
+}
+
 // limitResultText translates the REPL's limit values to the CLI spelling.
 func limitResultText(s string) string {
 	switch strings.TrimSpace(s) {
@@ -287,34 +320,50 @@ func limitResultText(s string) string {
 func init() {
 	newAlgebraCommand("expand [expression]", "Expand an expression into a flat sum of terms",
 		`Products are distributed over sums and integer powers are multiplied out, in every symbol at
-once; "terms" is the number of terms of the sum.
+once; "terms" is the number of terms of the sum. Each entry of a list or matrix, [a, b] or
+[[a, b], [c, d]], is expanded on its own, and "terms" is then the total.
   ferratica expand "(x+y+z)^6" --output json`,
 		1, 1, func(cmd *cobra.Command, args []string, out *algebraJSON) error {
 			if err := needExpr(args[0]); err != nil {
 				return err
 			}
-			text, n, err := polynomial.ExpandFlatString(args[0])
-			out.Result, out.Terms = text, &n
+			terms := 0
+			text, err := overListEntries(args[0], func(entry string) (string, error) {
+				text, n, err := polynomial.ExpandFlatString(entry)
+				terms += n
+				return text, err
+			})
+			out.Result, out.Terms = text, &terms
 			return err
 		})
 
 	factorCmd := newAlgebraCommand("factor [expression]", "Factor a polynomial or rational function over the rationals",
 		`The factors are irreducible over Q, in any number of symbols. "unit" is the constant factor
 and "factors" lists each irreducible factor with its multiplicity (negative in a denominator).
---complex factors a univariate polynomial over Q(i) instead.
+--complex factors a univariate polynomial over Q(i) instead. Each entry of a list or matrix is
+factored on its own; there is then no "unit" and no "factors".
   ferratica factor "x^6-y^6" --output json`,
 		1, 1, func(cmd *cobra.Command, args []string, out *algebraJSON) error {
 			if err := needExpr(args[0]); err != nil {
 				return err
 			}
+			factor := polynomial.FactorExprString
 			if overQi, _ := cmd.Flags().GetBool("complex"); overQi {
-				res, err := polynomial.FactorGaussianString(args[0])
-				if err != nil {
-					return err
-				}
-				return fillFactors(out, res)
+				factor = polynomial.FactorGaussianString
 			}
-			res, err := polynomial.FactorExprString(args[0])
+			if _, isList := polynomial.ListEntriesString(args[0]); isList {
+				// One unit and one list of factors cannot describe several entries: only the text.
+				text, err := overListEntries(args[0], func(entry string) (string, error) {
+					res, err := factor(entry)
+					if err != nil {
+						return "", err
+					}
+					return res.Text, nil
+				})
+				out.Result = text
+				return err
+			}
+			res, err := factor(args[0])
 			if err != nil {
 				return err
 			}
@@ -323,7 +372,17 @@ and "factors" lists each irreducible factor with its multiplicity (negative in a
 	factorCmd.Flags().Bool("complex", false, "Factor over Q(i)")
 
 	simplifyCmd := newAlgebraCommand("simplify [expression]", "Simplify an expression",
-		`The base variable is chosen automatically. --assume states an assumption on a symbol, in the
+		`The base variable is chosen automatically. The inverse trigonometric functions are evaluated
+where the value is a known multiple of pi, and perfect powers are taken out of the roots of
+rational numbers:
+  ferratica simplify "arcsin(1)"
+  pi/2
+  ferratica simplify "sqrt(9/2)"
+  3*sqrt(2)/2
+Each entry of a list or matrix is simplified on its own:
+  ferratica simplify "[x+x, y*y]"
+  [2*x, y^2]
+--assume states an assumption on a symbol, in the
 syntax of the REPL's assume, and may be repeated:
   ferratica simplify "sqrt(x^2)" --assume "x > 0"`,
 		1, 1, func(cmd *cobra.Command, args []string, out *algebraJSON) error {
@@ -339,14 +398,15 @@ syntax of the REPL's assume, and may be repeated:
 					return badInput("--assume %q: %v", a, err)
 				}
 			}
-			res, err := polynomial.SimplifyAutoString(args[0])
+			res, err := overListEntries(args[0], polynomial.SimplifyExactString)
 			out.Result = res
 			return err
 		})
 	simplifyCmd.Flags().StringArray("assume", nil, `Assumption such as "x > 0" (repeatable)`)
 
 	newAlgebraCommand("trigsimp [expression]", "Simplify with the trigonometric identities",
-		`  ferratica trigsimp "2*sin(x)*cos(x)"`,
+		`Each entry of a list or matrix is simplified on its own.
+  ferratica trigsimp "2*sin(x)*cos(x)"`,
 		1, 2, func(cmd *cobra.Command, args []string, out *algebraJSON) error {
 			variable, err := optionalVariable(args, 1)
 			if err != nil {
@@ -355,7 +415,9 @@ syntax of the REPL's assume, and may be repeated:
 			if err := needExpr(args[0]); err != nil {
 				return err
 			}
-			out.Result, err = polynomial.TrigSimplifyString(args[0], variable)
+			out.Result, err = overListEntries(args[0], func(entry string) (string, error) {
+				return polynomial.TrigSimplifyString(entry, variable)
+			})
 			return err
 		})
 
@@ -366,6 +428,10 @@ solution, with the integer parameter named in "parameters":
 A general solution that leaves out some values of the parameter prints them beside it,
 "2*n*pi (n != 0)", and "conditions" lists them, one entry per solution:
   ferratica solve "sin(x)/x = 0" x
+Members that are not real are left out the same way, "sqrt(4*n*pi + pi)/2 (n >= 0)":
+  ferratica solve "tan(x^2) = 1" x
+A solution that is not real for any value of the parameter, or that is written with i, is listed
+as a complex solution: exp(x) = 1 gives 2*i*n*pi.
 An expression without "=" is solved as expression = 0.
 `+solveSystemHelp,
 		1, -1, func(cmd *cobra.Command, args []string, out *algebraJSON) error {
@@ -413,6 +479,9 @@ An expression without "=" is solved as expression = 0.
 			if err := errors.Join(needExpr(args[0]), needVar(args[1], args[2])); err != nil {
 				return errAlgebraInput{err}
 			}
+			if err := transformVariablesInput(args[0], args[1], args[2], "function", "transform variable"); err != nil {
+				return err
+			}
 			out.Result, err = polynomial.LaplaceString(args[0], args[1], args[2])
 			return err
 		})
@@ -422,6 +491,9 @@ An expression without "=" is solved as expression = 0.
 		3, 3, func(cmd *cobra.Command, args []string, out *algebraJSON) (err error) {
 			if err := errors.Join(needExpr(args[0]), needVar(args[1], args[2])); err != nil {
 				return errAlgebraInput{err}
+			}
+			if err := transformVariablesInput(args[0], args[1], args[2], "transform", "time variable"); err != nil {
+				return err
 			}
 			res, err := polynomial.InverseLaplaceString(args[0], args[1], args[2])
 			out.Result = polynomial.TidyDisplayString(res)
@@ -610,7 +682,8 @@ numerically at several points.`,
 	dsolveCmd.Flags().String("known", "", "One solution of the homogeneous linear equation, such as x: the equation is solved by reduction of order")
 
 	newAlgebraCommand("apart [expression] [x]", "Partial fraction decomposition",
-		`  ferratica apart "x/(x^2-1)" x`,
+		`Each entry of a list or matrix is decomposed on its own.
+  ferratica apart "x/(x^2-1)" x`,
 		1, 2, func(cmd *cobra.Command, args []string, out *algebraJSON) error {
 			variable, err := optionalVariable(args, 1)
 			if err != nil {
@@ -619,8 +692,10 @@ numerically at several points.`,
 			if err := needExpr(args[0]); err != nil {
 				return err
 			}
-			res, err := polynomial.ApartString(args[0], variable)
-			out.Result = polynomial.TidyDisplayString(res)
+			out.Result, err = overListEntries(args[0], func(entry string) (string, error) {
+				res, err := polynomial.ApartString(entry, variable)
+				return polynomial.TidyDisplayString(res), err
+			})
 			return err
 		})
 
@@ -687,23 +762,11 @@ in that variable over the field of the other symbols.
 			return nil
 		})
 
-	newAlgebraCommand("diff [expression] [x]", "Derivative of an expression",
-		`Differentiates by the chain rule on the expression as written; the result is not simplified
-beyond removing zeros and ones, multiplying the numbers in each product into one coefficient and
-writing a + -b as a - b.
-  ferratica diff "x*sin(x)" x`,
-		2, 2, func(cmd *cobra.Command, args []string, out *algebraJSON) (err error) {
-			if err := errors.Join(needExpr(args[0]), needVar(args[1])); err != nil {
-				return errAlgebraInput{err}
-			}
-			res, err := polynomial.DiffExprString(args[0], args[1])
-			out.Result = polynomial.TidyDisplayString(res)
-			return err
-		})
-
 	newAlgebraCommand(`subs [expression] ["a=value"]...`, "Substitute expressions for symbols",
-		`All substitutions are made at once; the result is not simplified. Its text is read back by
-every command, evalf included, however long it is.
+		`All substitutions are made at once. Operations on numbers are then carried out, and what holds a
+symbol is left as it is written: x^2*y at x = 1, y = 2 is 2, and x*y at x = 1 is 1*y. An operation
+without a value (1/0) is left as well. Substitution reaches every entry of a list or matrix. The
+text of the result is read back by every command, evalf included, however long it is.
   ferratica subs "x^2+a" "a=2*sin(b)"
   ferratica subs @tree.txt "a=2*sin(b)" "c=@value.txt" > result.txt
 A rule may name a file for its value (a=@path), or the whole rule may come from one (@path).`,
@@ -726,7 +789,7 @@ A rule may name a file for its value (a=@path), or the whole rule may come from 
 				}
 				bindings[name] = value
 			}
-			out.Result, err = polynomial.SubsExprString(args[0], bindings)
+			out.Result, err = polynomial.SubsArithmeticString(args[0], bindings)
 			return err
 		})
 

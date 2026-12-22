@@ -4,54 +4,113 @@ import (
 	"ferratica/ast"
 	"fmt"
 	"math/big"
+	"regexp"
 	"strings"
 )
 
 // AbelIntegralString computes the Abel/fractional Volterra operator
 // A_alpha[u](t) = integral_0^t u(tau)/(t-tau)^alpha dtau with alpha defaulting to 1/2.
+//
+// tau is the integration variable of the answer: see integrationVariable for its name.
 func AbelIntegralString(expr, timeVar string, extras ...string) (string, error) {
 	timeVar = normalizeStandaloneVariable(timeVar, "t")
-	alpha, tauVar, err := parseFractionalOperatorArgs(extras...)
+	alpha, tauGiven, err := parseFractionalOperatorArgs(extras...)
 	if err != nil {
 		return "", err
 	}
 	if alpha.Sign() <= 0 || alpha.Cmp(big.NewRat(1, 1)) >= 0 {
 		return "", fmt.Errorf("abel_integral requires 0 < alpha < 1")
 	}
+	tauVar, err := integrationVariable("abel_integral", tauGiven, timeVar, expr)
+	if err != nil {
+		return "", err
+	}
 	return fractionalAbelIntegralExpr(expr, timeVar, tauVar, alpha)
 }
 
-// InverseAbelString computes the inverse Abel/fractional Volterra operator for
-// the kernel (t-tau)^(-alpha), with alpha defaulting to 1/2.
+// InverseAbelString solves g(t) = integral_0^t u(tau)/(t-tau)^alpha dtau for u, with alpha
+// defaulting to 1/2:
+//
+//	u(t) = 1/(Gamma(alpha)*Gamma(1-alpha)) * d/dt integral_0^t g(tau)*(t-tau)^(alpha-1) dtau
+//
+// (Debnath-Bhatta, Integral Transforms and Their Applications, 3rd ed., Example 6.4.2,
+// eqs. (6.4.15)-(6.4.16), p.320), where 1/(Gamma(alpha)*Gamma(1-alpha)) = sin(pi*alpha)/pi. The
+// integrand holds g at the integration variable tau, not at t.
 func InverseAbelString(expr, timeVar string, extras ...string) (string, error) {
 	timeVar = normalizeStandaloneVariable(timeVar, "t")
-	alpha, tauVar, err := parseFractionalOperatorArgs(extras...)
+	alpha, tauGiven, err := parseFractionalOperatorArgs(extras...)
 	if err != nil {
 		return "", err
 	}
 	if alpha.Sign() <= 0 || alpha.Cmp(big.NewRat(1, 1)) >= 0 {
 		return "", fmt.Errorf("inverse_abel requires 0 < alpha < 1")
 	}
+	tauVar, err := integrationVariable("inverse_abel", tauGiven, timeVar, expr)
+	if err != nil {
+		return "", err
+	}
 	return fractionalAbelInverseExpr(expr, timeVar, tauVar, alpha)
 }
 
 // VolterraConvolutionString computes the Volterra convolution
-// integral_0^t k(t-tau) u(tau) dtau. The kernel is supplied as an expression in tau.
+// integral_0^t k(t-tau) u(tau) dtau. The kernel k is supplied as an expression in the lag
+// variable tau, and u as an expression in t.
+//
+// Here tau is part of how the input is read, so it is not renamed: see lagKernelInputError for
+// the input that is declined.
 func VolterraConvolutionString(kernelExpr, expr, timeVar string, extras ...string) (string, error) {
 	timeVar = normalizeStandaloneVariable(timeVar, "t")
-	tauVar := normalizeStandaloneVariable("", "tau")
+	tauVar := "tau"
 	if len(extras) > 1 {
 		return "", fmt.Errorf("usage: volterra_convolution(kernel, expr, t[, tau])")
 	}
 	if len(extras) == 1 {
 		tauVar = normalizeStandaloneVariable(extras[0], "tau")
 	}
+	if err := lagKernelInputError("volterra_convolution", kernelExpr, expr, timeVar, tauVar); err != nil {
+		return "", err
+	}
 	return volterraConvolutionExpr(kernelExpr, expr, timeVar, tauVar)
 }
 
+// integrationVariable names the variable that an answer integrates over. With no name given it
+// is tau, or the first of tau1, tau2, ... when the input writes tau: in u(t) = tau*t the symbol
+// tau is a parameter, and int(...*(tau*tau), tau, 0, t) would read it as the variable. A name
+// that is given must differ from the time variable and from every symbol of the input.
+func integrationVariable(command, given, timeVar string, texts ...string) (string, error) {
+	if strings.TrimSpace(given) == timeVar {
+		return "", fmt.Errorf("%s requires distinct time and lag variables", command)
+	}
+	used := identifiersIn(texts...)
+	used[timeVar] = true
+	return madeUpSymbol(command, "integration variable", given, used, "tau")
+}
+
+// lagKernelInputError reports why a kernel in the lag variable and a function of the time
+// variable cannot be read as a convolution integral_0^t k(t-tau) u(tau) dtau:
+//
+//   - the two variables are the same;
+//   - the function contains the lag variable. It may be a parameter that happens to be called
+//     tau, or u written at the integration variable; the two give different integrals;
+//   - the kernel contains the time variable. Then it is no function of the lag alone, and the
+//     transform of a convolution, which the solvers use, does not apply.
+func lagKernelInputError(command, kernelExpr, funcExpr, timeVar, tauVar string) error {
+	if tauVar == timeVar {
+		return fmt.Errorf("%s requires distinct time and lag variables", command)
+	}
+	if identifiersIn(funcExpr)[tauVar] {
+		return fmt.Errorf("%s: %s is the lag variable of the kernel, and the function of %s contains it too: name another lag variable as an argument and write the kernel in it", command, tauVar, timeVar)
+	}
+	if identifiersIn(kernelExpr)[timeVar] {
+		return fmt.Errorf("%s: the kernel is a function of the lag variable %s and must not contain %s", command, tauVar, timeVar)
+	}
+	return nil
+}
+
+// parseFractionalOperatorArgs reads [alpha[, tau]]. The name of tau is "" when none is given.
 func parseFractionalOperatorArgs(extras ...string) (*big.Rat, string, error) {
 	alpha := big.NewRat(1, 2)
-	tauVar := normalizeStandaloneVariable("", "tau")
+	tauGiven := ""
 	if len(extras) > 2 {
 		return nil, "", fmt.Errorf("usage: operator(expr, t[, alpha[, tau]])")
 	}
@@ -67,9 +126,9 @@ func parseFractionalOperatorArgs(extras ...string) (*big.Rat, string, error) {
 		alpha = alphaRat
 	}
 	if len(extras) == 2 {
-		tauVar = normalizeStandaloneVariable(extras[1], "tau")
+		tauGiven = strings.TrimSpace(extras[1])
 	}
-	return alpha, tauVar, nil
+	return alpha, tauGiven, nil
 }
 
 func fractionalAbelIntegralExpr(expr, timeVar, tauVar string, alpha *big.Rat) (string, error) {
@@ -78,8 +137,11 @@ func fractionalAbelIntegralExpr(expr, timeVar, tauVar string, alpha *big.Rat) (s
 		return "", err
 	}
 	parsed = normalizeStandaloneExpr(parsed, timeVar)
-	if power, ok := matchOperatorPower(parsed, timeVar); ok && power.Cmp(big.NewRat(-1, 1)) > 0 {
-		return fractionalPowerConvolutionText(new(big.Rat).Neg(alpha), power, timeVar), nil
+	if parsed.IsZero() {
+		return "0", nil
+	}
+	if coeff, power, ok := matchOperatorPowerLaw(parsed, timeVar); ok && power.Cmp(big.NewRat(-1, 1)) > 0 {
+		return timesConstant(coeff, fractionalPowerConvolutionText(new(big.Rat).Neg(alpha), power, timeVar)), nil
 	}
 	return volterraConvolutionWithKernel(parsed, fractionalKernelPower(alpha, tauVar), timeVar, tauVar)
 }
@@ -90,23 +152,31 @@ func fractionalAbelInverseExpr(expr, timeVar, tauVar string, alpha *big.Rat) (st
 		return "", err
 	}
 	parsed = normalizeStandaloneExpr(parsed, timeVar)
-	if power, ok := matchOperatorPower(parsed, timeVar); ok && power.Cmp(big.NewRat(-1, 1)) > 0 {
+	if parsed.IsZero() {
+		return "0", nil
+	}
+	if coeff, power, ok := matchOperatorPowerLaw(parsed, timeVar); ok && power.Cmp(big.NewRat(-1, 1)) > 0 {
 		sourcePower := new(big.Rat).Add(new(big.Rat).Set(power), alpha)
 		sourcePower.Sub(sourcePower, big.NewRat(1, 1))
 		if sourcePower.Cmp(big.NewRat(-1, 1)) <= 0 {
 			return "", fmt.Errorf("inverse_abel power law would create a non-integrable source exponent")
 		}
-		coeff := gammaRatioText(
+		gammas := gammaRatioText(
 			[]*big.Rat{new(big.Rat).Add(sourcePower, big.NewRat(1, 1)), new(big.Rat).Sub(big.NewRat(1, 1), alpha)},
 			[]*big.Rat{new(big.Rat).Add(power, big.NewRat(1, 1))},
 		)
 		result := powerTextForRational(timeVar, sourcePower)
-		if coeff != "1" {
-			result = multiplyStandaloneFactors("1/("+coeff+")", result)
+		if gammas != "1" {
+			result = multiplyStandaloneFactors("1/("+gammas+")", result)
 		}
-		return result, nil
+		return timesConstant(coeff, result), nil
 	}
-	integrand := "int((" + ast.Format(parsed) + ")/(" + powerTextForRational("("+timeVar+" - "+tauVar+")", new(big.Rat).Sub(big.NewRat(1, 1), alpha)) + "), " + tauVar + ", 0, " + timeVar + ")"
+	// (6.4.16): the given function stands under the integral at the integration variable.
+	atTau, changed := substituteSymbolInExpr(parsed, timeVar, ast.NewVariable(tauVar))
+	if !changed {
+		atTau = parsed
+	}
+	integrand := "int((" + ast.Format(atTau) + ")/(" + powerTextForRational("("+timeVar+" - "+tauVar+")", new(big.Rat).Sub(big.NewRat(1, 1), alpha)) + "), " + tauVar + ", 0, " + timeVar + ")"
 	prefactor := inverseFractionalPrefactor(alpha)
 	return prefactor + "*diff(" + integrand + ", " + timeVar + ")", nil
 }
@@ -126,9 +196,12 @@ func volterraConvolutionExpr(kernelExpr, expr, timeVar, tauVar string) (string, 
 }
 
 func volterraConvolutionWithKernel(funcParsed, kernelParsed ast.Expr, timeVar, tauVar string) (string, error) {
-	if kernelPower, okK := matchOperatorPower(kernelParsed, tauVar); okK && kernelPower.Cmp(big.NewRat(-1, 1)) > 0 {
-		if funcPower, okF := matchOperatorPower(funcParsed, timeVar); okF && funcPower.Cmp(big.NewRat(-1, 1)) > 0 {
-			return fractionalPowerConvolutionText(kernelPower, funcPower, timeVar), nil
+	if funcParsed.IsZero() || kernelParsed.IsZero() {
+		return "0", nil
+	}
+	if kernelCoeff, kernelPower, okK := matchOperatorPowerLaw(kernelParsed, tauVar); okK && kernelPower.Cmp(big.NewRat(-1, 1)) > 0 {
+		if funcCoeff, funcPower, okF := matchOperatorPowerLaw(funcParsed, timeVar); okF && funcPower.Cmp(big.NewRat(-1, 1)) > 0 {
+			return timesConstant(kernelCoeff, timesConstant(funcCoeff, fractionalPowerConvolutionText(kernelPower, funcPower, timeVar))), nil
 		}
 	}
 	lagKernel, changed := substituteSymbolInExpr(kernelParsed, tauVar, ast.NewSub(ast.NewVariable(timeVar), ast.NewVariable(tauVar)))
@@ -232,23 +305,48 @@ func inverseFractionalPrefactor(alpha *big.Rat) string {
 	return "(sin(pi*(" + alpha.RatString() + ")))/pi"
 }
 
-func matchOperatorPower(expr ast.Expr, variable string) (*big.Rat, bool) {
+// matchOperatorPowerLaw reads expr as c*variable^p, the shape that the closed forms of the power
+// law apply to: a bare power variable^p or sqrt(variable), where c is 1, or an expression free
+// of the variable, which is the constant c with p = 0. coeff is nil when c is 1. The constant
+// belongs to the answer: the operators are linear, so A[c] = c*A[1], and an answer without c
+// is A[1].
+func matchOperatorPowerLaw(expr ast.Expr, variable string) (coeff ast.Expr, power *big.Rat, ok bool) {
 	if !containsVariable(expr, variable) {
-		return big.NewRat(0, 1), true
+		if isStandaloneOneLiteral(expr) {
+			return nil, big.NewRat(0, 1), true
+		}
+		return expr, big.NewRat(0, 1), true
 	}
 	if power, ok := matchPowerOfVariable(expr, variable); ok {
-		return power, true
+		return nil, power, true
 	}
 	call, ok := expr.(*ast.CallExpr)
 	if !ok || call == nil || call.Callee == nil || len(call.Args) != 1 {
-		return nil, false
+		return nil, nil, false
 	}
 	if strings.ToLower(strings.TrimSpace(call.Callee.Name)) != "sqrt" {
-		return nil, false
+		return nil, nil, false
 	}
 	sym, ok := call.Args[0].(*ast.Symbol)
 	if !ok || sym == nil || sym.Name != variable {
-		return nil, false
+		return nil, nil, false
 	}
-	return big.NewRat(1, 2), true
+	return nil, big.NewRat(1, 2), true
+}
+
+var plainFactorText = regexp.MustCompile(`^([A-Za-z_][A-Za-z0-9_]*|[0-9]+)$`)
+
+// timesConstant writes coeff*(text); a nil coeff stands for 1 and leaves text as it is.
+func timesConstant(coeff ast.Expr, text string) string {
+	if coeff == nil {
+		return text
+	}
+	factor := ast.Format(coeff)
+	if !plainFactorText.MatchString(factor) {
+		factor = "(" + factor + ")"
+	}
+	if strings.TrimSpace(text) == "1" {
+		return factor
+	}
+	return factor + "*(" + text + ")"
 }

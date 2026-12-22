@@ -688,6 +688,12 @@ func IntegrateExpr(expr, variable string, opts *IntegrateOptions, tracers ...Tra
 	// The exact core's residue-criterion proof for this integrand, when the request ends with no
 	// antiderivative and no other verdict (residue_criterion_verdict.go, Ferratica-i4zj5).
 	outcome = withRecordedResidueCriterionVerdict(expr, integrand, variable, opts, outcome)
+	// A route whose recursive integration stopped at the limit declines like any other, so the request can
+	// end without an answer and without the abort error. It did not finish its search (Ferratica-d15f4).
+	if opts.integrationDeadlineExpired() && outcomeHasNoAntiderivative(outcome) && outcome.Status != IntegrationStatusNonElementary {
+		endIntegrationRequestTrace(rich, nil, errIntegrationTimeLimit)
+		return nil, errIntegrationTimeLimit
+	}
 	if outcome != nil && outcome.Variable == "" {
 		// publicIntegrationText folds Ei pairs only when it knows the variable of integration.
 		outcome.Variable = variable

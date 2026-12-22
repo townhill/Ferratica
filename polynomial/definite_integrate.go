@@ -28,41 +28,14 @@ import (
 //
 // for n = 0..4 and μ > 0.
 func DefiniteIntegrateString(expr, variable, lower, upper string) (string, error) {
-	return definiteIntegrateAliasStringInternal(expr, variable, lower, upper, NoOpTracer{}, nil)
+	return definiteIntegrateValue(expr, variable, lower, upper)
 }
 
-// DefiniteIntegrateStringWithTrace computes a definite integral using the same
-// engine as DefiniteIntegrateString while emitting an educational trace.
-func DefiniteIntegrateStringWithTrace(expr, variable, lower, upper string, tracers ...Tracer) (string, error) {
-	var tracer Tracer = NoOpTracer{}
-	var richTracer *RichConsoleTracer
-	if len(tracers) > 0 && tracers[0] != nil {
-		tracer = tracers[0]
-		if rt, ok := tracers[0].(*RichConsoleTracer); ok {
-			richTracer = rt
-		}
-	}
-	return definiteIntegrateAliasStringInternal(expr, variable, lower, upper, tracer, richTracer)
-}
-
-// DefiniteIntegrateAliasString powers the int(expr,var,a,b) alias.
-// It preserves the curated exact definite library first, then falls back to
-// a verified antiderivative and endpoint subtraction for finite bounds.
+// DefiniteIntegrateAliasString is DefiniteIntegrateString for the commands that need an integral on
+// the way to their own result, such as fredholm and euler_maclaurin. int(f, x, a, b) of the shell uses
+// DefiniteIntegrateReportWithTrace, which answers more integrals and states their conditions.
 func DefiniteIntegrateAliasString(expr, variable, lower, upper string) (string, error) {
-	return definiteIntegrateAliasStringInternal(expr, variable, lower, upper, NoOpTracer{}, nil)
-}
-
-// DefiniteIntegrateAliasStringWithTrace is the traced form of DefiniteIntegrateAliasString.
-func DefiniteIntegrateAliasStringWithTrace(expr, variable, lower, upper string, tracers ...Tracer) (string, error) {
-	var tracer Tracer = NoOpTracer{}
-	var richTracer *RichConsoleTracer
-	if len(tracers) > 0 && tracers[0] != nil {
-		tracer = tracers[0]
-		if rt, ok := tracers[0].(*RichConsoleTracer); ok {
-			richTracer = rt
-		}
-	}
-	return definiteIntegrateAliasStringInternal(expr, variable, lower, upper, tracer, richTracer)
+	return definiteIntegrateValue(expr, variable, lower, upper)
 }
 
 func definiteIntegrateSpecialOnlyInternal(expr, variable, lower, upper string, tracer Tracer, richTracer *RichConsoleTracer) (string, error) {
@@ -117,23 +90,24 @@ func definiteIntegrateSpecialOnlyInternal(expr, variable, lower, upper string, t
 	return "", fmt.Errorf("definite integration unsupported for this integrand")
 }
 
-func definiteIntegrateAliasStringInternal(expr, variable, lower, upper string, tracer Tracer, richTracer *RichConsoleTracer) (string, error) {
-	return definiteIntegrateReported(expr, variable, lower, upper, tracer, richTracer, nil)
+// definiteIntegrateValue is definiteIntegrateDirect without a report. The variable is bound, so what
+// the user has assumed about a symbol of that name does not apply to it.
+func definiteIntegrateValue(expr, variable, lower, upper string) (value string, err error) {
+	variable = normalizeStandaloneVariable(variable, "x")
+	withoutAssumptions([]string{variable}, func() {
+		value, err = definiteIntegrateDirect(expr, variable, lower, upper, NoOpTracer{}, nil)
+	})
+	return value, err
 }
 
-// definiteIntegrateReported is definiteIntegrateAliasStringInternal, and with a non-nil report it
+// definiteNotDirect is the outcome, in a trace, of an integral that endpoint subtraction cannot do.
+const definiteNotDirect = "not by endpoint subtraction"
+
+// definiteIntegrateDirect is the exact library, then endpoint subtraction. With a non-nil report it
 // also records the method and the antiderivative and applies the guarded differences of
-// DefiniteIntegrateReport (definite_report.go). With a nil report it is unchanged.
-func definiteIntegrateReported(expr, variable, lower, upper string, tracer Tracer, richTracer *RichConsoleTracer, report *DefiniteIntegralReport) (string, error) {
-	variable = normalizeStandaloneVariable(variable, "x")
-	if tracer == nil {
-		tracer = NoOpTracer{}
-	}
-
-	if richTracer != nil {
-		richTracer.PrintDefiniteIntegralHeader(expr, variable, lower, upper)
-	}
-
+// DefiniteIntegrateReport (definite_report.go), whose caller goes on to the pieces between the
+// singular points: so the trace does not call unsupported what is declined here.
+func definiteIntegrateDirect(expr, variable, lower, upper string, tracer Tracer, report *DefiniteIntegralReport) (string, error) {
 	tracer.PushSection("Parse and Normalize")
 	tracer.AddStep("Expression", "", expr)
 	parsed, errs := parser.Parse(expr)
@@ -180,9 +154,6 @@ func definiteIntegrateReported(expr, variable, lower, upper string, tracer Trace
 	} else if ok {
 		tracer.AddStep("Strategy", "Matched a direct definite-integral family from the curated exact library.", direct)
 		tracer.PopSection()
-		if richTracer != nil {
-			richTracer.PrintDefiniteIntegralResult(expr, variable, lower, upper, direct)
-		}
 		if report != nil {
 			report.Method = DefiniteMethodCuratedFamily
 		}
@@ -203,11 +174,11 @@ func definiteIntegrateReported(expr, variable, lower, upper string, tracer Trace
 			!definiteExprNamesInfinity(lowerExpr) && !definiteExprNamesInfinity(upperExpr)
 	}
 	if !entireRoute && definiteFallbackHasSymbolicParameters(variable, parsed, lowerExpr, upperExpr) {
-		tracer.AddStep("Outcome", "The FTC endpoint-substitution fallback is only used for parameter-free finite integrals; symbolic parameters need a guarded direct theorem or explicit assumptions.", "unsupported")
+		tracer.AddStep("Outcome", "The FTC endpoint-substitution fallback is only used for parameter-free finite integrals; symbolic parameters need a guarded direct theorem or explicit assumptions.", definiteNotDirect)
 		return "", fmt.Errorf("definite integration fallback does not support symbolic parameters without a matched guarded formula")
 	}
 	if !entireRoute && definiteFallbackRequiresLimitAnalysis(parsed, variable, lowerExpr, upperExpr) {
-		tracer.AddStep("Outcome", "Endpoint substitution would require one-sided limit or singularity analysis before the Fundamental Theorem of Calculus can be applied.", "unsupported")
+		tracer.AddStep("Outcome", "Endpoint substitution would require one-sided limit or singularity analysis before the Fundamental Theorem of Calculus can be applied.", definiteNotDirect)
 		return "", fmt.Errorf("definite integration requires limit/singularity analysis for this integrand")
 	}
 
@@ -219,6 +190,9 @@ func definiteIntegrateReported(expr, variable, lower, upper string, tracer Trace
 		CollectTrace:    false,
 		DisplayMode:     AlgebraicLogDisplayExplicit,
 	})
+	if report != nil {
+		report.asked = true
+	}
 	if err != nil {
 		tracer.PopSection()
 		return "", err
@@ -232,6 +206,7 @@ func definiteIntegrateReported(expr, variable, lower, upper string, tracer Trace
 	tracer.PopSection()
 	if report != nil {
 		report.Antiderivative = outcome.Formatted
+		report.primitive = definitePrimitiveAnswer{outcome.Formatted, outcome.Certificate != nil && outcome.Certificate.Verified, true}
 	}
 	if entireRoute {
 		if primitive, perr := parseStandaloneExpr(outcome.Formatted); perr != nil || !definiteExprEntireByStructure(primitive) {
@@ -246,15 +221,12 @@ func definiteIntegrateReported(expr, variable, lower, upper string, tracer Trace
 		tracer.PushSection("Evaluate Endpoints")
 		result, ok := definiteIntegralByJumpCorrection(expr, outcome.Formatted, variable, lowerExpr, upperExpr, tracer)
 		if !ok {
-			tracer.AddStep("Outcome", "The antiderivative may be discontinuous or undefined inside the interval, so F(upper) - F(lower) is not the integral; its discontinuities could not all be located and corrected.", "unsupported")
+			tracer.AddStep("Outcome", "The antiderivative may be discontinuous or undefined inside the interval, so F(upper) - F(lower) is not the integral; its discontinuities could not all be located and corrected.", definiteNotDirect)
 			tracer.PopSection()
 			return "", fmt.Errorf("definite integration requires limit/singularity analysis for the antiderivative of this integrand: it may be discontinuous on the interval")
 		}
 		tracer.AddStep("Difference", "Fundamental Theorem of Calculus on each subinterval where the antiderivative is continuous: F(upper-) - F(lower+) minus its jumps inside the interval.", result)
 		tracer.PopSection()
-		if richTracer != nil {
-			richTracer.PrintDefiniteIntegralResult(expr, variable, lower, upper, result)
-		}
 		if report != nil {
 			report.Method = DefiniteMethodFTCJumpCorrected
 		}
@@ -293,9 +265,6 @@ func definiteIntegrateReported(expr, variable, lower, upper string, tracer Trace
 		}
 	}
 
-	if richTracer != nil {
-		richTracer.PrintDefiniteIntegralResult(expr, variable, lower, upper, result)
-	}
 	return result, nil
 }
 
@@ -888,7 +857,7 @@ func tryDefiniteGammaLogMoment(expr ast.Expr, variable string) (string, bool) {
 		return "", false
 	}
 
-	alpha := "1" // default x^(a-1) with a=1
+	var xExponent ast.Expr // the sum over all factors: x*x*exp(-x) (Ferratica-f77gt)
 	logPow := 0
 	var mu *big.Rat
 	coeffTerms := make([]string, 0, 2)
@@ -901,8 +870,8 @@ func tryDefiniteGammaLogMoment(expr ast.Expr, variable string) (string, bool) {
 			mu = m
 			continue
 		}
-		if a, ok := extractGammaMomentAlphaFromPower(f, variable); ok {
-			alpha = a
+		if e, ok := variablePowerExponent(f, variable); ok {
+			xExponent = addExprDefinite(xExponent, e)
 			continue
 		}
 		if n, ok := extractLogPower(f, variable); ok {
@@ -913,12 +882,14 @@ func tryDefiniteGammaLogMoment(expr ast.Expr, variable string) (string, bool) {
 		if containsSymbolName(f, variable) {
 			return "", false
 		}
-		coeffTerms = append(coeffTerms, ast.Format(f))
+		coeffTerms = append(coeffTerms, definiteFactorText(f))
 	}
 
 	if mu == nil || mu.Sign() <= 0 || logPow < 0 || logPow > 4 {
 		return "", false
 	}
+
+	alpha := addOneToExprString(xExponent) // x^(alpha-1)
 
 	// The Gamma moment formula requires Re(alpha)>0. Without a conditional
 	// result type, emit it only when the sign is certified.
@@ -965,19 +936,29 @@ func extractExpPositiveDecayScale(expr ast.Expr, variable string) (*big.Rat, boo
 }
 
 func extractGammaMomentAlphaFromPower(expr ast.Expr, variable string) (string, bool) {
-	// x -> a=2
-	if isSymbol(expr, variable) {
-		return "2", true
+	exponent, ok := variablePowerExponent(expr, variable)
+	if !ok {
+		return "", false
 	}
+	return addOneToExprString(exponent), true
+}
 
+// variablePowerExponent is the exponent e of x^e, 1 for x itself.
+func variablePowerExponent(expr ast.Expr, variable string) (ast.Expr, bool) {
+	return constantExponentOf(expr, variable, func(base ast.Expr) bool { return isSymbol(base, variable) })
+}
+
+// constantExponentOf is the exponent, free of the variable, to which expr raises a base that isBase
+// accepts.
+func constantExponentOf(expr ast.Expr, variable string, isBase func(ast.Expr) bool) (ast.Expr, bool) {
+	if isBase(expr) {
+		return ratExprDefinite(big.NewRat(1, 1)), true
+	}
 	pow, ok := expr.(*ast.BinaryExpr)
-	if !ok || pow == nil || pow.Op != ast.BinaryPow || !isSymbol(pow.Left, variable) {
-		return "", false
+	if !ok || pow == nil || pow.Op != ast.BinaryPow || !isBase(pow.Left) || containsSymbolName(pow.Right, variable) {
+		return nil, false
 	}
-	if containsSymbolName(pow.Right, variable) {
-		return "", false
-	}
-	return addOneToExprString(pow.Right), true
+	return pow.Right, true
 }
 
 func extractLogPower(expr ast.Expr, variable string) (int, bool) {
@@ -1052,7 +1033,7 @@ func addOneToExprString(expr ast.Expr) string {
 				if sum.Sign() > 0 {
 					return "(" + formatRatDefinite(sum) + "+" + ast.Format(b.Right) + ")"
 				}
-				return "(" + formatRatDefinite(sum) + ast.Format(b.Right) + ")"
+				return "(" + formatRatDefinite(sum) + "+" + ast.Format(b.Right) + ")"
 			}
 		}
 	}
@@ -1065,6 +1046,22 @@ func parseStringAsRat(s string) (*big.Rat, bool) {
 		return nil, false
 	}
 	return r, true
+}
+
+// definiteFactorText prints a coefficient as a factor of the product that foldCoefficientTerms and
+// multiplyFactors join as text. A sum needs its parentheses there: the value of (a+b)*x^2*exp(-x)
+// on [0, oo) is (a+b)*Gamma(3), not a+b*Gamma(3).
+func definiteFactorText(f ast.Expr) string {
+	text := ast.Format(f)
+	switch n := f.(type) {
+	case *ast.BinaryExpr:
+		if n.Op == ast.BinaryAdd || n.Op == ast.BinarySub {
+			return "(" + text + ")"
+		}
+	case *ast.ComplexLiteral:
+		return "(" + text + ")"
+	}
+	return text
 }
 
 func foldCoefficientTerms(terms []string) string {
@@ -2052,7 +2049,7 @@ func tryDefiniteLogRationalPolyLog(expr ast.Expr, variable string) (string, bool
 		if containsSymbolName(f, variable) {
 			return "", false
 		}
-		coeffTerms = append(coeffTerms, ast.Format(f))
+		coeffTerms = append(coeffTerms, definiteFactorText(f))
 	}
 
 	if affineScale == nil || affineScale.Sign() == 0 || logPow < 0 {
@@ -2206,7 +2203,7 @@ func tryDefiniteQuadraticLogRational(expr ast.Expr, variable string) (string, bo
 		if containsSymbolName(f, variable) {
 			return "", false
 		}
-		coeffTerms = append(coeffTerms, ast.Format(f))
+		coeffTerms = append(coeffTerms, definiteFactorText(f))
 	}
 
 	if linearCoeff == nil || logPow != 1 || xPower < 0 || xPower > 1 {
@@ -2951,7 +2948,7 @@ func tryDefiniteTrigBetaPiOverTwo(expr ast.Expr, variable string) (string, bool)
 		if containsSymbolName(f, variable) {
 			return "", false
 		}
-		coeffTerms = append(coeffTerms, ast.Format(f))
+		coeffTerms = append(coeffTerms, definiteFactorText(f))
 	}
 
 	if !matched {
@@ -3012,7 +3009,7 @@ func tryDefiniteTanhSechBetaHalfline(expr ast.Expr, variable string) (string, bo
 		if containsSymbolName(f, variable) {
 			return "", false
 		}
-		coeffTerms = append(coeffTerms, ast.Format(f))
+		coeffTerms = append(coeffTerms, definiteFactorText(f))
 	}
 
 	if !matched || sechExp == nil {
@@ -3063,7 +3060,7 @@ func tryDefiniteSinhCoshBetaHalfline(expr ast.Expr, variable string) (string, bo
 		if containsSymbolName(f, variable) {
 			return "", false
 		}
-		coeffTerms = append(coeffTerms, ast.Format(f))
+		coeffTerms = append(coeffTerms, definiteFactorText(f))
 	}
 
 	if !matched || coshExp == nil {
@@ -3152,7 +3149,7 @@ func tryDefiniteFiniteBoseEinstein(expr ast.Expr, variable string, upper ast.Exp
 		if containsSymbolName(f, variable) {
 			return "", false
 		}
-		coeffTerms = append(coeffTerms, ast.Format(f))
+		coeffTerms = append(coeffTerms, definiteFactorText(f))
 	}
 
 	if scale == nil || xPower != 1 {
@@ -3213,32 +3210,30 @@ func tryDefiniteBetaFamily(expr ast.Expr, variable, upper string) (string, bool)
 		return "", false
 	}
 
-	alpha := "1" // x^(a-1)
-	beta := "1"  // (1-x)^(b-1)
-	hasXPower := false
-	hasOneMinusXPower := false
+	// Each is the sum over all factors: x*x is x^2 (Ferratica-f77gt).
+	var xExponent, oneMinusXExponent ast.Expr
 	coeffTerms := make([]string, 0, 2)
 
 	for _, f := range factors {
-		if a, ok := extractGammaMomentAlphaFromPower(f, variable); ok {
-			alpha = a
-			hasXPower = true
+		if e, ok := variablePowerExponent(f, variable); ok {
+			xExponent = addExprDefinite(xExponent, e)
 			continue
 		}
-		if b, ok := extractOneMinusVariableBetaFromPower(f, variable); ok {
-			beta = b
-			hasOneMinusXPower = true
+		if e, ok := constantExponentOf(f, variable, func(base ast.Expr) bool { return isOneMinusVariable(base, variable) }); ok {
+			oneMinusXExponent = addExprDefinite(oneMinusXExponent, e)
 			continue
 		}
 		if containsSymbolName(f, variable) {
 			return "", false
 		}
-		coeffTerms = append(coeffTerms, ast.Format(f))
+		coeffTerms = append(coeffTerms, definiteFactorText(f))
 	}
 
-	if !hasXPower && !hasOneMinusXPower {
+	if xExponent == nil && oneMinusXExponent == nil {
 		return "", false
 	}
+	alpha := addOneToExprString(xExponent)        // x^(alpha-1)
+	beta := addOneToExprString(oneMinusXExponent) // (1-x)^(beta-1)
 
 	// Basic convergence guards near endpoints. Symbolic orders need explicit
 	// assumptions before the unconditional Beta formula is safe to print.
@@ -3271,22 +3266,6 @@ func tryDefiniteBetaFamily(expr ast.Expr, variable, upper string) (string, bool)
 		core = multiplyFactors(coeff, core)
 	}
 	return core, true
-}
-
-func extractOneMinusVariableBetaFromPower(expr ast.Expr, variable string) (string, bool) {
-	// (1-x) -> b = 2
-	if isOneMinusVariable(expr, variable) {
-		return "2", true
-	}
-
-	pow, ok := expr.(*ast.BinaryExpr)
-	if !ok || pow == nil || pow.Op != ast.BinaryPow || !isOneMinusVariable(pow.Left, variable) {
-		return "", false
-	}
-	if containsSymbolName(pow.Right, variable) {
-		return "", false
-	}
-	return addOneToExprString(pow.Right), true
 }
 
 func isOneMinusVariable(expr ast.Expr, variable string) bool {

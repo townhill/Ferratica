@@ -49,10 +49,16 @@ import (
 // coefficients have a pole and the transform is the limit. No sign is ever guessed.
 
 // HilbertTransformString returns the Hilbert transform of expr, a rational function of timeVar,
-// as an expression in outVar.
+// as an expression in outVar. With "" for outVar it is x, or the first of x1, x2, ... when expr
+// contains x as a parameter; an outVar that is given and occurs in expr is an error.
 func HilbertTransformString(expr, timeVar, outVar string) (string, error) {
 	t := normalizeStandaloneVariable(timeVar, "t")
-	x := normalizeStandaloneVariable(outVar, "x")
+	x := strings.TrimSpace(outVar)
+	if x == "" {
+		used := identifiersIn(expr)
+		used[t] = true
+		x = firstUnusedSymbol(used, "x")
+	}
 	for _, v := range []string{t, x} {
 		if !isStandaloneIdentifier(v) || isReservedConstantSymbol(v) {
 			return "", fmt.Errorf("%q is not a variable name", v)

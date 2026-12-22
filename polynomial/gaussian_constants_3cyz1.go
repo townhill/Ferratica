@@ -106,31 +106,37 @@ func evalGaussianBinary(n *ast.BinaryExpr) (z gaussianRat, imaginary, ok bool) {
 	if !okL || !okR {
 		return z, false, false
 	}
-	imaginary = li || ri
-	switch n.Op {
+	if z, ok = gaussianOperation(n.Op, l, r); !ok {
+		return gaussianRat{}, false, false
+	}
+	return z, li || ri, true
+}
+
+// gaussianOperation is l op r: + - * /, or an integer power up to gaussianMaxExponent.
+func gaussianOperation(op ast.BinaryOp, l, r gaussianRat) (gaussianRat, bool) {
+	switch op {
 	case ast.BinaryAdd:
-		return gaussianRat{new(big.Rat).Add(l.re, r.re), new(big.Rat).Add(l.im, r.im)}, imaginary, true
+		return gaussianRat{new(big.Rat).Add(l.re, r.re), new(big.Rat).Add(l.im, r.im)}, true
 	case ast.BinarySub:
-		return gaussianRat{new(big.Rat).Sub(l.re, r.re), new(big.Rat).Sub(l.im, r.im)}, imaginary, true
+		return gaussianRat{new(big.Rat).Sub(l.re, r.re), new(big.Rat).Sub(l.im, r.im)}, true
 	case ast.BinaryMul:
-		return l.mul(r), imaginary, true
+		return l.mul(r), true
 	case ast.BinaryDiv:
 		if r.isZero() {
-			return z, false, false
+			return gaussianRat{}, false
 		}
-		return l.mul(r.inverse()), imaginary, true
+		return l.mul(r.inverse()), true
 	case ast.BinaryPow:
 		if r.im.Sign() != 0 || !r.re.IsInt() || !r.re.Num().IsInt64() {
-			return z, false, false
+			return gaussianRat{}, false
 		}
 		e := r.re.Num().Int64()
 		if e > gaussianMaxExponent || e < -gaussianMaxExponent {
-			return z, false, false
+			return gaussianRat{}, false
 		}
-		z, ok = l.pow(e)
-		return z, imaginary, ok
+		return l.pow(e)
 	}
-	return z, false, false
+	return gaussianRat{}, false
 }
 
 // gaussianAST writes z as a, b*i or a + b*i, with the unit as the parser's own literal.

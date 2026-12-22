@@ -101,7 +101,7 @@ func ComplexBoundedOnString(expr, setSpecRaw, variable string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	parsed = normalizeStandaloneExpr(parsed, variable)
+	parsed = normalizeComplexFunctionExpr(parsed, variable)
 	_, continuity, err := analyzeComplexDomainAndContinuity(parsed, variable)
 	if err != nil {
 		return "", err

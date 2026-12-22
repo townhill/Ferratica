@@ -138,9 +138,17 @@ var latexSubcommandCases = []struct {
 	{[]string{"defint", "1/x", "x", "1", "2"}, `\log\left(2\right)`},
 	{[]string{"det", "--matrix", "[[a,b],[c,x]]"}, `a \cdot x - b \cdot c`},
 	{[]string{"diff", "x*sin(x)", "x"}, `\sin\left(x\right) + x \cdot \cos\left(x\right)`},
+	{[]string{"critical", "x^2+y^2-2*x", "--vars", "x,y"}, `\left[\left[1, 0\right]\right]`},
+	{[]string{"diff", "f(x)*g(x,y)", "x"}, `f'\left(x\right) \cdot g\left(x, y\right) + f\left(x\right) \cdot g^{(1,0)}\left(x, y\right)`},
+	{[]string{"diff", "f(x)^2", "x^2"}, `2 \cdot (f'\left(x\right))^{2} + 2 \cdot f\left(x\right) \cdot f''\left(x\right)`},
+	{[]string{"diff", "[x^2, x]", "x"}, `\left[2 \cdot x, 1\right]`},
+	{[]string{"diff", "[[x^2, x], [1, y]]", "x"}, `\begin{bmatrix}2 \cdot x & 1 \\ 0 & 0\end{bmatrix}`},
+	{[]string{"gradient", "x^2*y", "--vars", "x,y"}, `\begin{bmatrix}2 \cdot x \cdot y & x^{2}\end{bmatrix}`},
+	{[]string{"hessian", "x^2*y", "--vars", "x,y"}, `\begin{bmatrix}2 \cdot y & 2 \cdot x \\ 2 \cdot x & 0\end{bmatrix}`},
+	{[]string{"jacobian", "[x*y, x^2+y]", "--vars", "x,y"}, `\begin{bmatrix}y & x \\ 2 \cdot x & 1\end{bmatrix}`},
 	{[]string{"diophantine", "3", "5", "1"}, `\left[2 + 5 \cdot k, -1 - 3 \cdot k\right]`},
 	{[]string{"discriminant", "x^2+b*x+c", "x"}, `b^{2} - 4 \cdot c`},
-	{[]string{"dsolve", "y' = t", "y", "t"}, `\frac{1}{2} \cdot t^{2} + C_{1}`},
+	{[]string{"dsolve", "y' = t", "y", "t"}, `C_{1} + \frac{1}{2} \cdot t^{2}`},
 	{[]string{"eigenvalues", "--matrix", "[[2,0],[0,3]]"}, `\left[2, 3\right]`},
 	{[]string{"eigenvectors", "--matrix", "[[-3,2],[2,-3]]"}, `\left[\left[-5, 1, \left[\left[-1, 1\right]\right]\right], \left[-1, 1, \left[\left[1, 1\right]\right]\right]\right]`},
 	{[]string{"expand", "(a-1/2)^2*(b+1)"}, `a^{2} \cdot b + a^{2} - a \cdot b - a + \frac{1}{4} \cdot b + \frac{1}{4}`},
@@ -164,6 +172,7 @@ var latexSubcommandCases = []struct {
 	{[]string{"subs", "x^2+a", "a=2*sin(b)"}, `x^{2} + 2 \cdot \sin\left(b\right)`},
 	{[]string{"sum", "k^2", "k", "1", "n"}, `\frac{1}{3} \cdot n^{3} + \frac{1}{2} \cdot n^{2} + \frac{1}{6} \cdot n`},
 	{[]string{"trigsimp", "2*sin(x)*cos(x)"}, `\sin\left(2 \cdot x\right)`},
+	{[]string{"multint", "x*y", "x", "0", "y", "y", "0", "a"}, `\frac{1}{8} \cdot a^{4}`},
 	{[]string{"ztrans", "2^n", "n", "z"}, `\frac{z}{z - 2}`},
 }
 
@@ -172,7 +181,7 @@ var latexSubcommandCases = []struct {
 // test until it is put in one of the two lists.
 func TestAlgebraLaTeXEverySubcommand(t *testing.T) {
 	without := map[string]string{
-		"call":       "prints what the REPL prints, which is not always an expression",
+		"call":       "prints what the REPL prints, which is not always an expression; only the definite and iterated integrals have LaTeX",
 		"compile":    "a list of float64 values",
 		"nsolve":     "decimal numbers",
 		"nintegrate": "a decimal number",
@@ -306,6 +315,23 @@ func TestAlgebraLaTeXSystems(t *testing.T) {
 	obj, _ = latexObject(t, "linsolve", "--matrix", "[[1,2],[2,4]]", "--rhs", "[3,6]")
 	if got, want := obj["result_latex"], `\left[3, 0\right] + c_{1} \cdot \left[-2, 1\right]`; got != want {
 		t.Errorf("linsolve result_latex = %q, want %q", got, want)
+	}
+	obj, _ = latexObject(t, "linsolve", "--matrix", "[[1,2],[2,4]]", "--rhs", "[c1,2*c1]")
+	if got, want := obj["result_latex"], `\left[c_{1}, 0\right] + c_{2} \cdot \left[-2, 1\right]`; got != want {
+		t.Errorf("linsolve result_latex = %q, want %q", got, want)
+	}
+	if got := stringList(obj["constants_latex"]); !reflect.DeepEqual(got, []string{"c_{2}"}) {
+		t.Errorf("linsolve constants_latex = %q", got)
+	}
+	// Families: one list of free unknowns and one of conditions for each solution.
+	_, raw = latexObject(t, "solve", "x*y = z", "--vars", "x,y,z")
+	for _, want := range []string{
+		`"solutions_latex":[{"x":"\\frac{z}{y}","y":"y","z":"z"},{"x":"x","y":"0","z":"0"}]`,
+		`"free_latex":[["y","z"],["x"]]`, `"solution_conditions_latex":[["y \\neq 0"],[]]`,
+	} {
+		if !strings.Contains(raw, want) {
+			t.Errorf("no %s in %s", want, raw)
+		}
 	}
 	obj, _ = latexObject(t, "linsolve", "--matrix", "[[1,2],[2,4]]", "--rhs", "[3,7]")
 	if got := obj["result_latex"]; got != `\left[\,\right]` || obj["consistent"] != false {
@@ -601,14 +627,14 @@ func TestAlgebraLaTeXJSONEscaping(t *testing.T) {
 func TestAlgebraLaTeXAbsent(t *testing.T) {
 	for _, args := range [][]string{
 		{"solve", "x^5-x+1=0", "x"},                // unsupported
-		{"diff", "f(x)*g(x)", "x"},                 // unsupported
+		{"diff", "floor(x)", "x"},                  // unsupported
 		{"inverse", "--matrix", "[[1,2],[2,4]]"},   // unsupported: singular
 		{"diff", "x**", "x"},                       // error
 		{"limit", "sin(1/x)", "x", "0"},            // ok, undefined
 		{"nsolve", "x^3+x+1", "x"},                 // decimal roots
 		{"nintegrate", "exp(-x^2)", "x", "0", "1"}, // a decimal value
 		{"call", "gradient(x*y,[x,y])"},            // what the REPL prints
-		{"gradient", "x*y", "[x,y]"},               // the same, as a hidden subcommand
+		{"gradient", "x*y", "[x,y]"},               // the same, without --vars
 	} {
 		raw := latexRaw(t, args...)
 		if !strings.Contains(raw, `"status":`) || strings.Contains(raw, "_latex") {
@@ -640,7 +666,7 @@ func TestAlgebraLaTeXTextOutputUnchanged(t *testing.T) {
 		{[]string{"diff", "x*sin(x)", "x"}, "sin(x) + x*cos(x)\n"},
 		{[]string{"solve", "sin(x)/x = 0", "x"}, "[2*n*pi (n != 0), 2*n*pi + pi]\n"},
 		{[]string{"limit", "1/x^2", "x", "0"}, "oo\n"},
-		{[]string{"dsolve", "y' = t", "y", "t"}, "y(t) = 1/2*t^2+C1\n"},
+		{[]string{"dsolve", "y' = t", "y", "t"}, "y(t) = C1 + (1/2)*t^2\n"},
 		{[]string{"inverse", "--matrix", "[[1,2],[3,4]]"}, "[[-2, 1], [3/2, -1/2]]\n"},
 		{[]string{"factor", "x^2+1", "--complex"}, "(x + i)*(x - i)\n"},
 	} {
@@ -660,7 +686,7 @@ func TestAlgebraLaTeXLeavesTheOtherFieldsAlone(t *testing.T) {
 	}{
 		{[]string{"factor", "3/2*x^2-3/2"}, `"status":"ok","result":"(3/2)*(x + 1)*(x - 1)","unit":"3/2","factors":[{"factor":"x + 1","multiplicity":1},{"factor":"x - 1","multiplicity":1}]`},
 		{[]string{"solve", "sin(x)/x = 0", "x"}, `"status":"ok","result":"[2*n*pi (n != 0), 2*n*pi + pi]","solutions":["2*n*pi","2*n*pi + pi"],"parameters":["n"],"conditions":["n != 0",""]`},
-		{[]string{"dsolve", "y' = t", "y", "t"}, `"status":"ok","result":"1/2*t^2+C1","solutions":["1/2*t^2+C1"],"constants":["C1"],"family":"first_order_linear","order":1`},
+		{[]string{"dsolve", "y' = t", "y", "t"}, `"status":"ok","result":"C1 + (1/2)*t^2","solutions":["C1 + (1/2)*t^2"],"constants":["C1"],"family":"first_order_linear","order":1`},
 		{[]string{"limit", "1/x", "x", "0"}, `"status":"ok","result":"undefined","left":"-oo","right":"oo"`},
 		{[]string{"eigenvectors", "--matrix", "[[1,1],[0,1]]"}, `"status":"ok","result":"[[1, 2, [[1, 0]]]]","eigenspaces":[{"eigenvalue":"1","multiplicity":2,"geometric_multiplicity":1,"basis":[["1","0"]]}]`},
 	} {
@@ -737,6 +763,7 @@ func TestAlgebraLaTeXRendersInKaTeX(t *testing.T) {
 		{"solve", "a*x^2+b*x+c=0", "x"}, {"solve", "cos(x)=1/2", "x"}, {"solve", "sin(x)/x = 0", "x"}, {"solve", "x^3-2=0", "x"},
 		{"solve", "exp(x)=0", "x"}, {"solve", "x^4+x+1=0", "x"},
 		{"solve", "a*x - b*x*y = 0", "d*x*y - c*y = 0", "--vars", "x,y"}, {"solve", "x + y = 3", "2*x + 2*y = 6", "--vars", "x,y"},
+		{"solve", "x*y = z", "--vars", "x,y,z"}, {"solve", "sin(x)/x = 0", "y = 1", "--vars", "x,y"},
 		{"dsolve", "16*y''+8*y'+145*y=0", "y", "t"}, {"dsolve", "y''+9*y=sec(3*t)", "y", "t"}, {"dsolve", "y*y' = t", "y", "t"},
 		{"dsolve", "y' + y/t = y^2", "y", "t"}, {"dsolve", "y'''' + y = 0", "y", "t"}, {"dsolve", "x' = y", "y' = -x", "t", "--vars", "x,y"},
 		{"factor", "--", "-2*x^3+4*x^2-2*x"}, {"factor", "x^2+1", "--complex"}, {"factor", "(x^2-1)/(x^2+2*x+1)^2"},

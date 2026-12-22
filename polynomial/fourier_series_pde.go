@@ -107,21 +107,29 @@ func FourierSeriesString(expr, variable, orderExpr string) (string, error) {
 // functions and, when the existing Fourier tables support both factors, also
 // reports the frequency-domain product and any certified inverse transform of
 // that product.
+//
+// The integration variable and the frequency variable are added by the answer, so they are taken
+// from what the two functions leave unused: tau, then sigma, then tau1, tau2, ..., and w, then
+// w1, w2, .... An integration variable that is given must not occur in either function.
 func FourierConvolutionString(leftExpr, rightExpr, timeVar string, optTau ...string) (string, error) {
 	timeVar = normalizeStandaloneVariable(timeVar, "t")
-	tauVar := "tau"
-	if timeVar == tauVar {
-		tauVar = "sigma"
-	}
 	if len(optTau) > 1 {
 		return "", fmt.Errorf("usage: fourier_conv(f, g, t[, tau])")
 	}
+	tauGiven := ""
 	if len(optTau) == 1 {
-		tauVar = normalizeStandaloneVariable(optTau[0], tauVar)
-		if tauVar == timeVar {
+		tauGiven = strings.TrimSpace(optTau[0])
+		if tauGiven == timeVar {
 			return "", fmt.Errorf("integration variable must differ from %s", timeVar)
 		}
 	}
+	used := identifiersIn(leftExpr, rightExpr)
+	used[timeVar] = true
+	tauVar, err := madeUpSymbol("fourier_conv", "integration variable", tauGiven, used, "tau", "sigma")
+	if err != nil {
+		return "", err
+	}
+	freqVar := firstUnusedSymbol(used, "w")
 
 	leftTau, err := fourierSubstituteRaw(leftExpr, timeVar, ast.NewVariable(tauVar))
 	if err != nil {
@@ -137,10 +145,10 @@ func FourierConvolutionString(leftExpr, rightExpr, timeVar string, optTau ...str
 		"theorem = fourier(f * g) = fourier(f)*fourier(g)",
 	}
 
-	leftFourier, leftErr := FourierString(leftExpr, timeVar, "w")
-	rightFourier, rightErr := FourierString(rightExpr, timeVar, "w")
+	leftFourier, leftErr := FourierString(leftExpr, timeVar, freqVar)
+	rightFourier, rightErr := FourierString(rightExpr, timeVar, freqVar)
 	if leftErr == nil && rightErr == nil {
-		product, err := multiplyStandaloneStrings(leftFourier, rightFourier, "w")
+		product, err := multiplyStandaloneStrings(leftFourier, rightFourier, freqVar)
 		if err != nil {
 			return "", err
 		}
@@ -149,7 +157,7 @@ func FourierConvolutionString(leftExpr, rightExpr, timeVar string, optTau ...str
 			"right_transform = "+rightFourier,
 			"transform_product = "+product,
 		)
-		if closedForm, ierr := InverseFourierString(product, "w", timeVar); ierr == nil {
+		if closedForm, ierr := InverseFourierString(product, freqVar, timeVar); ierr == nil {
 			lines = append(lines, "closed_form = "+closedForm)
 		}
 	}
@@ -159,29 +167,59 @@ func FourierConvolutionString(leftExpr, rightExpr, timeVar string, optTau ...str
 
 // FourierPDESolveString reports the classical whole-line wave and heat
 // solutions obtained by Fourier transform in Dettman §8.6.
+//
+// The speed or diffusivity a is a constant: an expression in x or t is declined, since the
+// formulas do not hold for it. The integration variable is added by the answer, so it is taken
+// from what the input leaves unused: xi (wave) or tau (heat), then u, then xi1, xi2, ....
 func FourierPDESolveString(kind, aExpr, dataExpr, xVar, tVar string, extras ...string) (string, error) {
 	xVar = normalizeStandaloneVariable(xVar, "x")
 	tVar = normalizeStandaloneVariable(tVar, "t")
 	mode := normalizeBoundaryToken(kind)
+	if mode != "wave" && mode != "heat" {
+		return "", fmt.Errorf("pde_solve_fourier currently supports kind = wave or heat")
+	}
+	if mode == "wave" && len(extras) != 1 {
+		return "", fmt.Errorf("usage: pde_solve_fourier(wave, a, f(x), x, t, g(x))")
+	}
+	if mode == "heat" && len(extras) != 0 {
+		return "", fmt.Errorf("usage: pde_solve_fourier(heat, a, f(x), x, t)")
+	}
+	if xVar == tVar {
+		return "", fmt.Errorf("pde_solve_fourier requires distinct space and time variables")
+	}
+
+	aText := strings.TrimSpace(aExpr)
+	aAST, err := parseStandaloneExpr(aText)
+	if err != nil {
+		return "", fmt.Errorf("pde_solve_fourier: a: %w", err)
+	}
+	if containsVariable(aAST, xVar) || containsVariable(aAST, tVar) {
+		return "", fmt.Errorf("pde_solve_fourier: a must be constant: the whole-line formulas do not hold for a = %s, which depends on %s or %s", aText, xVar, tVar)
+	}
+	if aAST.IsZero() {
+		return "", fmt.Errorf("pde_solve_fourier: a must not be zero")
+	}
+	// aText stands in the answer inside parentheses, except as the base of a^2.
+	aBase := aText
+	if !plainFactorText.MatchString(aBase) {
+		aBase = "(" + aBase + ")"
+	}
+
+	used := identifiersIn(append([]string{aExpr, dataExpr}, extras...)...)
+	used[xVar], used[tVar] = true, true
 
 	switch mode {
 	case "wave":
-		if len(extras) != 1 {
-			return "", fmt.Errorf("usage: pde_solve_fourier(wave, a, f(x), x, t, g(x))")
-		}
-		aText := strings.TrimSpace(aExpr)
-		fPlus, err := fourierSubstituteRaw(dataExpr, xVar, ast.NewAdd(ast.NewVariable(xVar), ast.NewMul(ast.NewVariable(aText), ast.NewVariable(tVar))))
+		aTimesT := ast.NewMul(aAST, ast.NewVariable(tVar))
+		fPlus, err := fourierSubstituteRaw(dataExpr, xVar, ast.NewAdd(ast.NewVariable(xVar), aTimesT))
 		if err != nil {
 			return "", err
 		}
-		fMinus, err := fourierSubstituteRaw(dataExpr, xVar, ast.NewSub(ast.NewVariable(xVar), ast.NewMul(ast.NewVariable(aText), ast.NewVariable(tVar))))
+		fMinus, err := fourierSubstituteRaw(dataExpr, xVar, ast.NewSub(ast.NewVariable(xVar), aTimesT))
 		if err != nil {
 			return "", err
 		}
-		xiVar := "xi"
-		if xVar == xiVar || tVar == xiVar {
-			xiVar = "u"
-		}
+		xiVar := firstUnusedSymbol(used, "xi", "u")
 		gXi, err := fourierSubstituteRaw(extras[0], xVar, ast.NewVariable(xiVar))
 		if err != nil {
 			return "", err
@@ -191,36 +229,26 @@ func FourierPDESolveString(kind, aExpr, dataExpr, xVar, tVar string, extras ...s
 		solution := "(1/2)*((" + fPlus + ") + (" + fMinus + ")) + (1/(2*(" + aText + ")))*int(" + gXi + ", " + xiVar + ", " + lower + ", " + upper + ")"
 		return strings.Join([]string{
 			"problem = whole-line wave equation",
-			"equation = u_tt = (" + aText + "^2)*u_xx",
+			"equation = u_tt = (" + aBase + "^2)*u_xx",
 			"initial_displacement = " + dataExpr,
 			"initial_velocity = " + extras[0],
 			"solution = " + solution,
 		}, "\n"), nil
 
-	case "heat":
-		if len(extras) != 0 {
-			return "", fmt.Errorf("usage: pde_solve_fourier(heat, a, f(x), x, t)")
-		}
-		aText := strings.TrimSpace(aExpr)
-		tauVar := "tau"
-		if xVar == tauVar || tVar == tauVar {
-			tauVar = "u"
-		}
+	default: // heat
+		tauVar := firstUnusedSymbol(used, "tau", "u")
 		fTau, err := fourierSubstituteRaw(dataExpr, xVar, ast.NewVariable(tauVar))
 		if err != nil {
 			return "", err
 		}
-		kernel := "exp(-((" + xVar + " - " + tauVar + ")^2)/(4*(" + aText + "^2)*" + tVar + "))"
+		kernel := "exp(-((" + xVar + " - " + tauVar + ")^2)/(4*(" + aBase + "^2)*" + tVar + "))"
 		solution := "(1/(2*(" + aText + ")*sqrt(pi*" + tVar + ")))*int((" + fTau + ")*(" + kernel + "), " + tauVar + ", -inf, inf)"
 		return strings.Join([]string{
 			"problem = whole-line heat equation",
-			"equation = u_t = (" + aText + "^2)*u_xx",
+			"equation = u_t = (" + aBase + "^2)*u_xx",
 			"initial_temperature = " + dataExpr,
 			"solution = " + solution,
 		}, "\n"), nil
-
-	default:
-		return "", fmt.Errorf("pde_solve_fourier currently supports kind = wave or heat")
 	}
 }
 

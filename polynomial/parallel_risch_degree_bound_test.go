@@ -48,8 +48,12 @@ func TestParallelRischDuRaabExample5RecoversEq14(t *testing.T) {
 	}
 
 	for name, run := range map[string]func() (*RationalFunc, []parallelLogTerm, bool){
-		"phase4":    func() (*RationalFunc, []parallelLogTerm, bool) { return tryParallelIntegratePhase4(f, field) },
-		"heuristic": func() (*RationalFunc, []parallelLogTerm, bool) { return tryParallelRischHeuristic(f, field) },
+		"phase4": func() (*RationalFunc, []parallelLogTerm, bool) {
+			return tryParallelIntegratePhase4(f, field, time.Time{})
+		},
+		"heuristic": func() (*RationalFunc, []parallelLogTerm, bool) {
+			return tryParallelRischHeuristic(f, field, time.Time{})
+		},
 	} {
 		got, logs, ok := run()
 		if !ok || got == nil {

@@ -1,6 +1,7 @@
 package polynomial
 
 import (
+	"fmt"
 	"math"
 	"math/cmplx"
 	"strings"
@@ -9,8 +10,8 @@ import (
 )
 
 // A definite integral with the way its value was established, for callers that must report it
-// (the `defint` command). DefiniteIntegrateString and the int(f, x, a, b) alias of the REPL return
-// the value alone and are unchanged by this file.
+// (the `defint` command, and int and defint in the REPL). DefiniteIntegrateString returns the value
+// alone and answers fewer integrals.
 
 // DefiniteIntegralMethod names how the value of a definite integral was established.
 type DefiniteIntegralMethod string
@@ -42,6 +43,17 @@ type DefiniteIntegralReport struct {
 	// DefiniteMethodCuratedFamily.
 	Antiderivative string
 	Method         DefiniteIntegralMethod
+	// Conditions are relations between the symbols under which the value holds ("x > -1", "y != 0").
+	// Empty when none is needed, or for a method other than DefiniteMethodFTCLimits.
+	Conditions []string
+	// Convergence is DefiniteConvergent or DefiniteDivergent for an improper integral: a bound is
+	// infinite or the integrand is not bounded on the interval. Empty for a proper integral. The value
+	// of a divergent integral is "oo", "-oo", or "undefined" when it tends to neither.
+	Convergence string
+
+	needs     []dfFact                // the conditions in the normal form
+	primitive definitePrimitiveAnswer // what the indefinite engine found, when it was asked
+	asked     bool
 }
 
 // DefiniteIntegrateReport computes a definite integral as DefiniteIntegrateString does and reports
@@ -61,13 +73,250 @@ type DefiniteIntegralReport struct {
 //     not keep to principal branches everywhere, so these are a second line of defence. They can
 //     only reject: agreement proves nothing.
 func DefiniteIntegrateReport(expr, variable, lower, upper string) (*DefiniteIntegralReport, error) {
-	report := &DefiniteIntegralReport{}
-	value, err := definiteIntegrateReported(expr, variable, lower, upper, NoOpTracer{}, nil, report)
-	if err != nil {
-		return nil, err
+	return DefiniteIntegrateReportWithTrace(expr, variable, lower, upper, nil)
+}
+
+// DefiniteIntegrateReportWithTrace is DefiniteIntegrateReport with the phases of the calculation
+// reported to tracer, which may be nil. What the user has assumed about the symbols (assume in the
+// shell) is taken as given, except about the variable of integration, which is bound.
+func DefiniteIntegrateReportWithTrace(expr, variable, lower, upper string, tracer Tracer) (*DefiniteIntegralReport, error) {
+	variable = normalizeStandaloneVariable(variable, "x")
+	console, _ := tracer.(*RichConsoleTracer)
+	if console != nil {
+		console.PrintDefiniteIntegralHeader(expr, variable, lower, upper)
 	}
-	report.Value = value
-	return report, nil
+	if tracer == nil {
+		tracer = NoOpTracer{}
+	}
+	var report *DefiniteIntegralReport
+	var err error
+	withoutAssumptions([]string{variable}, func() {
+		v := newDfEnv()
+		dfTry(v.knowAssumptions)
+		report, err = definiteIntegrateGiven(expr, variable, lower, upper, v.facts.list, tracer)
+	})
+	if console != nil && err == nil {
+		console.PrintDefiniteIntegralResult(expr, variable, lower, upper, report.Value)
+	}
+	return report, err
+}
+
+// definiteIntegrateGiven is DefiniteIntegrateReport for symbols about which facts are given; they
+// are not repeated in the conditions. What the direct families and endpoint subtraction decline goes
+// to the pieces between the singular points (definite_improper.go). The assumptions about the
+// variable are set aside by the caller.
+func definiteIntegrateGiven(expr, variable, lower, upper string, given []dfFact, tracer Tracer) (*DefiniteIntegralReport, error) {
+	variable = normalizeStandaloneVariable(variable, "x")
+	report := &DefiniteIntegralReport{}
+	value, declined := definiteIntegrateDirect(expr, variable, lower, upper, tracer, report)
+	parsed, err := parseStandaloneExpr(expr)
+	if err != nil {
+		return nil, declined
+	}
+	if declined == nil {
+		report.Value = value
+		report.polish(variable, lower, upper)
+		report.foldExactConstants() // exact_constants.go
+		if report.Value != value {
+			tracer.PushSection("Simplify")
+			tracer.AddStep("Value", "The same value in a simpler form.", report.Value)
+			tracer.PopSection()
+		}
+		if report.Method == DefiniteMethodCuratedFamily && definiteUnboundedAtEnd(expr, variable, lower, upper) {
+			report.Convergence = DefiniteConvergent
+		}
+		return report, nil
+	}
+	if !definiteBoundReadable(lower) || !definiteBoundReadable(upper) || astHasRootOfCall(parsed) {
+		return nil, declined
+	}
+	found := report.primitive
+	if !report.asked {
+		found = definitePrimitive(expr, variable)
+	}
+	tracer.PushSection("Pieces Between Singular Points")
+	defer tracer.PopSection()
+	answer, why := definiteByPieces(parsed, variable, lower, upper, found.text, found.verified, given)
+	if answer != nil {
+		report = answer.report()
+		answer.trace(tracer, variable, report)
+		return report, nil
+	}
+	if why == "" || !found.ok {
+		err = fmt.Errorf("definite integration unsupported for this integrand: no antiderivative was found")
+	} else {
+		err = fmt.Errorf("definite integration declined: %s", why)
+	}
+	tracer.AddStep("Outcome", err.Error(), "unsupported")
+	return nil, err
+}
+
+// definiteBoundReadable reports whether a bound is an infinity or an expression that names none.
+func definiteBoundReadable(bound string) bool {
+	if isInfiniteBound(bound) {
+		return true
+	}
+	expr, err := parseStandaloneExpr(bound)
+	return err == nil && !definiteExprNamesInfinity(expr) && !astHasRootOfCall(expr)
+}
+
+// IsInfiniteBoundString reports whether a bound is one of the spellings of infinity (oo, -inf, ...).
+func IsInfiniteBoundString(bound string) bool { return isInfiniteBound(bound) }
+
+// polish improves the form of a value of the direct routes without changing it.
+//
+//   - Gamma at an integer or a half-integer is written as a number.
+//   - The simplifier of the endpoint difference rewrites sin(b) and cos(b) in tan(b/2), a form that
+//     has no value at b = pi. A value with a trigonometric function is taken from the bounds
+//     substituted in the antiderivative as it is printed instead.
+//
+// The new form is used only when it has the same value at sample points.
+func (r *DefiniteIntegralReport) polish(variable, lower, upper string) {
+	v := newDfEnv()
+	old, ok := v.readForm(r.Value)
+	if !ok {
+		return
+	}
+	var better *dfForm
+	switch {
+	case r.Method == DefiniteMethodCuratedFamily && old.callsAny("Gamma") == false && strings.Contains(r.Value, "Gamma("):
+		better = old
+	case r.Antiderivative != "":
+		value, errValue := parseStandaloneExpr(r.Value)
+		primitive, errPrimitive := parseStandaloneExpr(r.Antiderivative)
+		if errValue != nil || errPrimitive != nil || !definiteTrigRewritten(value, primitive) {
+			return
+		}
+		F, ok := v.readForm(r.Antiderivative)
+		a, okA := v.readForm(lower)
+		b, okB := v.readForm(upper)
+		if !ok || !okA || !okB {
+			return
+		}
+		if _, ok := dfTry(func() {
+			better = v.sub(v.substitute(F, variable, b), v.substitute(F, variable, a))
+		}); !ok {
+			return
+		}
+	}
+	if better == nil || !v.sameValues(better, r.Value) {
+		return
+	}
+	r.Value = v.format(better)
+}
+
+// definiteUnboundedAtEnd reports whether an integral of the exact library is improper: a bound is
+// infinite, or the integrand tends to infinity at a bound. The families are continuous between the
+// bounds, and each has a finite value.
+func definiteUnboundedAtEnd(expr, variable, lower, upper string) bool {
+	for i, bound := range []string{lower, upper} {
+		if isInfiniteBound(bound) {
+			return true
+		}
+		v := newDfEnv()
+		f, okF := v.readForm(expr)
+		s, okS := v.readForm(bound)
+		if !okF || !okS {
+			continue
+		}
+		var out dsLimit
+		if _, ok := dfTry(func() { out = v.limit(f, variable, s, int64(1-2*i)) }); ok && out.value == nil && out.sign != 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// callsAny reports whether u holds a call of a function of the name.
+func (u *dfForm) callsAny(name string) bool {
+	for _, t := range u.terms {
+		for _, f := range t.f {
+			if f.a.kind == dfCall && f.a.name == name {
+				return true
+			}
+			for _, a := range f.a.args {
+				if a.callsAny(name) {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+// definiteTrigRewritten reports whether the value holds a trigonometric function in a form that the
+// antiderivative does not have: under a fraction bar, one of tan, cot, sec and csc, or of a constant
+// multiple of pi, whose value may be exact.
+func definiteTrigRewritten(value, primitive ast.Expr) bool {
+	names := func(e ast.Expr, visit func(call *ast.CallExpr, below bool)) {
+		var walk func(e ast.Expr, below bool)
+		walk = func(e ast.Expr, below bool) {
+			switch n := e.(type) {
+			case *ast.UnaryExpr:
+				walk(n.Expr, below)
+			case *ast.BinaryExpr:
+				walk(n.Left, below)
+				walk(n.Right, below || n.Op == ast.BinaryDiv)
+			case *ast.CallExpr:
+				visit(n, below)
+				for _, a := range n.Args {
+					walk(a, below)
+				}
+			}
+		}
+		walk(e, false)
+	}
+	have := map[string]bool{}
+	names(primitive, func(c *ast.CallExpr, below bool) {
+		if c.Callee != nil {
+			have[c.Callee.Name] = true
+			have["/"] = have["/"] || below && definiteTrigNames[c.Callee.Name]
+		}
+	})
+	found := false
+	names(value, func(c *ast.CallExpr, below bool) {
+		if c.Callee == nil || !definiteTrigNames[c.Callee.Name] || len(c.Args) != 1 {
+			return
+		}
+		name := c.Callee.Name
+		switch {
+		case below && !have["/"], name != "sin" && name != "cos" && !have[name]:
+			found = true
+		case containsSymbolName(c.Args[0], "pi"):
+			found = found || !definiteFallbackHasSymbolicParameters("", c.Args[0])
+		}
+	})
+	return found
+}
+
+var definiteTrigNames = map[string]bool{"sin": true, "cos": true, "tan": true, "cot": true, "sec": true, "csc": true}
+
+// sameValues compares a form with a printed expression at sample points of the symbols. It is false
+// when they differ or when no point gave both a value.
+func (v *dfEnv) sameValues(u *dfForm, text string) bool {
+	expr, err := parseStandaloneExpr(text)
+	if err != nil {
+		return false
+	}
+	names := map[string]bool{}
+	collectSymbolNames(expr, names)
+	u.symbols(names)
+	for _, constant := range []string{"pi", "π", "e", "i"} {
+		delete(names, constant)
+	}
+	compared := 0
+	for _, point := range v.samplePoints(dfSortedNames(names), 6) {
+		a, okA := dfNumeric(v.sumAST(u), point)
+		b, okB := dfNumeric(expr, point)
+		if !okA || !okB {
+			continue
+		}
+		if cmplx.Abs(a-b) > 1e-8*(1+cmplx.Abs(b)) {
+			return false
+		}
+		compared++
+	}
+	return compared > 0
 }
 
 // definiteUnitMonomialExponentUnguarded reports whether the integral is x^n on [0, 1] with an
@@ -192,8 +441,7 @@ func definiteQuadratureRefutes(integrand, variable string, lowerExpr, upperExpr 
 // value is that difference after the simplifier has worked on it, and the simplifier does not keep
 // to principal branches everywhere: it rewrites (-1)^(4/3) to 1, the real cube root, where the
 // evaluator and the integrand x^(1/3) mean exp(4*pi*i/3). Nothing is concluded, and false is
-// returned, when a bound, the value or F at a bound has no finite value the evaluator can compute
-// (arcsin at 1 is a branch point it declines).
+// returned, when a bound, the value or F at a bound has no finite value the evaluator can compute.
 func definiteEndpointValuesRefute(primitive, variable string, lowerExpr, upperExpr ast.Expr, value string) bool {
 	constant := func(text string) (complex128, bool) {
 		ev, err := NewAnswerEvaluator(text, "")

@@ -542,9 +542,14 @@ func (t *RichConsoleTracer) PrintDefiniteIntegralResult(expr, variable, lower, u
 	t.printDivider()
 	fmt.Println("[Interpretation]")
 	fmt.Println("  Classification:")
-	fmt.Println("    Exact definite value found.")
-	fmt.Println("  Note:")
-	fmt.Println("    The result is returned after exact rule matching or endpoint evaluation.")
+	switch result {
+	case "oo", "-oo", "undefined":
+		fmt.Println("    The integral diverges.")
+	default:
+		fmt.Println("    Exact definite value found.")
+		fmt.Println("  Note:")
+		fmt.Println("    The result is returned after exact rule matching or endpoint evaluation.")
+	}
 	fmt.Println()
 	t.printDivider()
 	fmt.Println("[Result]")

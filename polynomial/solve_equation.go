@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"math/big"
+	"math/cmplx"
 	"sort"
 	"strconv"
 	"strings"
@@ -34,7 +35,8 @@ import (
 // solutions. After such a step the candidates are checked by evaluating the equation at each one
 // in 256-bit arithmetic (a derivation made of equivalences only is not checked);
 // a candidate is kept only when the residual is below 1e-25 and dropped only when it is above
-// 1e-10 or the equation has no value there, and a residual in between declines the whole problem.
+// 1e-10, or proved different from zero (solve_principal_values.go), or the equation has no value
+// there. A residual in between declines the whole problem.
 // With free symbols in the equation no such check is possible, so a derivation that needs one is
 // declined. The check never adds a solution: every candidate comes from an exact derivation.
 
@@ -43,18 +45,22 @@ var ErrSolveDeclined = errors.New("solve declined")
 
 // SolveResult lists the solutions; Parameters names the integer parameter of a general solution.
 //
-// Conditions is parallel to Solutions: Conditions[j] names the values of the integer parameter
-// that Solutions[j] excludes ("n != 0"), and is empty for a solution that excludes none
-// (Ferratica-dh7bu).
+// Conditions is parallel to Solutions: Conditions[j] says which values of the integer parameter
+// belong to Solutions[j], and is empty when all do. "n != 0" excludes a member at which the equation
+// is undefined (Ferratica-dh7bu), and "n >= 0" the members that are not real
+// (Ferratica-dwbd8). Several conditions are joined by " and ".
 type SolveResult struct {
 	Solutions  []string
 	Parameters []string
 	Conditions []string
+	// members is parallel to Solutions: a value of the parameter that belongs to the solution.
+	members []int64
 }
 
 type eqSolver struct {
 	param       string
 	needsVerify bool
+	symbolic    bool // the equation has symbols besides the variable, e and pi
 	// guards are the subexpressions of the equation that must not vanish for it to be defined:
 	// divisors, bases of negative powers, arguments of log, and the cos or sin under tan, sec,
 	// cot, csc (and their hyperbolic forms).
@@ -66,8 +72,21 @@ type eqSolver struct {
 
 const solveMaxDepth = 8
 
+// errSolveReducesToZero says that the equation, or one derived from it, became 0 = 0.
+var errSolveReducesToZero = fmt.Errorf("%w: the equation holds identically", ErrSolveDeclined)
+
+// solveIntegerNames are the names of the integer parameter of a general solution: the first that
+// the equation does not use.
+var solveIntegerNames = []string{"n", "k", "m", "N", "K", "M"}
+
 // SolveEquationString solves "lhs = rhs" (or "expr", meaning expr = 0) for variable.
 func SolveEquationString(equation, variable string) (*SolveResult, error) {
+	return solveEquationGuarded(equation, variable, nil)
+}
+
+// solveEquationGuarded is SolveEquationString for an equation that holds only where the
+// expressions guards, in variable alone, do not vanish: they are treated like its own divisors.
+func solveEquationGuarded(equation, variable string, guards []string) (*SolveResult, error) {
 	lhs, rhs, err := splitEquation(equation)
 	if err != nil {
 		return nil, err
@@ -87,7 +106,7 @@ func SolveEquationString(equation, variable string) (*SolveResult, error) {
 	symbols := map[string]bool{}
 	collectSymbolNames(f, symbols)
 	s := &eqSolver{}
-	for _, name := range []string{"n", "k", "m", "N", "K", "M"} {
+	for _, name := range solveIntegerNames {
 		if !symbols[name] {
 			s.param = name
 			break
@@ -96,8 +115,29 @@ func SolveEquationString(equation, variable string) (*SolveResult, error) {
 	if s.param == "" {
 		return nil, fmt.Errorf("%w: no free name for the integer parameter", ErrSolveDeclined)
 	}
-	s.guards = equationGuards(f, variable)
+	s.guards = append(equationGuards(f, variable), guards...)
+	for name := range symbols {
+		if name != variable && name != "e" && name != "pi" {
+			s.symbolic = true
+		}
+	}
+	if s.symbolic {
+		if at, holds := holdsForEveryUnknownAt(f, variable); holds {
+			return nil, fmt.Errorf("%w: the equation holds for every %s at some real values of its symbols (%s), and a solution by cases is not supported", ErrSolveDeclined, variable, at)
+		}
+	}
 	candidates, err := s.solve(f, variable, 0)
+	if errors.Is(err, errSolveReducesToZero) {
+		// The solver's field reads sqrt(x^2) as x, and squaring loses the sign, so the reduction is
+		// checked on the equation as given (Ferratica-alaln).
+		at, fails := identityFailsAt(f, variable)
+		if !fails && radicalsMayCollapse(f, variable) {
+			return nil, fmt.Errorf("%w: the equation reduces to 0 = 0 only up to the branch of a radical, and where it holds was not determined", ErrSolveDeclined)
+		}
+		if fails {
+			return nil, fmt.Errorf("%w: the equation reduces to 0 = 0 but is false at %s = %g, and a solution set that is a region is not supported", ErrSolveDeclined, variable, at)
+		}
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -114,27 +154,25 @@ func SolveEquationString(equation, variable string) (*SolveResult, error) {
 		}
 	}
 
-	free := false
-	for name := range symbols {
-		if name != variable && name != "e" && name != "pi" {
-			free = true
-		}
-	}
 	res := &SolveResult{Solutions: []string{}, Parameters: []string{}, Conditions: []string{}}
 	fText := "(" + lhs + ") - (" + rhs + ")"
 	for _, c := range unique {
 		families := []solveFamily{{text: c}}
-		if free {
-			if s.needsVerify {
+		if s.symbolic {
+			if s.needsVerify || len(guards) > 0 {
 				return nil, fmt.Errorf("%w: the candidates cannot be checked with free symbols in the equation", ErrSolveDeclined)
 			}
-		} else if s.needsVerify {
+		} else if s.needsVerify || len(guards) > 0 {
 			// A family may lose members, or split into residue classes (Ferratica-dh7bu).
 			if families, err = s.verifyFamilies(fText, variable, c); err != nil {
 				return nil, err
 			}
 		}
 		for _, f := range families {
+			if f, err = s.restrictToRealMembers(f); err != nil {
+				return nil, err
+			}
+			res.members = append(res.members, f.firstMember())
 			res.Solutions = append(res.Solutions, f.text)
 			res.Conditions = append(res.Conditions, f.condition(s.param))
 		}
@@ -233,11 +271,15 @@ func splitEquation(equation string) (lhs, rhs string, err error) {
 
 // verifyCandidate evaluates the equation at a candidate, at the given values of the parameter.
 //
+// A family is dropped or kept only when all members sampled agree; otherwise it declines (Ferratica-38a4b).
+// The samples are evidence, not proof (CLAUDE.md section 7): the exact condition on the parameter is
+// the open part of that bead.
+//
 // A guard that vanishes at every sample drops the candidate. One that vanishes at some samples
 // and not at others declines: the members at which it vanishes were not excluded exactly
 // (excludeGuardZeros), and neither dropping the family nor keeping it whole would be right
 // (Ferratica-dh7bu).
-func (s *eqSolver) verifyCandidate(fText, variable, candidate string, samples []float64) (bool, error) {
+func (s *eqSolver) verifyCandidate(fText, variable, candidate string, samples, far []float64) (bool, error) {
 	// The candidate itself must have a value, or "no value" below would not mean a pole.
 	if own, err := NewAnswerEvaluator(candidate, ""); err != nil {
 		return false, fmt.Errorf("%w: candidate %s cannot be evaluated: %v", ErrSolveDeclined, candidate, err)
@@ -266,6 +308,8 @@ func (s *eqSolver) verifyCandidate(fText, variable, candidate string, samples []
 			re, _ := v.Re.Float64()
 			im, _ := v.Im.Float64()
 			switch size := math.Hypot(re, im); {
+			case size < 1e-10 && solveProvedNonzero(text):
+				// Small, but not zero.
 			case size < 1e-25 || math.IsNaN(size):
 				vanished++
 			case size < 1e-10:
@@ -279,6 +323,9 @@ func (s *eqSolver) verifyCandidate(fText, variable, candidate string, samples []
 			return false, fmt.Errorf("%w: the divisor %s vanishes at some members of the family %s, and they could not be excluded exactly", ErrSolveDeclined, guard, candidate)
 		}
 	}
+	if !s.needsVerify {
+		return true, nil // the derivation is made of equivalences, and only the guards were open
+	}
 	substituted, err := SubsExprString(fText, map[string]string{variable: candidate})
 	if err != nil {
 		return false, err
@@ -287,28 +334,40 @@ func (s *eqSolver) verifyCandidate(fText, variable, candidate string, samples []
 	if err != nil {
 		return false, fmt.Errorf("%w: %v", ErrSolveDeclined, err)
 	}
-	for _, n := range samples {
+	// The derivation may add members (squaring) and may restrict a family: (pi/4+n*pi)^2 solves
+	// tan(sqrt(x)) = 1 only for n >= 0. So the members far out are sampled too.
+	held, failed := 0, 0
+	for j, n := range append(append([]float64(nil), samples...), far...) {
 		v := ev.Eval(map[string]complex128{s.param: complex(n, 0)})
 		if v.Err != "" {
 			if (cdUndefined{v.Err}).valueUndefined() {
-				return false, nil // no value there (a pole of the equation): not a solution
+				failed++ // no value there (a pole of the equation): not a solution
+				continue
 			}
-			// The evaluator also refuses points where only a DERIVATIVE is singular (arcsin(1) is
-			// pi/2, a branch point with a finite value) and functions it cannot evaluate. Neither
-			// says the equation fails there, so the candidate is not dropped
+			if j >= len(samples) {
+				continue
+			}
+			// The evaluator also refuses functions it cannot evaluate, and its float64 fallback
+			// refuses points where only a DERIVATIVE is singular (arcsin(1) is pi/2, a branch point
+			// with a finite value). Neither says the equation fails there, so the candidate is not dropped
 			// (Ferratica-lwyy8).
 			return false, fmt.Errorf("%w: the equation cannot be evaluated at candidate %s (%s)", ErrSolveDeclined, candidate, v.Err)
 		}
 		re, _ := v.Re.Float64()
 		im, _ := v.Im.Float64()
 		switch residual := math.Hypot(re, im); {
-		case residual > 1e-10 || math.IsNaN(residual):
-			return false, nil
-		case residual > 1e-25:
+		case residual > 1e-10 || math.IsNaN(residual) || solveProvedNonzero(substituted):
+			failed++
+		case residual <= 1e-25:
+			held++
+		case j < len(samples):
 			return false, fmt.Errorf("%w: candidate %s has residual %.3g, neither zero nor clearly nonzero", ErrSolveDeclined, candidate, residual)
 		}
 	}
-	return true, nil
+	if held > 0 && failed > 0 {
+		return false, fmt.Errorf("%w: only some members of the family %s are solutions, and which integers %s they belong to was not determined", ErrSolveDeclined, candidate, s.param)
+	}
+	return failed == 0, nil
 }
 
 func (s *eqSolver) freshSymbol(prefix string) string {
@@ -394,6 +453,39 @@ func solveLeaf(g *spGens, x string, kernels map[int]ast.Expr, xGen *int) spLeaf 
 	}
 }
 
+// identitySamplePoints reach far out: sqrt((x+10)^2) = x+10 fails only for x < -10.
+var identitySamplePoints = []float64{-2.17, -0.43, 0.29, 1.37, -7.31, 6.53, -23.9, 31.7, -211.3, 307.1, -5003.7, 7019.3, -1.3e6, 1.7e6}
+
+// identityFailsAt looks for a real point where f is defined and not 0.
+func identityFailsAt(f ast.Expr, x string) (at float64, fails bool) {
+	ev, err := NewAnswerEvaluator(ast.Format(f), "")
+	if err != nil {
+		return 0, false
+	}
+	names := map[string]bool{}
+	collectSymbolNames(f, names)
+	for _, at := range identitySamplePoints {
+		point, k := map[string]complex128{}, 0
+		for _, name := range sortedKeys(names) {
+			if name != "e" && name != "pi" && name != "i" {
+				k++
+				point[name] = complex(0.61+0.37*float64(k), 0)
+			}
+		}
+		point[x] = complex(at, 0)
+		v := ev.Eval(point)
+		if v.Err != "" {
+			continue
+		}
+		re, _ := v.Re.Float64()
+		im, _ := v.Im.Float64()
+		if size := math.Hypot(re, im); size > 1e-10 && !math.IsNaN(size) {
+			return at, true
+		}
+	}
+	return 0, false
+}
+
 // solve returns the candidate solutions of f = 0 in x.
 func (s *eqSolver) solve(f ast.Expr, x string, depth int) ([]string, error) {
 	if depth > solveMaxDepth {
@@ -412,7 +504,7 @@ func (s *eqSolver) solve(f ast.Expr, x string, depth int) ([]string, error) {
 		num = num.reduceImaginaryUnit(gi)
 	}
 	if num.isZero() {
-		return nil, fmt.Errorf("%w: the equation holds identically", ErrSolveDeclined)
+		return nil, errSolveReducesToZero
 	}
 	dependent := func(p *spPoly) (hasX bool, ks []int) {
 		seen := map[int]bool{}
@@ -568,8 +660,6 @@ func (s *eqSolver) polyRoots(p *spPoly, gi int, g *spGens) ([]string, error) {
 				rats[d].SetFrac(c.terms[""], c.den)
 			}
 		}
-		// solveExtractRoots reads a root off a linear factor as minus its constant term, which is
-		// right only for monic factors, so the polynomial is made monic first.
 		lead := new(big.Rat).Set(rats[deg])
 		for d := range rats {
 			rats[d].Quo(rats[d], lead)
@@ -972,8 +1062,8 @@ func (s *eqSolver) invert(kernel ast.Expr, r, x string) (ast.Expr, []string, err
 			}
 			return u, []string{period("log("+r+")", "2*pi*i")}, nil
 		case "log":
-			s.needsVerify = true
-			return u, []string{"exp(" + r + ")"}, nil
+			values, err := s.invertPrincipal("log", "exp("+r+")", r)
+			return u, values, err
 		case "sin":
 			a := inverseCircular("arcsin", exactArcsin, r)
 			if a == "pi/2" || a == "-pi/2" {
@@ -999,9 +1089,8 @@ func (s *eqSolver) invert(kernel ast.Expr, r, x string) (ast.Expr, []string, err
 			values, err := s.invertCotangent(r)
 			return u, values, err
 		case "arcsin", "asin":
-			// arcsin(u) = ±pi/2 exactly when u = ±1. These endpoints are branch points, where the
-			// numeric check has no derivative and so no verdict; the step is an equivalence there
-			// and needs none.
+			// arcsin(u) = ±pi/2 exactly when u = ±1: the step is an equivalence at these endpoints,
+			// which are branch points, and needs no numeric check.
 			for _, end := range [][2]string{{"pi/2", "1"}, {"-pi/2", "-1"}} {
 				if hit, err := s.constantVanishes("(" + r + ") - (" + end[0] + ")"); err != nil {
 					return nil, nil, err
@@ -1009,8 +1098,8 @@ func (s *eqSolver) invert(kernel ast.Expr, r, x string) (ast.Expr, []string, err
 					return u, []string{end[1]}, nil
 				}
 			}
-			s.needsVerify = true
-			return u, []string{"sin(" + r + ")"}, nil
+			values, err := s.invertPrincipal("arcsin", "sin("+r+")", r)
+			return u, values, err
 		case "arccos", "acos":
 			// arccos(u) = 0 exactly when u = 1, and arccos(u) = pi exactly when u = -1 (as above).
 			for _, end := range [][2]string{{"0", "1"}, {"pi", "-1"}} {
@@ -1020,8 +1109,8 @@ func (s *eqSolver) invert(kernel ast.Expr, r, x string) (ast.Expr, []string, err
 					return u, []string{end[1]}, nil
 				}
 			}
-			s.needsVerify = true
-			return u, []string{"cos(" + r + ")"}, nil
+			values, err := s.invertPrincipal("arccos", "cos("+r+")", r)
+			return u, values, err
 		case "arctan", "atan":
 			// tan has no value where cos vanishes, so arctan(u) = r has no solution there
 			// (arctan never reaches ±pi/2). The numeric check cannot see it: with pi known to 256
@@ -1031,8 +1120,8 @@ func (s *eqSolver) invert(kernel ast.Expr, r, x string) (ast.Expr, []string, err
 			} else if pole {
 				return u, nil, nil
 			}
-			s.needsVerify = true
-			return u, []string{"tan(" + r + ")"}, nil
+			values, err := s.invertPrincipal("arctan", "tan("+r+")", r)
+			return u, values, err
 		}
 	case *ast.BinaryExpr:
 		if k.Op != ast.BinaryPow || containsVariable(k.Right, x) {
@@ -1041,11 +1130,37 @@ func (s *eqSolver) invert(kernel ast.Expr, r, x string) (ast.Expr, []string, err
 		// base^(±1/q) = r has the single candidate base = r^(±q). Other exponents p/q would need
 		// the p-th roots of unity as well and are declined.
 		if q, ok := unitFractionExponent(k.Right); ok {
-			s.needsVerify = true
+			// base^(-1/q) = r is base^(1/q) = 1/r.
+			root, index := r, q
+			if q < 0 {
+				root, index = "1/("+r+")", -q
+			}
+			principal, decided := solveIsPrincipalRoot(root, index)
+			if decided && !principal {
+				return k.Left, nil, nil
+			}
+			if v, ok := systemValue(root, nil); !decided && ok && cmplx.Abs(v) < 1e-10 {
+				return nil, nil, fmt.Errorf("%w: whether %s is a principal root is not decided", ErrSolveDeclined, root)
+			}
+			s.needsVerify = s.needsVerify || !decided || s.symbolic
 			return k.Left, []string{fmt.Sprintf("(%s)^(%d)", r, q)}, nil
 		}
 	}
 	return nil, nil, fmt.Errorf("%w: no inverse for %s", ErrSolveDeclined, ast.Format(kernel))
+}
+
+// invertPrincipal gives the values of u with name(u) = r on the principal branch: candidate when r
+// is a value of the function, and none when it is not. Where that is not proved the candidate has
+// to be checked, as it always is beside other symbols. A proved step is an equivalence and is not
+// checked: next to a branch cut the evaluator reads the value on the cut, and would drop the
+// solution of log(x) = i*(1/10^30 - pi).
+func (s *eqSolver) invertPrincipal(name, candidate, r string) ([]string, error) {
+	principal, decided, err := solveIsPrincipalValue(name, r)
+	if err != nil || decided && !principal {
+		return nil, err
+	}
+	s.needsVerify = s.needsVerify || !decided || s.symbolic
+	return []string{candidate}, nil
 }
 
 // unitFractionExponent reads an exponent ±1/q, q >= 2, and returns ±q.

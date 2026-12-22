@@ -651,13 +651,21 @@ func TestMixedRischEquationWiredIntoRischDEGeneral(t *testing.T) {
 			}
 		}
 	})
-	t.Run("declined stays undecided", func(t *testing.T) {
+	t.Run("coupled cubic proved", func(t *testing.T) {
 		s := newMRTestSetting(t, false, 3, func(x, th *polynomial.RationalFunc) *polynomial.RationalFunc { return th.Mul(th.Mul(th).Add(x)) })
-		f := s.y().Scale(mrRat(4, 1).Div(s.th)) // three coupled leading coordinates
+		f := s.y().Scale(mrRat(4, 1).Div(s.th))
 		res, err := polynomial.RischDEGeneral(mrRationalFuncOf(t, f), mrRationalFuncOf(t, s.el(one)), s.D, s.field, "y")
-		if err == nil && res != nil && !res.HasSolution && res.Certificate == nil {
-			t.Fatalf("an uncertified negative was returned as a decision")
+		if err != nil || res == nil || res.HasSolution || res.Certificate == nil || !strings.Contains(res.Certificate.String(), "W(Z) ≤ 0") {
+			t.Fatalf("expected a certified negative with bound zero, got %+v, %v", res, err)
 		}
+	})
+	t.Run("declined stays undecided", func(t *testing.T) {
+		// At the rational place -18 gives a genuine exceptional weight
+		// 54. The work limit cannot turn that into a certified negative.
+		s := newMRTestSetting(t, false, 3, func(x, th *polynomial.RationalFunc) *polynomial.RationalFunc { return th.Mul(th.Mul(th).Add(x)) })
+		f := s.y().Scale(mrRat(-18, 1).Div(s.th))
+		s.requireDeclined("genuine exceptional weight", f, s.el(one), "budget")
+		res, err := polynomial.RischDEGeneral(mrRationalFuncOf(t, f), mrRationalFuncOf(t, s.el(one)), s.D, s.field, "y")
 		if err == nil && res != nil && !res.HasSolution {
 			t.Fatalf("a declined equation was decided: %v", res.Certificate)
 		}
@@ -917,8 +925,8 @@ func TestMixedRischEquationSeveralInfinitePlaces(t *testing.T) {
 				s.requireProof("split regular sheets", s.y().Scale(s.th.Inv()), s.el(one))
 			} else {
 				s.requireProof("regular cubic orbits", s.y().Scale(s.th.Inv()), s.el(one))
-				s.requireProof("two triangular leading columns", s.y().Scale(mrRat(2, 1).Div(s.th)), s.el(one))
-				s.requireDeclined("coupled cubic rows", s.y().Scale(mrRat(4, 1).Div(s.th)), s.el(one), "system (S)")
+				s.requireProof("quadratic orbit with nonrational leading value", s.y().Scale(mrRat(2, 1).Div(s.th)), s.el(one))
+				s.requireProof("coupled cubic rows", s.y().Scale(mrRat(4, 1).Div(s.th)), s.el(one))
 			}
 		})
 	}
@@ -930,8 +938,8 @@ func TestMixedRischEquationResidueBounds(t *testing.T) {
 		s := newMRTestSetting(t, false, n, func(x, th *polynomial.RationalFunc) *polynomial.RationalFunc { return x.Add(th) })
 		s.requireProof("irreducible special fibre", s.deriv(s.y()), s.el(one))
 		for _, k := range []int{2, 3} {
-			// The θ^(-k) pole cancels out of g. Only the normalized
-			// trace of f on the special fibre sees its order.
+			// The θ^(-k) pole cancels out of g. Its order comes
+			// from the leading equation on the special fibre.
 			f := s.el(polynomial.NewRationalFuncFromInt(k), thetaPower("theta", k))
 			z := s.el(thetaPower("theta", -k))
 			s.requireSolution("hidden special pole", f, s.rhs(f, z))

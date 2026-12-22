@@ -157,6 +157,25 @@ func (ev *AnswerEvaluator) rootsAt(point map[string]complex128) ([]rsBlockRoots,
 
 // Eval is the value of the answer at one point, which binds the variable and every parameter.
 func (ev *AnswerEvaluator) Eval(point map[string]complex128) AnswerValue {
+	return ev.evalWith(point, nil)
+}
+
+// EvalReal is Eval at a real point given at 256 bits, for a caller that needs the coordinates more
+// exactly than a float64 holds them (1 - x next to x = 1). The roots of a root sum, and the float64
+// pass behind a function without a 256-bit value, still see the coordinates rounded to float64. An
+// exponential or hyperbolic function of a real argument is exact up to rsBigWideExpMax here, so that
+// 1/cosh(x) and x/(exp(x) + 1) have their value far out on an infinite range.
+func (ev *AnswerEvaluator) EvalReal(point map[string]*big.Float) AnswerValue {
+	rounded := make(map[string]complex128, len(point))
+	for name, v := range point {
+		x, _ := v.Float64()
+		rounded[name] = complex(x, 0)
+	}
+	return ev.evalWith(rounded, point)
+}
+
+// evalWith is Eval, with the coordinates in exact (nil for none) replacing those of point.
+func (ev *AnswerEvaluator) evalWith(point map[string]complex128, exact map[string]*big.Float) AnswerValue {
 	for name, v := range point {
 		if math.IsNaN(real(v)) || math.IsNaN(imag(v)) || math.IsInf(real(v), 0) || math.IsInf(imag(v), 0) {
 			return AnswerValue{Err: "the coordinate " + name + " is not finite"}
@@ -178,6 +197,10 @@ func (ev *AnswerEvaluator) Eval(point map[string]complex128) AnswerValue {
 	env, ok := newRsBigEnv(point)
 	if !ok {
 		return AnswerValue{Err: "a coordinate is not finite"}
+	}
+	for name, v := range exact {
+		env.syms[name] = rsBigDualConst(rsBigReal(rsBFloat().Set(v)))
+		env.wideExp = true
 	}
 	env.extended, env.hyp2f1, env.liftCalls, env.cutValues, env.realAxis = true, true, true, true, realAxis
 	env.valueKernels = true

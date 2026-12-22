@@ -115,7 +115,15 @@ func BranchingEventualExtinctionString(probsExpr string) (string, error) {
 		"offspring_mean = " + ratExpr(mean),
 		"fixed_point_equation = theta = " + formatBranchingPGFWithVar(probs, "theta"),
 	}
-	if mean.Cmp(probOne) <= 0 {
+	if probs[0].Sign() == 0 {
+		// theta_n = Pi(theta_(n-1)) from theta_0 = 0 stays at 0 when Pi(0) = p_0 = 0: every individual
+		// has a child. The source's "smallest positive solution" (3.4) and its case mean <= 1 (3.5)
+		// presume p_0 > 0, as Figure 3.3 does (Ferratica-u0t5y).
+		fields = append(fields,
+			"eventual_extinction_probability = 0",
+			"eventual_extinction_certain = false",
+		)
+	} else if mean.Cmp(probOne) <= 0 {
 		fields = append(fields,
 			"eventual_extinction_probability = 1",
 			"eventual_extinction_certain = true",

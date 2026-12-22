@@ -188,7 +188,7 @@ func tryParallelRischPipeline(parsed ast.Expr, variable string, builder *FieldBu
 	// 1) Try the tower-based heuristic (Phases 1–4). Skip pure-rational towers: the
 	// dedicated rational pipeline tends to produce nicer/canonical output.
 	if len(builder.Field.Extensions) > 0 {
-		if antiRF, logTerms, ok := tryParallelRischHeuristic(rf, builder.Field); ok && antiRF != nil {
+		if antiRF, logTerms, ok := tryParallelRischHeuristic(rf, builder.Field, deadline); ok && antiRF != nil {
 			return &parallelRischPipelineResult{
 				Method:   parallelRischPipelineHeuristic,
 				Builder:  builder,

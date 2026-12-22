@@ -285,6 +285,45 @@ func snapshotSymbolAssumptions(symbol string) SymbolAssumptions {
 	return out
 }
 
+// withoutAssumptions runs f with the assumptions about the names set aside. A variable of integration
+// is bound: assume(x > 0) speaks of the x outside the integral, and with it the integral of abs(x)
+// from -1 to 1 would be that of x.
+func withoutAssumptions(names []string, f func()) {
+	assumptionRegistry.Lock()
+	aside := map[string]*SymbolAssumptions{}
+	for _, name := range names {
+		if s := assumptionRegistry.bySymbol[name]; s != nil {
+			aside[name] = s
+			delete(assumptionRegistry.bySymbol, name)
+		}
+	}
+	assumptionRegistry.Unlock()
+	if len(aside) > 0 {
+		defer func() {
+			assumptionRegistry.Lock()
+			defer assumptionRegistry.Unlock()
+			for name, s := range aside {
+				if assumptionRegistry.bySymbol[name] == nil {
+					assumptionRegistry.bySymbol[name] = s
+				}
+			}
+		}()
+	}
+	f()
+}
+
+// assumedSymbols lists the symbols with an assumption, in order.
+func assumedSymbols() []string {
+	assumptionRegistry.RLock()
+	defer assumptionRegistry.RUnlock()
+	names := make([]string, 0, len(assumptionRegistry.bySymbol))
+	for name := range assumptionRegistry.bySymbol {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names
+}
+
 func formatSymbolAssumptions(s SymbolAssumptions) string {
 	preds := make([]string, 0, 8+len(s.Custom))
 	if s.Real {

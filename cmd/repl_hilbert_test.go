@@ -41,7 +41,8 @@ func TestReplHilbertErrors(t *testing.T) {
 		{"hilbert(1/(t^2+1), t, t)", "are both t"},
 		{"hilbert(1/(t^2+1), t, I)", "not a variable name"},
 		{"hilbert(1/(t^2+1), t, 2y)", "invalid hilbert variable"},
-		{"hilbert(x/(t^2+1))", "already contains the transform variable"},
+		{"hilbert(x/(t^2+1), t, x)", "already contains the transform variable"},
+		{"hilbert(a/(t^2+1), t, a)", "already contains the transform variable"},
 	}
 	for _, tc := range cases {
 		out, matched, err := executeStandaloneCommandRepl(tc.input, polynomial.OutputSyntaxText)

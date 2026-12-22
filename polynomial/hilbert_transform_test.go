@@ -509,3 +509,41 @@ func TestHilbertTransformErdelyiTable(t *testing.T) {
 		}
 	}
 }
+
+// hilbert(x/(t^2+1)) with no transform variable was declined, because the default x is a
+// parameter of the function. The answer is now in the first numbered name that is unused.
+func TestHilbertTransformString_DefaultVariableAvoidsTheFunction(t *testing.T) {
+	for _, form := range []string{"P/(t^2+1)", "P*t/(t^2+4)", "1/(t^2+1) + P^2/(t^2+9)", "(P*t+1)/(t^2+2*t+5)"} {
+		control, err := HilbertTransformString(strings.ReplaceAll(form, "P", "a"), "t", "")
+		if err != nil {
+			t.Errorf("H[%s] with the parameter a: %v", form, err)
+			continue
+		}
+		clash, err := HilbertTransformString(strings.ReplaceAll(form, "P", "x"), "t", "")
+		if err != nil {
+			t.Errorf("H[%s] with the parameter x: %v", form, err)
+			continue
+		}
+		if names := identifiersIn(clash); !names["x1"] {
+			t.Errorf("H[%s] with the parameter x is %q: no variable x1", form, clash)
+			continue
+		}
+		sameValueUnderRenaming(t, form, control, [2]string{"a", "x"}, clash, [2]string{"x", "x1"})
+		if got, err := HilbertTransformString(strings.ReplaceAll(form, "P", "x"), "t", "x"); err == nil {
+			t.Errorf("H[%s] with the parameter x and the variable x: got %q, want an error", form, got)
+		}
+		named, err := HilbertTransformString(strings.ReplaceAll(form, "P", "a"), "t", "x")
+		if err != nil || named != control {
+			t.Errorf("H[%s]: %q (%v) with x given, %q without", form, named, err, control)
+		}
+	}
+	// A function of x is answered in x1, as when it is written in t.
+	inX, err1 := HilbertTransformString("1/(x^2+1)", "x", "")
+	inT, err2 := HilbertTransformString("1/(t^2+1)", "t", "x1")
+	if err1 != nil || err2 != nil || inX != inT {
+		t.Errorf("H[1/(x^2+1)] in x: %q (%v); H[1/(t^2+1)] with the variable x1: %q (%v)", inX, err1, inT, err2)
+	}
+	if got, err := HilbertTransformString("x1/(t^2+x^2)", "t", ""); err != nil || !identifiersIn(got)["x2"] {
+		t.Errorf("H[x1/(t^2+x^2)]: got %q, %v; want an answer in x2", got, err)
+	}
+}

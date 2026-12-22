@@ -29,6 +29,9 @@ type integrationRouteWork struct {
 	// primitiveIBPSteps are the by-parts steps in progress (primitive_ibp_circular_step.go).
 	primitiveIBPSteps []primitiveIBPStep
 	maxPrimitiveDepth int
+	// deadlineNano is the deadline of the request that owns this work, or 0. The recursive integrations of
+	// its routes stop there too (Ferratica-d15f4).
+	deadlineNano      int64
 	carrierDepth      int
 	maxCarrierDepth   int
 	carrierDepthStops int
@@ -127,6 +130,21 @@ const (
 )
 
 func newIntegrationRouteWork() *integrationRouteWork { return &integrationRouteWork{} }
+
+// keepDeadline records the request's deadline. A work shared by nested requests keeps the first.
+func (w *integrationRouteWork) keepDeadline(deadlineNano int64) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.deadlineNano == 0 {
+		w.deadlineNano = deadlineNano
+	}
+}
+
+func (w *integrationRouteWork) requestDeadline() int64 {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.deadlineNano
+}
 
 func (w *integrationRouteWork) enterPrimitiveIBP() bool {
 	if w == nil {
@@ -287,6 +305,7 @@ func integrateStringWithStructuralWorkMode(expr, variable string, work *integrat
 		}
 	}()
 	outcome, err := IntegrateExpr(expr, variable, &IntegrateOptions{
+		deadlineNano:    work.requestDeadline(),
 		AllowSplit:      true,
 		AllowHeuristics: allowHeuristics,
 		Verify:          verify,

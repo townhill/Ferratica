@@ -25,14 +25,14 @@ func TestDefiniteIntegrateString_FiniteDecimalBoundsViaAntiderivative(t *testing
 	}
 }
 
-func TestDefiniteIntegrateStringWithTrace_FiniteBounds(t *testing.T) {
+func TestDefiniteIntegrateReportWithTraceFiniteBounds(t *testing.T) {
 	tracer := NewStructuredTracer("x")
-	got, err := DefiniteIntegrateStringWithTrace("x", "x", "-2", "17/5", tracer)
+	report, err := DefiniteIntegrateReportWithTrace("x", "x", "-2", "17/5", tracer)
 	if err != nil {
-		t.Fatalf("DefiniteIntegrateStringWithTrace returned error: %v", err)
+		t.Fatalf("DefiniteIntegrateReportWithTrace returned error: %v", err)
 	}
-	if got != "189/50" {
-		t.Fatalf("expected 189/50, got %q", got)
+	if report.Value != "189/50" {
+		t.Fatalf("expected 189/50, got %q", report.Value)
 	}
 	entries := structuredTraceEntries(tracer)
 	if len(entries) == 0 {

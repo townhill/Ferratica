@@ -539,7 +539,7 @@ func tryEntirePrimitiveIntegral(integrand ast.Expr, variable string, start, end 
 	if err != nil {
 		return nil, false, nil
 	}
-	primitiveAST = normalizeStandaloneExpr(primitiveAST, variable)
+	primitiveAST = normalizeComplexFunctionExpr(primitiveAST, variable)
 	analysis, err := analyzeComplexHolomorphic(primitiveAST, variable)
 	if err != nil || analysis.reason != "" || len(analysis.region.restrictions) != 0 {
 		return nil, false, nil

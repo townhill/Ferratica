@@ -64,6 +64,13 @@ type exCtx struct {
 	required map[string]bool
 	// asPolynomial: format keeps a common numeric denominator inside the terms.
 	asPolynomial bool
+	// splitOn, when not nil, holds the generators that are unknowns of a system. A factor with
+	// one of them is no condition on the parameters: it goes to splits, and the caller treats the
+	// points where it vanishes on their own (solve_system_families.go).
+	splitOn map[int]bool
+	splits  []*spPoly
+	// fieldWork, when not nil, is the work left for the arithmetic in K (mulK).
+	fieldWork *int64
 }
 
 func newExCtx() *exCtx {
@@ -153,9 +160,23 @@ func (c *exCtx) requireNonzeroSp(sp *spPoly) {
 		if len(vars) == 0 || (len(vars) == 1 && exIsNumberSymbol(c.g.names[vars[0]])) {
 			continue // a nonzero number
 		}
+		if c.splitsAt(vars) {
+			c.splits = append(c.splits, f.poly)
+			continue
+		}
 		text, _ := f.poly.format(c.g)
 		c.addCondition(text)
 	}
+}
+
+// splitsAt reports whether one of the generators is an unknown of splitOn.
+func (c *exCtx) splitsAt(gens []int) bool {
+	for _, gi := range gens {
+		if c.splitOn[gi] {
+			return true
+		}
+	}
+	return false
 }
 
 // CLAUDE.md section 7 override (time guard): the factorizer has no bound on its running time
@@ -377,10 +398,25 @@ func (t *exTower) neg(a exElem) exElem { return exAddRaw(nil, t.pad(a), -1) }
 
 func (t *exTower) mul(a, b exElem) exElem { return t.mulAt(len(t.deg), t.pad(a), t.pad(b)) }
 
+// exAbort carries the end of the work limit out of the arithmetic; decompose recovers it.
+type exAbort struct{}
+
+// mulK is the product in K. Under a work limit (exCtx.fieldWork) it charges the number of pairs
+// of terms, and gives up by panic(exAbort{}) when the limit is reached.
+func (c *exCtx) mulK(a, b *RationalFunc) *RationalFunc {
+	if c.fieldWork != nil && !a.IsZero() && !b.IsZero() {
+		size := func(r *RationalFunc) int64 { return int64(polyMVTermCount(r.Num) + polyMVTermCount(r.Den)) }
+		if *c.fieldWork -= size(a) * size(b); *c.fieldWork < 0 {
+			panic(exAbort{})
+		}
+	}
+	return a.Mul(b)
+}
+
 // mulAt multiplies two elements of the tower of the first k levels.
 func (t *exTower) mulAt(k int, a, b exElem) exElem {
 	if k == 0 {
-		return exElem{a[0].Mul(b[0])}
+		return exElem{t.c.mulK(a[0], b[0])}
 	}
 	d, sub := t.deg[k-1], t.dimAt(k-1)
 	prod := make([]exElem, 2*d-1)
@@ -456,10 +492,10 @@ func (t *exTower) tryInv(u exElem) (exElem, *PolyMV, error) {
 			return nil, nil, errExNotUnit
 		}
 		M[col], M[p] = M[p], M[col]
-		det = det.Mul(M[col][col])
+		det = t.c.mulK(det, M[col][col])
 		inv := M[col][col].Inv()
 		for j := col; j <= D; j++ {
-			M[col][j] = M[col][j].Mul(inv)
+			M[col][j] = t.c.mulK(M[col][j], inv)
 		}
 		for i := 0; i < D; i++ {
 			if i == col || M[i][col].IsZero() {
@@ -467,7 +503,7 @@ func (t *exTower) tryInv(u exElem) (exElem, *PolyMV, error) {
 			}
 			f := M[i][col]
 			for j := col; j <= D; j++ {
-				M[i][j] = M[i][j].Sub(f.Mul(M[col][j]))
+				M[i][j] = M[i][j].Sub(t.c.mulK(f, M[col][j]))
 			}
 		}
 	}
@@ -1107,6 +1143,9 @@ type ExactLinearSolution struct {
 	Consistent bool
 	Particular []string
 	Basis      [][]string
+	// Constants names the arbitrary constant of each vector of Basis: the first of c1, c2, ...
+	// that the matrix and the right-hand side do not use.
+	Constants  []string
 	Rank       int
 	Conditions []string
 }
@@ -1141,6 +1180,7 @@ func LinearSolveExact(matrixRaw, rhsRaw string) (*ExactLinearSolution, error) {
 	if sol.consistent {
 		res.Particular = t.formatVectors([][]exElem{sol.particular}, nil)[0]
 		res.Basis = t.formatVectors(sol.basis, nil)
+		res.Constants = unusedConstantNames(len(res.Basis), matrixRaw, rhsRaw)
 	}
 	res.Conditions = c.conditions()
 	return res, nil

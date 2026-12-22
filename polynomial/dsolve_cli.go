@@ -6,6 +6,7 @@ import (
 	"math/cmplx"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 
 	"ferratica/ast"
@@ -580,14 +581,14 @@ func dsolveApplyConditions(general string, constants []string, conditions []ODEC
 			return nil, fmt.Errorf("the condition does not determine %s", constants[0])
 		}
 		// A periodic condition (tan(C1) = 0) has a family of solutions, indexed by an integer
-		// parameter; they give the same or equally valid solutions, and the one at 0 is taken.
-		zero := map[string]string{}
-		for _, p := range solved.Parameters {
-			zero[p] = "0"
-		}
-		for _, s := range solved.Solutions {
-			if len(zero) > 0 {
-				if s, err = SubsExprString(s, zero); err != nil {
+		// parameter; they give the same or equally valid solutions, and the first real one is taken.
+		for j, s := range solved.Solutions {
+			first := map[string]string{}
+			for _, p := range solved.Parameters {
+				first[p] = strconv.FormatInt(solved.members[j], 10)
+			}
+			if len(first) > 0 {
+				if s, err = SubsExprString(s, first); err != nil {
 					return nil, err
 				}
 			}

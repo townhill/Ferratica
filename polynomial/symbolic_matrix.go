@@ -192,6 +192,12 @@ func MatrixColspaceString(matrixRaw string) (string, error) {
 	return formatStringMatrix(cols), nil
 }
 
+// MatrixCharpolyString returns the characteristic polynomial det(variable*I - A).
+//
+// The variable must be a symbol the matrix does not contain: with an entry lambda on the
+// diagonal, lambda - lambda cancels and the polynomial of [[lambda,2],[3,4]] would come out as
+// the constant -6. With no variable named it is lambda, or the first of lambda1, lambda2, ...
+// that the matrix does not write. A variable that is named and occurs in the matrix is an error.
 func MatrixCharpolyString(matrixRaw string, variableOpt ...string) (string, error) {
 	A, err := parseSymbolicMatrix(matrixRaw)
 	if err != nil {
@@ -200,12 +206,18 @@ func MatrixCharpolyString(matrixRaw string, variableOpt ...string) (string, erro
 	if err := requireSquareMatrix(A, "charpoly"); err != nil {
 		return "", err
 	}
-	lambda := "lambda"
+	used := identifiersIn(matrixRaw)
+	lambda := ""
 	if len(variableOpt) > 0 && strings.TrimSpace(variableOpt[0]) != "" {
 		lambda = strings.TrimSpace(variableOpt[0])
 		if !isStandaloneIdentifier(lambda) {
 			return "", fmt.Errorf("invalid characteristic-polynomial variable %q", lambda)
 		}
+		if used[lambda] {
+			return "", fmt.Errorf("the matrix already contains the symbol %s: choose another name for the variable of the characteristic polynomial", lambda)
+		}
+	} else {
+		lambda = unusedSymbol("lambda", used)
 	}
 	n := len(A)
 	M := make([][]string, n)

@@ -50,10 +50,11 @@ func TestAuditPolesAndGrowthRepl(t *testing.T) {
 			t.Errorf("%s printed %q, want a result of %q", input, out, value)
 		}
 	}
-	// A non-negative integrand with a double pole inside the interval diverges: never a value.
+	// A non-negative integrand with a double pole inside the interval diverges: never a finite value.
 	for _, input := range []string{"defint(coth(x)^2,x,-1,1)", "defint(coth(2*x)^2,x,-2,2)", "defint(coth(x-1)^2,x,-2,2)"} {
-		if out, _, err := executeStandaloneCommandRepl(input, polynomial.OutputSyntaxText); err == nil {
-			t.Errorf("%s = %q, want a decline", input, out)
+		out, _, err := executeStandaloneCommandRepl(input, polynomial.OutputSyntaxText)
+		if err != nil || !strings.HasSuffix(strings.TrimSpace(out), "= oo\nNote: the integral diverges.") {
+			t.Errorf("%s = %q, %v; want oo and the note", input, out, err)
 		}
 	}
 }

@@ -94,7 +94,8 @@ func (p *Parser) parseExpr(precedence int) ast.Expr {
 			continue
 		}
 
-		// Derivative(n)(f)(u), Mathematica's f^(n)(u) as RUBI prints it, is one call with three arguments.
+		// Derivative(n)(f)(u), Mathematica's f^(n)(u) as RUBI prints it, is one call with three arguments
+		// (ast.IsDerivativeCall), and so is Derivative(1, 0)(f)(u, v).
 		if call, ok := left.(*ast.CallExpr); ok && ast.IsDerivativeHead(call) && p.peek.Type == lexer.LParen && precedence < precCall {
 			chained := p.parseDerivativeChain(call)
 			if chained == nil {
@@ -302,11 +303,28 @@ func (p *Parser) parseCallExpression(callee *ast.Symbol) ast.Expr {
 	return &ast.CallExpr{Callee: callee, Args: args}
 }
 
-// parseDerivativeChain reads (f)(u) after Derivative(n).
+// parseDerivativeChain reads (f)(u) after Derivative(n), and (f)(u1, ..., uk) after
+// Derivative(n1, ..., nk): one argument for each order.
 func (p *Parser) parseDerivativeChain(head *ast.CallExpr) ast.Expr {
-	args := []ast.Expr{head.Args[0]}
-	for i := 0; i < 2; i++ {
-		if !p.expectPeek(lexer.LParen) {
+	f := p.parseDerivativeGroup(1)
+	if f == nil {
+		return nil
+	}
+	at := p.parseDerivativeGroup(len(head.Args))
+	if at == nil {
+		return nil
+	}
+	return ast.NewDerivativeCall(head.Args, f[0], at)
+}
+
+// parseDerivativeGroup reads a parenthesised group of n expressions.
+func (p *Parser) parseDerivativeGroup(n int) []ast.Expr {
+	if !p.expectPeek(lexer.LParen) {
+		return nil
+	}
+	group := make([]ast.Expr, 0, n)
+	for i := 0; i < n; i++ {
+		if i > 0 && !p.expectPeek(lexer.Comma) {
 			return nil
 		}
 		p.nextToken()
@@ -314,12 +332,12 @@ func (p *Parser) parseDerivativeChain(head *ast.CallExpr) ast.Expr {
 		if arg == nil {
 			return nil
 		}
-		if !p.expectPeek(lexer.RParen) {
-			return nil
-		}
-		args = append(args, arg)
+		group = append(group, arg)
 	}
-	return &ast.CallExpr{Callee: head.Callee, Args: args}
+	if !p.expectPeek(lexer.RParen) {
+		return nil
+	}
+	return group
 }
 
 func (p *Parser) parseInfixExpression(left ast.Expr) ast.Expr {

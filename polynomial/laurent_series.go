@@ -2,6 +2,7 @@ package polynomial
 
 import (
 	"ferratica/ast"
+	"errors"
 	"fmt"
 	"math/big"
 	"sort"
@@ -23,11 +24,11 @@ type laurentSeriesData struct {
 // is rational or a finite-order pole that can be certified by limit data.
 func LaurentSeriesString(expr, variable, pointExpr, leftOrderExpr, rightOrderExpr string) (string, error) {
 	variable = normalizeStandaloneVariable(variable, "z")
-	parsed, pointAST, leftOrder, rightOrder, err := parseLaurentSeriesInputs(expr, variable, pointExpr, leftOrderExpr, rightOrderExpr)
+	parsed, pointAST, leftOrder, rightOrder, err := parseComplexLaurentSeriesInputs(expr, variable, pointExpr, leftOrderExpr, rightOrderExpr)
 	if err != nil {
 		return "", err
 	}
-	data, err := laurentSeriesDataForExpr(expr, parsed, variable, pointAST, leftOrder, rightOrder)
+	data, err := complexLaurentSeriesData(expr, parsed, variable, pointAST, leftOrder, rightOrder)
 	if err != nil {
 		return "", err
 	}
@@ -37,11 +38,11 @@ func LaurentSeriesString(expr, variable, pointExpr, leftOrderExpr, rightOrderExp
 // ResidueString returns the coefficient of (z-z0)^(-1).
 func ResidueString(expr, variable, pointExpr string) (string, error) {
 	variable = normalizeStandaloneVariable(variable, "z")
-	parsed, pointAST, err := parseLaurentPointInputs(expr, variable, pointExpr)
+	parsed, pointAST, err := parseComplexLaurentInputs(expr, variable, pointExpr)
 	if err != nil {
 		return "", err
 	}
-	data, err := laurentSeriesDataForExpr(expr, parsed, variable, pointAST, 1, 0)
+	data, err := complexLaurentSeriesData(expr, parsed, variable, pointAST, 1, 0)
 	if err != nil {
 		return "", err
 	}
@@ -55,11 +56,11 @@ func ResidueString(expr, variable, pointExpr string) (string, error) {
 // analytic/removable in the supported local model.
 func PoleOrderString(expr, variable, pointExpr string) (string, error) {
 	variable = normalizeStandaloneVariable(variable, "z")
-	parsed, pointAST, err := parseLaurentPointInputs(expr, variable, pointExpr)
+	parsed, pointAST, err := parseComplexLaurentInputs(expr, variable, pointExpr)
 	if err != nil {
 		return "", err
 	}
-	data, err := laurentSeriesDataForExpr(expr, parsed, variable, pointAST, defaultLaurentPoleSearchOrder, 0)
+	data, err := complexLaurentSeriesData(expr, parsed, variable, pointAST, defaultLaurentPoleSearchOrder, 0)
 	if err != nil {
 		return "", err
 	}
@@ -69,11 +70,18 @@ func PoleOrderString(expr, variable, pointExpr string) (string, error) {
 // SingularityTypeString classifies the supported local behavior at z0.
 func SingularityTypeString(expr, variable, pointExpr string) (string, error) {
 	variable = normalizeStandaloneVariable(variable, "z")
-	parsed, pointAST, err := parseLaurentPointInputs(expr, variable, pointExpr)
+	parsed, pointAST, err := parseComplexLaurentInputs(expr, variable, pointExpr)
+	var cut *laurentBranchCutError
+	if errors.As(err, &cut) {
+		if cut.proved {
+			return branchCutSingularity, nil
+		}
+		return "essential or unsupported", nil
+	}
 	if err != nil {
 		return "", err
 	}
-	data, err := laurentSeriesDataForExpr(expr, parsed, variable, pointAST, defaultLaurentPoleSearchOrder, 0)
+	data, err := complexLaurentSeriesData(expr, parsed, variable, pointAST, defaultLaurentPoleSearchOrder, 0)
 	if err != nil {
 		return "essential or unsupported", nil
 	}
@@ -83,7 +91,7 @@ func SingularityTypeString(expr, variable, pointExpr string) (string, error) {
 // PrincipalPartString returns the negative-power part through order k.
 func PrincipalPartString(expr, variable, pointExpr, orderExpr string) (string, error) {
 	variable = normalizeStandaloneVariable(variable, "z")
-	parsed, pointAST, err := parseLaurentPointInputs(expr, variable, pointExpr)
+	parsed, pointAST, err := parseComplexLaurentInputs(expr, variable, pointExpr)
 	if err != nil {
 		return "", err
 	}
@@ -91,7 +99,7 @@ func PrincipalPartString(expr, variable, pointExpr, orderExpr string) (string, e
 	if err != nil {
 		return "", err
 	}
-	data, err := laurentSeriesDataForExpr(expr, parsed, variable, pointAST, order, 0)
+	data, err := complexLaurentSeriesData(expr, parsed, variable, pointAST, order, 0)
 	if err != nil {
 		return "", err
 	}
@@ -163,6 +171,11 @@ func laurentSeriesDataUnguarded(exprRaw string, parsed ast.Expr, variable string
 		if err := laurentBranchDecline(exprRaw, original, variable, pointAST); err != nil {
 			return nil, err
 		}
+	}
+	// A finite limit does not make sqrt(x), arcsin(x) at 1 or abs(x) at 0 analytic
+	// (laurent_branch_points.go, Ferratica-4swst).
+	if why, found := laurentBranchPoint(parsed, variable, pointAST); found {
+		return nil, &laurentNotMeromorphicError{point: ast.Format(pointAST), reason: why}
 	}
 	if isRational, err := isSeriesRationalCandidate(parsed, variable); err == nil && isRational {
 		return rationalLaurentSeriesData(parsed, exprRaw, variable, pointAST, leftOrder, rightOrder)

@@ -185,7 +185,7 @@ func classifyIrreducibleQuarticGalois(poly *PolyOverField, disc *big.Rat, discSq
 		if discSquare {
 			return &galoisClassification{Group: "A4", Order: "12", Solvable: true, Details: []string{"irreducible quartic", "irreducible cubic resolvent", "square discriminant", resDetail}}, nil
 		}
-		return &galoisClassification{Group: "S4", Order: "24", Solvable: false, Details: []string{"irreducible quartic", "irreducible cubic resolvent", "nonsquare discriminant", resDetail}}, nil
+		return &galoisClassification{Group: "S4", Order: "24", Solvable: true, Details: []string{"irreducible quartic", "irreducible cubic resolvent", "nonsquare discriminant", resDetail}}, nil
 	case discSquare:
 		return &galoisClassification{Group: "V4", Order: "4", Solvable: true, Details: []string{"irreducible quartic", "reducible cubic resolvent", "square discriminant", resDetail}}, nil
 	default:

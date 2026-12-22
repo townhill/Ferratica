@@ -102,7 +102,7 @@ func analyticSeriesCoefficientsForInverse(expr, variable, pointExpr string, orde
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	data, err := laurentSeriesDataForExpr(expr, parsed, variable, pointAST, 0, order)
+	data, err := realLineSeriesData(expr, parsed, variable, pointAST, order)
 	if err != nil {
 		return nil, nil, nil, err
 	}

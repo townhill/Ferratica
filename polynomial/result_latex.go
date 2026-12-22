@@ -85,6 +85,10 @@ func parseResultExpression(text string) (ast.Expr, bool) {
 	}
 	scanner := lexer.NewScanner(text)
 	previous := lexer.EOF
+	// groups has an entry for each open parenthesis: how many more parenthesised groups may follow
+	// it. Derivative(1)(f)(x) is one call, so two follow its first group; none follows any other.
+	var groups []int
+	follow, name := 0, ""
 	for tok := scanner.Next(); tok.Type != lexer.EOF; tok = scanner.Next() {
 		if tok.Type == lexer.Number && strings.ContainsAny(tok.Lexeme, ".eE") {
 			return nil, false
@@ -101,11 +105,26 @@ func parseResultExpression(text string) (ast.Expr, bool) {
 			}
 		case lexer.LParen, lexer.LBracket:
 			// name( is a call; anything else before a parenthesis is a product.
-			if endsOperand && !(previous == lexer.Ident && tok.Type == lexer.LParen) {
+			inDerivative := previous == lexer.RParen && tok.Type == lexer.LParen && follow > 0
+			if endsOperand && !(previous == lexer.Ident && tok.Type == lexer.LParen) && !inDerivative {
 				return nil, false
 			}
+			switch {
+			case tok.Type != lexer.LParen:
+			case inDerivative:
+				groups = append(groups, follow-1)
+			case previous == lexer.Ident && name == ast.DerivativeHead:
+				groups = append(groups, 2)
+			default:
+				groups = append(groups, 0)
+			}
+		case lexer.RParen:
+			follow = 0
+			if n := len(groups); n > 0 {
+				follow, groups = groups[n-1], groups[:n-1]
+			}
 		}
-		previous = tok.Type
+		previous, name = tok.Type, tok.Lexeme
 	}
 	tree, errs := parser.Parse(text)
 	if len(errs) > 0 || tree == nil || !typesettable(tree) {

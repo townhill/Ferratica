@@ -96,11 +96,11 @@ func setConditions(out *algebraJSON, conditions []string) {
 	out.Text += "\nconditions: " + strings.Join(conditions, ", ")
 }
 
-// affineText writes particular + c1*v1 + ... + ck*vk.
-func affineText(particular []string, basis [][]string) string {
+// affineText writes particular + c1*v1 + ... + ck*vk with the given names of the constants.
+func affineText(particular []string, basis [][]string, constants []string) string {
 	text := vectorText(particular)
 	for k, v := range basis {
-		text += fmt.Sprintf(" + c%d*%s", k+1, vectorText(v))
+		text += " + " + constants[k] + "*" + vectorText(v)
 	}
 	return text
 }
@@ -249,11 +249,14 @@ rectangular. "consistent" says whether the system has a solution, and there are 
                        declined problem
   infinitely many      "particular" is one solution and "basis" a basis of the solutions of
                        matrix * v = 0; every solution is particular + c1*v1 + ... + ck*vk, and
-                       there is no "solutions" field
+                       there is no "solutions" field. "constants" names c1, ..., ck: the first
+                       of c1, c2, c3, ... that the matrix and the right-hand side do not use
   ferratica linsolve --matrix "[[1,1],[1,-1]]" --rhs "[3,1]"
   [2, 1]
   ferratica linsolve --matrix "[[1,1],[2,2]]" --rhs "[3,6]"
   [3, 0] + c1*[-1, 1]
+  ferratica linsolve --matrix "[[1,1],[2,2]]" --rhs "[c1,2*c1]"
+  [c1, 0] + c2*[-1, 1]
 "rank" is the rank of the matrix. The particular solution is checked against matrix * x = rhs
 and each basis vector against matrix * v = 0. With symbols, the case and the formulas hold under
 the conditions listed.`,
@@ -278,7 +281,8 @@ the conditions listed.`,
 			case len(res.Basis) == 0:
 				out.Solutions, out.Result = [][]string{res.Particular}, vectorText(res.Particular)
 			default:
-				out.Particular, out.Basis, out.Result = res.Particular, res.Basis, affineText(res.Particular, res.Basis)
+				out.Particular, out.Basis, out.Constants = res.Particular, res.Basis, res.Constants
+				out.Result = affineText(res.Particular, res.Basis, res.Constants)
 			}
 			setConditions(out, res.Conditions)
 			return nil
@@ -301,6 +305,10 @@ solutions are sought over the complex numbers, as for one equation: solve "x^2 +
 "solutions" empty when there is no solution. When there are infinitely many, "solutions" is
 absent, "particular" is one solution and "basis" a basis of the solutions of the homogeneous
 system, both as objects by unknown; every solution is particular + c1*v1 + ... + ck*vk.
+"constants" lists the names of c1, ..., ck in the order of "basis": the first of c1, c2, c3, ...
+that the equations and --vars do not use.
+  ferratica solve "x + y = c1" "2*x + 2*y = 2*c1" --vars x,y
+  [x, y] = [c1, 0] + c2*[-1, 1]
   Polynomial systems with finitely many solutions are solved from a lexicographic Groebner
 basis, last unknown first: each unknown is a root of the gcd of the basis polynomials in it at
 the values found so far, and roots that are not rational are written as solve writes them. The
@@ -313,58 +321,110 @@ second, and so on (by real part, then imaginary part).
 With parameters, "conditions" lists what the solution set assumes, such as "a != 0"; where a
 condition fails the set may be different, and even infinite.
   ferratica solve "a*x - b*x*y = 0" "d*x*y - c*y = 0" --vars x,y
-Status "unsupported" is given, with the reason, for: a polynomial system with infinitely many
-solutions; roots with no expression in radicals; solutions that need a factorization over an
-algebraic extension; an unknown in a denominator; and any equation that is not polynomial in
-the symbols (sin, exp, sqrt of an unknown), except one equation in one unknown with no other
-symbol and finitely many solutions, which is solved as without --vars. Nothing is solved
-numerically, and a partial list of solutions is never printed.`
+  Polynomial systems with infinitely many solutions are given as families. An unknown that a
+family leaves free is its own value there, the others are expressions in the free ones, and
+"free" lists the free unknowns of each solution: [["y"], []]. Every value of them gives a
+solution, except where a condition of that solution fails: "solution_conditions" lists those for
+each solution, such as [["y != 0"], []]. Both fields are absent when they would hold nothing.
+All families are listed, and none that lies inside another one.
+  ferratica solve "x*y = z" --vars x,y,z
+  x = z/y, y free, z free (y != 0)
+  x free, y = 0, z = 0
+  Denominators with an unknown are cleared, and solutions at which one of them is zero are
+dropped: solve "1/x + y = 2" "x - y = 0" --vars x,y gives x = 1, y = 1.
+  Equations that are polynomial in functions of the unknowns (a root, exp, log, sin, cos, tan,
+asin, acos, atan) are solved by substitution, for each function a new unknown, when every step
+can be reversed. Roots and logarithms are the principal ones, so sqrt(x) = -2 has no solution.
+General solutions have integer parameters, listed in "parameters" and named n, k, m, N, K, M as
+far as those names are free; what a solution needs of them is in "solution_conditions".
+  ferratica solve "1/(2*sqrt(x)) = l" "1/(2*sqrt(y)) = l" "x + y = 1" --vars x,y,l
+  x = 1/2, y = 1/2, l = sqrt(1/2)
+  ferratica solve "sin(x)/x = 0" "y = 1" --vars x,y
+  x = 2*n*pi, y = 1 (n != 0)
+  x = 2*n*pi + pi, y = 1
+"method" is "linear"; "groebner", for polynomial systems and denominators; "substitution", for
+functions of the unknowns; or "single", one equation in one unknown solved as without --vars.
+  Status "unsupported" is given, with the reason, for: equations that tie an unknown to a
+function of itself, as exp(x) = y with x + y = 1 does, which has infinitely many complex
+solutions besides x = 0, y = 1; a root or logarithm whose principal value depends on a symbol or
+a free unknown; roots with no expression in radicals; solutions that need a factorization over
+an algebraic extension; an exponent with a symbol, abs and other functions; and systems that
+reach a work limit. Nothing is solved numerically (nsolve --vars does that), and a partial list
+of solutions is never printed.`
 
-// solveSystemOp is solve with --vars.
-func solveSystemOp(cmd *cobra.Command, args []string, out *algebraJSON) error {
+// systemArgs reads the unknowns of --vars and checks that every argument is an equation, for solve
+// and nsolve.
+func systemArgs(cmd *cobra.Command, args []string) ([]string, error) {
 	varsFlag, _ := cmd.Flags().GetString("vars")
 	vars := splitVarsFlag(varsFlag)
 	if len(vars) == 0 {
-		return badInput("--vars names no unknown: give them as --vars x,y")
+		return nil, badInput("--vars names no unknown: give them as --vars x,y")
 	}
 	if err := needVar(vars...); err != nil {
-		return err
+		return nil, err
 	}
 	for _, eq := range args {
 		sides := strings.Split(eq, "=")
 		if len(sides) > 2 {
-			return badInput("more than one = in %s", quoteBrief(eq))
+			return nil, badInput("more than one = in %s", quoteBrief(eq))
 		}
 		// "solve EQ x --vars x" mixes the two forms: the bare x would be read as the equation
 		// x = 0 and silently change the solution set.
 		if len(sides) == 1 && slices.Contains(vars, strings.TrimSpace(eq)) {
-			return badInput("with --vars every argument is an equation, and %s is an unknown: leave it out, or write \"%s = 0\"",
+			return nil, badInput("with --vars every argument is an equation, and %s is an unknown: leave it out, or write \"%s = 0\"",
 				quoteBrief(eq), strings.TrimSpace(eq))
 		}
 		if err := needExpr(sides...); err != nil {
-			return err
+			return nil, err
 		}
+	}
+	return vars, nil
+}
+
+// solveSystemOp is solve with --vars.
+func solveSystemOp(cmd *cobra.Command, args []string, out *algebraJSON) error {
+	vars, err := systemArgs(cmd, args)
+	if err != nil {
+		return err
 	}
 	res, err := polynomial.SolveSystemStrings(args, vars)
 	if err != nil {
 		return exactErr(err)
 	}
 	object := func(values []string) orderedValues { return orderedValues{keys: res.Variables, values: values} }
-	assignments := func(values []string) string {
-		parts := make([]string, len(values))
-		for j, v := range values {
-			parts[j] = res.Variables[j] + " = " + v
+	// line writes one solution: "x = 1/y, y free (y != 0)".
+	line := func(i int) string {
+		var free, conditions []string
+		if res.Free != nil {
+			free = res.Free[i]
 		}
-		return strings.Join(parts, ", ")
+		if res.SolutionConditions != nil {
+			conditions = res.SolutionConditions[i]
+		}
+		parts := make([]string, len(res.Variables))
+		for j, v := range res.Solutions[i] {
+			if parts[j] = res.Variables[j] + " = " + v; slices.Contains(free, res.Variables[j]) {
+				parts[j] = res.Variables[j] + " free"
+			}
+		}
+		text := strings.Join(parts, ", ")
+		if len(conditions) > 0 {
+			text += " (" + strings.Join(conditions, ", ") + ")"
+		}
+		return text
 	}
 	out.Variables, out.Consistent, out.Method = res.Variables, &res.Consistent, res.Method
 	switch {
 	case res.Solutions != nil:
 		objects, lines := make([]orderedValues, len(res.Solutions)), make([]string, len(res.Solutions))
 		for i, s := range res.Solutions {
-			objects[i], lines[i] = object(s), assignments(s)
+			objects[i], lines[i] = object(s), line(i)
 		}
 		out.Solutions, out.Result, out.Text = objects, matrixText(res.Solutions), strings.Join(lines, "\n")
+		out.Free, out.SolutionConditions = res.Free, res.SolutionConditions
+		if len(res.Parameters) > 0 {
+			out.Parameters = res.Parameters
+		}
 		if len(res.Solutions) == 0 {
 			out.Text = "no solution"
 		}
@@ -374,7 +434,8 @@ func solveSystemOp(cmd *cobra.Command, args []string, out *algebraJSON) error {
 			basis[i] = object(v)
 		}
 		out.Particular, out.Basis = object(res.Particular), basis
-		out.Result = affineText(res.Particular, res.Basis)
+		out.Constants = res.Constants
+		out.Result = affineText(res.Particular, res.Basis, res.Constants)
 		out.Text = vectorText(res.Variables) + " = " + out.Result
 	}
 	setConditions(out, res.Conditions)

@@ -14,9 +14,12 @@ import (
 
 // Systems of equations in several unknowns, for 'solve ... --vars x,y' (cmd/linalg_cli.go).
 //
-// The equations must be polynomial in the unknowns, with coefficients in K = Q(parameters), the
-// other symbols. The solutions are sought over the algebraic closure of K: complex solutions are
-// solutions, as in the one-unknown solver, which lists sqrt(-1) for x^2 + 1.
+// This file solves equations that are polynomial in the unknowns, with coefficients in
+// K = Q(parameters), the other symbols, and finitely many solutions. The solutions are sought over
+// the algebraic closure of K: complex solutions are solutions, as in the one-unknown solver, which
+// lists sqrt(-1) for x^2 + 1. Systems with infinitely many solutions or with an unknown in a
+// denominator go on to solve_system_families.go, and functions of the unknowns to
+// solve_system_functions.go (solveWideSystem).
 //
 // Linear systems go to the row reduction of exact_linalg.go, which gives all three cases.
 //
@@ -28,7 +31,7 @@ import (
 //
 //	Suppose (a_{i+1}, ..., a_n) is given. Every solution of the system that continues it has x_i
 //	a common root of the polynomials g(x_i, a_{i+1}, ..., a_n), g in G free of x_1..x_{i-1}. If
-//	these all vanish identically, x_i is not determined and the problem is declined; otherwise
+//	these all vanish identically, x_i is not determined (errExUndetermined: the families); otherwise
 //	their gcd is computed by Euclid's algorithm and its roots are the candidates for x_i.
 //
 // At i = 1 every polynomial of G has been used, so a candidate tuple is a common zero of G, that
@@ -58,8 +61,21 @@ type SystemSolution struct {
 	Solutions  [][]string
 	Particular []string
 	Basis      [][]string
+	// Constants names the arbitrary constant of each vector of Basis: the first of c1, c2, ...
+	// that neither the equations nor Variables use.
+	Constants  []string
 	Conditions []string
-	// Method is "linear", "groebner" or "single" (one equation the one-unknown solver took).
+	// Free[i] lists the unknowns that Solutions[i] leaves free: each is its own value there, and
+	// the solution is a family, one solution for every value of them. nil when no solution has a
+	// free unknown.
+	Free [][]string
+	// Parameters names the integer parameters of general solutions (x = 2*n*pi).
+	Parameters []string
+	// SolutionConditions[i] lists what Solutions[i] needs beyond Conditions, on its free unknowns
+	// and integer parameters: "y != 0", "n != 0". nil when no solution needs anything.
+	SolutionConditions [][]string
+	// Method is "linear", "groebner", "substitution" (functions of the unknowns were replaced by
+	// symbols, solve_system_functions.go) or "single" (one equation the one-unknown solver took).
 	Method string
 }
 
@@ -71,11 +87,18 @@ type exSystem struct {
 	texts    []string    // the equations, as "(lhs) - (rhs)"
 	levels   [][]*spPoly // Groebner basis elements by their first unknown
 	branches []exBranch
+	// families: an unknown that is not determined stays free (solve_system_families.go).
+	families bool
+	// rootTexts, when not nil, may name the roots of generator k of a branch itself
+	// (solve_system_functions.go); ok = false leaves them to the one-unknown solver.
+	rootTexts func(br exBranch, k int, constant string) (roots []string, ok bool)
 }
 
 type exBranch struct {
 	t    *exTower
 	vals []exElem
+	gens []int  // gens[k]: the position in vars of the unknown that generator k of t stands for
+	free []bool // free[j]: unknown j is not determined, and its value is itself (families only)
 }
 
 type exVarTerm struct {
@@ -142,6 +165,7 @@ func SolveSystemStrings(equations, vars []string) (*SystemSolution, error) {
 		s.isVar[gi] = len(s.vars)
 		s.vars = append(s.vars, v)
 	}
+	exprs := make([]ast.Expr, len(equations))
 	for i, eq := range equations {
 		lhs, rhs, err := splitEquation(eq)
 		if err != nil {
@@ -155,25 +179,45 @@ func SolveSystemStrings(equations, vars []string) (*SystemSolution, error) {
 		if err != nil {
 			return nil, exInputErr("cannot read %q: %v", rhs, err)
 		}
-		frac, err := spFractionFromAST(ast.NewSub(left, right), spPolynomialLeaf(s.c.g))
+		exprs[i] = ast.NewSub(left, right)
+		s.texts = append(s.texts, "("+lhs+") - ("+rhs+")")
+	}
+	wide := func() (*SystemSolution, error) {
+		return solveWideSystem(exprs, s.texts, s.vars, identifiersIn(append(append([]string(nil), equations...), s.vars...)...))
+	}
+	polynomial, divided := true, false
+	for i, e := range exprs {
+		frac, err := spFractionFromAST(e, spPolynomialLeaf(s.c.g))
 		if err != nil {
 			if strings.Contains(err.Error(), "division by zero") {
 				return nil, exInputErr("equation %d: division by zero", i+1)
 			}
-			if single, ok := solveSingleFallback(equations, s.vars); ok {
-				return single.res, single.err
-			}
-			return nil, fmt.Errorf("equation %d is not a polynomial equation in symbols with rational coefficients (%v): only linear and polynomial systems are solved", i+1, err)
+			polynomial = false
+			continue
 		}
-		denVars, _ := spVarDegrees(frac.den)
-		for _, gi := range denVars {
-			if pos, ok := s.isVar[gi]; ok {
-				return nil, fmt.Errorf("the unknown %s occurs in a denominator of equation %d: only linear and polynomial systems are solved", s.vars[pos], i+1)
+		for _, d := range systemDivisors(e) {
+			names := map[string]bool{}
+			collectSymbolNames(d, names)
+			for _, v := range s.vars {
+				divided = divided || names[v]
 			}
 		}
 		s.c.requireNonzeroSp(frac.den)
 		s.nums = append(s.nums, frac.num)
-		s.texts = append(s.texts, "("+lhs+") - ("+rhs+")")
+	}
+	if !polynomial {
+		if single, ok := solveSingleFallback(equations, s.vars); ok {
+			if single.err == nil {
+				return single.res, nil
+			}
+			if res, err := wide(); err == nil {
+				return res, nil
+			}
+			return nil, single.err
+		}
+	}
+	if !polynomial || divided {
+		return wide()
 	}
 	if err := s.c.checkConstants(); err != nil {
 		return nil, err
@@ -182,10 +226,16 @@ func SolveSystemStrings(equations, vars []string) (*SystemSolution, error) {
 	var err error
 	if s.isLinear() {
 		res.Method = "linear"
-		err = s.solveLinear(res)
+		if err = s.solveLinear(res); err == nil {
+			res.Constants = unusedConstantNames(len(res.Basis), append(append([]string(nil), equations...), s.vars...)...)
+		}
 	} else {
 		res.Method = "groebner"
 		err = s.solvePolynomial(res)
+		var undetermined errExUndetermined
+		if errors.As(err, &undetermined) {
+			return wide()
+		}
 	}
 	if err != nil {
 		return nil, err
@@ -200,8 +250,7 @@ type singleFallback struct {
 }
 
 // solveSingleFallback hands one equation in one unknown, with no other symbol, to the
-// one-unknown solver when the equation is not polynomial. A general solution with an integer
-// parameter is not a finite list and is declined here.
+// one-unknown solver when the equation is not polynomial.
 func solveSingleFallback(equations, vars []string) (singleFallback, bool) {
 	if len(equations) != 1 || len(vars) != 1 {
 		return singleFallback{}, false
@@ -218,12 +267,21 @@ func solveSingleFallback(equations, vars []string) (singleFallback, bool) {
 	if err != nil {
 		return singleFallback{err: err}, true
 	}
-	if len(sol.Parameters) > 0 {
-		return singleFallback{err: fmt.Errorf("the equation has infinitely many solutions, given by a general solution with an integer parameter: use solve without --vars")}, true
-	}
 	res := &SystemSolution{Variables: vars, Method: "single", Consistent: len(sol.Solutions) > 0, Solutions: [][]string{}}
-	for _, v := range sol.Solutions {
+	conditioned := false
+	for i, v := range sol.Solutions {
 		res.Solutions = append(res.Solutions, []string{v})
+		conditions := []string{}
+		if c := sol.Conditions[i]; c != "" {
+			conditions, conditioned = strings.Split(c, " and "), true
+		}
+		res.SolutionConditions = append(res.SolutionConditions, conditions)
+	}
+	if !conditioned {
+		res.SolutionConditions = nil
+	}
+	if len(sol.Parameters) > 0 {
+		res.Parameters = sol.Parameters
 	}
 	return singleFallback{res: res}, true
 }
@@ -290,41 +348,33 @@ func (s *exSystem) solveLinear(res *SystemSolution) error {
 type errExUndetermined struct{ variable string }
 
 func (e errExUndetermined) Error() string {
-	return fmt.Sprintf("the equations do not determine %s: the system has infinitely many solutions (a positive-dimensional solution set), which this command lists only for linear systems", e.variable)
+	return fmt.Sprintf("the equations do not determine %s: the system has infinitely many solutions (a positive-dimensional solution set)", e.variable)
 }
 
-func (s *exSystem) solvePolynomial(res *SystemSolution) error {
-	var texts []string
-	for _, p := range s.nums {
-		if !p.isZero() {
-			text, _ := p.format(s.c.g)
-			texts = append(texts, text)
-		}
-	}
-	n := len(s.vars)
-	if len(texts) == 0 {
-		return errExUndetermined{s.vars[n-1]}
-	}
+// order lists the unknowns and then the parameters, the order of the Groebner basis.
+func (s *exSystem) order() []string {
 	order := append([]string(nil), s.vars...)
 	for gi, name := range s.c.g.names {
 		if _, ok := s.isVar[gi]; !ok {
 			order = append(order, name)
 		}
 	}
-	basis, err := GroebnerBasisStringsMethod(texts, order, "lex", nil, GroebnerMethodBuchberger)
-	if err != nil {
-		return err
-	}
+	return order
+}
+
+// loadBasis sorts the elements of a Groebner basis into levels by their first unknown. It
+// returns the shortest element free of the unknowns, or nil if there is none.
+func (s *exSystem) loadBasis(basis []string) (parameterOnly *spPoly, err error) {
+	n := len(s.vars)
 	s.levels = make([][]*spPoly, n)
-	var parameterOnly *spPoly
 	for _, text := range basis {
 		parsed, err := parseStandaloneExpr(text)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		g, err := spFromAST(parsed, s.c.g, false)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if g.isZero() {
 			continue
@@ -342,6 +392,50 @@ func (s *exSystem) solvePolynomial(res *SystemSolution) error {
 			parameterOnly = g
 		}
 	}
+	return parameterOnly, nil
+}
+
+// enumerate fills branches with the solutions of the basis in levels, and checks each exactly
+// against the equations.
+func (s *exSystem) enumerate() error {
+	n := len(s.vars)
+	s.branches = nil
+	if err := s.descend(n-1, exBranch{t: &exTower{c: s.c}, vals: make([]exElem, n), free: make([]bool, n)}); err != nil {
+		if errors.Is(err, errExNotUnit) {
+			return fmt.Errorf("the solutions need a factorization over an algebraic extension, which is not available (%v)", err)
+		}
+		return err
+	}
+	for _, br := range s.branches {
+		for k, p := range s.nums {
+			if !exIsZero(s.eval(p, br, -1)[0]) {
+				return fmt.Errorf("a candidate solution failed the exact check against equation %d, so the solution set is not established", k+1)
+			}
+		}
+	}
+	return nil
+}
+
+func (s *exSystem) solvePolynomial(res *SystemSolution) error {
+	var texts []string
+	for _, p := range s.nums {
+		if !p.isZero() {
+			text, _ := p.format(s.c.g)
+			texts = append(texts, text)
+		}
+	}
+	n := len(s.vars)
+	if len(texts) == 0 {
+		return errExUndetermined{s.vars[n-1]}
+	}
+	basis, err := GroebnerBasisStringsMethod(texts, s.order(), "lex", nil, GroebnerMethodBuchberger)
+	if err != nil {
+		return err
+	}
+	parameterOnly, err := s.loadBasis(basis)
+	if err != nil {
+		return err
+	}
 	if parameterOnly != nil {
 		// The ideal contains a nonzero polynomial free of the unknowns: no solution where it
 		// is nonzero (always, when it is a number).
@@ -349,20 +443,12 @@ func (s *exSystem) solvePolynomial(res *SystemSolution) error {
 		res.Consistent, res.Solutions = false, [][]string{}
 		return nil
 	}
-	if err := s.descend(n-1, exBranch{t: &exTower{c: s.c}, vals: make([]exElem, n)}); err != nil {
-		if errors.Is(err, errExNotUnit) {
-			return fmt.Errorf("the solutions need a factorization over an algebraic extension, which is not available (%v)", err)
-		}
+	if err := s.enumerate(); err != nil {
 		return err
 	}
 	res.Solutions = [][]string{}
 	seen := map[string]bool{}
 	for _, br := range s.branches {
-		for k, p := range s.nums {
-			if !exIsZero(s.eval(p, br, -1)[0]) {
-				return fmt.Errorf("a candidate solution failed the exact check against equation %d, so the solution set is not established", k+1)
-			}
-		}
 		rows, err := s.emit(br)
 		if err != nil {
 			return err
@@ -542,8 +628,19 @@ func (s *exSystem) descend(i int, br exBranch) error {
 		}
 		cands = append(cands, candidate{p, score})
 	}
+	with := func(t2 *exTower, value exElem, generator, free bool) error {
+		next := exBranch{t: t2, vals: append([]exElem(nil), br.vals...), gens: br.gens, free: append([]bool(nil), br.free...)}
+		next.vals[i], next.free[i] = value, free
+		if generator {
+			next.gens = append(br.gens[:len(br.gens):len(br.gens)], i)
+		}
+		return s.descend(i-1, next)
+	}
 	if len(cands) == 0 {
-		return errExUndetermined{s.vars[i]}
+		if !s.families {
+			return errExUndetermined{s.vars[i]}
+		}
+		return with(t, t.fromK(s.c.toK(spGen(s.c.g.index[s.vars[i]]))), false, true)
 	}
 	sort.SliceStable(cands, func(a, b int) bool {
 		if cands[a].score != cands[b].score {
@@ -566,13 +663,8 @@ func (s *exSystem) descend(i int, br exBranch) error {
 	if len(h) == 1 {
 		return nil // a nonzero constant: this partial solution does not continue
 	}
-	with := func(t2 *exTower, value exElem) error {
-		vals := append([]exElem(nil), br.vals...)
-		vals[i] = value
-		return s.descend(i-1, exBranch{t: t2, vals: vals})
-	}
 	if len(h) == 2 {
-		return with(t, t.neg(h[0]))
+		return with(t, t.neg(h[0]), false, false)
 	}
 	if t.dim() == 1 {
 		// Over K itself the polynomial is factored; each irreducible factor is a field extension.
@@ -586,7 +678,7 @@ func (s *exSystem) descend(i int, br exBranch) error {
 		}
 		for _, f := range factors {
 			if len(f.lower) == 1 {
-				if err := with(t, t.fromK(f.lower[0].Neg())); err != nil {
+				if err := with(t, t.fromK(f.lower[0].Neg()), false, false); err != nil {
 					return err
 				}
 				continue
@@ -596,7 +688,7 @@ func (s *exSystem) descend(i int, br exBranch) error {
 				lower[j] = t.fromK(f.lower[j])
 			}
 			t2 := t.extend(lower)
-			if err := with(t2, t2.gen(len(t2.deg)-1)); err != nil {
+			if err := with(t2, t2.gen(len(t2.deg)-1), true, false); err != nil {
 				return err
 			}
 		}
@@ -615,10 +707,10 @@ func (s *exSystem) descend(i int, br exBranch) error {
 		h, _ = t.udivmod(h, common)
 	}
 	if len(h) == 2 {
-		return with(t, t.neg(h[0]))
+		return with(t, t.neg(h[0]), false, false)
 	}
 	t2 := t.extend(h[:len(h)-1])
-	return with(t2, t2.gen(len(t2.deg)-1))
+	return with(t2, t2.gen(len(t2.deg)-1), true, false)
 }
 
 // emit writes the solutions of one branch: one tuple for every chain of roots of the generators
@@ -652,6 +744,20 @@ func (s *exSystem) emit(br exBranch) ([][]string, error) {
 				terms = append(terms, "("+ct+")*"+unknown)
 			default:
 				terms = append(terms, fmt.Sprintf("(%s)*%s^%d", ct, unknown, j))
+			}
+		}
+		if s.rootTexts != nil {
+			constant := "" // the relation is unknown^d = constant
+			if len(terms) == 2 && !exIsZero(t.rel[k][0]) {
+				constant = sub.text(sub.neg(t.rel[k][0][:sub.dim()]), gens)
+			}
+			if roots, ok := s.rootTexts(br, k, constant); ok {
+				for _, r := range roots {
+					if err := rec(k+1, append(gens[:k:k], r)); err != nil {
+						return err
+					}
+				}
+				return nil
 			}
 		}
 		equation := strings.Join(terms, " + ")

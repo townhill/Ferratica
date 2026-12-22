@@ -3,6 +3,7 @@ package polynomial
 import (
 	"ferratica/ast"
 	"fmt"
+	"math/big"
 	"strings"
 )
 
@@ -174,53 +175,34 @@ func LaplacianString(expr, varsRaw string) (string, error) {
 	return simplifySumMultivariate(terms, vars[0])
 }
 
-// ConservativeFieldString certifies conservative vector fields by checking
-// that the curl vanishes in a simply connected coordinate-domain model.
-func ConservativeFieldString(vectorRaw, varsRaw string) (string, error) {
-	curl, err := CurlString(vectorRaw, varsRaw)
+// IteratedIntegralString integrates sequential triples (variable, lower, upper), the innermost first.
+// Conditions and divergence are in IteratedIntegrateReport, which does the work.
+func IteratedIntegralString(expr string, specs ...string) (string, error) {
+	ranges, err := IntegrationRanges(specs...)
 	if err != nil {
 		return "", err
 	}
-	vars, err := parseMultivariateIdentifierList(varsRaw, "conservative-field variables")
+	report, err := IteratedIntegrateReport(expr, ranges)
 	if err != nil {
 		return "", err
 	}
-	isConservative := false
-	if len(vars) == 2 {
-		isConservative = multivariateExprIsZero(curl, vars[0])
-	} else if len(vars) == 3 {
-		parts, parseErr := parseMultivariateExprList(curl, "curl vector")
-		if parseErr == nil && len(parts) == 3 {
-			isConservative = true
-			for _, part := range parts {
-				if !multivariateExprIsZero(part, vars[0]) {
-					isConservative = false
-					break
-				}
-			}
-		}
-	}
-	return fmt.Sprintf("conservative = %t; curl = %s; certificate = curl vanishes on a simply connected domain", isConservative, curl), nil
+	return report.Value, nil
 }
 
-// IteratedIntegralString integrates sequential triples (variable, lower, upper).
-func IteratedIntegralString(expr string, specs ...string) (string, error) {
+// IntegrationRanges reads the triples (variable, lower, upper) of an iterated integral.
+func IntegrationRanges(specs ...string) ([]IntegrationRange, error) {
 	if len(specs) == 0 || len(specs)%3 != 0 {
-		return "", fmt.Errorf("usage: iterated_integral(expr, var1, a1, b1[, var2, a2, b2...])")
+		return nil, fmt.Errorf("usage: iterated_integral(expr, var1, a1, b1[, var2, a2, b2...])")
 	}
-	result := strings.TrimSpace(expr)
+	var ranges []IntegrationRange
 	for i := 0; i < len(specs); i += 3 {
 		v := strings.TrimSpace(specs[i])
 		if !isStandaloneIdentifier(v) {
-			return "", fmt.Errorf("invalid integration variable %q", v)
+			return nil, fmt.Errorf("invalid integration variable %q", v)
 		}
-		next, err := definiteIntegrateMultivariate(result, v, specs[i+1], specs[i+2])
-		if err != nil {
-			return "", fmt.Errorf("integrating over %s failed: %w", v, err)
-		}
-		result = next
+		ranges = append(ranges, IntegrationRange{v, strings.TrimSpace(specs[i+1]), strings.TrimSpace(specs[i+2])})
 	}
-	return result, nil
+	return ranges, nil
 }
 
 func DoubleIntegralString(expr, v1, a1, b1, v2, a2, b2 string) (string, error) {
@@ -229,6 +211,19 @@ func DoubleIntegralString(expr, v1, a1, b1, v2, a2, b2 string) (string, error) {
 
 func TripleIntegralString(expr, v1, a1, b1, v2, a2, b2, v3, a3, b3 string) (string, error) {
 	return IteratedIntegralString(expr, v1, a1, b1, v2, a2, b2, v3, a3, b3)
+}
+
+// lineIntegralValue is the integral with the conditions it holds under: 1/t from a to b is
+// log(b) - log(a) only when 0 is not between them.
+func lineIntegralValue(integrand, param, lower, upper string) (string, error) {
+	report, err := IteratedIntegrateReport(integrand, []IntegrationRange{{param, lower, upper}})
+	if err != nil {
+		return "", err
+	}
+	if len(report.Conditions) == 0 {
+		return report.Value, nil
+	}
+	return report.Value + "; conditions = " + strings.Join(report.Conditions, " and "), nil
 }
 
 // LineIntegralScalarString computes int_C f ds for a parameterized curve.
@@ -253,15 +248,21 @@ func LineIntegralScalarString(expr, varsRaw, pathRaw, param, lower, upper string
 	if err != nil {
 		return "", err
 	}
-	integrand, err := SimplifyString("("+substituted+")*sqrt("+speedSquared+")", param)
+	integrand := "(" + substituted + ")*sqrt(" + speedSquared + ")"
+	parsedIntegrand, err := parseStandaloneExpr(integrand)
 	if err != nil {
 		return "", err
+	}
+	if !radicalsMayCollapse(parsedIntegrand, param) {
+		if integrand, err = SimplifyString(integrand, param); err != nil {
+			return "", err
+		}
 	}
 	integrandForIntegration, integrationParam, err := renameProblematicIntegrationParameter(integrand, param)
 	if err != nil {
 		return "", err
 	}
-	value, err := DefiniteIntegrateString(integrandForIntegration, integrationParam, lower, upper)
+	value, err := lineIntegralValue(integrandForIntegration, integrationParam, lower, upper)
 	if err != nil {
 		return fmt.Sprintf("integrand = %s; integral = int(%s, %s, %s, %s)", integrand, integrand, param, lower, upper), nil
 	}
@@ -301,7 +302,7 @@ func LineIntegralVectorString(vectorRaw, varsRaw, pathRaw, param, lower, upper s
 	if err != nil {
 		return "", err
 	}
-	value, err := DefiniteIntegrateString(integrandForIntegration, integrationParam, lower, upper)
+	value, err := lineIntegralValue(integrandForIntegration, integrationParam, lower, upper)
 	if err != nil {
 		return fmt.Sprintf("integrand = %s; integral = int(%s, %s, %s, %s)", integrand, integrand, param, lower, upper), nil
 	}
@@ -380,6 +381,13 @@ func parseMultivariateExprList(raw, context string) ([]string, error) {
 }
 
 func differentiateAndSimplifyMultivariate(expr, variable string) (string, error) {
+	if parsed, err := parseStandaloneExpr(expr); err == nil && (radicalsMayCollapse(parsed, symbolNamesOf(parsed)...) || needsRealVariableRules(parsed, variable)) {
+		derivative, err := DiffExprString(expr, variable) // DifferentiateString reads sqrt(t^2) as t, and log(y) as real
+		if err != nil {
+			return "", err
+		}
+		return simplifyMultivariateExpr(derivative)
+	}
 	out, err := DifferentiateString(expr, variable)
 	if err != nil {
 		return "", err
@@ -453,14 +461,6 @@ func substituteMultivariate(expr string, vars, replacements []string, variable s
 	return simplifyMultivariateExpr(ast.Format(parsed))
 }
 
-func definiteIntegrateMultivariate(expr, variable, lower, upper string) (string, error) {
-	exprForIntegration, integrationVar, err := renameProblematicIntegrationParameter(expr, variable)
-	if err != nil {
-		return "", err
-	}
-	return DefiniteIntegrateString(exprForIntegration, integrationVar, lower, upper)
-}
-
 func renameProblematicIntegrationParameter(expr, variable string) (string, string, error) {
 	variable = strings.TrimSpace(variable)
 	if variable != "t" {
@@ -483,14 +483,80 @@ func renameProblematicIntegrationParameter(expr, variable string) (string, strin
 }
 
 func simplifyMultivariateExpr(expr string) (string, error) {
-	if parsed, err := parseStandaloneExpr(expr); err == nil && containsSymbolName(parsed, "t") {
-		return ast.Format(rewriteNeutralElements(parsed)), nil
-	}
 	simplifyVar := "_mv"
 	for strings.Contains(expr, simplifyVar) {
 		simplifyVar += "_"
 	}
+	parsed, err := parseStandaloneExpr(expr)
+	if err != nil {
+		return "", err
+	}
+	if radicalsMayCollapse(parsed, symbolNamesOf(parsed)...) {
+		return ast.Format(rewriteNeutralElements(parsed)), nil
+	}
 	return SimplifyString(expr, simplifyVar)
+}
+
+func symbolNamesOf(expr ast.Expr) []string {
+	symbols := map[string]bool{}
+	collectSymbolNames(expr, symbols)
+	return sortedKeys(symbols)
+}
+
+// radicalsMayCollapse reports that the algebraic simplifier may read a radical of expr on another
+// branch, as sqrt(t^2) = t for |t|.
+func radicalsMayCollapse(expr ast.Expr, variables ...string) bool {
+	hasRadical, higherRoot := false, false
+	mapExprAST(rewriteCbrtCallsToPowers(expr), func(n ast.Expr) ast.Expr {
+		switch e := n.(type) {
+		case *ast.CallExpr:
+			hasRadical = hasRadical || e.Callee != nil && strings.EqualFold(e.Callee.Name, "sqrt")
+		case *ast.BinaryExpr:
+			if e.Op == ast.BinaryPow {
+				q, ok := evalNumericRationalConstant(e.Right)
+				if ok && !q.IsInt() {
+					hasRadical = true
+					higherRoot = higherRoot || higherRootMayCollapse(e.Left, q, variables)
+				}
+			}
+		}
+		return n
+	})
+	if !hasRadical || higherRoot {
+		return higherRoot
+	}
+	for _, v := range variables {
+		if !containsVariable(expr, v) {
+			continue
+		}
+		if _, _, hazard := seriesBranchHazard(expr, v); hazard {
+			return true
+		}
+	}
+	return false
+}
+
+// higherRootMayCollapse is the test for roots of index 3 and more, which seriesBranchHazard does not
+// read: (x^2)^(1/3) = cbrt(x)^2 fails for x < 0. A radicand that is linear in the variables or
+// certified positive is safe.
+func higherRootMayCollapse(radicand ast.Expr, exponent *big.Rat, variables []string) bool {
+	if exponent.Denom().Cmp(big.NewInt(2)) == 0 || !containsAnyVariable(radicand, variables...) {
+		return false
+	}
+	if positiveDomain(radicand, variables) == domainWholeSpace {
+		return false
+	}
+	g := newSpGens()
+	p, err := spFromAST(radicand, g, false)
+	if err != nil {
+		return true
+	}
+	for key := range p.terms {
+		if idx, exp := spKeyPairs(key); len(idx) > 1 || len(idx) == 1 && (exp[0] != 1 || g.inverse[idx[0]]) {
+			return true
+		}
+	}
+	return false
 }
 
 func formatStringVector(values []string) string {

@@ -20,11 +20,8 @@ import (
 // the weight of u is max_i (n·deg_θ c_i + d·i). No series is needed: the paper's coefficients x_l
 // (p.164) are the coefficients X_w ∈ k of the monomials of Z, and the system (S) is the identity.
 // For several infinite places solveByInverseWeight handles Case 1 simultaneously
-// in the power basis. In the exponential case the recursion below also applies
-// when the leading action of F is scalar (diagonalAtInfinity), or the paired leading equations
-// split over the base (regularPairInfinity), or a quadratic has one
-// polar and one regular sheet (splitInfinity). Other cases
-// still need the general system (S).
+// when F has a pole on every branch. Otherwise use system (S) on all residue
+// factors (mixed_risch_fibre.go and mixed_risch_principal_parts.go).
 //
 // THE OPERATOR. Clear denominators: with Q ∈ k[θ] a common denominator of F = f − E'/E, G = E·g and
 // a'/(n·a), put T(Z) = Q·(Z' + F·Z). For X ∈ k and a monomial m, T(X·m) = X·T(m) + X'·Q·m, and
@@ -191,163 +188,6 @@ func (m mrTerm) coeffAt(c *mrCurve, u mrElem) (*polynomial.RationalFunc, bool) {
 	return thetaCoeff(u[m.i], c.theta, m.j)
 }
 
-// For an exponential, if W(F) <= 0 and all non-scalar terms have
-// strictly negative weight, the weight-W equations decouple even at
-// multiple places. For each i with n*j+d*i=W the leading operator is
-//
-//	D + (W/n) η' + (i/n) Dlog lc(a) + F_0(∞).
-//
-// Indeed, differentiation preserves the y-coordinate, and multiplication
-// by F-F_0 strictly lowers weight. Thus a nonzero coordinate of Z above
-// W(G) must solve the corresponding homogeneous equation over k. This
-// gives exactly the tests in infinityBound for each possible i. No
-// choice of a root of the leading coefficient is required.
-func (c *mrCurve) diagonalAtInfinity(F mrElem) bool {
-	if !c.isExp {
-		return false
-	}
-	for i, f := range F {
-		if f.IsZero() {
-			continue
-		}
-		deg, _, ok := thetaDegree(f, c.theta)
-		w := c.n*deg + c.d*i
-		if !ok || w > 0 || (i != 0 && w == 0) {
-			return false
-		}
-	}
-	return true
-}
-
-// The quadratic, exponential case of system (S), Bronstein 1990 p.164.
-// Write F=A+B y, Z=p+q y, deg a=2l. If A and B y have equal positive
-// degree r and H=A−a B²/A is regular at infinity, one sheet has a pole
-// and the other does not. Put c=B/A and b=lc(A)/lc(B), so b²=lc(a).
-// Subtract c times the scalar row from the y row in (R_2):
-//
-//	Dp + A p + a B q = G_0
-//	Dq + (λ+H) q − c Dp = G_1 − c G_0.
-//
-// At degree j=max(deg p,l+deg q) above W(G)/2, row one at j+r gives
-// p_j = −b q_{j−l}. As c leads with θ^(−l)/b and λ tends to
-// l η' + Db/b, the second row at j−l divided by two gives
-//
-//	DX + (j η' + Db/b + H(∞)/2) X = 0, X=q_{j−l} ≠ 0.
-//
-// This bounds j by the same logarithmic derivative test as in the
-// single-place chart. Use θ^j and θ^(j−l)(y−b θ^l) as the two columns.
-// Then the first row determines the first coefficient algebraically,
-// and the second gives a parametric Risch equation for the other.
-// For j<l only the first column exists. combine imposes all unused rows.
-type mrSplitInfinity struct {
-	r    int
-	b, c *polynomial.RationalFunc
-}
-
-// regularPairInfinity solves the weight-zero coupling in system (S)
-// when n=2m, d=2l and only A+B y^m survives at weight zero. For
-// b²=lc(a), evaluation of y^m/θ^l at ±b splits the leading equations.
-// Each pair of indices i,i+m has the two scalar leading operators
-//
-//	D + (w/n)η' + (i/n)Dlog lc(a) + A(∞) ± b (θ^l B)(∞).
-//
-// Indeed Dlog(y^m/θ^l) has leading value Dlog b. At a weight above
-// W(G), some nonzero evaluation solves a homogeneous equation, so
-// the larger of the two scalar bounds suffices. For elimination use
-// the + row first and replace each second column by a multiple of
-// y^m-b θ^l. It vanishes in that row at leading weight. Keeping the
-// original second row makes this an invertible triangular change,
-// including at low weights where only the first column exists.
-func (p *mixedRischProblem) regularPairInfinity(F, G mrElem) (*mrSplitInfinity, int) {
-	cv := p.cv
-	if !cv.isExp || cv.n%2 != 0 || cv.d%2 != 0 {
-		return nil, 0
-	}
-	m, l := cv.n/2, cv.d/2
-	for i, v := range F {
-		if v.IsZero() {
-			continue
-		}
-		deg, _, ok := thetaDegree(v, cv.theta)
-		w := cv.n*deg + cv.d*i
-		if !ok || w > 0 || (w == 0 && i != 0 && i != m) {
-			return nil, 0
-		}
-	}
-	a, okA := thetaValueAtInfinity(F[0], cv.theta, 0)
-	beta, okB := thetaValueAtInfinity(F[m], cv.theta, l)
-	if !okA || !okB || beta.IsZero() {
-		return nil, 0
-	}
-	lc := p.base.radicand.LeadingCoeff()
-	b, found, err := polynomial.PerfectNthRootInField(lc, 2, cv.x)
-	if err != nil || !found || b == nil || b.IsZero() || !p.shell.inBaseField(b) || !b.Mul(b).Sub(lc).Simplify().IsZero() {
-		return nil, 0
-	}
-	bound := 0
-	for _, v := range []*polynomial.RationalFunc{a.Add(b.Mul(beta)), a.Sub(b.Mul(beta))} {
-		leading := cv.zero()
-		leading[0] = v.Simplify()
-		w, why := p.infinityBound(leading, G)
-		if why != "" {
-			return nil, 0
-		}
-		if w > bound {
-			bound = w
-		}
-	}
-	p.note("system (S): y^%d/θ^%d has leading values ±(%v), giving W(Z) ≤ %d", m, l, b, bound)
-	return &mrSplitInfinity{b: b, c: b.Mul(thetaPower(cv.theta, l))}, bound
-}
-
-func (p *mixedRischProblem) splitInfinity(F, G mrElem) (*mrSplitInfinity, int) {
-	cv := p.cv
-	if !cv.isExp || cv.n != 2 || cv.d%2 != 0 || F[0].IsZero() || F[1].IsZero() {
-		return nil, 0
-	}
-	r, a, ok := thetaDegree(F[0], cv.theta)
-	if !ok || r <= 0 {
-		return nil, 0
-	}
-	s, b, ok := thetaDegree(F[1], cv.theta)
-	if !ok || s+cv.d/2 != r {
-		return nil, 0
-	}
-	b = a.Div(b).Simplify()
-	if !b.Mul(b).Sub(p.base.radicand.LeadingCoeff()).Simplify().IsZero() {
-		return nil, 0
-	}
-	c := F[1].Div(F[0]).Simplify()
-	H := F[0].Sub(cv.a.Mul(c).Mul(F[1])).Simplify()
-	if !H.IsZero() {
-		if d, _, ok := thetaDegree(H, cv.theta); !ok || d > 0 {
-			return nil, 0
-		}
-	}
-	h, ok := thetaValueAtInfinity(H, cv.theta, 0)
-	if !ok {
-		return nil, 0
-	}
-	w, zero, ok := cv.topWeight(G)
-	if !ok || zero {
-		return nil, 0
-	}
-	if w < 0 {
-		w = 0
-	}
-	R := cv.baseField.DerivOp.DerivRationalFunc(b).Div(b).Add(h.Div(polynomial.NewRationalFuncFromInt(2))).Neg().Simplify()
-	m, status := p.shell.logDerivativeCoefficient(R)
-	if status == mixedExpCoefficientDeclined {
-		p.gap("μ on the regular sheet at infinity was not decided")
-	} else if status == mixedExpCoefficientDefined && m.IsInt() && m.Sign() > 0 {
-		if j, ok := p.exceptionalOrder(m, "on the regular sheet at infinity"); ok && 2*j > w {
-			w = 2 * j
-		}
-	}
-	p.note("quadratic system (S): the pole has order %d, b = %v, H(∞) = %v. The regular-sheet equation bounds W(Z) by %d", r, b, h, w)
-	return &mrSplitInfinity{r: r, b: b, c: c}, w
-}
-
 // thetaCoeff returns the coefficient of θ^J of c ∈ k[θ].
 func thetaCoeff(c *polynomial.RationalFunc, theta string, J int) (*polynomial.RationalFunc, bool) {
 	if c == nil || c.IsZero() {
@@ -367,87 +207,8 @@ func thetaCoeff(c *polynomial.RationalFunc, theta string, J int) (*polynomial.Ra
 	return coeffsFromPoly(num, J+1)[J].Div(d0).Simplify(), true
 }
 
-// thetaLaurentMinusOne returns the coefficient of θ^(−1) in the expansion at θ = ∞ of c ∈ k(θ)
-// with deg_θ c ≤ 0.
-func thetaLaurentMinusOne(c *polynomial.RationalFunc, theta string) (*polynomial.RationalFunc, bool) {
-	if c == nil || c.IsZero() {
-		return polynomial.NewRationalZero(), true
-	}
-	num, den, ok := thetaFraction(c, theta)
-	if !ok || num.Degree() > den.Degree() {
-		return nil, false
-	}
-	dd := den.Degree()
-	if dd == 0 {
-		return polynomial.NewRationalZero(), true
-	}
-	lcD := den.LeadingCoeff()
-	if lcD == nil || lcD.IsZero() {
-		return nil, false
-	}
-	rem := num
-	if num.Degree() == dd {
-		c0 := num.LeadingCoeff().Div(lcD).Simplify()
-		rem = num.Sub(den.Mul(polynomial.NewPolyOverFieldConst(c0)))
-	}
-	return coeffsFromPoly(rem, dd)[dd-1].Div(lcD).Simplify(), true
-}
-
 // ---------------------------------------------------------------------------------------------
 // Steps 4-6.
-
-// For W(F)=0 a polynomial Z of weight w>max(0,W(G)) has a
-// nonvanishing leading value X on at least one sheet (a polynomial
-// of degree < n cannot vanish at all n leading roots). On that sheet
-// DX/X = -(w/n)η' - F(∞). Taking normalized traces as at zero
-// supplies a necessary candidate w via Prop 3.4(iii). The sign is
-// reversed since the local parameter is 1/θ. Only multiples of
-// gcd(n,d) occur as weights. A bound below the first tied weight
-// leaves an ordinary triangular recursion even for nonsplit orbits.
-func (p *mixedRischProblem) regularOrbitBound(F, G mrElem) (int, bool) {
-	cv := p.cv
-	if !cv.isExp {
-		return 0, false
-	}
-	if w, zero, ok := cv.topWeight(F); !ok || zero || w != 0 {
-		return 0, false
-	}
-	A, zero, ok := cv.topWeight(G)
-	if !ok || zero {
-		return 0, false
-	}
-	if A < 0 {
-		A = 0
-	}
-	traces, ok := p.fibreTraces(cv.d, p.base.radicand.LeadingCoeff(), func(i int) (*polynomial.RationalFunc, bool) {
-		return thetaValueAtInfinity(F[i], cv.theta, cv.d*i/cv.n)
-	})
-	if !ok {
-		return 0, false
-	}
-	for _, tr := range traces {
-		mu, status := p.shell.logDerivativeCoefficient(tr.Neg())
-		if status == mixedExpCoefficientDeclined {
-			return 0, false
-		}
-		if status != mixedExpCoefficientDefined || mu.Sign() <= 0 {
-			continue
-		}
-		order := new(big.Rat).Mul(mu, big.NewRat(int64(cv.n), 1))
-		if !order.IsInt() {
-			continue
-		}
-		w, ok := p.exceptionalOrder(order, "above θ = ∞")
-		if !ok {
-			return 0, false
-		}
-		if w%mrIntGCD(cv.n, cv.d) == 0 && w > A {
-			A = w
-		}
-	}
-	p.note("Prop 3.4(iii): normalized traces on %d residue factors at θ = ∞ give W(Z) ≤ %d", len(traces), A)
-	return A, true
-}
 
 // solveIntegralEquation solves (R_2) for the denominator E and returns the outcome.
 func (p *mixedRischProblem) solveIntegralEquation(E *polynomial.PolyOverField) *MixedRischOutcome {
@@ -461,32 +222,23 @@ func (p *mixedRischProblem) solveIntegralEquation(E *polynomial.PolyOverField) *
 	F[0] = F[0].Sub(cv.D.DerivRationalFunc(ERF).Div(ERF)).Simplify()
 	G := cv.scale(p.g, ERF)
 	place := "the totally ramified place above θ = ∞"
-	var split *mrSplitInfinity
-	var A int
-	var orbitBound bool
 	if mrIntGCD(cv.n, cv.d) != 1 {
 		place = "all places above θ = ∞"
-		if cv.diagonalAtInfinity(F) {
-			p.note("W(F) ≤ 0 and the non-scalar terms of F strictly lower weight. The top equations at equal weight are independent in the power basis")
-		} else if split, A = p.splitInfinity(F, G); split == nil {
-			if split, A = p.regularPairInfinity(F, G); split == nil {
-				if A, orbitBound = p.regularOrbitBound(F, G); !orbitBound {
-					return p.solveByInverseWeight(F, G, ERF)
-				}
+		if phi, zero, ok := cv.topWeight(F); ok && !zero && phi > 0 {
+			if out := p.solveByInverseWeight(F, G, ERF); out.Declined == "" {
+				return out
 			}
 		}
+		p.note("system (S): simultaneous Puiseux principal parts, complete residue-field equations over Q(x), and polynomial coordinate constraints")
 	}
-	if split == nil && !orbitBound {
-		var why string
-		A, why = p.infinityBound(F, G)
-		if why != "" {
-			return &MixedRischOutcome{Declined: why}
-		}
+	A, why := p.infinityBound(F, G)
+	if why != "" {
+		return &MixedRischOutcome{Declined: why}
 	}
 	if A > mixedRischMaxTopWeight {
 		return &MixedRischOutcome{Declined: fmt.Sprintf("the pole order bound %d of Z at infinity exceeds the work budget %d (a hang guard, not a verdict)", A, mixedRischMaxTopWeight)}
 	}
-	gens, complete, why := cv.eliminateRows(F, G, A, split)
+	gens, complete, why := cv.eliminate(F, G, A)
 	if why != "" {
 		return &MixedRischOutcome{Declined: why}
 	}
@@ -506,8 +258,8 @@ func (p *mixedRischProblem) solveIntegralEquation(E *polynomial.PolyOverField) *
 	checked := append([]string{}, p.checked...)
 	checked = append(checked,
 		fmt.Sprintf("E = %v: every solution z has E·z = Σ q_i·y^i with q_i ∈ k[θ]", E),
-		fmt.Sprintf("the pole order of Z = E·z at θ = ∞ is at most %d", A),
-		"every equation over k was solved as a parametric Risch equation with a complete solution space (Bronstein, Symbolic Integration I, §7.1)",
+		fmt.Sprintf("the weight of Z = E·z at θ = ∞ is at most %d", A),
+		"the parametric equations retained the full solution space over Q",
 		"the family was substituted into (R_2) and no constants make the residual vanish (Lemma 3.8)",
 	)
 	return &MixedRischOutcome{Proof: &MixedRischCertificate{
@@ -534,7 +286,7 @@ func (p *mixedRischProblem) solveByInverseWeight(F, G mrElem, E *polynomial.Rati
 		return &MixedRischOutcome{Declined: "multiple infinite places: " + why}
 	}
 	if cv.isZero(F) {
-		return decline("F vanishes, the general system (S) is needed")
+		return decline("F vanishes")
 	}
 	inverse, err := p.function(F).Inv()
 	if err != nil || inverse == nil {
@@ -546,7 +298,7 @@ func (p *mixedRischProblem) solveByInverseWeight(F, G mrElem, E *polynomial.Rati
 	}
 	shift, zero, ok := cv.topWeight(inv)
 	if !ok || zero || shift >= 0 {
-		return decline("W(1/F) is not strictly negative, the general system (S) is needed")
+		return decline("W(1/F) is not strictly negative")
 	}
 	z, v := cv.zero(), cv.mul(inv, G)
 	for !cv.isZero(v) {
@@ -588,7 +340,7 @@ func (p *mixedRischProblem) solveByInverseWeight(F, G mrElem, E *polynomial.Rati
 	return p.checkedSolution(cv.scale(z, E.Inv()))
 }
 
-// infinityBound returns A (file comment). A μ that is not decided is recorded as a gap.
+// infinityBound returns A (file comment). An undecided bound prevents a proof.
 func (p *mixedRischProblem) infinityBound(F, G mrElem) (int, string) {
 	cv := p.cv
 	wG, gZero, ok := cv.topWeight(G)
@@ -599,125 +351,15 @@ func (p *mixedRischProblem) infinityBound(F, G mrElem) (int, string) {
 	if !ok {
 		return 0, "the order of f − E'/E at infinity could not be read"
 	}
-	if !fZero && phi > 0 {
+	if mrIntGCD(cv.n, cv.d) == 1 && !fZero && phi > 0 {
 		p.note("θ = ∞: f − E'/E has a pole of order %d, so the pole order of Z is weight(E·g) − %d = %d", phi, phi, wG-phi)
 		return wG - phi, ""
 	}
-	n := cv.n
-	if !cv.isExp {
-		A := wG + n
-		c1, ok := thetaLaurentMinusOne(F[0], cv.theta)
-		if !ok {
-			return 0, "the expansion of f − E'/E at infinity could not be read"
-		}
-		m, status := p.primitiveCoefficient(c1)
-		switch status {
-		case mixedExpCoefficientDeclined:
-			p.gap("μ(%v) at θ = ∞ was not decided (Def 3.1)", c1)
-		case mixedExpCoefficientDefined:
-			w := new(big.Rat).Mul(m, big.NewRat(int64(-n), 1))
-			if w.IsInt() && w.Sign() > 0 {
-				if cand, ok := p.exceptionalOrder(w, "at θ = ∞"); ok && cand > A {
-					A = cand
-				}
-			}
-		}
-		if A < 0 {
-			A = 0 // Prop 3.5 bounds α only when α < 0
-		}
-		p.note("θ = ∞ (logarithmic): pole order of Z at most %d (Prop 3.5)", A)
-		return A, ""
-	}
-	// The propositions bound α_p only when α_p < 0: Z may always have order 0 at infinity.
-	A := wG
-	if A < 0 {
-		A = 0
-	}
-	f0, ok := thetaValueAtInfinity(F[0], cv.theta, 0)
+	A, ok := p.regularOrbitBound(F, G)
 	if !ok {
-		return 0, "the value of f − E'/E at infinity could not be read"
+		return 0, "the residue-field pole bound at infinity was not decided"
 	}
-	lc := p.base.radicand.LeadingCoeff()
-	if lc == nil || lc.IsZero() {
-		return 0, "the leading coefficient of the radicand could not be read"
-	}
-	logLc := cv.baseField.DerivOp.DerivRationalFunc(lc).Div(lc).Simplify()
-	for i := 0; i < n; i++ {
-		R := f0.Neg().Sub(logLc.Mul(polynomial.NewRationalConst(big.NewRat(int64(i), int64(n))))).Simplify()
-		m, status := p.shell.logDerivativeCoefficient(R)
-		if status == mixedExpCoefficientDeclined {
-			p.gap("μ at θ = ∞ was not decided for i = %d (Def 3.2)", i)
-			continue
-		}
-		if status != mixedExpCoefficientDefined {
-			continue
-		}
-		w := new(big.Rat).Mul(m, big.NewRat(int64(n), 1))
-		if !w.IsInt() || w.Sign() <= 0 {
-			continue
-		}
-		cand, ok := p.exceptionalOrder(w, "at θ = ∞")
-		if !ok {
-			continue
-		}
-		if ((cand-cv.d*i)%n+n)%n == 0 && cand > A {
-			A = cand
-		}
-	}
-	p.note("θ = ∞ (exponential): weight of Z at most %d (Prop 3.4, weights scaled by %d)", A, n)
 	return A, ""
-}
-
-// primitiveCoefficient decides μ of Def 3.1 (p.160) for R ∈ Q(x): the c with R = v' + c·θ', v
-// algebraic over Q(x). Write R = G' + S with G ∈ Q(x) and S proper with a squarefree denominator
-// (Hermite; G comes from the integrator, and the shape of S is checked here). θ' = u'/u has the
-// same shape, and a proper function with a squarefree denominator that is a derivative of an
-// algebraic function is zero (it would have a zero residue at each simple pole). So c exists iff
-// S = c·θ', and c is then unique because θ' ≠ 0.
-func (p *mixedRischProblem) primitiveCoefficient(R *polynomial.RationalFunc) (*big.Rat, mixedExpCoefficientStatus) {
-	sh := p.shell
-	R = R.Simplify()
-	if R.IsZero() {
-		return new(big.Rat), mixedExpCoefficientDefined
-	}
-	if !sh.inBaseField(R) {
-		return nil, mixedExpCoefficientDeclined
-	}
-	S := R
-	if !sh.properWithSimplePoles(R) {
-		num, errN := polynomial.PolyMVToPolyOverFieldSafe(R.Num, sh.x)
-		den, errD := polynomial.PolyMVToPolyOverFieldSafe(R.Den, sh.x)
-		if errN != nil || errD != nil || num == nil || den == nil {
-			return nil, mixedExpCoefficientDeclined
-		}
-		res, err := polynomial.Integrate(num, den, sh.baseField, polynomial.NoOpTracer{})
-		if err != nil || res == nil {
-			return nil, mixedExpCoefficientDeclined
-		}
-		G := polynomial.NewRationalZero()
-		if res.RationalPartNum != nil && !res.RationalPartNum.IsZero() {
-			g, err := polyOverFieldFracToRationalFuncExact(res.RationalPartNum, res.RationalPartDen)
-			if err != nil || g == nil {
-				return nil, mixedExpCoefficientDeclined
-			}
-			G = g.Simplify()
-		}
-		S = R.Sub(sh.baseField.DerivOp.DerivRationalFunc(G)).Simplify()
-		if !sh.properWithSimplePoles(S) {
-			return nil, mixedExpCoefficientDeclined
-		}
-	}
-	if S.IsZero() {
-		return new(big.Rat), mixedExpCoefficientDefined
-	}
-	ratio := S.Div(p.cv.etaPrime).Simplify()
-	if c, ok := mxRFRat(ratio); ok {
-		return c, mixedExpCoefficientDefined
-	}
-	if !sh.inBaseField(ratio) || sh.baseField.DerivOp.DerivRationalFunc(ratio).Simplify().IsZero() {
-		return nil, mixedExpCoefficientDeclined
-	}
-	return nil, mixedExpCoefficientUndefined
 }
 
 // mrGenerator is one element (Z, λ) of the family: Z = Σ X[w]·m_w satisfies the equations used so
@@ -731,10 +373,14 @@ type mrGenerator struct {
 // incomplete is non-empty when a parametric Risch equation did not return its whole solution
 // space; declined is non-empty when nothing can be said.
 func (c *mrCurve) eliminate(F, G mrElem, A int) (gens []mrGenerator, incomplete, declined string) {
-	return c.eliminateRows(F, G, A, nil)
-}
-
-func (c *mrCurve) eliminateRows(F, G mrElem, A int, split *mrSplitInfinity) (gens []mrGenerator, incomplete, declined string) {
+	if mrIntGCD(c.n, c.d) != 1 {
+		f, ok := c.fibre(false)
+		if !ok {
+			return nil, "", "could not certify the residue fields at infinity"
+		}
+		gens, why := f.principalParts(F, G, A)
+		return gens, "", why
+	}
 	Q := polynomial.NewPolyOverFieldConst(polynomial.NewRationalOne())
 	dens := append(append(mrElem{}, F...), G...)
 	if c.n > 1 {
@@ -752,31 +398,13 @@ func (c *mrCurve) eliminateRows(F, G mrElem, A int, split *mrSplitInfinity) (gen
 			return nil, "", "a common denominator in θ could not be formed"
 		}
 	}
-	if split != nil && split.r > 0 {
-		_, den, ok := thetaFraction(split.c, c.theta)
-		if !ok {
-			return nil, "", "the quadratic row operation has an unknown denominator"
-		}
-		Q = Q.Mul(den)
-	}
 	QRF, err := polyOverFieldToRationalFuncExact(Q)
 	if err != nil || QRF == nil || QRF.IsZero() {
 		return nil, "", "the common denominator could not be formed"
 	}
 	QRF = QRF.Simplify()
 	shift := Q.Degree()
-	rows := func(u mrElem) mrElem {
-		v := c.scale(u, QRF)
-		if split != nil && split.r == 0 {
-			for i := 0; i < c.n/2; i++ {
-				v[i] = v[i].Add(split.c.Mul(v[i+c.n/2])).Simplify()
-			}
-		} else if split != nil {
-			v[1] = v[1].Sub(split.c.Mul(v[0])).Simplify()
-		}
-		return v
-	}
-	QG := rows(G)
+	QG := c.scale(G, QRF)
 	phi, fZero, ok := c.topWeight(F)
 	if !ok {
 		return nil, "", "the order of F at infinity could not be read"
@@ -793,12 +421,9 @@ func (c *mrCurve) eliminateRows(F, G mrElem, A int, split *mrSplitInfinity) (gen
 			}
 			pos := mrTerm{i, (w - c.d*i) / c.n}
 			m := c.monomial(pos.i, pos.j)
-			if split != nil && i >= c.n/2 {
-				m[i-c.n/2] = split.b.Neg().Mul(thetaPower(c.theta, pos.j+c.d/2)).Simplify()
-			}
 			terms = append(terms, pos)
-			Tm[pos] = rows(c.add(c.deriv(m), c.mul(F, m)))
-			Qm[pos] = rows(m)
+			Tm[pos] = c.scale(c.add(c.deriv(m), c.mul(F, m)), QRF)
+			Qm[pos] = c.scale(m, QRF)
 		}
 	}
 	dx := c.baseField.DerivOp
@@ -806,11 +431,7 @@ func (c *mrCurve) eliminateRows(F, G mrElem, A int, split *mrSplitInfinity) (gen
 	for idx, term := range terms {
 		w := c.n*term.j + c.d*term.i
 		pos := mrTerm{term.i, term.j + shift}
-		if split != nil {
-			if pos.i == 0 {
-				pos.j += split.r
-			}
-		} else if algebraic {
+		if algebraic {
 			top, zero, ok := c.topWeight(Tm[term])
 			if !ok || zero || mrIntGCD(c.n, c.d) != 1 {
 				return nil, "", "the leading term of T(m) could not be read uniquely"
@@ -833,7 +454,7 @@ func (c *mrCurve) eliminateRows(F, G mrElem, A int, split *mrSplitInfinity) (gen
 			tv, ok1 := pos.coeffAt(c, Tm[v])
 			qv, ok2 := pos.coeffAt(c, Qm[v])
 			if !ok1 || !ok2 || !tv.IsZero() || !qv.IsZero() {
-				return nil, "", "the equations at infinity are not triangular, the general system (S) is needed"
+				return nil, "", "unexpected lower-weight term in the totally ramified chart"
 			}
 		}
 		// Right sides, one per generator: λ·(Q·G)_pos − Σ_{v > w} (X_v·T(m_v)_pos + X_v'·(Q·m_v)_pos).
@@ -902,22 +523,6 @@ func (c *mrCurve) eliminateRows(F, G mrElem, A int, split *mrSplitInfinity) (gen
 			return nil, "", fmt.Sprintf("more than %d free constants (a hang guard, not a verdict)", mixedRischMaxGenerators)
 		}
 		gens = next
-	}
-	// Return power-basis coordinates for the independent residual check.
-	if split != nil {
-		for _, gen := range gens {
-			for _, term := range terms {
-				if term.i < c.n/2 || gen.X[term] == nil {
-					continue
-				}
-				scalar := mrTerm{term.i - c.n/2, term.j + c.d/2}
-				x := gen.X[scalar]
-				if x == nil {
-					x = polynomial.NewRationalZero()
-				}
-				gen.X[scalar] = x.Sub(split.b.Mul(gen.X[term])).Simplify()
-			}
-		}
 	}
 	return gens, incomplete, ""
 }

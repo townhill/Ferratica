@@ -113,12 +113,17 @@ func (o *IntegrateOptions) routeWorkContext() *integrationRouteWork {
 
 // resolveIntegrationDeadline converts a positive TimeLimit into an absolute deadline once
 // per request. Idempotent: nested IntegrateExpr entries with the same options keep the
-// original window.
+// original window. The recursive integrations of the request's routes get it through its route work.
 func (o *IntegrateOptions) resolveIntegrationDeadline() {
-	if o == nil || o.TimeLimit <= 0 || o.deadlineNano != 0 {
+	if o == nil {
 		return
 	}
-	o.deadlineNano = time.Now().Add(o.TimeLimit).UnixNano()
+	if o.TimeLimit > 0 && o.deadlineNano == 0 {
+		o.deadlineNano = time.Now().Add(o.TimeLimit).UnixNano()
+	}
+	if o.deadlineNano != 0 {
+		o.routeWorkContext().keepDeadline(o.deadlineNano)
+	}
 }
 
 // integrationDeadline returns the resolved absolute deadline, or the zero time when the

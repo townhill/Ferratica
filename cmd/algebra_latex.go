@@ -36,17 +36,20 @@ type algebraLaTeX struct {
 	SolutionsLaTeX  any `json:"solutions_latex,omitempty"`
 	ParametersLaTeX any `json:"parameters_latex,omitempty"`
 	// ConditionsLaTeX keeps the "" of a solution without a condition.
-	ConditionsLaTeX        any        `json:"conditions_latex,omitempty"`
-	ConstantsLaTeX         any        `json:"constants_latex,omitempty"`
-	BasisLaTeX             any        `json:"basis_latex,omitempty"`
-	ParticularLaTeX        any        `json:"particular_latex,omitempty"`
-	SingularSolutionsLaTeX []string   `json:"singular_solutions_latex,omitempty"`
-	MatrixLaTeX            [][]string `json:"matrix_latex,omitempty"`
-	DeterminantLaTeX       string     `json:"determinant_latex,omitempty"`
-	CoefficientsLaTeX      []string   `json:"coefficients_latex,omitempty"`
-	LeftLaTeX              string     `json:"left_latex,omitempty"`
-	RightLaTeX             string     `json:"right_latex,omitempty"`
-	AntiderivativeLaTeX    string     `json:"antiderivative_latex,omitempty"`
+	ConditionsLaTeX any        `json:"conditions_latex,omitempty"`
+	ConstantsLaTeX  any        `json:"constants_latex,omitempty"`
+	BasisLaTeX      any        `json:"basis_latex,omitempty"`
+	ParticularLaTeX any        `json:"particular_latex,omitempty"`
+	FreeLaTeX       [][]string `json:"free_latex,omitempty"`
+	// SolutionConditionsLaTeX has the shape of solution_conditions: a list for each solution.
+	SolutionConditionsLaTeX [][]string `json:"solution_conditions_latex,omitempty"`
+	SingularSolutionsLaTeX  []string   `json:"singular_solutions_latex,omitempty"`
+	MatrixLaTeX             [][]string `json:"matrix_latex,omitempty"`
+	DeterminantLaTeX        string     `json:"determinant_latex,omitempty"`
+	CoefficientsLaTeX       []string   `json:"coefficients_latex,omitempty"`
+	LeftLaTeX               string     `json:"left_latex,omitempty"`
+	RightLaTeX              string     `json:"right_latex,omitempty"`
+	AntiderivativeLaTeX     string     `json:"antiderivative_latex,omitempty"`
 }
 
 // latexCommands names the subcommands whose results are exact mathematics in the input syntax.
@@ -55,17 +58,19 @@ type algebraLaTeX struct {
 // them gets LaTeX.
 var latexCommands = func() map[string]bool {
 	names := map[string]bool{}
-	for _, n := range strings.Fields(`apart charpoly defint det diff diophantine discriminant dsolve eigenvalues
-		eigenvectors expand factor factorint gcd groebner hilbert ilaplace inverse iztrans laplace limit linsolve
-		nullspace resultant rref series simplify solve subs sum trigsimp ztrans`) {
+	for _, n := range strings.Fields(`apart charpoly critical defint det diff diophantine discriminant dsolve eigenvalues
+		eigenvectors expand factor factorint gcd gradient groebner hessian hilbert ilaplace inverse iztrans jacobian
+		laplace limit linsolve
+		multint nullspace resultant rref series simplify solve subs sum trigsimp ztrans`) {
 		names[n] = true
 	}
 	return names
 }()
 
-// attachLaTeX fills the _latex fields of a successful result of the subcommand named.
+// attachLaTeX fills the _latex fields of a successful result of the subcommand named. A result of the
+// REPL command of that name (gradient without --vars), known by its arguments, has none.
 func attachLaTeX(command string, out *algebraJSON) {
-	if out.Status != "ok" || !latexCommands[command] {
+	if out.Status != "ok" || !latexCommands[command] || out.Arguments != nil {
 		return
 	}
 	l := &out.algebraLaTeX
@@ -77,6 +82,8 @@ func attachLaTeX(command string, out *algebraJSON) {
 	l.ConstantsLaTeX = latexLike(out.Constants, polynomial.ResultLaTeX)
 	l.BasisLaTeX = latexLike(out.Basis, polynomial.ResultLaTeX)
 	l.ParticularLaTeX = latexLike(out.Particular, polynomial.ResultLaTeX)
+	l.FreeLaTeX, _ = latexRows(out.Free, polynomial.ResultLaTeX)
+	l.SolutionConditionsLaTeX, _ = latexRows(out.SolutionConditions, polynomial.ConditionLaTeX)
 	l.SingularSolutionsLaTeX, _ = latexStrings(out.SingularSolutions, polynomial.ResultLaTeX)
 	l.MatrixLaTeX, _ = latexRows(out.Matrix, polynomial.ResultLaTeX)
 	l.DeterminantLaTeX = latexString(out.Determinant)
@@ -97,6 +104,10 @@ func attachLaTeX(command string, out *algebraJSON) {
 				factors[i].FactorLaTeX = typeset[i]
 			}
 		}
+	}
+	switch points := out.Points.(type) {
+	case []criticalPointJSON:
+		attachPointLaTeX(points) // vector_calculus_cli.go
 	}
 	switch spaces := out.Eigenspaces.(type) {
 	case []eigenspaceJSON:
@@ -230,13 +241,17 @@ func shownRows(rows [][]string) shown {
 }
 
 // shownAffine is particular + c1*v1 + ... + ck*vk of affineText.
-func shownAffine(particular []string, basis [][]string) shown {
+func shownAffine(particular []string, basis [][]string, constants []string) shown {
 	out := shownList(shownLeaves(particular))
+	if len(constants) != len(basis) {
+		out.ok = false
+		return out
+	}
 	for k, v := range basis {
-		vector := shownList(shownLeaves(v))
-		out.text += fmt.Sprintf(" + c%d*%s", k+1, vector.text)
-		out.latex += fmt.Sprintf(` + c_{%d} \cdot %s`, k+1, vector.latex)
-		out.ok = out.ok && vector.ok
+		constant, vector := shownLeaf(constants[k]), shownList(shownLeaves(v))
+		out.text += " + " + constant.text + "*" + vector.text
+		out.latex += " + " + constant.latex + ` \cdot ` + vector.latex
+		out.ok = out.ok && constant.ok && vector.ok
 	}
 	return out
 }
@@ -295,20 +310,34 @@ func resultPieces(out *algebraJSON) []shown {
 		}
 	}
 
-	// inverse and rref: the matrix itself.
+	// inverse, rref, hessian and jacobian: the matrix itself. gradient prints its one row as a list,
+	// which is typeset as the row it is.
 	if out.Matrix != nil {
 		piece := shown{text: matrixText(out.Matrix)}
 		if rows, ok := latexRows(out.Matrix, polynomial.ResultLaTeX); ok {
 			piece.latex, piece.ok = polynomial.LaTeXMatrix(rows)
 		}
 		pieces = append(pieces, piece)
+		if len(out.Matrix) == 1 {
+			pieces = append(pieces, shown{vectorText(out.Matrix[0]), piece.latex, piece.ok})
+		}
+	}
+
+	// critical: the list of the points.
+	if points, ok := out.Points.([]criticalPointJSON); ok {
+		rows := make([][]string, len(points))
+		for i, p := range points {
+			rows[i] = p.Point.values
+		}
+		pieces = append(pieces, shownRows(rows))
 	}
 
 	// linsolve and solve --vars with infinitely many solutions.
+	constants, _ := out.Constants.([]string)
 	switch particular := out.Particular.(type) {
 	case []string:
 		if basis, ok := out.Basis.([][]string); ok {
-			pieces = append(pieces, shownAffine(particular, basis))
+			pieces = append(pieces, shownAffine(particular, basis, constants))
 		}
 	case orderedValues:
 		if basis, ok := out.Basis.([]orderedValues); ok {
@@ -316,7 +345,7 @@ func resultPieces(out *algebraJSON) []shown {
 			for i, o := range basis {
 				rows[i] = o.values
 			}
-			pieces = append(pieces, shownAffine(particular.values, rows))
+			pieces = append(pieces, shownAffine(particular.values, rows, constants))
 		}
 	}
 

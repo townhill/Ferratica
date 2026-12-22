@@ -500,12 +500,12 @@ func writeTidyCall(b *strings.Builder, n *ast.CallExpr) bool {
 		return true
 	}
 	if ast.IsDerivativeCall(n) {
-		for i, a := range n.Args[:3] {
-			if i == 0 {
-				b.WriteString("Derivative")
-			}
+		// Derivative(1, 0)(f)(x, y): the orders, the function and its arguments.
+		orders, f, at := ast.DerivativeParts(n)
+		b.WriteString(ast.DerivativeHead)
+		for _, group := range [][]ast.Expr{orders, {f}, at} {
 			b.WriteByte('(')
-			if !writeTidyDisplay(b, a, tidyCtxLowest) {
+			if !writeArgs(group) {
 				return false
 			}
 			b.WriteByte(')')

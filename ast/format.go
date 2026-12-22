@@ -71,8 +71,8 @@ func formatInfix(e Expr, parentPrec int, isRightChild bool) string {
 			return "<?>"
 		}
 		if IsDerivativeCall(n) {
-			return fmt.Sprintf("Derivative(%s)(%s)(%s)", formatInfix(n.Args[0], precLowest, false),
-				formatInfix(n.Args[1], precLowest, false), formatInfix(n.Args[2], precLowest, false))
+			orders, f, at := DerivativeParts(n)
+			return fmt.Sprintf("Derivative(%s)(%s)(%s)", formatArgs(orders), formatInfix(f, precLowest, false), formatArgs(at))
 		}
 		args := make([]string, len(n.Args))
 		for i, arg := range n.Args {
@@ -128,6 +128,15 @@ func formatInfix(e Expr, parentPrec int, isRightChild bool) string {
 	default:
 		return "<?>"
 	}
+}
+
+// formatArgs prints a comma-separated argument list.
+func formatArgs(args []Expr) string {
+	out := make([]string, len(args))
+	for i, a := range args {
+		out[i] = formatInfix(a, precLowest, false)
+	}
+	return strings.Join(out, ", ")
 }
 
 func precedenceOf(e Expr) int {
@@ -286,14 +295,54 @@ func FormatS(e Expr) string {
 	}
 }
 
-// IsDerivativeHead reports the Derivative(n) that starts Mathematica's Derivative(n)(f)(u).
+// DerivativeHead is the callee of Mathematica's notation for the derivative of a function that has
+// no definition: Derivative(n)(f)(u) is the n-th derivative of f at u, and Derivative(1, 0)(f)(u, v)
+// the first derivative of f in its first argument at (u, v).
+const DerivativeHead = "Derivative"
+
+// IsDerivativeHead reports the group of orders that starts the notation: Derivative(n) with any n,
+// or Derivative(n1, n2, ...) with nonnegative integers.
 func IsDerivativeHead(c *CallExpr) bool {
-	return c != nil && c.Callee != nil && c.Callee.Name == "Derivative" && len(c.Args) == 1
+	if c == nil || c.Callee == nil || c.Callee.Name != DerivativeHead || len(c.Args) == 0 {
+		return false
+	}
+	if len(c.Args) == 1 {
+		return true
+	}
+	for _, a := range c.Args {
+		n, ok := a.(*NumberLiteral)
+		if !ok || n == nil || n.Value == nil || !n.Value.IsInt() || n.Value.Sign() < 0 {
+			return false
+		}
+	}
+	return true
 }
 
-// IsDerivativeCall reports the three-argument call the parser makes of Derivative(n)(f)(u).
+// IsDerivativeCall reports the three-argument call the parser makes of Derivative(n)(f)(u), which
+// is Derivative(n, f, u). With several orders the first and the last argument are lists:
+// Derivative([1, 0], f, [u, v]).
 func IsDerivativeCall(c *CallExpr) bool {
-	return c != nil && c.Callee != nil && c.Callee.Name == "Derivative" && len(c.Args) == 3
+	return c != nil && c.Callee != nil && c.Callee.Name == DerivativeHead && len(c.Args) == 3
+}
+
+// NewDerivativeCall is the call of Derivative(orders...)(f)(at...). There are as many orders as
+// arguments, at least one.
+func NewDerivativeCall(orders []Expr, f Expr, at []Expr) *CallExpr {
+	if len(orders) == 1 && len(at) == 1 {
+		return NewCall(DerivativeHead, orders[0], f, at[0])
+	}
+	return NewCall(DerivativeHead, NewCall(ListHead, orders...), f, NewCall(ListHead, at...))
+}
+
+// DerivativeParts splits a call for which IsDerivativeCall holds into its orders, its function and
+// its arguments.
+func DerivativeParts(c *CallExpr) (orders []Expr, f Expr, at []Expr) {
+	first, okFirst := c.Args[0].(*CallExpr)
+	last, okLast := c.Args[2].(*CallExpr)
+	if okFirst && okLast && IsListCall(first) && IsListCall(last) && len(first.Args) > 1 && len(first.Args) == len(last.Args) {
+		return first.Args, c.Args[1], last.Args
+	}
+	return c.Args[:1], c.Args[1], c.Args[2:]
 }
 
 // ListHead is the callee of the call the parser makes of a list literal [a, b, ...].

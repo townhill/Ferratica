@@ -4,6 +4,7 @@ import (
 	"math/big"
 	"strings"
 	"testing"
+	"time"
 
 	"ferratica/parser"
 )
@@ -86,7 +87,7 @@ func TestParallelRischPhase4_BronsteinExample1034LambertW(t *testing.T) {
 		t.Fatalf("FindSpecials(hD) did not discover the LambertW generator; specials=%v", specials)
 	}
 
-	anti, logTerms, ok := tryParallelIntegratePhase4(rf, builder.Field)
+	anti, logTerms, ok := tryParallelIntegratePhase4(rf, builder.Field, time.Time{})
 	if !ok {
 		t.Fatalf("tryParallelIntegratePhase4 failed for Bronstein Ch.10 Example 10.3.4")
 	}

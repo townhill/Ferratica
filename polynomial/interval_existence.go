@@ -28,10 +28,13 @@ func IVTCertifyString(expr, lowerExpr, upperExpr, targetExpr string, optVar ...s
 	if err != nil {
 		return "", err
 	}
+	// Continuity is a property of the expression as written: normalizing cancels the divisor of
+	// (x^2-1)/(x-1), which has no value at 1.
+	written := ast.NewSub(cloneExprAST(fExpr), cloneExprAST(targetAST))
 	fExpr = normalizeStandaloneExpr(fExpr, variable)
 	targetAST = normalizeStandaloneExpr(targetAST, variable)
 	gExpr := normalizeStandaloneExpr(ast.NewSub(cloneExprAST(fExpr), cloneExprAST(targetAST)), variable)
-	continuityReason, ok := certifyRealContinuousOnInterval(gExpr, variable, interval)
+	continuityReason, ok := certifyRealContinuousOnInterval(written, variable, interval)
 	if !ok {
 		return "", fmt.Errorf("ivt_certify currently supports theorem-backed certificates only for supported continuous real families on closed rational intervals")
 	}
@@ -96,9 +99,10 @@ func FixedPointTheoremString(expr, lowerExpr, upperExpr string, optVar ...string
 	if err != nil {
 		return "", err
 	}
+	written := ast.NewSub(cloneExprAST(parsed), &ast.Symbol{Name: variable})
 	parsed = normalizeStandaloneExpr(parsed, variable)
 	gExpr := normalizeStandaloneExpr(ast.NewSub(cloneExprAST(parsed), &ast.Symbol{Name: variable}), variable)
-	continuityReason, ok := certifyRealContinuousOnInterval(gExpr, variable, interval)
+	continuityReason, ok := certifyRealContinuousOnInterval(written, variable, interval)
 	if !ok {
 		return "", fmt.Errorf("fixed_point_theorem currently supports theorem-backed certificates only for supported continuous real families on closed rational intervals")
 	}
@@ -171,8 +175,8 @@ func closedIntervalExistenceTheoremString(command, expr, lowerExpr, upperExpr st
 	if err != nil {
 		return "", err
 	}
-	parsed = normalizeStandaloneExpr(parsed, variable)
 	continuityReason, ok := certifyRealContinuousOnInterval(parsed, variable, interval)
+	parsed = normalizeStandaloneExpr(parsed, variable)
 	if !ok {
 		return "", fmt.Errorf("%s currently supports theorem-backed certificates only for supported continuous real families on closed rational intervals", command)
 	}
@@ -201,7 +205,7 @@ func certifyRealContinuousOnInterval(expr ast.Expr, variable string, interval *r
 	if expr == nil || interval == nil {
 		return "", false
 	}
-	expr = normalizeStandaloneExpr(cloneExprAST(expr), variable)
+	// Before normalization, which may cancel a divisor.
 	if reason, ok := certifyRationalExprContinuousOnInterval(expr, variable, interval); ok {
 		return reason, true
 	}
@@ -247,11 +251,27 @@ func certifyRealContinuousOnInterval(expr ast.Expr, variable string, interval *r
 			return "quotients of continuous functions are continuous when the denominator stays nonzero (" + denReason + ")", true
 		case ast.BinaryPow:
 			expRat, ok := evalNumericRat(n.Right)
-			if !ok || expRat == nil || !expRat.IsInt() {
+			if !leftOK || !rightOK {
 				return "", false
 			}
-			if !leftOK {
-				return "", false
+			if !ok || expRat == nil {
+				// b^g = exp(g*log(b)), as e^x and x^x.
+				reason, ok := certifyExprPositiveOnInterval(n.Left, variable, interval)
+				if !ok {
+					return "", false
+				}
+				return "a power with a positive base is continuous (" + reason + ")", true
+			}
+			if !expRat.IsInt() {
+				certify := certifyExprNonnegativeOnInterval
+				if expRat.Sign() < 0 {
+					certify = certifyExprPositiveOnInterval
+				}
+				reason, ok := certify(n.Left, variable, interval)
+				if !ok {
+					return "", false
+				}
+				return "a real power is continuous on this range of its base (" + reason + ")", true
 			}
 			if expRat.Sign() >= 0 {
 				return "integer powers of continuous functions are continuous", true
@@ -276,14 +296,15 @@ func certifyRealContinuousOnInterval(expr ast.Expr, variable string, interval *r
 		}
 		name := strings.ToLower(strings.TrimSpace(n.Callee.Name))
 		switch name {
-		case "exp", "sin", "cos", "sinh", "cosh", "atan", "arctan", "abs":
+		case "exp", "sin", "cos", "sinh", "cosh", "tanh", "sech", "asinh", "arcsinh", "atan", "arctan", "abs", "erf", "erfc":
 			return name + " preserves continuity of its argument; " + argReason, true
-		case "tan":
-			denReason, ok := certifyExprNonzeroOnInterval(ast.NewCall("cos", cloneExprAST(n.Args[0])), variable, interval)
+		case "tan", "sec", "cot", "csc", "coth", "csch":
+			denominator := map[string]string{"tan": "cos", "sec": "cos", "cot": "sin", "csc": "sin", "coth": "sinh", "csch": "sinh"}[name]
+			denReason, ok := certifyExprNonzeroOnInterval(ast.NewCall(denominator, cloneExprAST(n.Args[0])), variable, interval)
 			if !ok {
 				return "", false
 			}
-			return "tan is continuous where cos stays nonzero (" + denReason + ")", true
+			return name + " is continuous where " + denominator + " stays nonzero (" + denReason + ")", true
 		case "log", "ln":
 			posReason, ok := certifyExprPositiveOnInterval(n.Args[0], variable, interval)
 			if !ok {
@@ -318,58 +339,42 @@ func certifyRealContinuousOnInterval(expr ast.Expr, variable string, interval *r
 	}
 }
 
+// certifyRationalExprContinuousOnInterval certifies a rational function of the variable whose
+// divisors, as written, stay nonzero on the interval: (x^2-1)/(x-1) has no value at 1.
 func certifyRationalExprContinuousOnInterval(expr ast.Expr, variable string, interval *realClosedInterval) (string, bool) {
-	rf, _, err := parseStandaloneRational(ast.Format(expr), variable)
-	if err != nil || rf == nil {
+	divisors, ok := rationalDivisorsInVariable(expr, variable)
+	if !ok {
 		return "", false
 	}
-	denPoly, err := PolyMVToPolyOverFieldSafe(rf.Den, variable)
-	if err != nil {
-		return "", false
+	for _, divisor := range divisors {
+		if _, ok := certifyExprNonzeroOnInterval(divisor, variable, interval); !ok {
+			return "", false
+		}
 	}
-	denPoly = normalizePolyOverFieldInput(denPoly)
-	if denPoly == nil || denPoly.IsZero() {
-		return "", false
-	}
-	roots, err := isolateRealRootIntervals(denPoly)
-	if err != nil {
-		return "", false
-	}
-	if rationalIntervalsIntersectClosedInterval(roots, interval) {
-		return "", false
-	}
-	if denPoly.Degree() <= 0 {
+	if len(divisors) == 0 {
 		return "polynomials are continuous on all real intervals", true
 	}
 	return "rational functions are continuous where the denominator has no real zeros on the interval", true
 }
 
 func certifyExprNonzeroOnInterval(expr ast.Expr, variable string, interval *realClosedInterval) (string, bool) {
-	parsed := normalizeStandaloneExpr(cloneExprAST(expr), variable)
-	rf, _, err := parseStandaloneRational(ast.Format(parsed), variable)
-	if err != nil || rf == nil {
+	const reason = "the expression has no real zeros or poles on "
+	if !containsVariable(expr, variable) {
+		if constantCertifiedNonzero(expr) {
+			return "the expression is a nonzero constant", true
+		}
 		return "", false
 	}
-	numPoly, err := PolyMVToPolyOverFieldSafe(rf.Num, variable)
-	if err != nil {
-		return "", false
+	if _, numPoly, denPoly, ok := rationalOverQOnInterval(expr, variable); ok {
+		if polynomialHasRootOnInterval(numPoly, interval) || polynomialHasRootOnInterval(denPoly, interval) {
+			return "", false
+		}
+		return reason + interval.text(), true
 	}
-	denPoly, err := PolyMVToPolyOverFieldSafe(rf.Den, variable)
-	if err != nil {
-		return "", false
+	if enclosedSignOnInterval(expr, variable, interval) != 0 {
+		return reason + interval.text(), true
 	}
-	numPoly = normalizePolyOverFieldInput(numPoly)
-	denPoly = normalizePolyOverFieldInput(denPoly)
-	if denPoly == nil || numPoly == nil {
-		return "", false
-	}
-	if rationalIntervalsIntersectClosedInterval(mustIsolateRealRootIntervals(denPoly), interval) {
-		return "", false
-	}
-	if rationalIntervalsIntersectClosedInterval(mustIsolateRealRootIntervals(numPoly), interval) {
-		return "", false
-	}
-	return "the expression has no real zeros or poles on " + interval.text(), true
+	return "", false
 }
 
 func certifyExprPositiveOnInterval(expr ast.Expr, variable string, interval *realClosedInterval) (string, bool) {
@@ -382,21 +387,11 @@ func certifyExprNonnegativeOnInterval(expr ast.Expr, variable string, interval *
 
 func certifyRationalSignConditionOnInterval(expr ast.Expr, variable string, interval *realClosedInterval, mode string) (string, bool) {
 	parsed := normalizeStandaloneExpr(cloneExprAST(expr), variable)
-	rf, _, err := parseStandaloneRational(ast.Format(parsed), variable)
-	if err != nil || rf == nil {
-		return "", false
-	}
-	numPoly, err := PolyMVToPolyOverFieldSafe(rf.Num, variable)
-	if err != nil {
-		return "", false
-	}
-	denPoly, err := PolyMVToPolyOverFieldSafe(rf.Den, variable)
-	if err != nil {
-		return "", false
-	}
-	numPoly = normalizePolyOverFieldInput(numPoly)
-	denPoly = normalizePolyOverFieldInput(denPoly)
-	if numPoly == nil || denPoly == nil {
+	rf, numPoly, denPoly, ok := rationalOverQOnInterval(parsed, variable)
+	if !ok {
+		if enclosedSignOnInterval(parsed, variable, interval) > 0 {
+			return "interval enclosures are strictly positive on " + interval.text(), true
+		}
 		return "", false
 	}
 	denRoots, err := isolateRealRootIntervals(denPoly)
@@ -416,7 +411,8 @@ func certifyRationalSignConditionOnInterval(expr ast.Expr, variable string, inte
 			return "", false
 		}
 	case "nonnegative":
-		if hasOddMultiplicityRootOnInterval(numPoly, variable, interval) {
+		inner, err := withoutEndpointRoots(numPoly, variable, interval)
+		if err != nil || hasOddMultiplicityRootOnInterval(inner, variable, interval) {
 			return "", false
 		}
 	default:

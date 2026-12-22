@@ -274,8 +274,46 @@ func SelbergAndersonProofDataString() string {
 	}, "\n")
 }
 
-// JacobiDiscriminantString returns the Selberg/Stieltjes discriminant formula
-// for the source-normalized Jacobi polynomial P_n^(alpha,beta)(x).
+// Discriminants of the classical orthogonal polynomials (Ferratica-2693f, ibo18).
+//
+// Andrews-Askey-Roy Theorems 8.5.3-8.5.5 state "the discriminant of P_n, L_n, H_n". For Jacobi and
+// Laguerre the printed products are the discriminants of the MONIC polynomials: for L_2 the product
+// is 8 = disc(x^2-4x+2), while L_2 = (x^2-4x+2)/2 has discriminant 2. The Hermite factor
+// 2^(-2n(n-1)) printed there agrees with no normalization (n = 2 gives 1/4; H_2 = 4x^2-2 has 32 and
+// x^2-1/2 has 2), so it is NOT followed (CLAUDE.md section 7): the monic value is
+// 2^(-n(n-1)/2)*prod j^j. The code gives the monic value and, by disc(c*p) = c^(2n-2)*disc(p),
+// that of the polynomial itself, with the leading coefficients
+//
+//	P_n^(alpha,beta): Gamma(alpha+beta+2n+1)/(2^n*n!*Gamma(alpha+beta+n+1)),
+//	L_n^alpha: (-1)^n/n!,  H_n: 2^n  (the source's polynomials: Definition 2.5.1, (6.2.1), (6.1.3)).
+
+// monicAndStandardDiscriminant are the two value fields: scale is the leading coefficient to the
+// power 2n-2.
+func monicAndStandardDiscriminant(monic, scale string) []string {
+	return []string{
+		"value = " + productFactors([]string{scale, monic}, "1"),
+		"monic_value = " + monic,
+		"normalization_note = value is for the polynomial named above; monic_value is for the polynomial divided by its leading coefficient",
+	}
+}
+
+func discriminantScale(leading string, n int) string {
+	if n == 1 {
+		return "1"
+	}
+	return fmt.Sprintf("(%s)^(%d)", leading, 2*n-2)
+}
+
+// jacobiLeadingCoefficient is prod_{j=1..n} (alpha+beta+n+j)/(2j).
+func jacobiLeadingCoefficient(n int, alpha, beta string) string {
+	factors := make([]string, 0, n)
+	for j := 1; j <= n; j++ {
+		factors = append(factors, fmt.Sprintf("(%s)/%d", addSelbergTerms(alpha, beta, fmt.Sprint(n+j)), 2*j))
+	}
+	return strings.Join(factors, "*")
+}
+
+// JacobiDiscriminantString returns the discriminant of P_n^(alpha,beta)(x) and of its monic multiple.
 func JacobiDiscriminantString(nExpr, alpha, beta string) (string, error) {
 	n, err := parsePositiveSelbergInt(nExpr, "degree n")
 	if err != nil {
@@ -291,14 +329,13 @@ func JacobiDiscriminantString(nExpr, alpha, beta string) (string, error) {
 		denTerm := addSelbergTerms(alpha, beta, fmt.Sprintf("%d", n+j))
 		factors = append(factors, "(("+jText+")^("+jText+")*("+alphaTerm+")^("+fmt.Sprintf("%d", j-1)+")*("+betaTerm+")^("+fmt.Sprintf("%d", j-1)+"))/(("+denTerm+")^("+fmt.Sprintf("%d", n+j-2)+"))")
 	}
-	return strings.Join([]string{
+	lines := []string{
 		"discriminant = Jacobi polynomial discriminant",
 		fmt.Sprintf("n = %d", n),
 		"polynomial = P_n^(alpha,beta)(x) in the Andrews-Askey-Roy/Szego normalization",
-		"value = " + productFactors(factors, "1"),
-		"normalization_note = discriminants change by leading-coefficient powers under non-source normalizations",
-		"source = Andrews-Askey-Roy, Special Functions, Theorem 8.5.3",
-	}, "\n"), nil
+	}
+	lines = append(lines, monicAndStandardDiscriminant(productFactors(factors, "1"), discriminantScale(jacobiLeadingCoefficient(n, alpha, beta), n))...)
+	return strings.Join(append(lines, "source = Andrews-Askey-Roy, Special Functions, Theorem 8.5.3 (monic form)"), "\n"), nil
 }
 
 // LaguerreDiscriminantString returns the Laguerre discriminant corollary from
@@ -315,14 +352,13 @@ func LaguerreDiscriminantString(nExpr, alpha string) (string, error) {
 		alphaTerm := addSelbergTerms(alpha, jText)
 		factors = append(factors, "("+jText+")^("+jText+")*("+alphaTerm+")^("+fmt.Sprintf("%d", j-1)+")")
 	}
-	return strings.Join([]string{
+	lines := []string{
 		"discriminant = Laguerre polynomial discriminant",
 		fmt.Sprintf("n = %d", n),
-		"polynomial = L_n^alpha(x) in the source normalization",
-		"value = " + productFactors(factors, "1"),
-		"normalization_note = discriminants change by leading-coefficient powers under non-source normalizations",
-		"source = Andrews-Askey-Roy, Special Functions, Theorem 8.5.4",
-	}, "\n"), nil
+		"polynomial = L_n^alpha(x), with leading coefficient (-1)^n/n!",
+	}
+	lines = append(lines, monicAndStandardDiscriminant(productFactors(factors, "1"), discriminantScale("1/"+new(big.Int).MulRange(1, int64(n)).String(), n))...)
+	return strings.Join(append(lines, "source = Andrews-Askey-Roy, Special Functions, Theorem 8.5.4 (monic form)"), "\n"), nil
 }
 
 // HermiteDiscriminantString returns the Hermite discriminant corollary from
@@ -333,19 +369,18 @@ func HermiteDiscriminantString(nExpr string) (string, error) {
 		return "", err
 	}
 	factors := make([]string, 0, n+1)
-	factors = append(factors, fmt.Sprintf("1/(2^(%d))", 2*n*(n-1)))
+	factors = append(factors, fmt.Sprintf("1/(2^(%d))", n*(n-1)/2))
 	for j := 1; j <= n; j++ {
 		jText := fmt.Sprintf("%d", j)
 		factors = append(factors, "("+jText+")^("+jText+")")
 	}
-	return strings.Join([]string{
+	lines := []string{
 		"discriminant = Hermite polynomial discriminant",
 		fmt.Sprintf("n = %d", n),
-		"polynomial = H_n(x) in the source normalization",
-		"value = " + productFactors(factors, "1"),
-		"normalization_note = discriminants change by leading-coefficient powers under non-source normalizations",
-		"source = Andrews-Askey-Roy, Special Functions, Theorem 8.5.5",
-	}, "\n"), nil
+		"polynomial = H_n(x), with leading coefficient 2^n",
+	}
+	lines = append(lines, monicAndStandardDiscriminant(productFactors(factors, "1"), discriminantScale(fmt.Sprintf("2^%d", n), n))...)
+	return strings.Join(append(lines, "source = Andrews-Askey-Roy, Special Functions, Theorem 8.5.5, with its power of 2 corrected"), "\n"), nil
 }
 
 func parsePositiveSelbergInt(expr, what string) (int, error) {

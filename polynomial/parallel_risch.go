@@ -4,6 +4,7 @@ import (
 	"math/big"
 	"sort"
 	"strings"
+	"time"
 )
 
 type parallelLogTerm struct {
@@ -45,7 +46,7 @@ func parallelCoeffEqualsRat(c *RationalFunc, r *big.Rat) bool {
 	return c.Sub(NewRationalConst(r)).Simplify().IsZero()
 }
 
-func tryParallelRischHeuristic(f *RationalFunc, field *DifferentialField) (*RationalFunc, []parallelLogTerm, bool) {
+func tryParallelRischHeuristic(f *RationalFunc, field *DifferentialField, deadline time.Time) (*RationalFunc, []parallelLogTerm, bool) {
 	if v, logs, ok := tryParallelRischPolynomialWithLogs(f, field); ok {
 		return v, logs, true
 	}
@@ -55,7 +56,7 @@ func tryParallelRischHeuristic(f *RationalFunc, field *DifferentialField) (*Rati
 	if v, logs, ok := tryParallelIntegrateMixedPhase3(f, field); ok {
 		return v, logs, true
 	}
-	if v, logs, ok := tryParallelIntegratePhase4(f, field); ok {
+	if v, logs, ok := tryParallelIntegratePhase4(f, field, deadline); ok {
 		return v, logs, true
 	}
 	return nil, nil, false

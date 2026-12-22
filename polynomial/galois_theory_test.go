@@ -39,7 +39,7 @@ func TestGaloisGroupString_LowDegreeClassifications(t *testing.T) {
 		{
 			name:       "irreducible quartic S4",
 			poly:       "x^4-x-1",
-			wantTokens: []string{"group=S4", "order=24", "solvable_by_radicals=false"},
+			wantTokens: []string{"group=S4", "order=24", "solvable_by_radicals=true"},
 		},
 		{
 			name:       "quartic D4 C4 unresolved",
@@ -76,7 +76,7 @@ func TestSolvableByRadicalsString_UsesCertifiedGroup(t *testing.T) {
 	if err != nil {
 		t.Fatalf("SolvableByRadicalsString returned error: %v", err)
 	}
-	if !strings.Contains(got, "false") || !strings.Contains(got, "S4") {
-		t.Fatalf("SolvableByRadicalsString(x^4-x-1) = %q, want false S4 certificate", got)
+	if !strings.Contains(got, "true") || !strings.Contains(got, "S4") {
+		t.Fatalf("SolvableByRadicalsString(x^4-x-1) = %q, want true S4 certificate", got)
 	}
 }

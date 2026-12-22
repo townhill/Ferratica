@@ -3,6 +3,7 @@ package polynomial
 import (
 	"ferratica/parser"
 	"testing"
+	"time"
 )
 
 func TestParallelRischPhase4_MultiplicityCorrection_AllowsOneOverX2(t *testing.T) {
@@ -17,7 +18,7 @@ func TestParallelRischPhase4_MultiplicityCorrection_AllowsOneOverX2(t *testing.T
 		t.Fatalf("BuildNormalized error: %v", err)
 	}
 
-	anti, logTerms, ok := tryParallelIntegratePhase4(rf, builder.Field)
+	anti, logTerms, ok := tryParallelIntegratePhase4(rf, builder.Field, time.Time{})
 	if !ok {
 		t.Fatalf("tryParallelIntegratePhase4: expected success for 1/x^2")
 	}
@@ -41,7 +42,7 @@ func TestParallelRischPhase4_MultiplicityCorrection_AllowsOneOverX3(t *testing.T
 		t.Fatalf("BuildNormalized error: %v", err)
 	}
 
-	anti, logTerms, ok := tryParallelIntegratePhase4(rf, builder.Field)
+	anti, logTerms, ok := tryParallelIntegratePhase4(rf, builder.Field, time.Time{})
 	if !ok {
 		t.Fatalf("tryParallelIntegratePhase4: expected success for 1/x^3")
 	}
@@ -66,7 +67,7 @@ func TestParallelRischPhase4_AllowsHypertangentTower_Csc2Cot(t *testing.T) {
 		t.Fatalf("BuildNormalized error: %v", err)
 	}
 
-	if v, logTerms, ok := tryParallelIntegratePhase4(rf, builder.Field); !ok {
+	if v, logTerms, ok := tryParallelIntegratePhase4(rf, builder.Field, time.Time{}); !ok {
 		t.Fatalf("tryParallelIntegratePhase4: expected success for csc(x)^2*cot(x) in tan tower")
 	} else {
 		if len(logTerms) != 0 {

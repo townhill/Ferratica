@@ -4,14 +4,22 @@ import (
 	"ferratica/ast"
 	"fmt"
 	"math/big"
+	"regexp"
 	"strings"
 )
 
 // FourierString computes a supported symbolic Fourier transform using
 // F(w) = integral_{-inf}^{inf} f(t) exp(-i*w*t) dt.
+//
+// expr is a function of timeVar ("" means t). freqVar is the variable of the answer: "" means
+// w, or the first of w1, w2, ... when expr contains w as a parameter, and a name that is given
+// must not occur in expr (transformOutputVariable).
 func FourierString(expr, timeVar, freqVar string) (string, error) {
 	timeVar = normalizeStandaloneVariable(timeVar, "t")
-	freqVar = normalizeStandaloneVariable(freqVar, "w")
+	freqVar, err := transformOutputVariable("fourier", "frequency variable", freqVar, "w", timeVar, expr)
+	if err != nil {
+		return "", err
+	}
 
 	parsed, err := parseStandaloneExpr(expr)
 	if err != nil {
@@ -29,23 +37,112 @@ func InverseFourierString(expr, freqVar, timeVar string) (string, error) {
 
 // InverseFourierMethodString computes a supported symbolic inverse Fourier transform
 // and allows explicit routing hints such as "auto" or "residue".
+//
+// expr is a function of freqVar ("" means w). timeVar is the variable of the answer: "" means
+// t, or the first of t1, t2, ... when expr contains t as a parameter, and a name that is given
+// must not occur in expr (transformOutputVariable).
 func InverseFourierMethodString(expr, freqVar, timeVar, method string) (string, error) {
 	freqVar = normalizeStandaloneVariable(freqVar, "w")
-	timeVar = normalizeStandaloneVariable(timeVar, "t")
+	timeVar, err := transformOutputVariable("inverse_fourier", "time variable", timeVar, "t", freqVar, expr)
+	if err != nil {
+		return "", err
+	}
 
 	parsed, err := parseStandaloneExpr(expr)
 	if err != nil {
 		return "", err
 	}
 	parsed = normalizeStandaloneExpr(parsed, freqVar)
+	var out string
 	switch strings.ToLower(strings.TrimSpace(method)) {
 	case "", "auto":
-		return inverseFourierExprString(parsed, freqVar, timeVar)
+		out, err = inverseFourierExprString(parsed, freqVar, timeVar)
 	case "residue":
-		return inverseFourierResidueExprString(parsed, freqVar, timeVar)
+		out, err = inverseFourierResidueExprString(parsed, freqVar, timeVar)
 	default:
 		return "", fmt.Errorf("unsupported inverse_fourier method %q", method)
 	}
+	if err != nil {
+		return "", err
+	}
+	return renameShadowingConvVariables(out, identifiersIn(expr)), nil
+}
+
+// renameShadowingConvVariables renames the integration variable of each convolution
+// conv(y(tau), z(t), tau, t) in answer that inputUsed, the names of the whole input, also holds.
+// inverseFourierProductRule sees only the product F_y(w)*F_z(w) it inverts, so a constant factor
+// beside it could share the name: tau*F_y(w)*F_z(w) came out as tau*conv(y(tau), z(t), tau, t),
+// with one tau free and the other bound. The new name is the first of tau, sigma, tau1, ...
+// that neither the input nor the answer uses, the same one in every convolution that had the
+// old name. An answer without such a convolution is returned as it is.
+func renameShadowingConvVariables(answer string, inputUsed map[string]bool) string {
+	const open = "conv("
+	var out strings.Builder
+	rest := answer
+	var used map[string]bool
+	renamed := map[string]string{}
+	for {
+		start := strings.Index(rest, open)
+		if start < 0 {
+			break
+		}
+		if start > 0 && isIdentifierByte(rest[start-1]) { // another function, such as fourier_conv(
+			out.WriteString(rest[:start+len(open)])
+			rest = rest[start+len(open):]
+			continue
+		}
+		args, end, ok := splitCallArguments(rest[start+len(open):])
+		if !ok {
+			break
+		}
+		out.WriteString(rest[:start])
+		call := rest[start : start+len(open)+end]
+		rest = rest[start+len(open)+end:]
+		if len(args) == 4 && isStandaloneIdentifier(args[2]) && inputUsed[args[2]] {
+			if used == nil {
+				used = identifiersIn(answer)
+				for name := range inputUsed {
+					used[name] = true
+				}
+			}
+			fresh, done := renamed[args[2]]
+			if !done {
+				fresh = firstUnusedSymbol(used, "tau", "sigma")
+				renamed[args[2]] = fresh
+			}
+			bound := regexp.MustCompile(`\b` + regexp.QuoteMeta(args[2]) + `\b`)
+			call = open + bound.ReplaceAllString(args[0], fresh) + ", " + args[1] + ", " + fresh + ", " + args[3] + ")"
+		}
+		out.WriteString(call)
+	}
+	out.WriteString(rest)
+	return out.String()
+}
+
+// splitCallArguments reads the arguments of a call from text, which starts just after the
+// opening parenthesis: the trimmed arguments, split at the commas outside nested parentheses and
+// brackets, and the length of the text up to and including the closing parenthesis.
+func splitCallArguments(text string) (args []string, end int, ok bool) {
+	depth, from := 0, 0
+	for i := 0; i < len(text); i++ {
+		switch text[i] {
+		case '(', '[':
+			depth++
+		case ']':
+			depth--
+		case ')':
+			if depth == 0 {
+				return append(args, strings.TrimSpace(text[from:i])), i + 1, true
+			}
+			depth--
+		case ',':
+			if depth == 0 {
+				args = append(args, strings.TrimSpace(text[from:i]))
+				from = i + 1
+			}
+		}
+	}
+	return nil, 0, false
 }
 
 func fourierExprString(expr ast.Expr, timeVar, freqVar string) (string, error) {
@@ -337,6 +434,19 @@ func fourierConvolutionRule(expr ast.Expr, timeVar, freqVar string) (string, boo
 	return out, true, err
 }
 
+// inverseFourierProductRule inverts a product of two abstract transforms F_y(w)*F_z(w) to the
+// convolution conv(y(tau), z(t), tau, t) = integral_{-inf}^{inf} y(tau)*z(t-tau) dtau.
+//
+// No constant stands in front. Debnath-Bhatta, Integral Transforms and Their Applications, 3rd
+// ed., Theorem 2.5.5, eq. (2.5.13), p.41, reads
+// integral f(x-xi)*g(xi) dxi = integral exp(i*k*x)*F(k)*G(k) dk for transforms with the factor
+// 1/sqrt(2*pi). The transforms here have no such factor and are sqrt(2*pi) times those, so the
+// right side is (1/(2*pi))*integral exp(i*w*t)*F(w)*G(w) dw, which is the inverse transform of
+// InverseFourierString. It is also what fourierConvolutionRule needs to be the inverse of: the
+// transform of conv(y, z) is F_y*F_z. The factor 1/(2*pi) belongs to the other theorem, for the
+// transform of a product y*z.
+//
+// The integration variable is tau, sigma, tau1, ...: the first the expression does not use.
 func inverseFourierProductRule(expr ast.Expr, freqVar, timeVar string) (string, bool, error) {
 	factors := flattenMul(expr)
 	if len(factors) != 2 {
@@ -347,11 +457,14 @@ func inverseFourierProductRule(expr ast.Expr, freqVar, timeVar string) (string, 
 	if !okLeft || !okRight {
 		return "", false, nil
 	}
-	leftTau, err := substituteVarRawString(left, timeVar, ast.NewVariable("tau"), timeVar)
+	used := identifiersIn(left, right)
+	used[freqVar], used[timeVar] = true, true
+	tauVar := firstUnusedSymbol(used, "tau", "sigma")
+	leftTau, err := substituteVarRawString(left, timeVar, ast.NewVariable(tauVar), timeVar)
 	if err != nil {
 		return "", true, err
 	}
-	return "(1/(2*pi))*conv(" + leftTau + ", " + right + ", tau, " + timeVar + ")", true, nil
+	return "conv(" + leftTau + ", " + right + ", " + tauVar + ", " + timeVar + ")", true, nil
 }
 
 func fourierTable(expr ast.Expr, timeVar, freqVar string) (string, bool) {

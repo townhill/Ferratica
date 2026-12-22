@@ -264,7 +264,15 @@ func formatExprP(expr ast.Expr, minPrec int) string {
 			args[i] = formatExprP(arg, fmtPrecLowest)
 		}
 		if ast.IsDerivativeCall(e) {
-			return fmt.Sprintf("Derivative(%s)(%s)(%s)", args[0], args[1], args[2])
+			orders, f, at := ast.DerivativeParts(e)
+			group := func(items []ast.Expr) string {
+				out := make([]string, len(items))
+				for i, item := range items {
+					out[i] = formatExprP(item, fmtPrecLowest)
+				}
+				return strings.Join(out, ", ")
+			}
+			return fmt.Sprintf("Derivative(%s)(%s)(%s)", group(orders), formatExprP(f, fmtPrecLowest), group(at))
 		}
 		if ast.IsListCall(e) {
 			return "[" + strings.Join(args, ", ") + "]"

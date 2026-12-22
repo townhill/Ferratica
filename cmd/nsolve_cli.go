@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"math/big"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -77,7 +79,7 @@ func nsolveRootText(r polynomial.NSolveRoot) string {
 }
 
 func init() {
-	c := newAlgebraCommand(`nsolve ["lhs = rhs"] [x]`, "Solve an equation for one unknown numerically",
+	c := newAlgebraCommand(`nsolve ["lhs = rhs"] [x]`, "Solve an equation for one unknown numerically, or a system with --vars",
 		`Finds roots as float64 numbers, for an equation that solve declines or whose exact solution
 is not wanted. An expression without "=" is solved as expression = 0. The equation may contain
 no symbol but the unknown.
@@ -123,10 +125,101 @@ exactly as many roots as the degree, pairwise separated by at least 1e-6 of the 
 modulus, each with a residual below 2^-190 of the size of the polynomial's terms there; a
 polynomial with a repeated root is declined. These are numerical checks at 256 bits, not a
 proved enclosure of each root. The roots are rounded to float64, real roots first, and
-"residual" is measured at the rounded numbers; "iterations" is absent.`,
-		2, 2, runNSolve)
-	c.Flags().String("start", "", "Starting value for Newton's iteration")
+"residual" is measured at the rounded numbers; "iterations" is absent.
+`+nsolveSystemHelp,
+		1, -1, func(cmd *cobra.Command, args []string, out *algebraJSON) error {
+			if cmd.Flags().Changed("vars") {
+				return nsolveSystemOp(cmd, args, out)
+			}
+			if len(args) != 2 {
+				return errAlgebraInput{fmt.Errorf("usage: %s %s", rootCmd.Name(), cmd.Use)}
+			}
+			return runNSolve(cmd, args, out)
+		})
+	c.Flags().String("vars", "", "The unknowns of a system, in order: x,y (every argument is then an equation)")
+	c.Flags().String("start", "", "Starting value for Newton's iteration; with --vars, one for each unknown: x=-1,y=-0.25")
 	c.Flags().String("interval", "", "Interval a,b with a sign change, for bisection")
+}
+
+// nsolveSystemHelp is the part of the long help of nsolve about --vars.
+const nsolveSystemHelp = `
+Systems. With --vars the arguments are all equations, as many as there are unknowns, and --start
+gives every unknown a starting value:
+  ferratica nsolve "x^2+4*x*y+y^2 = 4" "5*x^2-4*x*y+2*y^2 = 8" --vars x,y --start "x=-1,y=-0.25"
+  x = -1.3926212476455828, y = -0.3481553119113957
+A starting value is an expression with a real value, or a number such as 1e-9. (In an equation
+1e-9 means 1*e - 9: write 10^-9 there.)
+ONE solution is found, the one Newton's method reaches from this starting point. Other solutions
+may exist, real or complex: the result says nothing about them. Other starting points may lead
+to other solutions, and solve --vars lists all of them where it can.
+"solutions" is a list with one object, the value of every unknown as a string, as in
+solve --vars: [{"x": "-1.39...", "y": "-0.34..."}]; "variables" repeats the unknowns, "residual"
+is the largest |lhs - rhs| at the numbers printed, "method", "iterations" and "converged" are as
+for one equation, and there is no "roots".
+Newton's method for systems takes the symbolic partial derivatives (central differences where
+there are none, method "newton-finite-difference") and halves each step until the Euclidean
+norm of the residuals decreases, for at most 200 iterations. The point it stops at is printed
+only if every equation is exactly zero there, or if (1) the next Newton correction is below
+1e-12 of the size of the point and (2) one Newton step from each neighbour, one unknown moved
+by 1.5e-8 of that size, returns to within a hundredth of that distance, as it does around a
+solution where the matrix of partial derivatives is invertible. Otherwise the system is
+declined with status "unsupported" and the reason: no convergence, a point outside the domain, a
+singular matrix of partial derivatives (also at a multiple solution), or a different number of
+equations and unknowns. --interval is for one equation only.`
+
+// exponentNumber matches a decimal number with an exponent.
+var exponentNumber = regexp.MustCompile(`^\s*[+-]?(\d+\.?\d*|\.\d+)[eE][+-]?\d+\s*$`)
+
+// nsolveSystemOp is nsolve with --vars.
+func nsolveSystemOp(cmd *cobra.Command, args []string, out *algebraJSON) error {
+	vars, err := systemArgs(cmd, args) // linalg_cli.go
+	if err != nil {
+		return err
+	}
+	if cmd.Flags().Changed("interval") {
+		return badInput("--interval is for one equation: a system takes --start \"x=1,y=2\"")
+	}
+	if !cmd.Flags().Changed("start") {
+		return badInput("a system needs a starting point: --start \"x=1,y=2\" with a value for every unknown")
+	}
+	raw, _ := cmd.Flags().GetString("start")
+	start := map[string]string{}
+	for _, part := range splitTopLevelComma(raw) {
+		name, value, ok := strings.Cut(part, "=")
+		if name = strings.TrimSpace(name); !ok || needVar(name) != nil {
+			return badInput("--start takes a value for every unknown, as \"x=1,y=2\", got %q", raw)
+		}
+		if err := needExpr(value); err != nil {
+			return badInput("--start: %s: %v", name, err)
+		}
+		if _, twice := start[name]; twice {
+			return badInput("--start gives %s two values", name)
+		}
+		// In an expression 1e-9 is 1*e - 9. As a starting value it can only be meant as a number.
+		if exponentNumber.MatchString(value) {
+			v, err := strconv.ParseFloat(strings.TrimSpace(value), 64)
+			if err != nil {
+				return badInput("--start: %s: %v", name, err)
+			}
+			value = new(big.Rat).SetFloat64(v).RatString()
+		}
+		start[name] = value
+	}
+	res, err := polynomial.NSolveSystemStrings(args, vars, start)
+	if err != nil {
+		return numericOpError(err)
+	}
+	values, shown := make([]string, len(res.Values)), make([]string, len(res.Values))
+	for j, v := range res.Values {
+		values[j] = float64Text(v)
+		shown[j] = res.Variables[j] + " = " + values[j]
+	}
+	converged := true
+	out.Variables, out.Method = res.Variables, res.Method
+	out.Solutions = []orderedValues{{keys: res.Variables, values: values}}
+	out.Result, out.Text = matrixText([][]string{values}), strings.Join(shown, ", ")
+	out.numericJSON = &numericJSON{Residual: json.RawMessage(float64Text(res.Residual)), Converged: &converged, Iterations: &res.Iterations}
+	return nil
 }
 
 func runNSolve(cmd *cobra.Command, args []string, out *algebraJSON) error {

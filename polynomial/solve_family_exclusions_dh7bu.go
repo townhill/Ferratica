@@ -3,6 +3,7 @@ package polynomial
 import (
 	"fmt"
 	"math/big"
+	"slices"
 	"sort"
 	"strings"
 
@@ -34,11 +35,14 @@ import (
 // constant kernels) is left to the numeric check of verifyCandidate, which declines when a guard
 // vanishes at some samples of a family and not at others.
 
-// solveFamily is one accepted solution: its text, and the values of the integer parameter that
-// are excluded from it.
+// solveFamily is one accepted solution: its text, the values of the integer parameter that are
+// excluded from it, and where its members are real (solve_real_members.go): a range of the
+// parameter, or a condition with free symbols.
 type solveFamily struct {
-	text     string
-	excluded []*big.Int
+	text      string
+	excluded  []*big.Int
+	members   integerRange
+	realWhere string
 }
 
 type solveExclusionKind int
@@ -594,7 +598,7 @@ func (s *eqSolver) verifyFamilies(fText, variable, candidate string) ([]solveFam
 	}
 	var out []solveFamily
 	for _, f := range families {
-		keep, err := s.verifyCandidate(fText, variable, f.text, solveSampleParameters(f.excluded))
+		keep, err := s.verifyCandidate(fText, variable, f.text, solveSampleParameters(f.excluded), solveFarParameters(f))
 		if err != nil {
 			return nil, err
 		}
@@ -629,13 +633,36 @@ func solveSampleParameters(excluded []*big.Int) []float64 {
 	return out
 }
 
-// condition prints the excluded members: "n != 0", or "n != -1 and n != 2".
+// solveFarParameters returns values of the integer parameter further out, outside the excluded ones.
+func solveFarParameters(f solveFamily) []float64 {
+	var out []float64
+	for _, n := range []int64{-1, 2, 3, -3, 10, -10, 101, -101, 1009, -1009} {
+		if !slices.ContainsFunc(f.excluded, func(e *big.Int) bool { return e.Cmp(big.NewInt(n)) == 0 }) {
+			out = append(out, float64(n))
+		}
+	}
+	return out
+}
+
+// condition prints which members belong to the solution: "n != 0", or "n >= 0 and n != 2".
 func (f solveFamily) condition(param string) string {
 	sorted := append([]*big.Int{}, f.excluded...)
 	sort.Slice(sorted, func(a, b int) bool { return sorted[a].Cmp(sorted[b]) < 0 })
-	parts := make([]string, len(sorted))
-	for j, n := range sorted {
-		parts[j] = param + " != " + n.String()
+	var parts []string
+	if f.realWhere != "" {
+		parts = append(parts, f.realWhere)
+	}
+	if f.members.lo != nil && f.members.hi != nil && f.members.lo.Cmp(f.members.hi) == 0 {
+		return param + " = " + f.members.lo.String()
+	}
+	if f.members.lo != nil {
+		parts = append(parts, param+" >= "+f.members.lo.String())
+	}
+	if f.members.hi != nil {
+		parts = append(parts, param+" <= "+f.members.hi.String())
+	}
+	for _, n := range sorted {
+		parts = append(parts, param+" != "+n.String())
 	}
 	return strings.Join(parts, " and ")
 }

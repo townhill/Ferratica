@@ -119,14 +119,20 @@ func CesaroMeanString(termExpr, indexRaw, alphaExpr, upperExpr string) (string, 
 
 // FractionalIntegralString implements the normalized Riemann-Liouville
 // fractional integral I_alpha from Andrews-Askey B.3.2.
+//
+// tau is the integration variable of the answer: see integrationVariable for its name.
 func FractionalIntegralString(expr, timeVar, alphaExpr string, extras ...string) (string, error) {
 	timeVar = normalizeStandaloneVariable(timeVar, "t")
 	if len(extras) > 1 {
 		return "", fmt.Errorf("usage: fractional_integral(expr, t, alpha[, tau])")
 	}
-	tauVar := "tau"
+	tauGiven := ""
 	if len(extras) == 1 {
-		tauVar = normalizeStandaloneVariable(extras[0], "tau")
+		tauGiven = extras[0]
+	}
+	tauVar, err := integrationVariable("fractional_integral", tauGiven, timeVar, expr)
+	if err != nil {
+		return "", err
 	}
 	alpha, err := parseStandaloneRationalConstant(alphaExpr, "fractional integral alpha")
 	if err != nil {
@@ -140,15 +146,20 @@ func FractionalIntegralString(expr, timeVar, alphaExpr string, extras ...string)
 		return "", err
 	}
 	parsed = normalizeStandaloneExpr(parsed, timeVar)
-	if power, ok := matchOperatorPower(parsed, timeVar); ok && power.Cmp(big.NewRat(-1, 1)) > 0 {
+	if coeff, power, ok := matchOperatorPowerLaw(parsed, timeVar); ok && power.Cmp(big.NewRat(-1, 1)) > 0 {
 		total := new(big.Rat).Add(power, alpha)
-		coeff := gammaRatioText(
+		gammas := gammaRatioText(
 			[]*big.Rat{new(big.Rat).Add(power, big.NewRat(1, 1))},
 			[]*big.Rat{new(big.Rat).Add(total, big.NewRat(1, 1))},
 		)
 		result := powerTextForRational(timeVar, total)
-		if coeff != "1" {
-			result = multiplyStandaloneFactors(coeff, result)
+		if gammas != "1" {
+			result = multiplyStandaloneFactors(gammas, result)
+		}
+		// I_alpha is linear, so a constant input c gives c*I_alpha(1).
+		result = timesConstant(coeff, result)
+		if parsed.IsZero() {
+			result = "0"
 		}
 		return strings.Join([]string{
 			"source = Andrews-Askey Appendix B, fractional integral B.3.2 lines 27169-27178",

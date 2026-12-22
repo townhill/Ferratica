@@ -3,6 +3,7 @@ package polynomial
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"ferratica/parser"
 )
@@ -48,8 +49,8 @@ func TestParallelRischHeuristic_DeclinesRadicalFunctionTowers(t *testing.T) {
 		}
 
 		// Phase 4 must decline the radical-function field (never-hang contract).
-		if v, _, ok := tryParallelIntegratePhase4(rf, builder.Field); ok && v != nil && !v.IsZero() {
-			t.Fatalf("tryParallelIntegratePhase4(%q): expected the radical-function decline", tc.expr)
+		if v, _, ok := tryParallelIntegratePhase4(rf, builder.Field, time.Time{}); ok && v != nil && !v.IsZero() {
+			t.Fatalf("tryParallelIntegratePhase4(%q, time.Time{}): expected the radical-function decline", tc.expr)
 		}
 
 		// End-to-end the integrand must still integrate and verify via the dedicated routes.

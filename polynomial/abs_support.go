@@ -2,6 +2,7 @@ package polynomial
 
 import (
 	"ferratica/ast"
+	"math/big"
 	"strings"
 )
 
@@ -126,4 +127,58 @@ func simplifyAbsLikeASTArg(arg ast.Expr) ast.Expr {
 		return ast.NewCall("abs", cloneExprAST(cc.Re))
 	}
 	return complexModulusExpr(cc)
+}
+
+// absOfRadicalsAsRadicalsOfAbs writes |v^q| as |v|^q for a rational q (so |sqrt(v)| as |v|^(1/2)),
+// through products and quotients. It is exact on principal branches: |exp(q*Log v)| = exp(q*ln|v|).
+// The derivative rule D|u| = u*u'/|u| needs a real u, and sqrt(x) is imaginary for x < 0, where the
+// rule had the wrong sign (Ferratica-rfhiq).
+func absOfRadicalsAsRadicalsOfAbs(expr ast.Expr) ast.Expr {
+	if !containsAbsLikeCall(expr) {
+		return expr
+	}
+	return mapExprAST(expr, func(n ast.Expr) ast.Expr {
+		if !isAbsLikeCall(n) {
+			return n
+		}
+		if moved, ok := absThroughRadicals(n.(*ast.CallExpr).Args[0]); ok {
+			return moved
+		}
+		return n
+	})
+}
+
+// absThroughRadicals returns |arg| with the absolute value under every radical factor; ok is false
+// when arg has no radical factor.
+func absThroughRadicals(arg ast.Expr) (out ast.Expr, ok bool) {
+	abs := func(e ast.Expr) (ast.Expr, bool) {
+		if moved, ok := absThroughRadicals(e); ok {
+			return moved, true
+		}
+		return ast.NewCall("abs", e), false
+	}
+	switch n := arg.(type) {
+	case *ast.UnaryExpr:
+		return absThroughRadicals(n.Expr)
+	case *ast.CallExpr:
+		if n.Callee != nil && len(n.Args) == 1 && strings.EqualFold(n.Callee.Name, "sqrt") {
+			inner, _ := abs(n.Args[0])
+			return ast.NewPower(inner, ast.NewNumberLiteral(big.NewRat(1, 2))), true
+		}
+	case *ast.BinaryExpr:
+		switch n.Op {
+		case ast.BinaryMul, ast.BinaryDiv:
+			left, okLeft := abs(n.Left)
+			right, okRight := abs(n.Right)
+			return &ast.BinaryExpr{Op: n.Op, Left: left, Right: right}, okLeft || okRight
+		case ast.BinaryPow:
+			exponent, rational := evalNumericRat(n.Right)
+			if !rational || exponent == nil {
+				return nil, false
+			}
+			base, okBase := abs(n.Left)
+			return ast.NewPower(base, n.Right), okBase || !exponent.IsInt()
+		}
+	}
+	return nil, false
 }

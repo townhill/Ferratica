@@ -506,7 +506,20 @@ func spFromAST(e ast.Expr, g *spGens, kernels bool) (*spPoly, error) {
 			}
 			args[j] = s
 		}
-		i, err := g.intern(n.Callee.Name+"("+strings.Join(args, ", ")+")", false, true)
+		text := n.Callee.Name + "(" + strings.Join(args, ", ") + ")"
+		if ast.IsListCall(n) {
+			text = "[" + strings.Join(args, ", ") + "]"
+		}
+		if ast.IsDerivativeCall(n) {
+			if orders, _, _ := ast.DerivativeParts(n); len(orders) > 1 {
+				// Derivative(1, 0)(f)(x, y): the lists of orders and arguments print as groups.
+				group := func(list string) string {
+					return "(" + strings.TrimSuffix(strings.TrimPrefix(list, "["), "]") + ")"
+				}
+				text = n.Callee.Name + group(args[0]) + "(" + args[1] + ")" + group(args[2])
+			}
+		}
+		i, err := g.intern(text, false, true)
 		if err != nil {
 			return nil, err
 		}

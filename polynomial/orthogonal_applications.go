@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"math/big"
 	"strings"
+
+	"ferratica/ast"
 )
 
 func OrthogonalApplicationString(topic string) (string, error) {
@@ -172,6 +174,22 @@ func HermiteLinearizationString(mRaw, nRaw string) (string, error) {
 	}, "\n"), nil
 }
 
+// isSimpleGegenbauerParameter reports a name or a non-negative integer, which needs no parentheses
+// in 2*lambda, m+n+lambda or C_n^lambda.
+func isSimpleGegenbauerParameter(lam string) bool {
+	parsed, err := parseStandaloneExpr(lam)
+	if err != nil {
+		return false
+	}
+	switch n := parsed.(type) {
+	case *ast.Symbol:
+		return true
+	case *ast.NumberLiteral:
+		return n.Value != nil && n.Value.IsInt() && n.Value.Sign() >= 0
+	}
+	return false
+}
+
 func GegenbauerLinearizationString(mRaw, nRaw, lambda string) (string, error) {
 	mSym := strings.TrimSpace(mRaw)
 	nSym := strings.TrimSpace(nRaw)
@@ -185,9 +203,12 @@ func GegenbauerLinearizationString(mRaw, nRaw, lambda string) (string, error) {
 	if lam == "" {
 		lam = "lambda"
 	}
+	if !isSimpleGegenbauerParameter(lam) {
+		lam = "(" + lam + ")"
+	}
 	lines := []string{
 		"identity = C_m^" + lam + "(x) C_n^" + lam + "(x) = sum_{k=0}^{min(m,n)} a(k,m,n) C_{m+n-2k}^" + lam + "(x)",
-		"a(k,m,n) = ((m+n+" + lam + "-2k)*(" + lam + ")_k*(" + lam + ")_{m-k}*(" + lam + ")_{n-k}*(2" + lam + ")_{m+n-k})/((m+n+" + lam + "-k)*k!*(m-k)!*(n-k)!*(" + lam + ")_{m+n-k}) * (m+n-2k)!/(2" + lam + ")_{m+n-2k}",
+		"a(k,m,n) = ((m+n+" + lam + "-2k)*(" + lam + ")_k*(" + lam + ")_{m-k}*(" + lam + ")_{n-k}*(2*" + lam + ")_{m+n-k})/((m+n+" + lam + "-k)*k!*(m-k)!*(n-k)!*(" + lam + ")_{m+n-k}) * (m+n-2k)!/(2*" + lam + ")_{m+n-2k}",
 		"positivity = a(k,m,n) > 0 for lambda > 0",
 		"triple_integral_equivalence = linearization coefficients are equivalent to integrals of three orthogonal polynomials",
 	}

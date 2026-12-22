@@ -602,29 +602,7 @@ func (s *replSession) handleLine(input string) (quit bool) {
 			fmt.Println()
 		}
 		if req.HasBounds {
-			var result string
-			if req.EnableTrace {
-				result, err = polynomial.DefiniteIntegrateAliasStringWithTrace(req.Expr, req.VarName, req.Lower, req.Upper, tracer)
-			} else {
-				result, err = polynomial.DefiniteIntegrateAliasString(req.Expr, req.VarName, req.Lower, req.Upper)
-			}
-			if err != nil {
-				fmt.Printf("Error: %v\n\n", err)
-				return false
-			}
-			if s.outputSyntax == polynomial.OutputSyntaxLaTeX {
-				exprLaTeX := polynomial.FormatExpressionInlineLaTeX(req.Expr)
-				varLaTeX := polynomial.FormatExpressionInlineLaTeX(req.VarName)
-				lowerLaTeX := polynomial.FormatExpressionInlineLaTeX(req.Lower)
-				upperLaTeX := polynomial.FormatExpressionInlineLaTeX(req.Upper)
-				fmt.Printf("$\\int_{%s}^{%s} %s\\,d%s = %s$\n\n", lowerLaTeX, upperLaTeX, exprLaTeX, varLaTeX, polynomial.RenderIntegrationOutput(result, s.outputSyntax))
-				return false
-			}
-			if s.outputSyntax == polynomial.OutputSyntaxPNG {
-				fmt.Printf("Error: png output is not supported for definite integrals\n\n")
-				return false
-			}
-			fmt.Printf("∫_{%s}^{%s} %s d%s = %s\n\n", req.Lower, req.Upper, req.Expr, req.VarName, result)
+			printDefinite(req, s.outputSyntax, tracer)
 			return false
 		}
 		result, note, err := integrationAnswer(stepsRep, req.Expr, req.VarName, s.displayMode, s.outputSyntax, req.EnableTrace, tracer)
@@ -682,29 +660,7 @@ func (s *replSession) handleLine(input string) (quit bool) {
 	}
 
 	if req.HasBounds {
-		var result string
-		if req.EnableTrace {
-			result, err = polynomial.DefiniteIntegrateAliasStringWithTrace(req.Expr, req.VarName, req.Lower, req.Upper, tracer)
-		} else {
-			result, err = polynomial.DefiniteIntegrateAliasString(req.Expr, req.VarName, req.Lower, req.Upper)
-		}
-		if err != nil {
-			fmt.Printf("Error: %v\n\n", err)
-			return false
-		}
-		if s.outputSyntax == polynomial.OutputSyntaxLaTeX {
-			exprLaTeX := polynomial.FormatExpressionInlineLaTeX(req.Expr)
-			varLaTeX := polynomial.FormatExpressionInlineLaTeX(req.VarName)
-			lowerLaTeX := polynomial.FormatExpressionInlineLaTeX(req.Lower)
-			upperLaTeX := polynomial.FormatExpressionInlineLaTeX(req.Upper)
-			fmt.Printf("$\\int_{%s}^{%s} %s\\,d%s = %s$\n\n", lowerLaTeX, upperLaTeX, exprLaTeX, varLaTeX, polynomial.RenderIntegrationOutput(result, s.outputSyntax))
-			return false
-		}
-		if s.outputSyntax == polynomial.OutputSyntaxPNG {
-			fmt.Printf("Error: png output is not supported for definite integrals\n\n")
-			return false
-		}
-		fmt.Printf("∫_{%s}^{%s} %s d%s = %s\n\n", req.Lower, req.Upper, req.Expr, req.VarName, result)
+		printDefinite(req, s.outputSyntax, tracer)
 		return false
 	}
 
@@ -1200,35 +1156,8 @@ func dispatchStandalone(name string, args []string, outputSyntax polynomial.Outp
 		}
 		return fmt.Sprintf("%s(%s, %s): %s", name, args[0], args[1], res), true, nil
 
-	case "iterated_integral":
-		if len(args) < 4 || (len(args)-1)%3 != 0 {
-			return "", true, fmt.Errorf("usage: iterated_integral(expr, var1, a1, b1[, var2, a2, b2...])")
-		}
-		res, err := polynomial.IteratedIntegralString(args[0], args[1:]...)
-		if err != nil {
-			return "", true, err
-		}
-		return handledAssignmentRepl("iterated_integral("+strings.Join(args, ", ")+")", res, outputSyntax)
-
-	case "double_integral":
-		if len(args) != 7 {
-			return "", true, fmt.Errorf("usage: double_integral(expr, var1, a1, b1, var2, a2, b2)")
-		}
-		res, err := polynomial.DoubleIntegralString(args[0], args[1], args[2], args[3], args[4], args[5], args[6])
-		if err != nil {
-			return "", true, err
-		}
-		return handledAssignmentRepl("double_integral("+strings.Join(args, ", ")+")", res, outputSyntax)
-
-	case "triple_integral", "volume_integral":
-		if len(args) != 10 {
-			return "", true, fmt.Errorf("usage: %s(expr, var1, a1, b1, var2, a2, b2, var3, a3, b3)", name)
-		}
-		res, err := polynomial.TripleIntegralString(args[0], args[1], args[2], args[3], args[4], args[5], args[6], args[7], args[8], args[9])
-		if err != nil {
-			return "", true, err
-		}
-		return handledAssignmentRepl(name+"("+strings.Join(args, ", ")+")", res, outputSyntax)
+	case "iterated_integral", "double_integral", "triple_integral", "volume_integral":
+		return iteratedRepl(name, args, outputSyntax)
 
 	case "line_integral_scalar":
 		if len(args) != 6 {
@@ -3077,34 +3006,7 @@ func dispatchStandalone(name string, args []string, outputSyntax polynomial.Outp
 		return handledAssignmentRepl("curvature_diagnostics("+strings.Join(args, ", ")+")", res, outputSyntax)
 
 	case "defint":
-		if len(args) != 4 && len(args) != 5 {
-			return "", true, fmt.Errorf("usage: defint(expr, var, lower, upper[, trace])")
-		}
-		varName, err := parseStandaloneVariableRepl(args[1], "defint")
-		if err != nil {
-			return "", true, err
-		}
-		enableTrace := false
-		if len(args) == 5 {
-			if strings.TrimSpace(strings.ToLower(args[4])) != "trace" {
-				return "", true, fmt.Errorf("fifth defint argument must be 'trace'")
-			}
-			enableTrace = true
-		}
-		var tracer polynomial.Tracer
-		if enableTrace {
-			tracer = standaloneTracer(capture, true)
-		}
-		var res string
-		if enableTrace {
-			res, err = polynomial.DefiniteIntegrateStringWithTrace(args[0], varName, args[2], args[3], tracer)
-		} else {
-			res, err = polynomial.DefiniteIntegrateString(args[0], varName, args[2], args[3])
-		}
-		if err != nil {
-			return "", true, err
-		}
-		return handledAssignmentRepl("defint("+args[0]+", "+varName+", "+args[2]+", "+args[3]+")", res, outputSyntax)
+		return definiteRepl(args, outputSyntax, capture)
 
 	case "verify":
 		if len(args) != 3 {
@@ -13275,8 +13177,10 @@ func dispatchStandalone(name string, args []string, outputSyntax polynomial.Outp
 		if len(args) < 1 || len(args) > 3 {
 			return "", true, fmt.Errorf("usage: laplace(expr[, t[, s]])")
 		}
+		// An output variable left out is "": the library then takes the default name, or the
+		// first numbered one the input leaves unused (polynomial.LaplaceString).
 		timeVar := "t"
-		transformVar := "s"
+		transformVar := ""
 		if len(args) >= 2 {
 			var err error
 			timeVar, err = parseStandaloneVariableRepl(args[1], "laplace")
@@ -13309,7 +13213,7 @@ func dispatchStandalone(name string, args []string, outputSyntax polynomial.Outp
 			return "", true, fmt.Errorf("usage: %s(expr[, s[, t[, method]]])", name)
 		}
 		transformVar := "s"
-		timeVar := "t"
+		timeVar := ""
 		method := "auto"
 		if len(args) >= 2 {
 			var err error
@@ -13318,7 +13222,7 @@ func dispatchStandalone(name string, args []string, outputSyntax polynomial.Outp
 				return "", true, err
 			}
 		}
-		if len(args) == 3 {
+		if len(args) >= 3 {
 			var err error
 			timeVar, err = parseStandaloneVariableRepl(args[2], name)
 			if err != nil {
@@ -13349,9 +13253,10 @@ func dispatchStandalone(name string, args []string, outputSyntax polynomial.Outp
 		if len(args) < 3 || len(args) > 6 {
 			return "", true, fmt.Errorf("usage: laplace_solve_ode([a_n,...,a_0], forcing, initials[, t[, s[, y]]])")
 		}
+		// "" for s or y lets the solver take a name that the input leaves unused.
 		timeVar := "t"
-		transformVar := "s"
-		depName := "y"
+		transformVar := ""
+		depName := ""
 		if len(args) >= 4 {
 			var err error
 			timeVar, err = parseStandaloneVariableRepl(args[3], "laplace_solve_ode")
@@ -13393,7 +13298,7 @@ func dispatchStandalone(name string, args []string, outputSyntax polynomial.Outp
 		if !(len(args) == 2 || len(args) == 3 || len(args) == 4 || len(args) == 5) {
 			return "", true, fmt.Errorf("usage: transfer_function(num, den[, s]) or transfer_function(P1, Q1, P2, Q2[, s])")
 		}
-		transformVar := "s"
+		transformVar := ""
 		raws := args
 		if len(args) == 3 || len(args) == 5 {
 			var err error
@@ -13436,7 +13341,7 @@ func dispatchStandalone(name string, args []string, outputSyntax polynomial.Outp
 			return "", true, fmt.Errorf("usage: laplace_transform_derivative(expr[, s[, t[, n]]])")
 		}
 		transformVar := "s"
-		timeVar := "t"
+		timeVar := ""
 		orderExpr := "1"
 		if len(args) >= 2 {
 			var err error
@@ -13476,7 +13381,7 @@ func dispatchStandalone(name string, args []string, outputSyntax polynomial.Outp
 			return "", true, fmt.Errorf("usage: laplace_transform_integral(expr[, s[, t]])")
 		}
 		transformVar := "s"
-		timeVar := "t"
+		timeVar := ""
 		if len(args) >= 2 {
 			var err error
 			transformVar, err = parseStandaloneVariableRepl(args[1], "laplace_transform_integral")
@@ -13512,7 +13417,7 @@ func dispatchStandalone(name string, args []string, outputSyntax polynomial.Outp
 			return "", true, fmt.Errorf("usage: fourier(expr[, t[, w]])")
 		}
 		timeVar := "t"
-		freqVar := "w"
+		freqVar := ""
 		if len(args) >= 2 {
 			var err error
 			timeVar, err = parseStandaloneVariableRepl(args[1], "fourier")
@@ -13545,7 +13450,7 @@ func dispatchStandalone(name string, args []string, outputSyntax polynomial.Outp
 			return "", true, fmt.Errorf("usage: %s(expr[, w[, t[, method]]])", name)
 		}
 		freqVar := "w"
-		timeVar := "t"
+		timeVar := ""
 		method := "auto"
 		if len(args) >= 2 {
 			var err error
@@ -13554,7 +13459,7 @@ func dispatchStandalone(name string, args []string, outputSyntax polynomial.Outp
 				return "", true, err
 			}
 		}
-		if len(args) == 3 {
+		if len(args) >= 3 {
 			var err error
 			timeVar, err = parseStandaloneVariableRepl(args[2], name)
 			if err != nil {

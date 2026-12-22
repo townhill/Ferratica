@@ -88,8 +88,8 @@ func LipschitzCheckString(expr, lowerExpr, upperExpr string, optVar ...string) (
 	if err != nil {
 		return "", err
 	}
-	parsed = normalizeStandaloneExpr(parsed, variable)
 	continuityReason, ok := certifyRealContinuousOnInterval(parsed, variable, interval)
+	parsed = normalizeStandaloneExpr(parsed, variable)
 	if !ok {
 		return "", fmt.Errorf("lipschitz_check currently certifies only supported affine families on closed rational intervals")
 	}

@@ -514,7 +514,9 @@ func analyzeComplexDomainAndContinuity(expr ast.Expr, variable string) (complexR
 			continuity.add(restrictNonZero, sinhArg)
 			return domain, continuity, nil
 		case "arg", "log":
-			domain.add(restrictNonZero, arg)
+			if !isExponentialCall(arg) { // exp has no zeros
+				domain.add(restrictNonZero, arg)
+			}
 			continuity.add(restrictNotInNonPositiveRealAxis, arg)
 			return domain, continuity, nil
 		case "sqrt":
@@ -531,7 +533,7 @@ func analyzeComplexDomainAndContinuity(expr ast.Expr, variable string) (complexR
 
 func evaluateConditionExprAtPoint(expr ast.Expr, variable string, point ast.Expr) (*complexConstExpr, error) {
 	substituted := substituteSymbolAST(cloneExprAST(expr), variable, point)
-	substituted = normalizeStandaloneExpr(substituted, variable)
+	substituted = normalizeStandaloneExprMode(substituted, variable, true)
 	return evalStandaloneComplexConstExpr(substituted)
 }
 
@@ -628,7 +630,7 @@ func DomainString(expr, variable string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	parsed = normalizeStandaloneExpr(parsed, variable)
+	parsed = normalizeComplexFunctionExpr(parsed, variable)
 	domain, _, err := analyzeComplexDomainAndContinuity(parsed, variable)
 	if err != nil {
 		return "", err
@@ -642,7 +644,7 @@ func ContinuityString(expr, variable string, pointExpr ...string) (string, error
 	if err != nil {
 		return "", err
 	}
-	parsed = normalizeStandaloneExpr(parsed, variable)
+	parsed = normalizeComplexFunctionExpr(parsed, variable)
 	_, continuity, err := analyzeComplexDomainAndContinuity(parsed, variable)
 	if err != nil {
 		return "", err
@@ -665,5 +667,9 @@ func ContinuityString(expr, variable string, pointExpr ...string) (string, error
 	if ok {
 		return "true (continuous at " + formatStandaloneSetExpr(pointAST, variable) + ")", nil
 	}
-	return "false (violates " + violated + ")", nil
+	// The region is where continuity was certified; cos(sqrt(z)) is continuous beyond it.
+	if discontinuousAt(parsed, variable, pointAST) {
+		return "false (violates " + violated + ")", nil
+	}
+	return "", fmt.Errorf("continuity at %s is undecided: the point is outside the region where the function was certified continuous (%s)", formatStandaloneSetExpr(pointAST, variable), violated)
 }

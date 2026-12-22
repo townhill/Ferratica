@@ -58,6 +58,8 @@ const (
 	bigExpIntSeriesRadius = 2000.0
 	bigErfSeriesRadius    = 40.0
 	bigGammaSeriesRadius  = 500.0
+	// bigErfOneRadius: for a real x beyond it erf(x) is 1 or -1 to 256 bits, since erfc(x) < e^(-x^2).
+	bigErfOneRadius = 900.0
 	// bigAsymptoticRadius: from this modulus on, an asymptotic expansion in its exact sector is accurate
 	// to e^(-80), about 1e-35, of its leading factor.
 	bigAsymptoticRadius = 80.0
@@ -992,6 +994,9 @@ func (env *rsBigEnv) evalValueKernel(n *ast.CallExpr) (out rsBigDual, handled, o
 			}
 			return result(bigExpIntegral("ei", l, rsBigPrec))
 		case "erf":
+			if x, _ := z.re.Float64(); env.wideExp && z.im.Sign() == 0 && math.Abs(x) > bigErfOneRadius {
+				return result(bigCInt(rsBigPrec, int64(z.re.Sign())), true)
+			}
 			return result(bigErf(z, rsBigPrec, false))
 		case "erfc":
 			return result(bigErf(z, rsBigPrec, true))

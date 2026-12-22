@@ -36,6 +36,21 @@ func ODEClassifyString(odeExpr, depVarRaw, variable string) (string, error) {
 	return out, err
 }
 
+// dsolveReservedConstantIn reports the first symbol of expr whose name is one the solver gives
+// to an arbitrary constant (C1, C2, ...).
+func dsolveReservedConstantIn(expr ast.Expr) (string, bool) {
+	symbols, _, err := ExprSymbolsString(ast.Format(expr))
+	if err != nil {
+		return "", false
+	}
+	for _, s := range symbols {
+		if dsolveConstantName.MatchString(s) {
+			return s, true
+		}
+	}
+	return "", false
+}
+
 type dsolveContext struct {
 	Raw      string
 	Prepared string
@@ -54,6 +69,14 @@ func dsolveInternal(odeExpr, depVarRaw, variable string, classifyOnly bool) (str
 	residual, err := parseODEEquationToResidualAST(prepared, variable)
 	if err != nil {
 		return "", "", err
+	}
+	// A general solution names its arbitrary constants C1, C2, ... . An equation that already
+	// uses such a name would have its own symbol merged with the constant (y' = C1 came out as
+	// y = (x + 1)*C1), so it is declined here, for every caller that solves.
+	if !classifyOnly {
+		if name, ok := dsolveReservedConstantIn(residual); ok {
+			return "", "", fmt.Errorf("the equation uses the name %s, which the solution needs for an arbitrary constant", name)
+		}
 	}
 	ctx := dsolveContext{
 		Raw:      odeExpr,

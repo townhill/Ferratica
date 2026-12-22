@@ -326,3 +326,181 @@ func TestExprRationalInVariable(t *testing.T) {
 		}
 	}
 }
+
+// laplace(s*t) read s*t as a function of t with the parameter s, and wrote the answer in the
+// same s: s/s^2, printed as 1/s. The answer's variable is now the first numbered name the input
+// leaves unused, and the answer has the value it has when the parameter is called a.
+func TestLaplaceString_ParameterNamedLikeTheTransformVariable(t *testing.T) {
+	for _, form := range []string{
+		"P*t", "exp(-P*t)", "sin(P*t)", "t*cos(P*t)", "t^2*exp(-P*t)", "P^2 + P*exp(-3*t)",
+		"P*t*heaviside(t-2)", "P*abs(t-1)", "P*delta(t-1)", "P*sinh(2*t)*exp(-5*t)",
+	} {
+		control, err := LaplaceString(strings.ReplaceAll(form, "P", "a"), "t", "")
+		if err != nil {
+			t.Errorf("laplace of %q with the parameter a: %v", form, err)
+			continue
+		}
+		clash, err := LaplaceString(strings.ReplaceAll(form, "P", "s"), "t", "")
+		if err != nil {
+			t.Errorf("laplace of %q with the parameter s: %v", form, err)
+			continue
+		}
+		if names := identifiersIn(clash); !names["s1"] {
+			t.Errorf("laplace of %q with the parameter s is %q: no variable s1", form, clash)
+			continue
+		}
+		sameValueUnderRenaming(t, form, control, [2]string{"a", "s"}, clash, [2]string{"s", "s1"})
+
+		// The same with s1 taken too.
+		twice, err := LaplaceString("s1*("+strings.ReplaceAll(form, "P", "s")+")", "t", "")
+		if err != nil {
+			t.Errorf("laplace of s1*(%q) with the parameter s: %v", form, err)
+			continue
+		}
+		for _, at := range [][2]complex128{{3, 2}, {0.7, 1.9}} {
+			want := 5 * exTestValue(t, control, map[string]complex128{"a": at[0], "s": at[1]})
+			got := exTestValue(t, twice, map[string]complex128{"s": at[0], "s1": 5, "s2": at[1]})
+			if !exTestClose(got, want) {
+				t.Errorf("laplace of s1*(%q) with the parameter s: %q is %v, want %v", form, twice, got, want)
+			}
+		}
+	}
+	for _, tc := range []struct{ expr, timeVar, want string }{
+		{"s*y(t)", "t", "s*L_y(s1)"},
+		{"exp(-s)", "s", "1 / (s1 + 1)"}, // a function of s: the input's own variable is not reused
+	} {
+		if got, err := LaplaceString(tc.expr, tc.timeVar, ""); err != nil || got != tc.want {
+			t.Errorf("laplace of %q in %s: got %q, %v; want %q", tc.expr, tc.timeVar, got, err, tc.want)
+		}
+	}
+}
+
+func TestLaplaceString_GivenTransformVariable(t *testing.T) {
+	for _, tc := range []struct{ expr, timeVar, transformVar string }{
+		{"s*t", "t", "s"},
+		{"exp(-s*t)", "t", "s"},
+		{"p*sin(t)", "t", "p"},
+		{"s(t)", "t", "s"},
+		{"t", "t", "t"},
+		{"t", "t", "2s"},
+	} {
+		got, err := LaplaceString(tc.expr, tc.timeVar, tc.transformVar)
+		if err == nil {
+			t.Errorf("laplace of %q in %s with the variable %s: got %q, want an error", tc.expr, tc.timeVar, tc.transformVar, got)
+		}
+	}
+	// Without a clash the name that is given is kept, and no name is the same as s.
+	if got, err := LaplaceString("a*t", "t", "p"); err != nil || got != "a/p^2" {
+		t.Errorf("laplace of a*t with the variable p: got %q, %v", got, err)
+	}
+	for _, expr := range []string{"exp(2*t)", "a*t", "t^2*exp(-a*t)", "y(t)", "t*heaviside(t-2)"} {
+		named, err1 := LaplaceString(expr, "t", "s")
+		plain, err2 := LaplaceString(expr, "", "")
+		if err1 != nil || err2 != nil || named != plain {
+			t.Errorf("laplace of %q: %q (%v) with s given, %q (%v) without", expr, named, err1, plain, err2)
+		}
+	}
+}
+
+// inverse_laplace(t*F(s)) read t as a parameter and answered in the same t: t*sin(t) for
+// t/(s^2+1).
+func TestInverseLaplaceString_ParameterNamedLikeTheTimeVariable(t *testing.T) {
+	for _, method := range []string{"auto", "residue"} {
+		for _, form := range []string{"P*(1/(s^2+1))", "P*(1/((s+1)*(s+2)))", "P*(2/s^3) + P^2*(1/(s+4))", "P*(s/(s^2+4))"} {
+			control, err := InverseLaplaceMethodString(strings.ReplaceAll(form, "P", "a"), "s", "", method)
+			if err != nil {
+				t.Errorf("inverse_laplace (%s) of %q with the parameter a: %v", method, form, err)
+				continue
+			}
+			clash, err := InverseLaplaceMethodString(strings.ReplaceAll(form, "P", "t"), "s", "", method)
+			if err != nil {
+				t.Errorf("inverse_laplace (%s) of %q with the parameter t: %v", method, form, err)
+				continue
+			}
+			if names := identifiersIn(clash); !names["t1"] {
+				t.Errorf("inverse_laplace (%s) of %q with the parameter t is %q: no variable t1", method, form, clash)
+				continue
+			}
+			sameValueUnderRenaming(t, method+" "+form, control, [2]string{"a", "t"}, clash, [2]string{"t", "t1"})
+		}
+	}
+	for _, tc := range []struct{ expr, want string }{
+		{"t*exp(-2*s)*(1/s^2)", "u(t1 - 2)*t*(t1 - 2)"}, // was u(t - 2)*(t - 2)^2
+		{"t*L_y(s)", "t*y(t1)"},
+	} {
+		if got, err := InverseLaplaceString(tc.expr, "s", ""); err != nil || TidyDisplayString(got) != tc.want {
+			t.Errorf("inverse_laplace of %q: got %q, %v; want %q", tc.expr, TidyDisplayString(got), err, tc.want)
+		}
+	}
+}
+
+func TestInverseLaplaceString_GivenTimeVariable(t *testing.T) {
+	for _, tc := range []struct{ expr, transformVar, timeVar string }{
+		{"t*(1/(s^2+1))", "s", "t"},
+		{"x*L_y(s)", "s", "x"},
+		{"1/s", "s", "s"},
+	} {
+		for _, method := range []string{"auto", "residue"} {
+			got, err := InverseLaplaceMethodString(tc.expr, tc.transformVar, tc.timeVar, method)
+			if err == nil {
+				t.Errorf("inverse_laplace (%s) of %q with the time variable %s: got %q, want an error", method, tc.expr, tc.timeVar, got)
+			}
+		}
+	}
+	for _, method := range []string{"auto", "residue"} {
+		if got, err := InverseLaplaceMethodString("1/(s^2+1)", "s", "x", method); err != nil || TidyDisplayString(got) != "sin(x)" {
+			t.Errorf("inverse_laplace (%s) of 1/(s^2+1) in x: got %q, %v", method, got, err)
+		}
+		named, err1 := InverseLaplaceMethodString("a*(1/((s+1)*(s+2)))", "s", "t", method)
+		plain, err2 := InverseLaplaceMethodString("a*(1/((s+1)*(s+2)))", "", "", method)
+		if err1 != nil || err2 != nil || named != plain {
+			t.Errorf("inverse_laplace (%s): %q (%v) with t given, %q (%v) without", method, named, err1, plain, err2)
+		}
+	}
+}
+
+func TestLaplaceTransformOperators_TimeVariable(t *testing.T) {
+	derivative := func(expr, timeVar string) (string, error) {
+		return LaplaceTransformDerivativeOperatorString(expr, "s", timeVar, "1")
+	}
+	second := func(expr, timeVar string) (string, error) {
+		return LaplaceTransformDerivativeOperatorString(expr, "s", timeVar, "2")
+	}
+	integral := func(expr, timeVar string) (string, error) {
+		return LaplaceTransformIntegralOperatorString(expr, "s", timeVar)
+	}
+	for name, op := range map[string]func(string, string) (string, error){"derivative": derivative, "second derivative": second, "integral": integral} {
+		for _, form := range []string{"P*(1/(s^2+1))", "P*(1/((s+1)*(s+2)))", "P^2*(1/(s+4))"} {
+			control, err := op(strings.ReplaceAll(form, "P", "a"), "")
+			if err != nil {
+				t.Errorf("%s of %q with the parameter a: %v", name, form, err)
+				continue
+			}
+			clash, err := op(strings.ReplaceAll(form, "P", "t"), "")
+			if err != nil {
+				t.Errorf("%s of %q with the parameter t: %v", name, form, err)
+				continue
+			}
+			sameValueUnderRenaming(t, name+" "+form, control, [2]string{"a", "t"}, clash, [2]string{"t", "t1"})
+			if got, err := op(strings.ReplaceAll(form, "P", "t"), "t"); err == nil {
+				t.Errorf("%s of %q with the parameter t and the time variable t: got %q, want an error", name, form, got)
+			}
+			named, err1 := op(strings.ReplaceAll(form, "P", "a"), "t")
+			if err1 != nil || named != control {
+				t.Errorf("%s of %q: %q (%v) with t given, %q without", name, form, named, err1, control)
+			}
+		}
+	}
+}
+
+func TestLaplacePeriodicString_TheTwoVariablesDiffer(t *testing.T) {
+	for _, tc := range [][4]string{{"1", "s", "s", "2"}, {"t", "t", "t", "2"}, {"q", "t", "t", "p"}} {
+		got, err := LaplacePeriodicString(tc[0], tc[1], tc[2], tc[3])
+		if err == nil || !strings.Contains(err.Error(), "are both "+tc[1]) {
+			t.Errorf("laplace_periodic(%s, %s, %s, %s): got %q, %v; want an error that both variables are %s", tc[0], tc[1], tc[2], tc[3], got, err, tc[1])
+		}
+	}
+	if got, err := LaplacePeriodicString("1", "t", "s", "p"); err != nil || got != "1/s" {
+		t.Errorf("laplace_periodic(1, t, s, p): got %q, %v", got, err)
+	}
+}

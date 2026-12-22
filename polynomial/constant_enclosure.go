@@ -65,6 +65,8 @@ type ivCtx struct {
 	work int
 	ln2  *fiv
 	pi   *fiv
+	// box gives symbols a range of values instead of a number (boxEnclosure in definite_critical.go).
+	box map[string]fiv
 }
 
 func (c *ivCtx) fail(why string) { panic(ivAbort{why}) }
@@ -516,6 +518,9 @@ func (c *ivCtx) eval(expr ast.Expr, env map[string]*big.Rat) fiv {
 		}
 		if q, ok := env[n.Name]; ok {
 			return c.fromRat(q)
+		}
+		if iv, ok := c.box[n.Name]; ok {
+			return iv
 		}
 		switch strings.ToLower(n.Name) {
 		case "pi":

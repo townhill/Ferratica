@@ -146,7 +146,7 @@ func TestExecuteStandaloneCommandRepl_SelbergIntegrals(t *testing.T) {
 		"selberg_anderson_data()":               {"Anderson continuous proof", "finite-field character sums"},
 		"jacobi_discriminant(3, alpha, beta)":   {"Jacobi polynomial discriminant", "2^(6)"},
 		"laguerre_discriminant(3, alpha)":       {"Laguerre polynomial discriminant", "(alpha + 3)^(2)"},
-		"hermite_discriminant(3)":               {"Hermite polynomial discriminant", "1/(2^(12))"},
+		"hermite_discriminant(3)":               {"Hermite polynomial discriminant", "1/(2^(3))"},
 		"stieltjes_jacobi_equilibrium(3, p, q)": {"jacobi_discriminant = jacobi_discriminant(n, alpha, beta)"},
 	} {
 		out, handled, err = executeStandaloneCommandRepl(input, polynomial.OutputSyntaxText)
@@ -374,7 +374,7 @@ func TestExecuteStandaloneCommandRepl_GaloisCommands(t *testing.T) {
 	if !handled {
 		t.Fatalf("expected is_solvable_by_radicals command to be handled")
 	}
-	if !strings.Contains(out, "false") || !strings.Contains(out, "S4") {
+	if !strings.Contains(out, "true") || !strings.Contains(out, "S4") {
 		t.Fatalf("unexpected is_solvable_by_radicals output: %q", out)
 	}
 }
@@ -5360,5 +5360,152 @@ func TestExecuteStandaloneCommandRepl_VerifyInconclusiveIsNotFalse(t *testing.T)
 	}
 	if strings.HasPrefix(out, "verify = false") || strings.HasPrefix(out, "verify = true") || strings.HasPrefix(out, "verify = skipped") {
 		t.Fatalf("an undecidable record must print inconclusive, got %q", out)
+	}
+}
+
+// A symbol that a command adds to its answer (the variable of a characteristic polynomial, a
+// transform or integration variable, the name of the unknown) is one the input does not use.
+// These are the answers that were wrong when the input used the default name.
+func TestExecuteStandaloneCommandRepl_MadeUpSymbolsAvoidTheInput(t *testing.T) {
+	for _, tc := range []struct {
+		command string
+		want    []string
+	}{
+		{"matrix_charpoly([[lambda,2],[3,4]])", []string{"= (4 - lambda1)*lambda + lambda1^2 - 4*lambda1 - 6"}},
+		{"matrix_charpoly([[lambda,2],[3,4]], x)", []string{"= (4 - x)*lambda + x^2 - 4*x - 6"}},
+		{"laplace_solve_ode([1,1], s, [0])", []string{"forcing_transform = (s)/(s1)", "solution = int((s)*(exp(tau - t)), tau, 0, t)"}},
+		{"laplace_solve_ode([1,1], y, [0])", []string{"equation = diff(y1(t), t) + y1(t) = y"}},
+		{"laplace_solve_ode([1,1], s, [0], t, p)", []string{"forcing_transform = (s)/(p)"}},
+		{"volterra_solve(exp(-tau), s*t, t)", []string{"laplace_forcing = s/s1^2", "transform_solution = U(s1) = "}},
+		{"volterra_solve(exp(-tau), u*t, t)", []string{"equation = u1(t) = u*t + ", "transform_solution = U1(s) = "}},
+		{"abel_solve(s*t, t)", []string{"laplace_forcing = s/s1^2", "solution = 1/pi*diff(int((s*tau)/(sqrt((t - tau))), tau, 0, t), t)"}},
+		{"abel_solve(tau*t, t)", []string{"solution = 1/pi*diff(int((tau*tau1)/(sqrt((t - tau1))), tau1, 0, t), t)"}},
+		{"wiener_hopf(exp(-abs(t)), w*exp(-t^2), t)", []string{"fourier_forcing = sqrt(pi)*w*exp((-1/4)*w1^2)"}},
+		{"fourier_conv(w*exp(-x^2), exp(-x^2), x)", []string{"left_transform = sqrt(pi)*w*exp((-1/4)*w1^2)"}},
+		{"fourier_conv(tau*exp(-x^2), exp(-x^2), x)", []string{"convolution = int((tau*exp(-((sigma^2))))*(exp(-(((x-sigma)^2)))), sigma, -inf, inf)"}},
+		{"fourier_conv(f(x), g(x), x)", []string{"closed_form = conv(f(tau), g(x), tau, x)"}},
+		{"pde_solve_fourier(wave, a, xi*sin(x), x, t, cos(x))", []string{"*int(cos(u), u, x - (a)*t, x + (a)*t)"}},
+		{"pde_solve_fourier(heat, a, tau*exp(-x^2), x, t)", []string{"*int((tau*exp(-((u^2))))*("}},
+		{"pde_solve_fourier(wave, c+1, sin(x), x, t, cos(x))", []string{"equation = u_tt = ((c+1)^2)*u_xx", "sin(x+(c+1)*t)"}},
+		{"abel_integral(tau*exp(t), t)", []string{"= int((1/sqrt(t-tau1))*(tau*exp(tau1)), tau1, 0, t)"}},
+		{"abel_integral(3, t)", []string{"= 3*((Gamma(1/2))/(Gamma(3/2))*(sqrt(t)))"}},
+		{"inverse_abel(exp(t), t)", []string{"= 1/pi*diff(int((exp(tau))/(sqrt((t - tau))), tau, 0, t), t)"}},
+		{"volterra_convolution(3, t, t)", []string{"= 3*("}},
+		{"fractional_integral(tau*exp(t), t, 1/2)", []string{"(tau*exp(tau1)), tau1, 0, t)"}},
+		{"inverse_fourier(F_y(w)*F_z(w))", []string{"= conv(y(tau), z(t), tau, t)"}},
+		// With no clash the names are the documented ones.
+		{"matrix_charpoly([[1,2],[3,4]])", []string{"= lambda^2 - 5*lambda - 2"}},
+		{"laplace_solve_ode([1,1], 1, [0])", []string{"transform_solution = (1)/(s)/(s + 1)", "solution = 1 - (exp((-1)*t))"}},
+		{"laplace_solve_ode([1,1], 1, [0], t, s, y)", []string{"equation = diff(y(t), t) + y(t) = 1", "solution = 1 - (exp((-1)*t))"}},
+		{"volterra_solve(exp(-v), t, t, first, p, v)", []string{"transform_solution = U(p) = (p + 1)/p^2", "solution = 1 + t"}},
+	} {
+		out, handled, err := executeStandaloneCommandRepl(tc.command, polynomial.OutputSyntaxText)
+		if err != nil || !handled {
+			t.Errorf("%s: handled = %v, error %v", tc.command, handled, err)
+			continue
+		}
+		for _, want := range tc.want {
+			if !strings.Contains(out, want) {
+				t.Errorf("%s: output does not contain %q:\n%s", tc.command, want, out)
+			}
+		}
+	}
+
+	// A name that is given is not changed, so one the input already uses is an error; and an
+	// input with no single reading is declined with the reason.
+	for _, tc := range []struct{ command, want string }{
+		{"matrix_charpoly([[x,2],[3,4]], x)", "already contains the symbol x"},
+		{"laplace_solve_ode([1,1], s, [0], t, s)", "already uses s"},
+		{"laplace_solve_ode([1,1], y, [0], t, s, y)", "already uses y"},
+		{"volterra_solve(exp(-tau), s*t, t, second, s)", "already uses s"},
+		{"volterra_solve(exp(-t), 1, t)", "must not contain t"},
+		{"volterra_solve(0, t, t, first)", "the kernel is zero"},
+		{"volterra_convolution(exp(-tau), tau*exp(t), t)", "the function of t contains it too"},
+		{"abel_solve(q*t, t, 1/2, q)", "already uses q"},
+		{"abel_integral(q*exp(t), t, 1/2, q)", "already uses q"},
+		{"inverse_abel(q*exp(t), t, 1/2, q)", "already uses q"},
+		{"fractional_integral(q*exp(t), t, 1/2, q)", "already uses q"},
+		{"fourier_conv(q*exp(-x^2), exp(-x^2), x, q)", "already uses q"},
+		{"wiener_hopf(exp(-abs(t)), w*exp(-t^2), t, w)", "already uses w"},
+		{"pde_solve_fourier(wave, x, sin(x), x, t, cos(x))", "a must be constant"},
+		{"pde_solve_fourier(heat, 0, exp(-x^2), x, t)", "a must not be zero"},
+	} {
+		out, _, err := executeStandaloneCommandRepl(tc.command, polynomial.OutputSyntaxText)
+		if err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s = %q, %v, want an error that contains %q", tc.command, out, err, tc.want)
+		}
+	}
+}
+
+// The transform commands read their input as a function of one variable and answer in another.
+// A parameter of the input may carry the default name of the answer's variable: laplace(s*t)
+// printed 1/s, fourier(w*exp(-t^2)) mixed the two w, and hilbert(x/(t^2+1)) was declined. The
+// answer is now in the first numbered name that is unused, a name the user gives is refused
+// when the input has it, and nothing changes without a clash.
+func TestExecuteStandaloneCommandRepl_TransformVariablesAvoidTheInput(t *testing.T) {
+	for _, tc := range []struct{ command, want string }{
+		{"laplace(s*t)", "laplace(s*t) = s/s1^2"},
+		{"laplace(s*t, t)", "laplace(s*t, t) = s/s1^2"},
+		{"laplace(exp(-s*t))", "= 1 / (s + s1)"},
+		{"laplace(s*y(t))", "= s*L_y(s1)"},
+		{"laplace(s*t, t, p)", "laplace(s*t, t, p) = s/p^2"},
+		{"inverse_laplace(t*(1/(s^2+1)))", "inverse_laplace(t*(1/(s^2+1))) = t*sin(t1)"},
+		{"ilaplace(t*(1/(s^2+1)), s)", "ilaplace(t*(1/(s^2+1)), s) = t*sin(t1)"},
+		{"laplace_transform_derivative(t*(1/(s^2+1)))", "= -(t1*(t*sin(t1)))"},
+		{"laplace_transform_integral(t*(1/(s^2+1)))", "= ((t*sin(t1)))/(t1)"},
+		{"transfer_function([s], [1,3,2])", "transfer_function = s/(s1^2 + 3*s1 + 2)"},
+		{"transfer_function([1], [1,3,2], t)", "unit_step_response = -(exp((-1)*t1)) + (1/2)*(exp((-2)*t1)) + (1/2)*(1)"},
+		{"transfer_function([1], [1,1], [1], [1,t])", "feedback_path = 1/(s + t)"},
+		{"fourier(w*exp(-t^2))", "fourier(w*exp(-t^2)) = sqrt(pi)*w*exp((-1/4)*w1^2)"},
+		{"fourier(w*y(t))", "= w*F_y(w1)"},
+		{"inverse_fourier(t*exp(-w^2))", "= t*1/(2*sqrt(pi))*exp(-((t1^2))/4)"},
+		{"ifourier(t*F_y(w))", "ifourier(t*F_y(w)) = t*y(t1)"},
+		{"inverse_fourier(tau*F_y(w)*F_z(w))", "= tau*conv(y(sigma), z(t), sigma, t)"},
+		{"hilbert(x/(t^2+1))", "hilbert(x/(t^2+1)) = -x*x1/(x1^2 + 1)"},
+		{"hilbert(1/(x^2+1), x)", "hilbert(1/(x^2+1), x) = -x1/(x1^2 + 1)"},
+		// With a method as the fourth argument the time variable was ignored and the answer
+		// came out in t.
+		{"inverse_laplace(1/(s^2+1), s, x, residue)", "inverse_laplace(1/(s^2+1), s, x, residue) = sin(x)"},
+		{"inverse_fourier(4/(w^2 + 4), w, x, residue)", "inverse_fourier(4/(w^2 + 4), w, x, residue) = exp(-(2)*abs(x))"},
+		// With no clash the variables are the documented ones.
+		{"laplace(exp(2*t), t, s)", "laplace(exp(2*t), t, s) = 1 / (s - 2)"},
+		{"laplace(t^2)", "laplace(t^2) = 2/s^3"},
+		{"laplace(a*t)", "laplace(a*t) = a/s^2"},
+		{"inverse_laplace(1/(s^2+1))", "inverse_laplace(1/(s^2+1)) = sin(t)"},
+		{"laplace_transform_derivative(1/(s^2+1))", "= -(t*(sin(1*t)))"},
+		{"laplace_transform_integral(1/(s^2+1))", "= ((sin(1*t)))/(t)"},
+		{"transfer_function([1], [1,3,2])", "unit_step_response = -(exp((-1)*t)) + (1/2)*(exp((-2)*t)) + (1/2)*(1)"},
+		{"fourier(exp(-t^2))", "fourier(exp(-t^2)) = sqrt(pi/(1))*exp(-(w^2)/(4*(1)))"},
+		{"inverse_fourier(4/(w^2 + 4))", "inverse_fourier(4/(w^2 + 4)) = exp(-(2)*abs(t))"},
+		{"hilbert(1/(t^2+1))", "hilbert(1/(t^2+1)) = -x/(x^2 + 1)"},
+	} {
+		out, handled, err := executeStandaloneCommandRepl(tc.command, polynomial.OutputSyntaxText)
+		if err != nil || !handled {
+			t.Errorf("%s: handled = %v, error %v", tc.command, handled, err)
+			continue
+		}
+		if !strings.Contains(out, tc.want) {
+			t.Errorf("%s: output does not contain %q:\n%s", tc.command, tc.want, out)
+		}
+	}
+	for _, tc := range []struct{ command, want string }{
+		{"laplace(s*t, t, s)", "the input already uses s"},
+		{"laplace(t, t, t)", "the input already uses t"},
+		{"inverse_laplace(t*(1/(s^2+1)), s, t)", "the input already uses t"},
+		{"ilaplace(t*(1/(s^2+1)), s, t, residue)", "the input already uses t"},
+		{"laplace_transform_derivative(t*(1/(s^2+1)), s, t)", "the input already uses t"},
+		{"laplace_transform_integral(t*(1/(s^2+1)), s, t)", "the input already uses t"},
+		{"transfer_function([s], [1,3,2], s)", "the input already uses s"},
+		{"transfer_function([1], [1,1], [1], [1,p], p)", "the input already uses p"},
+		{"fourier(w*exp(-t^2), t, w)", "the input already uses w"},
+		{"inverse_fourier(t*exp(-w^2), w, t)", "the input already uses t"},
+		{"ifourier(t*exp(-w^2), w, t, residue)", "the input already uses t"},
+		{"hilbert(x/(t^2+1), t, x)", "already contains the transform variable x"},
+		{"laplace_periodic(1, s, s, 2)", "are both s"},
+	} {
+		out, handled, err := executeStandaloneCommandRepl(tc.command, polynomial.OutputSyntaxText)
+		if !handled || err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: handled = %v, output %q, error %v; want an error that says %q", tc.command, handled, out, err, tc.want)
+		}
 	}
 }

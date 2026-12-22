@@ -19,7 +19,7 @@ import (
 // (pp.164-170). Lemmas 1.7 and 1.8 (p.123) give the order of a derivative. PART3_INVESTIGATION.md
 // §6 records the print slips and the false "if and only if" of p.165; neither is relied on here.
 //
-// WHAT THIS FILE AND mixed_risch_equation_infinity.go DO.
+// METHOD (Ferratica-a0n0w and Ferratica-4a55h).
 //
 //  1. Setup (newMixedRischProblem): the tower is exactly x, θ, y; θ is a certified monomial over
 //     Q(x); y^n = a with a ∈ k[θ] and a squarefree layer of a of multiplicity prime to n, which
@@ -33,8 +33,11 @@ import (
 //  3. The denominator E of p.162 (denominatorBound): n_P from Prop 3.3 at the normal places, q
 //     from Prop 3.4 at θ = 0 in the exponential case.
 //  4. The equation (R_2), Z' + (f − E'/E)·Z = E·g, solved for Z = Σ q_i·y^i, q_i ∈ k[θ], by the
-//     recursion at the infinite place (mixed_risch_equation_infinity.go), with every equation
-//     over k solved through the parametric Risch equation so that the whole family is kept.
+//     recursion at infinity (mixed_risch_equation_infinity.go). At multiple places
+//     mixed_risch_principal_parts.go solves (S) by simultaneous Puiseux expansion and
+//     CRT reconstruction. mixed_risch_fibre.go checks the leading equations at zero
+//     and infinity in the residue fields. mixed_risch_rational_system.go solves the
+//     parametric equations there in power-basis coordinates over Q(x).
 //  5. The family is substituted into (R_2) and the constants are solved (the repair of p.165).
 //  6. z = Z/E is verified by exact substitution with the field's own derivation.
 //
@@ -54,15 +57,11 @@ import (
 // Declined.
 //
 // SCOPE (CLAUDE.md §7, Ferratica-a0n0w). Proofs are declined, never guessed, when:
-//   - There are several infinite places, W(1/F) is not negative and neither exponential reduction applies. The complete version
-//     expands at every infinite place (system (S), p.164), which needs the residue fields
-//     k(lc(a)^(1/n)) and the Risch and integration oracles over them.
 //   - When f has higher poles or the resultant cannot be formed, Prop 3.3(iii) needs the positive integers
 //     among the values τ_p(f), i.e. the roots of the residue polynomial (Prop 2.6), outside the simple-pole calculation. Totally ramified places where the exact order shows ν_p(f) > −r are
 //     handled (this covers f = c·y', the hyperexponential case).
-//   - (exponential) the factorization over Q or the Puiseux constant terms needed
-//     for the normalized traces in Prop 3.4(iii) cannot be certified.
-//   - a μ of Defs 3.1-3.2 is not decided, or a parametric Risch equation over k is not complete.
+//   - A residue factor, Puiseux coefficient or rational differential system bound
+//     cannot be certified, or a parametric equation did not return its full family.
 //   - the pole order of Z at infinity, or the number of free constants, exceeds the budget.
 // In each case the complete version is Bronstein's algorithm with the oracles over every finite
 // algebraic extension of k (his Theorem 2 induction).
@@ -156,7 +155,6 @@ func SolveMixedRischEquation(f, g *AlgebraicFunction, D *polynomial.DiffOperator
 // mixedRischProblem is one equation with its checked setting.
 type mixedRischProblem struct {
 	base     *globalAlgebraicPartProblem
-	shell    *mixedExpProblem // carries x, η' and Q(x) for the μ routines
 	cv       *mrCurve
 	fAF, gAF *AlgebraicFunction
 	f, g     mrElem
@@ -243,7 +241,6 @@ func newMixedRischProblem(f, g *AlgebraicFunction, D *polynomial.DiffOperator, f
 	}
 	aRF = aRF.Simplify()
 	p := &mixedRischProblem{base: base, fAF: f, gAF: g}
-	p.shell = &mixedExpProblem{globalAlgebraicPartProblem: base, x: x, etaPrime: etaPrime, baseField: baseField}
 	p.cv = &mrCurve{
 		n: base.n, d: base.radicand.Degree(), x: x, theta: base.theta, isExp: kind == polynomial.ExtensionExp,
 		a: aRF, lam: D.DerivRationalFunc(aRF).Div(aRF.Mul(polynomial.NewRationalFuncFromInt(base.n))).Simplify(),

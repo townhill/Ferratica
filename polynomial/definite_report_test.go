@@ -38,8 +38,10 @@ func TestDefiniteIntegrateStringUnchangedByReport(t *testing.T) {
 	if got, err := DefiniteIntegrateString("x^n", "x", "0", "1"); err != nil || got != "1/((n+1))" {
 		t.Errorf("x^n on [0, 1]: %q, %v", got, err)
 	}
-	if _, err := DefiniteIntegrateReport("x^n", "x", "0", "1"); err == nil || !strings.Contains(err.Error(), "n > -1") {
-		t.Errorf("x^n on [0, 1]: the report must decline an unguarded exponent, got %v", err)
+	// The report states the condition that the string API leaves out.
+	if report, err := DefiniteIntegrateReport("x^n", "x", "0", "1"); err != nil || report.Value != "1/(n + 1)" ||
+		strings.Join(report.Conditions, ", ") != "n > -1" || report.Method != DefiniteMethodFTCLimits {
+		t.Errorf("x^n on [0, 1]: %+v, %v, want 1/(n + 1) for n > -1", report, err)
 	}
 	if report, err := DefiniteIntegrateReport("x^(-1/2)", "x", "0", "1"); err != nil || report.Method != DefiniteMethodCuratedFamily {
 		t.Errorf("x^(-1/2) on [0, 1]: %+v, %v", report, err)
@@ -119,8 +121,12 @@ func TestDefiniteNumericalVetoes(t *testing.T) {
 	if definiteEndpointValuesRefute("(1/3)*x^3", "x", lower, upper, "3") || !definiteEndpointValuesRefute("(1/3)*x^3", "x", lower, upper, "7/3") {
 		t.Error("the endpoint check is wrong on x^3/3 between -1 and 2")
 	}
-	// arcsin at its branch point has no value in the evaluator: nothing is concluded.
-	if definiteEndpointValuesRefute("arcsin(x)", "x", lower, one, "17") {
+	// arcsin has values at its branch points +-1, so the difference pi is checked.
+	if definiteEndpointValuesRefute("arcsin(x)", "x", lower, one, "pi") || !definiteEndpointValuesRefute("arcsin(x)", "x", lower, one, "17") {
+		t.Error("the endpoint check is wrong on arcsin between -1 and 1")
+	}
+	// arctanh is infinite at 1: nothing is concluded.
+	if definiteEndpointValuesRefute("arctanh(x)", "x", lower, one, "17") {
 		t.Error("the endpoint check concludes something where the antiderivative has no value")
 	}
 }

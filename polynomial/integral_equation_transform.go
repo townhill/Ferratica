@@ -18,12 +18,17 @@ import (
 // The kernel is supplied as a function of the lag variable. The optional kind is
 // "second" (default) for u(t)=f(t)+∫_0^t k(t-tau)u(tau)d tau and "first" for
 // f(t)=∫_0^t k(t-tau)u(tau)d tau.
+//
+// The lag variable tau is part of how the input is read (lagKernelInputError). The transform
+// variable s and the names u, U of the unknown and its transform are added by the answer, so
+// they are taken from what the input leaves unused (madeUpSymbol, unknownFunctionNames).
 func VolterraSolveString(kernelExpr, forcingExpr, timeVar string, extras ...string) (string, error) {
 	timeVar = normalizeStandaloneVariable(timeVar, "t")
-	opts, err := parseVolterraSolveExtras(timeVar, extras...)
+	opts, err := parseVolterraSolveExtras(timeVar, kernelExpr, forcingExpr, extras...)
 	if err != nil {
 		return "", err
 	}
+	u, bigU := opts.unknown, opts.unknownTransform
 
 	kernelAST, err := parseIntegralEquationExpr(kernelExpr, opts.tauVar)
 	if err != nil {
@@ -51,7 +56,10 @@ func VolterraSolveString(kernelExpr, forcingExpr, timeVar string, extras ...stri
 	var transformSolution string
 	switch opts.kind {
 	case "first":
-		transformEquation = forcingTransform + " = (" + kernelTransform + ")*U(" + opts.transformVar + ")"
+		if laplaceTextIsZero(kernelTransform, opts.transformVar) {
+			return "", fmt.Errorf("volterra_solve: the kernel is zero, so the equation of the first kind determines no solution")
+		}
+		transformEquation = forcingTransform + " = (" + kernelTransform + ")*" + bigU + "(" + opts.transformVar + ")"
 		transformSolution, err = quotientStandaloneStrings(forcingTransform, kernelTransform, opts.transformVar)
 		if err != nil {
 			return "", err
@@ -61,7 +69,10 @@ func VolterraSolveString(kernelExpr, forcingExpr, timeVar string, extras ...stri
 		if derr != nil {
 			return "", derr
 		}
-		transformEquation = "U(" + opts.transformVar + ") = " + forcingTransform + " + (" + kernelTransform + ")*U(" + opts.transformVar + ")"
+		if laplaceTextIsZero(denominator, opts.transformVar) {
+			return "", fmt.Errorf("volterra_solve: the transform of the kernel is 1, so the equation of the second kind determines no solution")
+		}
+		transformEquation = bigU + "(" + opts.transformVar + ") = " + forcingTransform + " + (" + kernelTransform + ")*" + bigU + "(" + opts.transformVar + ")"
 		transformSolution, err = quotientStandaloneStrings(forcingTransform, denominator, opts.transformVar)
 		if err != nil {
 			return "", err
@@ -75,9 +86,9 @@ func VolterraSolveString(kernelExpr, forcingExpr, timeVar string, extras ...stri
 		solution = "inverse_laplace(" + transformSolution + ", " + opts.transformVar + ", " + timeVar + ")"
 	}
 
-	equation := "u(" + timeVar + ") = " + forcingText + " + int((" + lagText + ")*u(" + opts.tauVar + "), " + opts.tauVar + ", 0, " + timeVar + ")"
+	equation := u + "(" + timeVar + ") = " + forcingText + " + int((" + lagText + ")*" + u + "(" + opts.tauVar + "), " + opts.tauVar + ", 0, " + timeVar + ")"
 	if opts.kind == "first" {
-		equation = forcingText + " = int((" + lagText + ")*u(" + opts.tauVar + "), " + opts.tauVar + ", 0, " + timeVar + ")"
+		equation = forcingText + " = int((" + lagText + ")*" + u + "(" + opts.tauVar + "), " + opts.tauVar + ", 0, " + timeVar + ")"
 	}
 
 	lines := []string{
@@ -88,7 +99,7 @@ func VolterraSolveString(kernelExpr, forcingExpr, timeVar string, extras ...stri
 		"laplace_forcing = " + forcingTransform,
 		"laplace_kernel = " + kernelTransform,
 		"transform_equation = " + transformEquation,
-		"transform_solution = U(" + opts.transformVar + ") = " + transformSolution,
+		"transform_solution = " + bigU + "(" + opts.transformVar + ") = " + transformSolution,
 		"solution = " + solution,
 	}
 	return strings.Join(lines, "\n"), nil
@@ -99,12 +110,18 @@ func VolterraSolveString(kernelExpr, forcingExpr, timeVar string, extras ...stri
 // Usage:
 //
 //	abel_solve(forcing, t[, alpha[, tau[, s]]])
+//
+// The integration variable tau, the transform variable s and the names u, U of the unknown and
+// its transform are added by the answer, so they are taken from what the forcing leaves unused
+// (integrationVariable, madeUpSymbol, unknownFunctionNames). The solution is the inversion
+// formula of InverseAbelString.
 func AbelSolveString(forcingExpr, timeVar string, extras ...string) (string, error) {
 	timeVar = normalizeStandaloneVariable(timeVar, "t")
-	opts, err := parseAbelSolveExtras(timeVar, extras...)
+	opts, err := parseAbelSolveExtras(timeVar, forcingExpr, extras...)
 	if err != nil {
 		return "", err
 	}
+	u, bigU := opts.unknown, opts.unknownTransform
 
 	forcingAST, err := parseIntegralEquationExpr(forcingExpr, timeVar)
 	if err != nil {
@@ -126,19 +143,19 @@ func AbelSolveString(forcingExpr, timeVar string, extras ...string) (string, err
 		return "", err
 	}
 
-	solution, err := InverseAbelString(forcingExpr, timeVar, opts.alpha.RatString(), opts.tauVar)
+	solution, err := fractionalAbelInverseExpr(forcingExpr, timeVar, opts.tauVar, opts.alpha)
 	if err != nil {
 		return "", err
 	}
 
 	lines := []string{
-		"equation = " + forcingText + " = int((" + abelKernel + ")*u(" + opts.tauVar + "), " + opts.tauVar + ", 0, " + timeVar + ")",
+		"equation = " + forcingText + " = int((" + abelKernel + ")*" + u + "(" + opts.tauVar + "), " + opts.tauVar + ", 0, " + timeVar + ")",
 		"alpha = " + opts.alpha.RatString(),
 		"kernel = " + kernelText,
 		"laplace_forcing = " + forcingTransform,
 		"laplace_kernel = " + kernelTransform,
-		"transform_equation = " + forcingTransform + " = (" + kernelTransform + ")*U(" + opts.transformVar + ")",
-		"transform_solution = U(" + opts.transformVar + ") = " + transformSolution,
+		"transform_equation = " + forcingTransform + " = (" + kernelTransform + ")*" + bigU + "(" + opts.transformVar + ")",
+		"transform_solution = " + bigU + "(" + opts.transformVar + ") = " + transformSolution,
 		"solution = " + solution,
 	}
 	return strings.Join(lines, "\n"), nil
@@ -151,12 +168,20 @@ func AbelSolveString(forcingExpr, timeVar string, extras ...string) (string, err
 // Usage:
 //
 //	wiener_hopf(kernel, forcing, t[, w])
+//
+// The frequency variable w, the integration variable tau of the displayed equation and the names
+// u, U of the unknown and its transform are added by the answer, so they are taken from what the
+// kernel and the forcing leave unused (madeUpSymbol, unknownFunctionNames).
 func WienerHopfString(kernelExpr, forcingExpr, timeVar string, extras ...string) (string, error) {
 	timeVar = normalizeStandaloneVariable(timeVar, "t")
-	freqVar, err := parseWienerHopfExtras(timeVar, extras...)
+	used := identifiersIn(kernelExpr, forcingExpr)
+	used[timeVar] = true
+	freqVar, err := parseWienerHopfExtras(timeVar, used, extras...)
 	if err != nil {
 		return "", err
 	}
+	tauVar := firstUnusedSymbol(used, "tau")
+	u, bigU := unknownFunctionNames(used)
 
 	kernelAST, err := parseIntegralEquationExpr(kernelExpr, timeVar)
 	if err != nil {
@@ -169,7 +194,7 @@ func WienerHopfString(kernelExpr, forcingExpr, timeVar string, extras ...string)
 
 	kernelText := formatRawStandaloneExpr(kernelAST, timeVar)
 	forcingText := formatRawStandaloneExpr(forcingAST, timeVar)
-	lagText := lagKernelDisplay(kernelAST, timeVar, timeVar, "tau")
+	lagText := lagKernelDisplay(kernelAST, timeVar, timeVar, tauVar)
 
 	forcingTransform, err := fourierIntegralEquationTransformAST(forcingAST, timeVar, freqVar)
 	if err != nil {
@@ -178,6 +203,9 @@ func WienerHopfString(kernelExpr, forcingExpr, timeVar string, extras ...string)
 	kernelTransform, err := fourierIntegralEquationTransformAST(kernelAST, timeVar, freqVar)
 	if err != nil {
 		return "", err
+	}
+	if laplaceTextIsZero(kernelTransform, freqVar) {
+		return "", fmt.Errorf("wiener_hopf: the kernel is zero, so the equation determines no solution")
 	}
 	transformSolution, err := quotientStandaloneStrings(forcingTransform, kernelTransform, freqVar)
 	if err != nil {
@@ -190,18 +218,18 @@ func WienerHopfString(kernelExpr, forcingExpr, timeVar string, extras ...string)
 	}
 
 	lines := []string{
-		"equation = " + forcingText + " = int((" + lagText + ")*u(tau), tau, -inf, inf)",
+		"equation = " + forcingText + " = int((" + lagText + ")*" + u + "(" + tauVar + "), " + tauVar + ", -inf, inf)",
 		"kernel = " + kernelText,
 		"forcing = " + forcingText,
 		"fourier_convention = F(" + freqVar + ") = int(f(" + timeVar + ")*exp(-i*" + freqVar + "*" + timeVar + "), " + timeVar + ", -inf, inf)",
 		"fourier_forcing = " + forcingTransform,
 		"fourier_kernel = " + kernelTransform,
-		"transform_equation = " + forcingTransform + " = (" + kernelTransform + ")*U(" + freqVar + ")",
-		"transform_solution = U(" + freqVar + ") = " + transformSolution,
+		"transform_equation = " + forcingTransform + " = (" + kernelTransform + ")*" + bigU + "(" + freqVar + ")",
+		"transform_solution = " + bigU + "(" + freqVar + ") = " + transformSolution,
 		"solution = " + solution,
 		"half_line_status = not_solved_formal_setup_only",
 		"half_line_reason = certified Wiener-Hopf factorization and Hardy plus/minus split are not implemented",
-		"half_line_factorization_required = H_-(" + freqVar + ") + G_+(" + freqVar + ") = K(" + freqVar + ")*U(" + freqVar + ")",
+		"half_line_factorization_required = H_-(" + freqVar + ") + G_+(" + freqVar + ") = K(" + freqVar + ")*" + bigU + "(" + freqVar + ")",
 		"kernel_split_required = K(" + freqVar + ") = K_-(" + freqVar + ")/K_+(" + freqVar + ")",
 		"hardy_split_required = K_+(" + freqVar + ")*H_-(" + freqVar + ") = P_+(" + freqVar + ") + Q_-(" + freqVar + ")",
 		"half_line_solution_returned = false",
@@ -210,22 +238,37 @@ func WienerHopfString(kernelExpr, forcingExpr, timeVar string, extras ...string)
 }
 
 type volterraSolveOptions struct {
-	kind         string
-	transformVar string
-	tauVar       string
+	kind             string
+	transformVar     string
+	tauVar           string
+	unknown          string
+	unknownTransform string
 }
 
 type abelSolveOptions struct {
-	alpha        *big.Rat
-	transformVar string
-	tauVar       string
+	alpha            *big.Rat
+	transformVar     string
+	tauVar           string
+	unknown          string
+	unknownTransform string
 }
 
-func parseVolterraSolveExtras(timeVar string, extras ...string) (*volterraSolveOptions, error) {
+// unknownFunctionNames returns the names of an unknown function and of its transform: u and U,
+// or the first of u1 and U1, u2 and U2, ... of which used holds neither. Both are added to used.
+// With a parameter u in the input, u(t) = u*t + ... would mean two things by one letter.
+func unknownFunctionNames(used map[string]bool) (string, string) {
+	lower, upper := "u", "U"
+	for k := 1; used[lower] || used[upper]; k++ {
+		lower, upper = fmt.Sprintf("u%d", k), fmt.Sprintf("U%d", k)
+	}
+	used[lower], used[upper] = true, true
+	return lower, upper
+}
+
+func parseVolterraSolveExtras(timeVar, kernelExpr, forcingExpr string, extras ...string) (*volterraSolveOptions, error) {
 	opts := &volterraSolveOptions{
-		kind:         "second",
-		transformVar: "s",
-		tauVar:       "tau",
+		kind:   "second",
+		tauVar: "tau",
 	}
 	if len(extras) > 3 {
 		return nil, fmt.Errorf("usage: volterra_solve(kernel, forcing, t[, kind[, s[, tau]]])")
@@ -238,8 +281,9 @@ func parseVolterraSolveExtras(timeVar string, extras ...string) (*volterraSolveO
 			start = 1
 		}
 	}
+	transformGiven := ""
 	if len(extras) > start {
-		opts.transformVar = normalizeStandaloneVariable(extras[start], "s")
+		transformGiven = strings.TrimSpace(extras[start])
 	}
 	if len(extras) > start+1 {
 		opts.tauVar = normalizeStandaloneVariable(extras[start+1], "tau")
@@ -247,56 +291,77 @@ func parseVolterraSolveExtras(timeVar string, extras ...string) (*volterraSolveO
 	if len(extras) > start+2 {
 		return nil, fmt.Errorf("usage: volterra_solve(kernel, forcing, t[, kind[, s[, tau]]])")
 	}
-	if opts.tauVar == timeVar {
-		return nil, fmt.Errorf("volterra_solve requires distinct time and lag variables")
+	if err := lagKernelInputError("volterra_solve", kernelExpr, forcingExpr, timeVar, opts.tauVar); err != nil {
+		return nil, err
 	}
-	if opts.transformVar == timeVar || opts.transformVar == opts.tauVar {
+	if transformGiven == timeVar || transformGiven == opts.tauVar {
 		return nil, fmt.Errorf("volterra_solve requires distinct transform, time, and lag variables")
 	}
+	used := identifiersIn(kernelExpr, forcingExpr)
+	used[timeVar], used[opts.tauVar] = true, true
+	var err error
+	if opts.transformVar, err = madeUpSymbol("volterra_solve", "transform variable", transformGiven, used, "s"); err != nil {
+		return nil, err
+	}
+	opts.unknown, opts.unknownTransform = unknownFunctionNames(used)
 	return opts, nil
 }
 
-func parseAbelSolveExtras(timeVar string, extras ...string) (*abelSolveOptions, error) {
-	alpha, tauVar, err := parseFractionalOperatorArgs(extras[:integralEquationMinInt(len(extras), 2)]...)
+func parseAbelSolveExtras(timeVar, forcingExpr string, extras ...string) (*abelSolveOptions, error) {
+	alpha, tauGiven, err := parseFractionalOperatorArgs(extras[:integralEquationMinInt(len(extras), 2)]...)
 	if err != nil {
 		return nil, fmt.Errorf("usage: abel_solve(forcing, t[, alpha[, tau[, s]]]): %w", err)
 	}
-	opts := &abelSolveOptions{
-		alpha:        alpha,
-		transformVar: "s",
-		tauVar:       tauVar,
-	}
+	opts := &abelSolveOptions{alpha: alpha}
+	transformGiven := ""
 	switch len(extras) {
 	case 0, 1, 2:
 	case 3:
-		opts.transformVar = normalizeStandaloneVariable(extras[2], "s")
+		transformGiven = strings.TrimSpace(extras[2])
 	default:
 		return nil, fmt.Errorf("usage: abel_solve(forcing, t[, alpha[, tau[, s]]])")
 	}
 	if opts.alpha.Sign() <= 0 || opts.alpha.Cmp(big.NewRat(1, 1)) >= 0 {
 		return nil, fmt.Errorf("abel_solve requires 0 < alpha < 1")
 	}
-	if opts.tauVar == timeVar {
+	if tauGiven == timeVar {
 		return nil, fmt.Errorf("abel_solve requires distinct time and lag variables")
 	}
-	if opts.transformVar == timeVar || opts.transformVar == opts.tauVar {
+	if transformGiven != "" && (transformGiven == timeVar || transformGiven == tauGiven) {
 		return nil, fmt.Errorf("abel_solve requires distinct transform, time, and lag variables")
 	}
+	used := identifiersIn(forcingExpr)
+	used[timeVar] = true
+	// A transform variable that is given is set aside first, so that a default tau avoids it.
+	if transformGiven != "" {
+		if opts.transformVar, err = madeUpSymbol("abel_solve", "transform variable", transformGiven, used, "s"); err != nil {
+			return nil, err
+		}
+	}
+	if opts.tauVar, err = madeUpSymbol("abel_solve", "integration variable", tauGiven, used, "tau"); err != nil {
+		return nil, err
+	}
+	if transformGiven == "" {
+		opts.transformVar = firstUnusedSymbol(used, "s")
+	}
+	opts.unknown, opts.unknownTransform = unknownFunctionNames(used)
 	return opts, nil
 }
 
-func parseWienerHopfExtras(timeVar string, extras ...string) (string, error) {
+// parseWienerHopfExtras settles the frequency variable: w, or the first of w1, w2, ... that used
+// does not hold, unless one is given.
+func parseWienerHopfExtras(timeVar string, used map[string]bool, extras ...string) (string, error) {
 	if len(extras) > 1 {
 		return "", fmt.Errorf("usage: wiener_hopf(kernel, forcing, t[, w])")
 	}
-	freqVar := "w"
+	given := ""
 	if len(extras) == 1 {
-		freqVar = normalizeStandaloneVariable(extras[0], "w")
+		given = strings.TrimSpace(extras[0])
 	}
-	if freqVar == timeVar {
+	if given == timeVar {
 		return "", fmt.Errorf("wiener_hopf requires distinct time and frequency variables")
 	}
-	return freqVar, nil
+	return madeUpSymbol("wiener_hopf", "frequency variable", given, used, "w")
 }
 
 func parseIntegralEquationExpr(raw, variable string) (ast.Expr, error) {

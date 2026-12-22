@@ -241,9 +241,7 @@ func TestDSolveBernoulliWithCoefficientOnDerivative(t *testing.T) {
 		t.Errorf("t*y' + y = t^2*y^2: singular %v, valid where %v; want y = 0 and t != 0", got.Singular, got.ValidWhere)
 	}
 	// With a condition, the solution that satisfies it: the family member, or y = 0.
-	if got := dsolveExplicit(t, "t*y' + y = t^2*y^2", ODECondition{0, "1", "1"}); got.Solutions[0] != "(-1)/(t^2 - 2*t)" {
-		t.Errorf("y(1) = 1: %+v", got)
-	}
+	opsAgree(t, dsolveExplicit(t, "t*y' + y = t^2*y^2", ODECondition{0, "1", "1"}).Solutions[0], "(-1)/(t^2 - 2*t)", dsolveTestPoints...)
 	if got := dsolveExplicit(t, "t*y' + y = t^2*y^2", ODECondition{0, "1", "0"}); got.Solutions[0] != "0" {
 		t.Errorf("y(1) = 0: %+v", got)
 	}

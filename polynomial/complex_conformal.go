@@ -2,11 +2,15 @@ package polynomial
 
 import (
 	"ferratica/ast"
+	"errors"
 	"fmt"
 	"math"
 	"math/big"
 	"strings"
 )
+
+// errPathFunctionCall declines a call that is not of one argument, or has no name.
+var errPathFunctionCall = errors.New("unsupported path function call")
 
 type parametricComplexDerivative struct {
 	reAST ast.Expr
@@ -68,9 +72,11 @@ func formatStandaloneComplexExpr(cc *complexConstExpr) string {
 
 func evaluateComplexExprAtASTPoint(expr, point ast.Expr, variable string) (*complexConstExpr, string, error) {
 	substituted := substituteSymbolAST(cloneExprAST(expr), variable, point)
-	substituted = normalizeStandaloneExpr(substituted, variable)
-	cc, err := evalStandaloneComplexConstExpr(substituted)
+	cc, err := evalStandaloneComplexConstExpr(normalizeStandaloneExprMode(cloneExprAST(substituted), variable, true))
 	if err != nil {
+		return nil, "", err
+	}
+	if err := checkedComplexConstant(substituted, cc); err != nil {
 		return nil, "", err
 	}
 	cc = collapseStandaloneComplexConstExpr(cc)
@@ -134,8 +140,13 @@ func differentiateParametricComplexExpr(pathExpr, parameter string) (*parametric
 // integration routes and the verifier (verifyByStandaloneDerivativeASTFallback) that differentiate
 // here too still decline such a power: enabling the rule for them changes which integrals they
 // handle and certify, which only a RUBI run can judge.
+//
+// complexAbs differentiates |u| for a u that need not be real (abs_derivative.go), and re, im and
+// conjugate. Without it D|u| = u*u'/|u|, which holds where u is real; the integration routes keep that
+// rule, because they compare derivatives where the logarithms and roots inside |u| are real.
 type standaloneRealDiff struct {
 	generalPower bool
+	complexAbs   bool
 }
 
 func differentiateStandaloneRealAST(expr ast.Expr, variable string) (ast.Expr, error) {
@@ -229,10 +240,17 @@ func (d standaloneRealDiff) binary(expr *ast.BinaryExpr, variable string) (ast.E
 
 func (d standaloneRealDiff) call(expr *ast.CallExpr, variable string) (ast.Expr, error) {
 	if expr == nil || expr.Callee == nil {
-		return nil, fmt.Errorf("unsupported path function call")
+		return nil, errPathFunctionCall
 	}
 	if !containsVariable(expr, variable) {
 		return zeroExprAST(), nil
+	}
+	if d.complexAbs && !isAbsLikeCall(expr) && !isComplexPartCall(expr) {
+		for _, arg := range expr.Args {
+			if needsRealVariableRules(arg, variable) {
+				return d.callOverRealVariableRules(expr, variable)
+			}
+		}
 	}
 	if deriv, ok, err := slaterSpecialDerivativeAST(expr, variable, d.diff); ok {
 		if err != nil {
@@ -255,7 +273,7 @@ func (d standaloneRealDiff) call(expr *ast.CallExpr, variable string) (ast.Expr,
 		}
 	}
 	if len(expr.Args) != 1 {
-		return nil, fmt.Errorf("unsupported path function call")
+		return nil, errPathFunctionCall
 	}
 	arg := expr.Args[0]
 	argDeriv, err := d.diff(arg, variable)
@@ -282,7 +300,15 @@ func (d standaloneRealDiff) call(expr *ast.CallExpr, variable string) (ast.Expr,
 		outer = ast.NewDiv(ast.NewNumberLiteral(big.NewRat(1, 1)), cloneExprAST(arg))
 	case "sqrt":
 		outer = ast.NewDiv(ast.NewNumberLiteral(big.NewRat(1, 1)), ast.NewMul(ast.NewNumberLiteral(big.NewRat(2, 1)), ast.NewCall("sqrt", cloneExprAST(arg))))
+	case "re", "im", "conjugate", "conj":
+		if !d.complexAbs {
+			return nil, fmt.Errorf("unsupported path function %s", expr.Callee.Name)
+		}
+		return complexPartDerivativeAST(lower, argDeriv, variable), nil
 	case "abs", "modulus":
+		if d.complexAbs {
+			return absDerivativeAST(arg, argDeriv, variable), nil
+		}
 		outer = ast.NewDiv(cloneExprAST(arg), ast.NewCall("abs", cloneExprAST(arg)))
 	case "sgn", "sign":
 		return distributionalSignDerivativeAST(arg, argDeriv, variable)
@@ -459,8 +485,7 @@ func ImageTangentString(mapExpr, pathExpr, mapVar, parameter, pointExpr string) 
 	if err != nil {
 		return "", err
 	}
-	fDerivAST = normalizeStandaloneExpr(fDerivAST, mapVar)
-	imageScale, imageScaleText, err := evaluateComplexExprAtASTPoint(fDerivAST, complexExprToAST(pathVal), mapVar)
+	imageScale, imageScaleText, err := evaluateComplexExprAtASTPoint(logExpOnSheetOf(fDerivAST, mapVar, complexExprToAST(pathVal)), complexExprToAST(pathVal), mapVar)
 	if err != nil {
 		return "", err
 	}
@@ -518,7 +543,7 @@ func IsConformalString(expr, variable, pointExpr string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	parsed = normalizeStandaloneExpr(parsed, variable)
+	parsed = normalizeComplexFunctionExpr(parsed, variable)
 	analysis, err := analyzeComplexHolomorphic(parsed, variable)
 	if err != nil {
 		return "", err
@@ -542,7 +567,11 @@ func IsConformalString(expr, variable, pointExpr string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	value, valueText, err := evaluateComplexExprAtPoint(deriv, variable, pointExpr)
+	derivAST, err := parseStandaloneExpr(deriv)
+	if err != nil {
+		return "", err
+	}
+	value, valueText, err := evaluateComplexExprAtASTPoint(logExpOnSheetOf(derivAST, variable, pointAST), pointAST, variable)
 	if err != nil {
 		return "", err
 	}

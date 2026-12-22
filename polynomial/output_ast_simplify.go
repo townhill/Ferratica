@@ -344,10 +344,11 @@ func simplifyBinaryNode(op ast.BinaryOp, left, right ast.Expr) ast.Expr {
 // nestedPowerMergeIsExact reports whether (a^m)^n = a^(m*n) for every real value of the symbols of
 // a, with principal branches z^w = exp(w Log z). Corless-Jeffrey, The Unwinding Number, SIGSAM
 // Bulletin 30(2) (1996), Theorem 5(c), pp.30-31: (z^v)^w = z^(vw) exp(2*pi*i*w*K(v ln z)). The
-// factor is 1 for an integer w (exp(2*pi*i*w*K) = 1), when |v| <= 1 so that v*Arg z stays in
+// factor is 1 for an integer w (exp(2*pi*i*w*K) = 1), when -1 < v <= 1 so that v*Arg z stays in
 // (-pi, pi] (v = 1/2: sqrt(sqrt(z)) = z^(1/4)), and when a is a positive real (K = 0). It is not 1
-// for (x^2)^(1/2) = |x| or (x^4)^(2/5) = |x|^(8/5), which differ from x and x^(8/5) for x < 0
-// (Ferratica-64obz).
+// for v = -1, where -Arg z = -pi leaves the strip: (z^(-1))^(1/2) = -z^(-1/2) for z < 0
+// (Ferratica-lh86t). Nor is it 1 for (x^2)^(1/2) = |x| or (x^4)^(2/5) = |x|^(8/5), which
+// differ from x and x^(8/5) for x < 0 (Ferratica-64obz).
 func nestedPowerMergeIsExact(base ast.Expr, m, n *big.Rat) bool {
 	if n.IsInt() {
 		return true

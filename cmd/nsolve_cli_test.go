@@ -186,3 +186,90 @@ func TestNSolveCLIHelp(t *testing.T) {
 		}
 	}
 }
+
+// systemOutput is the JSON object of nsolve --vars: solutions has the shape of solve --vars.
+type systemOutput struct {
+	Status     string              `json:"status"`
+	Result     string              `json:"result"`
+	Error      string              `json:"error"`
+	Solutions  []map[string]string `json:"solutions"`
+	Variables  []string            `json:"variables"`
+	Method     string              `json:"method"`
+	Iterations *int                `json:"iterations"`
+	Residual   *float64            `json:"residual"`
+	Converged  *bool               `json:"converged"`
+}
+
+func runNSolveSystem(t *testing.T, args ...string) (systemOutput, linalgRun) {
+	t.Helper()
+	run := runLinalgJSON(t, append([]string{"nsolve"}, args...)...)
+	var out systemOutput
+	if err := json.Unmarshal([]byte(run.raw), &out); err != nil {
+		t.Fatalf("%v: %v\n%s", args, err, run.raw)
+	}
+	return out, run
+}
+
+// Example 2.49 from two starting points leads to two solutions.
+func TestNSolveCLISystem(t *testing.T) {
+	const eq1, eq2 = "x^2+4*x*y+y^2 = 4", "5*x^2-4*x*y+2*y^2 = 8"
+	for _, tc := range []struct{ start, x, y string }{
+		{"x=-1,y=-0.25", "-1.3926212476455828", "-0.3481553119113957"},
+		{"x=0.1,y=2.5", "0", "2"},
+	} {
+		out, run := runNSolveSystem(t, eq1, eq2, "--vars", "x,y", "--start", tc.start)
+		if run.err != nil || out.Status != "ok" || len(out.Solutions) != 1 || out.Solutions[0]["x"] != tc.x || out.Solutions[0]["y"] != tc.y ||
+			strings.Join(out.Variables, ",") != "x,y" || out.Method != "newton" || out.Iterations == nil || out.Residual == nil ||
+			*out.Residual > 1e-14 || out.Converged == nil || !*out.Converged || strings.Contains(run.raw, `"roots"`) {
+			t.Errorf("from %s: %s (%v)", tc.start, run.raw, run.err)
+		}
+		if out.Result != "[["+tc.x+", "+tc.y+"]]" {
+			t.Errorf("from %s: result %q", tc.start, out.Result)
+		}
+		if text := runNumericText(t, "nsolve", eq1, eq2, "--vars", "x,y", "--start", tc.start); text != "x = "+tc.x+", y = "+tc.y {
+			t.Errorf("from %s: text %q", tc.start, text)
+		}
+	}
+	// A starting value may be a number with an exponent, or an expression.
+	out, run := runNSolveSystem(t, "x^2 = 10^-18", "y = 2*x", "--vars", "x,y", "--start", "x=2e-9,y=pi/10^9")
+	if out.Status != "ok" || parseFloatText(t, out.Solutions[0]["x"]) != 1e-9 {
+		t.Errorf("exponent in --start: %s", run.raw)
+	}
+}
+
+// Declined with the reason and no number; mistakes in the input are errors.
+func TestNSolveCLISystemDeclinedAndErrors(t *testing.T) {
+	for _, tc := range []struct {
+		reason string
+		args   []string
+	}{
+		{"no real solution was established", []string{"x^2+y^2 = -1", "x = y", "--vars", "x,y", "--start", "x=1,y=2"}},
+		{"singular", []string{"x^2+4*x*y+y^2 = 4", "5*x^2-4*x*y+2*y^2 = 8", "--vars", "x,y", "--start", "x=0,y=0"}},
+		{"as many equations as unknowns", []string{"x + y = 1", "--vars", "x,y", "--start", "x=0,y=0"}},
+	} {
+		out, run := runNSolveSystem(t, tc.args...)
+		if run.err != nil || out.Status != "unsupported" || !strings.Contains(out.Error, tc.reason) || out.Result != "" || out.Solutions != nil || out.Converged != nil || out.Residual != nil {
+			t.Errorf("%v: want unsupported with %q, got %s (%v)", tc.args, tc.reason, run.raw, run.err)
+		}
+	}
+	for _, args := range [][]string{
+		{"x = 1", "y = 1", "--vars", "x,y"},                                            // no --start
+		{"x = 1", "y = 1", "--vars", "x,y", "--start", "1,2"},                          // no names
+		{"x = 1", "y = 1", "--vars", "x,y", "--start", "x=1"},                          // one missing
+		{"x = 1", "y = 1", "--vars", "x,y", "--start", "x=1,x=2,y=1"},                  // one twice
+		{"x = 1", "y = 1", "--vars", "x,y", "--start", "x=1,y=1", "--interval", "0,1"}, // bisection
+		{"x = a", "y = 1", "--vars", "x,y", "--start", "x=1,y=1"},                      // a has no value
+		{"x = 1", "y = 1"},      // y = 1 is no unknown
+		{"x = 1", "y = 1", "x"}, // three arguments without --vars
+	} {
+		out, run := runNSolveSystem(t, args...)
+		if run.err == nil || out.Status != "error" || out.Error == "" {
+			t.Errorf("%v: want status error, got %s (%v)", args, run.raw, run.err)
+		}
+	}
+	// The help says what is not known.
+	c, _, err := rootCmd.Find([]string{"nsolve"})
+	if err != nil || !strings.Contains(strings.Join(strings.Fields(c.Long), " "), "Other solutions may exist") {
+		t.Errorf("the help of nsolve does not say that other solutions may exist (%v)", err)
+	}
+}

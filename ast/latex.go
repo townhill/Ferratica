@@ -255,9 +255,13 @@ func (p latexPrinter) format(e Expr, parentPrec int, isRightChild bool) string {
 
 // latexBaseHasScript reports whether the base of a power prints with a superscript or a postfix
 // mark of its own, so that it needs parentheses: exp(x)^2 is (e^{x})^{2}, since e^{x}^{2} is a
-// double superscript, which neither LaTeX nor KaTeX accepts, and factorial(n)^2 is (n!)^{2}.
+// double superscript, which neither LaTeX nor KaTeX accepts, and factorial(n)^2 is (n!)^{2}. The
+// derivative of a function without a definition, f'(x), has its mark above it (notationDerivative).
 func latexBaseHasScript(base Expr, notation bool) bool {
 	call, ok := base.(*CallExpr)
+	if ok && notation && IsDerivativeCall(call) {
+		return true
+	}
 	if !ok || call == nil || call.Callee == nil || len(call.Args) != 1 {
 		return false
 	}

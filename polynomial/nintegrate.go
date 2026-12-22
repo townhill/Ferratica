@@ -32,6 +32,7 @@ package polynomial
 
 import (
 	"container/heap"
+	"context"
 	"fmt"
 	"math"
 	"strings"
@@ -210,8 +211,12 @@ func (e *nintegrateNotConverged) Error() string {
 }
 
 // NIntegrateString is the integral of expr over variable from the bound a to the bound b, both
-// expressions with a finite real value. expr must contain no symbol but the variable.
+// expressions with a finite real value, or infinite (nintegrate_multiple.go). expr must contain no
+// symbol but the variable.
 func NIntegrateString(expr, variable, a, b string) (*NIntegrateResult, error) {
+	if NIntegrateInfiniteBound(a) || NIntegrateInfiniteBound(b) {
+		return NIntegrateRanges(context.Background(), expr, []IntegrationRange{{variable, a, b}})
+	}
 	variable = strings.TrimSpace(variable)
 	parsed, err := parseStandaloneExpr(expr)
 	if err != nil {
@@ -222,10 +227,6 @@ func NIntegrateString(expr, variable, a, b string) (*NIntegrateResult, error) {
 	}
 	bounds := [2]float64{}
 	for i, raw := range []string{a, b} {
-		switch strings.ToLower(strings.TrimLeft(strings.TrimSpace(raw), "+-")) {
-		case "oo", "inf", "infinity", "∞":
-			return nil, fmt.Errorf("the bound %s is infinite: only finite bounds are integrated", strings.TrimSpace(raw))
-		}
 		if bounds[i], err = numericBoundValue("the bound", raw); err != nil {
 			return nil, err
 		}

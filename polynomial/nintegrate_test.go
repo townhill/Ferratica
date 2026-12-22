@@ -106,8 +106,8 @@ func TestNIntegrateAgainstSimpson(t *testing.T) {
 	}
 }
 
-// A divergent integral is declined, wherever the pole lies relative to the samples, and so are a
-// complex-valued integrand and infinite bounds. None returns a number.
+// A divergent integral is declined, wherever the pole lies relative to the samples, and so is a
+// complex-valued integrand. None returns a number.
 func TestNIntegrateDeclines(t *testing.T) {
 	cases := []struct {
 		expr, a, b string
@@ -129,8 +129,6 @@ func TestNIntegrateDeclines(t *testing.T) {
 		{"1/log(x)", "1/2", "2", ""},
 		{"sqrt(x)", "-1", "1", "the value is not real"},
 		{"log(x)", "-2", "-1", "the value is not real"},
-		{"exp(-x)", "0", "oo", "infinite"},
-		{"exp(x)", "-oo", "0", "infinite"},
 	}
 	for _, c := range cases {
 		res, err := NIntegrateString(c.expr, "x", c.a, c.b)

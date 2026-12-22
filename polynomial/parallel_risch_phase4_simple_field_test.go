@@ -4,6 +4,7 @@ import (
 	"ferratica/parser"
 	"math/big"
 	"testing"
+	"time"
 )
 
 func TestRepeatedPartAndRadical_MultiplicityExtraction(t *testing.T) {
@@ -124,7 +125,7 @@ func TestParallelRischPhase4_BivariateNormalFactorLogsUseSeparateCoefficients(t 
 		Add(NewRationalFunc(NewPolyConst(big.NewRat(2, 1)).Mul(x), tv.Add(polyOne))).
 		Simplify()
 
-	anti, logTerms, ok := tryParallelIntegratePhase4(f, field)
+	anti, logTerms, ok := tryParallelIntegratePhase4(f, field, time.Time{})
 	if !ok {
 		t.Fatalf("tryParallelIntegratePhase4: expected success for separated bivariate normal factors")
 	}
@@ -176,7 +177,7 @@ func TestParallelRischPhase4_AlgebraicClosureQuadraticNormalFactors(t *testing.T
 			den := polyMVPow(x, 2).Sub(NewPolyConst(big.NewRat(radicand, 1)))
 			f := NewRationalFunc(polyOne, den)
 
-			anti, logTerms, ok := tryParallelIntegratePhase4(f, field)
+			anti, logTerms, ok := tryParallelIntegratePhase4(f, field, time.Time{})
 			if !ok {
 				t.Fatalf("tryParallelIntegratePhase4: expected algebraic-closure log solution for %s", f)
 			}
@@ -242,7 +243,7 @@ func TestParallelRischPhase4_AlgebraicClosureBinaryQuadraticNormalFactors(t *tes
 
 	den := polyMVPow(x, 2).Add(polyMVPow(y, 2))
 	f := NewRationalFunc(polyOne, den)
-	anti, logTerms, ok := tryParallelIntegratePhase4(f, field)
+	anti, logTerms, ok := tryParallelIntegratePhase4(f, field, time.Time{})
 	if !ok {
 		t.Fatalf("tryParallelIntegratePhase4: expected algebraic-closure log solution for %s", f)
 	}
@@ -418,7 +419,7 @@ func TestParallelRischPhase4_AlgebraicClosureBinaryCubicPowerForm(t *testing.T) 
 	den := polyMVPow(x, 3).Add(polyMVPow(y, 3))
 	f := NewRationalFunc(polyOne, den)
 
-	anti, logTerms, ok := tryParallelIntegratePhase4(f, field)
+	anti, logTerms, ok := tryParallelIntegratePhase4(f, field, time.Time{})
 	if !ok {
 		t.Fatalf("tryParallelIntegratePhase4: expected algebraic-closure log solution for %s", f)
 	}
@@ -455,7 +456,7 @@ func TestParallelRischPhase4_AlgebraicClosureQuadraticPolynomialDiscriminant(t *
 	den := polyMVPow(x, 2).Add(polyMVPow(yPlusOne, 2))
 	f := NewRationalFunc(polyOne, den)
 
-	anti, logTerms, ok := tryParallelIntegratePhase4(f, field)
+	anti, logTerms, ok := tryParallelIntegratePhase4(f, field, time.Time{})
 	if !ok {
 		t.Fatalf("tryParallelIntegratePhase4: expected algebraic-closure log solution for %s", f)
 	}
@@ -490,7 +491,7 @@ func TestParallelRischPhase4_AlgebraicClosureCubicBinomialNormalFactors(t *testi
 	den := polyMVPow(x, 3).Sub(NewPolyConst(big.NewRat(2, 1)))
 	f := NewRationalFunc(polyOne, den)
 
-	anti, logTerms, ok := tryParallelIntegratePhase4(f, field)
+	anti, logTerms, ok := tryParallelIntegratePhase4(f, field, time.Time{})
 	if !ok {
 		t.Fatalf("tryParallelIntegratePhase4: expected algebraic-closure log solution for %s", f)
 	}
@@ -549,7 +550,7 @@ func TestParallelRischPhase4_AlgebraicClosureGeneralCubicNormalFactors(t *testin
 	den := polyMVPow(x, 3).Add(x).Add(polyOne)
 	f := NewRationalFunc(polyOne, den)
 
-	anti, logTerms, ok := tryParallelIntegratePhase4(f, field)
+	anti, logTerms, ok := tryParallelIntegratePhase4(f, field, time.Time{})
 	if !ok {
 		t.Fatalf("tryParallelIntegratePhase4: expected generated splitting-field log solution for %s", f)
 	}
@@ -711,7 +712,7 @@ func TestParallelRischPhase4_AiryRiccatiSimpleFieldVerified(t *testing.T) {
 
 	target := NewRationalFunc(polyOne, tv.Add(polyOne))
 	f := field.DerivOp.DerivRationalFunc(target).Simplify()
-	anti, logTerms, ok := tryParallelIntegratePhase4(f, field)
+	anti, logTerms, ok := tryParallelIntegratePhase4(f, field, time.Time{})
 	if !ok {
 		t.Fatalf("tryParallelIntegratePhase4: expected verified solution for Airy-Riccati simple-field derivative")
 	}
@@ -752,7 +753,7 @@ func TestParallelRischPhase4_SimpleField_LogTowerShape(t *testing.T) {
 		t.Fatalf("expected simple squarefree primitive tower for log(x) integrand")
 	}
 
-	anti, logTerms, ok := tryParallelIntegratePhase4(rf, builder.Field)
+	anti, logTerms, ok := tryParallelIntegratePhase4(rf, builder.Field, time.Time{})
 	if !ok {
 		t.Fatalf("tryParallelIntegratePhase4: expected success for simple-field log-tower shape")
 	}

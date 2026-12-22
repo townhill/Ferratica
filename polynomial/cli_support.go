@@ -101,37 +101,74 @@ func DiffExprString(expr, variable string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	d, err := standaloneRealDiff{generalPower: true}.diff(parsed, variable)
+	return diffExprText(parsed, variable)
+}
+
+// diffExprText is DiffExprString for a parsed expression.
+func diffExprText(parsed ast.Expr, variable string) (string, error) {
+	d, err := standaloneRealDiff{generalPower: true, complexAbs: true}.diff(diffRadicalForm(parsed), variable)
 	if err != nil {
 		return "", err
 	}
 	return ast.Format(rewriteNeutralElements(d)), nil
 }
 
+// diffRadicalForm writes the radicals of e in the form the derivative rules are right for: cbrt as a
+// power, and |v^q| as |v|^q.
+func diffRadicalForm(e ast.Expr) ast.Expr {
+	return absOfRadicalsAsRadicalsOfAbs(rewriteCbrtCallsToPowers(e))
+}
+
 // SubsExprString replaces symbols by expressions, all at once, and prints the result unchanged
 // otherwise. bindings maps a symbol to its replacement.
 func SubsExprString(expr string, bindings map[string]string) (string, error) {
-	parsed, err := parseStandaloneExpr(expr)
+	out, err := substituteBindings(expr, bindings)
 	if err != nil {
 		return "", err
+	}
+	return ast.Format(out), nil
+}
+
+// substituteBindings is SubsExprString before printing.
+func substituteBindings(expr string, bindings map[string]string) (ast.Expr, error) {
+	parsed, err := parseStandaloneExpr(expr)
+	if err != nil {
+		return nil, err
 	}
 	repl := make(map[string]ast.Expr, len(bindings))
 	for name, value := range bindings {
 		v, err := parseStandaloneExpr(value)
 		if err != nil {
-			return "", fmt.Errorf("replacement for %s: %w", name, err)
+			return nil, fmt.Errorf("replacement for %s: %w", name, err)
 		}
 		repl[name] = v
 	}
-	out := mapExprAST(parsed, func(e ast.Expr) ast.Expr {
+	return mapExprAST(parsed, func(e ast.Expr) ast.Expr {
 		if s, ok := e.(*ast.Symbol); ok {
 			if v, ok := repl[s.Name]; ok {
 				return v
 			}
 		}
 		return e
-	})
-	return ast.Format(out), nil
+	}), nil
+}
+
+// ListEntriesString returns the entries of a list literal [a, b, ...], each as an expression text; ok
+// is false when expr is not one. A matrix is a list of lists.
+func ListEntriesString(expr string) (entries []string, ok bool) {
+	parsed, err := parseStandaloneExpr(expr)
+	if err != nil {
+		return nil, false
+	}
+	list, isCall := parsed.(*ast.CallExpr)
+	if !isCall || !ast.IsListCall(list) {
+		return nil, false
+	}
+	entries = make([]string, len(list.Args))
+	for i, a := range list.Args {
+		entries[i] = ast.Format(a)
+	}
+	return entries, true
 }
 
 // hyperbolicAsExponentials rewrites sinh, cosh, tanh, coth, sech and csch by their definitions

@@ -296,7 +296,7 @@ type rsBigEnv struct {
 	liftCalls bool
 	// liftErr is the reason the first lifted call failed (answer_numeric_eval.go).
 	liftErr string
-	// valueKernels evaluates Ei, li, Si, Ci, Shi, Chi, erf, erfc, erfi, FresnelS, FresnelC, LambertW and the
+	// valueKernels evaluates sin and cos of a large real argument (rsBigTrigReductionBits), Ei, li, Si, Ci, Shi, Chi, erf, erfc, erfi, FresnelS, FresnelC, LambertW and the
 	// upper incomplete gamma function with the arbitrary-precision kernels of
 	// special_function_value_kernels_big.go instead of lifting them from float64. Those kernels return no
 	// derivative, and exact values would change what the verifiers can decide, so only the value evaluator
@@ -313,6 +313,9 @@ type rsBigEnv struct {
 	// the number was computed, as cdEval does in its real-axis mode. Off for every caller except the
 	// confirmation of a real-axis refutation (verifyComplexADAtHighPrecisionRealAxis, Ferratica-7j1i5).
 	realAxis bool
+	// wideExp evaluates exp, sinh and cosh of a real argument up to rsBigWideExpMax by the exact kernel
+	// instead of lifting them, whose float64 value overflows. Only AnswerEvaluator.EvalReal sets it.
+	wideExp bool
 }
 
 // rsBigSnapRealAxis is cdSnapRealAxis at 256 bits, with the same bound cdRealAxisNoise: the argument given
@@ -433,6 +436,12 @@ const (
 	rsBigWork = rsBigPrec + 64
 	// rsBigTransMax bounds |Re z| and |Im z| for exp, sin, cos, tan, sinh, cosh, tanh.
 	rsBigTransMax = 1e4
+	// rsBigTrigReductionBits bounds the size of a real argument of sin and cos in the value evaluator.
+	rsBigTrigReductionBits = 40
+	// rsBigWideExpMax is the bound for a real argument of exp, sinh and cosh with rsBigEnv.wideExp. The
+	// reduction by ln 2 then loses 30 bits and the squarings of rsKExp 24, of the 64 guard bits, and the
+	// result stays inside the exponent range of big.Float (2^31).
+	rsBigWideExpMax = 1e9
 	// rsBigExpHalvings is the number of argument halvings (and squarings) in rsKExp.
 	rsBigExpHalvings = 24
 )
@@ -541,7 +550,7 @@ func rsKLn(x *big.Float) *big.Float {
 	return s
 }
 
-// rsKSinCos returns sin x and cos x for a finite x with |x| <= rsBigTransMax.
+// rsKSinCos returns sin x and cos x for a finite x with |x| <= 2^rsBigTrigReductionBits.
 func rsKSinCos(x *big.Float) (sin, cos *big.Float) {
 	if x.Sign() == 0 {
 		return rsWF(), rsWF().SetInt64(1)
@@ -765,7 +774,19 @@ func (env *rsBigEnv) bigExp(a rsBigComplex) (rsBigComplex, bool) {
 	if v, ok := rsBigExactExp(a); ok {
 		return v, true
 	}
+	if env.inWideExpRange(a) {
+		return rsBigReal(rsRound(rsKExp(a.re))), true
+	}
 	return env.lift(a, cmplx.Exp)
+}
+
+// inWideExpRange reports whether wideExp applies to exp, sinh and cosh of a.
+func (env *rsBigEnv) inWideExpRange(a rsBigComplex) bool {
+	if !env.wideExp || a.im.Sign() != 0 || a.re.IsInf() {
+		return false
+	}
+	x, _ := a.re.Float64()
+	return math.Abs(x) <= rsBigWideExpMax
 }
 
 func (env *rsBigEnv) bigLog(a rsBigComplex) (rsBigComplex, bool) {
@@ -819,6 +840,11 @@ func (env *rsBigEnv) bigSinCos(a rsBigComplex) (sin, cos rsBigComplex, ok bool) 
 	if s, c, exact := rsBigExactSinCos(a); exact {
 		return s, c, true
 	}
+	if env.valueKernels && a.im.Sign() == 0 && !a.re.IsInf() && a.re.MantExp(nil) <= rsBigTrigReductionBits {
+		// The reduction by pi/2 loses that many of the 64 guard bits at most.
+		s, c := rsKSinCos(a.re)
+		return rsBigComplex{rsRound(s), rsBFloat()}, rsBigComplex{rsRound(c), rsBFloat()}, true
+	}
 	sin, ok1 := env.lift(a, cmplx.Sin)
 	cos, ok2 := env.lift(a, cmplx.Cos)
 	return sin, cos, ok1 && ok2
@@ -827,6 +853,10 @@ func (env *rsBigEnv) bigSinCos(a rsBigComplex) (sin, cos rsBigComplex, ok bool) 
 func (env *rsBigEnv) bigSinhCosh(a rsBigComplex) (sinh, cosh rsBigComplex, ok bool) {
 	if s, c, exact := rsBigExactSinhCosh(a); exact {
 		return s, c, true
+	}
+	if env.inWideExpRange(a) {
+		s, c := rsKSinhCosh(a.re)
+		return rsBigReal(rsRound(s)), rsBigReal(rsRound(c)), true
 	}
 	sinh, ok1 := env.lift(a, cmplx.Sinh)
 	cosh, ok2 := env.lift(a, cmplx.Cosh)

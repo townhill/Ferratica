@@ -107,7 +107,8 @@ func (env *rsBigEnv) bigAtanLogs(z rsBigComplex) (rsBigComplex, bool) {
 
 // bigInverse returns the principal inverse function name (asin, acos, atan, asinh, acosh or atanh) at z and
 // its derivative factor f'(z), reading z exactly on a cut by counter-clockwise continuity (see the top of
-// this file). ok=false is a decline: a branch point, a pole, or a kernel out of range.
+// this file). ok=false is a decline: a pole, a kernel out of range, or a branch point, except that an
+// evaluator of values only (valueKernels) gets the value at an algebraic branch point.
 func (env *rsBigEnv) bigInverse(name string, z rsBigComplex) (value, factor rsBigComplex, ok bool) {
 	realRay := z.im.Sign() == 0 && (rsBigAboveOne(z.re) || rsBigBelowMinusOne(z.re))
 	imagRay := z.re.Sign() == 0 && (rsBigAboveOne(z.im) || rsBigBelowMinusOne(z.im))
@@ -185,6 +186,13 @@ func (env *rsBigEnv) bigInverse(name string, z rsBigComplex) (value, factor rsBi
 	}
 	factor, ok = rsBigAlgebraicFactor(name, z)
 	if !ok {
+		if env.valueKernels {
+			// An algebraic branch point, such as arcsin at 1: the function has a value there and only
+			// its derivative does not exist. The evaluator of evalf binds every symbol as a constant,
+			// so the factor multiplies zero. (At a logarithmic branch point, atanh at 1, the value
+			// itself failed above.)
+			return value, rsBigReal(rsBFloat()), true
+		}
 		return rsBigComplex{}, rsBigComplex{}, false
 	}
 	return value, factor, true
@@ -234,7 +242,10 @@ func rsBigAlgebraicFactor(name string, z rsBigComplex) (rsBigComplex, bool) {
 		return rsBigDiv(one, rsBigSqrt(rsBigSub(one, zz)))
 	case "acos":
 		f, ok := rsBigDiv(one, rsBigSqrt(rsBigSub(one, zz)))
-		return rsBigNeg(f), ok
+		if !ok { // the branch points: f has no components to negate
+			return rsBigComplex{}, false
+		}
+		return rsBigNeg(f), true
 	case "asinh":
 		return rsBigDiv(one, rsBigSqrt(rsBigAdd(one, zz)))
 	case "acosh":

@@ -2,6 +2,7 @@ package polynomial
 
 import (
 	"ferratica/ast"
+	"errors"
 	"fmt"
 	"math/big"
 	"strconv"
@@ -475,15 +476,61 @@ func realExprSign(expr ast.Expr) (int, error) {
 			return 0, err
 		}
 		switch {
-		case floatVal > 0:
+		case floatVal > signFloatNoise:
 			return 1, nil
-		case floatVal < 0:
+		case floatVal < -signFloatNoise:
 			return -1, nil
-		default:
+		}
+		return signOfSmallConstant(expr)
+	}
+	if new(big.Float).Abs(val).Cmp(big.NewFloat(signDecimalNoise)) > 0 {
+		return val.Sign(), nil
+	}
+	return signOfSmallConstant(expr)
+}
+
+// A value this small may be the rounding of an exact zero: cos(pi/2) evaluates to a tiny number of
+// either sign, and tan was reported continuous at pi/2 (Ferratica-zokqz).
+const (
+	signDecimalNoise = 1e-50
+	signFloatNoise   = 1e-9
+
+	maxConstantTextInError = 120
+)
+
+var errConstantSignUndecided = errors.New("the sign of a constant is undecided")
+
+// signOfSmallConstant decides the sign exactly: 0 by the field's zero test, + or - by a rigorous
+// enclosure (constant_enclosure.go). Neither is an error, never a guess.
+func signOfSmallConstant(expr ast.Expr) (int, error) {
+	// 1/10^70 arrives as a long product of integers.
+	if q, ok := evalNumericRationalConstant(expr); ok {
+		return q.Sign(), nil
+	}
+	if constantProvablyZero(simplifyKnownConstantCallsAST(expr)) {
+		return 0, nil
+	}
+	for _, prec := range constantEnclosurePrecisions {
+		// boxEnclosure has a work limit but no limit on the size of the expression: the real part of
+		// 1/10^70 is written out as a long product.
+		iv, ok := boxEnclosure(expr, laurentGuardVariable, new(big.Rat), new(big.Rat), prec)
+		if !ok {
+			break
+		}
+		switch {
+		case iv.lo.Sign() > 0:
+			return 1, nil
+		case iv.hi.Sign() < 0:
+			return -1, nil
+		case iv.lo.Sign() == 0 && iv.hi.Sign() == 0:
 			return 0, nil
 		}
 	}
-	return val.Sign(), nil
+	text := ast.Format(expr)
+	if len(text) > maxConstantTextInError {
+		text = text[:maxConstantTextInError] + "..."
+	}
+	return 0, fmt.Errorf("%w: %s", errConstantSignUndecided, text)
 }
 
 func simplifyRealStandaloneExpr(expr ast.Expr) string {

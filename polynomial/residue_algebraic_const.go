@@ -352,13 +352,17 @@ func extractRootFromLinearFactor(factor *PolyOverField) *RationalFunc {
 		return nil
 	}
 
-	// Factor is of form x - r = x + (-r), so constant term is -r
 	if factor.Const == nil {
 		return NewRationalZero()
 	}
 
-	// r = -constant
-	return factor.Const.Neg()
+	// a*x + b has the root -b/a. A factorization over a field may put its unit on any factor, so a
+	// need not be 1 (Ferratica-uyla5).
+	root := factor.Const.Neg()
+	if lead := factor.LeadingCoeff(); lead != nil && !lead.IsOne() {
+		return root.Div(lead)
+	}
+	return root
 }
 
 // createAlgebraicNumberFromRationalFunc creates an AlgebraicNumber from a RationalFunc

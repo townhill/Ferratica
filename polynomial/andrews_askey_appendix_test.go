@@ -92,3 +92,44 @@ func TestInfiniteProductDataString(t *testing.T) {
 		}
 	}
 }
+
+func TestFractionalIntegralString_ConstantAndIntegrationVariable(t *testing.T) {
+	// I_alpha[c] = c*t^alpha/Gamma(alpha+1): the constant used to be dropped.
+	point := map[string]complex128{"t": 2, "q": complex(1.5, 0.5), "tau": complex(-0.7, 0.2)}
+	for _, tc := range []struct{ expr, alpha, want string }{
+		{"3", "1/2", "3*sqrt(t)/Gamma(3/2)"},
+		{"q", "1/3", "q*t^(1/3)/Gamma(4/3)"},
+		{"tau", "1/2", "tau*sqrt(t)/Gamma(3/2)"},
+		{"1", "1/2", "sqrt(t)/Gamma(3/2)"},
+	} {
+		got, err := FractionalIntegralString(tc.expr, "t", tc.alpha)
+		if err != nil {
+			t.Errorf("FractionalIntegralString(%s, t, %s): %v", tc.expr, tc.alpha, err)
+			continue
+		}
+		result := answerLine(t, got, "result")
+		if g, w := exTestValue(t, result, point), exTestValue(t, tc.want, point); !exTestClose(g, w) {
+			t.Errorf("FractionalIntegralString(%s, t, %s): result = %q is %v at %v, want %v", tc.expr, tc.alpha, result, g, point, w)
+		}
+	}
+	got, err := FractionalIntegralString("0", "t", "1/2")
+	if err != nil || answerLine(t, got, "result") != "0" {
+		t.Errorf("FractionalIntegralString(0, t, 1/2) = %q, %v, want result = 0", got, err)
+	}
+
+	// The integration variable is the first of tau, tau1, ... that the function does not use.
+	got, err = FractionalIntegralString("tau*exp(t)", "t", "1/2")
+	if want := "(1/Gamma(1/2))*int((1/(((t - tau1))^(1/2)))*(tau*exp(tau1)), tau1, 0, t)"; err != nil || answerLine(t, got, "result") != want {
+		t.Errorf("FractionalIntegralString(tau*exp(t), t, 1/2) = %q, %v, want result = %q", got, err, want)
+	}
+	got, err = FractionalIntegralString("exp(t)", "t", "1/2")
+	if err != nil || !strings.Contains(answerLine(t, got, "result"), "(exp(tau)), tau, 0, t)") {
+		t.Errorf("FractionalIntegralString(exp(t), t, 1/2) = %q, %v, want an integral over tau", got, err)
+	}
+	for _, tc := range [][2]string{{"q*exp(t)", "q"}, {"exp(t)", "t"}} {
+		got, err := FractionalIntegralString(tc[0], "t", "1/2", tc[1])
+		if err == nil {
+			t.Errorf("FractionalIntegralString(%s, t, 1/2, %s) = %q, want an error: %s is taken", tc[0], tc[1], got, tc[1])
+		}
+	}
+}

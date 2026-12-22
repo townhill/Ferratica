@@ -6,6 +6,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // polyMVTotalDegree returns the maximum total degree (sum of exponents) among all monomials.
@@ -993,8 +994,10 @@ func parallelRischFieldHasRadicalOverTower(field *DifferentialField) bool {
 	return false
 }
 
-func tryParallelIntegratePhase4(f *RationalFunc, field *DifferentialField) (*RationalFunc, []parallelLogTerm, bool) {
-	return tryParallelIntegratePhase4Metered(f, field, newFieldWorkMeter(parallelRischFieldSolveBudget()))
+func tryParallelIntegratePhase4(f *RationalFunc, field *DifferentialField, deadline time.Time) (*RationalFunc, []parallelLogTerm, bool) {
+	meter := newFieldWorkMeter(parallelRischFieldSolveBudget())
+	meter.deadline = deadline
+	return tryParallelIntegratePhase4Metered(f, field, meter)
 }
 
 // parallelRischFieldSolveWorkBudget is the fieldWorkMeter limit of phase 4's linear solve over a

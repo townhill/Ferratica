@@ -32,13 +32,19 @@ func DifferentiateString(expr, variable string, tracers ...Tracer) (string, erro
 // (x^2)^(3/2) = |x|^3 is -3*x^2 (Corless-Jeffrey 1996, Sec 5.2; Ferratica-jarcl). Here the
 // derivation is taken with principal radicals only. When the field builder cannot keep a radical
 // principal, the chain rule is applied to the expression as written (DiffExprString), which is
-// exact on principal branches away from the cuts: d/dx sqrt(x^2) = x/sqrt(x^2).
+// exact on principal branches away from the cuts: d/dx sqrt(x^2) = x/sqrt(x^2). The same rule serves
+// |u| with a u that need not be real, abs(log(x)) (abs_derivative.go; Ferratica-c0dff).
 func DifferentiateFunctionString(expr, variable string, tracers ...Tracer) (string, error) {
-	out, err := differentiateStringMode(expr, variable, true, tracers...)
-	if err == nil || !errors.Is(err, errBranchUnsafeRadical) {
-		return out, err
-	}
 	variable = normalizeStandaloneVariable(variable, "x")
+	reason := "The expression has a real or imaginary part, a conjugate, or the absolute value of an argument that need not be real, so the chain rule with D abs(u) = re(conjugate(u)*u')/abs(u) was applied to the expression as written."
+	var out string
+	if parsed, err := parseStandaloneExpr(expr); err != nil || !needsRealVariableRules(parsed, variable) {
+		out, err = differentiateStringMode(expr, variable, true, tracers...)
+		if err == nil || !errors.Is(err, errBranchUnsafeRadical) {
+			return out, err
+		}
+		reason = "A radical of the expression is not a principal root in any differential field built from it, so the chain rule was applied to the expression as written."
+	}
 	raw, derr := DiffExprString(expr, variable)
 	if derr != nil {
 		return "", derr
@@ -46,7 +52,7 @@ func DifferentiateFunctionString(expr, variable string, tracers ...Tracer) (stri
 	out = TidyDisplayString(raw)
 	if len(tracers) > 0 && tracers[0] != nil {
 		tracers[0].PushSection("Differentiate on Principal Branches")
-		tracers[0].AddStep("Chain rule", "A radical of the expression is not a principal root in any differential field built from it, so the chain rule was applied to the expression as written.", out)
+		tracers[0].AddStep("Chain rule", reason, out)
 		tracers[0].PopSection()
 		if rt, ok := tracers[0].(*RichConsoleTracer); ok {
 			rt.PrintDifferentiationResult(expr, variable, out)
@@ -84,7 +90,7 @@ func differentiateStringMode(expr, variable string, branchSafe bool, tracers ...
 		tracer.PopSection()
 		return "", err
 	}
-	parsed = normalizeStandaloneExprMode(parsed, variable, branchSafe)
+	parsed = absOfRadicalsAsRadicalsOfAbs(normalizeStandaloneExprMode(parsed, variable, branchSafe))
 	tracer.AddStep("Normalized form", "Converted the standalone input into the internal AST used for field construction.", formatExpr(parsed))
 	tracer.PopSection()
 
@@ -672,7 +678,7 @@ func DecomposeString(expr, rExpr, variable string) (string, error) {
 // up to order n. This includes Laurent principal parts whenever a finite pole is
 // certified at the expansion point.
 func SeriesString(expr, variable, pointExpr, orderExpr string) (string, error) {
-	out, err := seriesStringUnguarded(expr, variable, pointExpr, orderExpr)
+	out, err := seriesOnRealBranch(expr, variable, pointExpr, orderExpr)
 	if err != nil {
 		return "", err
 	}

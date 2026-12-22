@@ -31,6 +31,9 @@ type linalgOutput struct {
 	Coefficients []string            `json:"coefficients"`
 	Variables    []string            `json:"variables"`
 	Method       string              `json:"method"`
+	Constants    []string            `json:"constants"`
+	Free         [][]string          `json:"free"`
+	Parameters   []string            `json:"parameters"`
 	Eigenspaces  []linalgEigenOutput `json:"eigenspaces"`
 }
 
@@ -99,7 +102,7 @@ func linalgUnsupported(t *testing.T, reason string, args ...string) {
 		t.Errorf("%v: want unsupported with %q, got %s (%v)", args, reason, run.raw, run.err)
 	}
 	// A declined answer carries no part of an answer.
-	for _, key := range []string{`"matrix"`, `"solutions"`, `"basis"`, `"particular"`, `"eigenspaces"`, `"consistent"`, `"rank"`} {
+	for _, key := range []string{`"matrix"`, `"solutions"`, `"basis"`, `"particular"`, `"eigenspaces"`, `"consistent"`, `"rank"`, `"free"`, `"constants"`, `"solution_conditions"`} {
 		if strings.Contains(run.raw, key) {
 			t.Errorf("%v: a declined answer has %s: %s", args, key, run.raw)
 		}
@@ -259,8 +262,11 @@ func TestLinalgCLILinsolve(t *testing.T) {
 	linalgWhole(t, `{"command":"linsolve","input":{"matrix":"[[1,1],[2,2]]","rhs":"[3,7]"},"status":"ok","result":"[]","solutions":[],"rank":1,"consistent":false}`,
 		"linsolve", "--matrix", "[[1,1],[2,2]]", "--rhs", "[3,7]")
 	// Infinitely many: no "solutions", a particular solution and a basis.
-	linalgWhole(t, `{"command":"linsolve","input":{"matrix":"[[1,1],[2,2]]","rhs":"[3,6]"},"status":"ok","result":"[3, 0] + c1*[-1, 1]","basis":[["-1","1"]],"rank":1,"consistent":true,"particular":["3","0"]}`,
+	linalgWhole(t, `{"command":"linsolve","input":{"matrix":"[[1,1],[2,2]]","rhs":"[3,6]"},"status":"ok","result":"[3, 0] + c1*[-1, 1]","constants":["c1"],"basis":[["-1","1"]],"rank":1,"consistent":true,"particular":["3","0"]}`,
 		"linsolve", "--matrix", "[[1,1],[2,2]]", "--rhs", "[3,6]")
+	// c1 is a symbol of the input: the arbitrary constant takes the next free name.
+	linalgWhole(t, `{"command":"linsolve","input":{"matrix":"[[1,1],[2,2]]","rhs":"[c1,2*c1]"},"status":"ok","result":"[c1, 0] + c2*[-1, 1]","constants":["c2"],"basis":[["-1","1"]],"rank":1,"consistent":true,"particular":["c1","0"]}`,
+		"linsolve", "--matrix", "[[1,1],[2,2]]", "--rhs", "[c1,2*c1]")
 	// Symbolic, with its condition.
 	run := runLinalgJSON(t, "linsolve", "--matrix", "[[a,1],[1,1]]", "--rhs", "[1,2]")
 	if run.obj.Status != "ok" || string(run.obj.Solutions) != `[["-1/(a - 1)","(2*a - 1)/(a - 1)"]]` || strings.Join(run.obj.Conditions, "; ") != "a - 1 != 0" {
@@ -303,8 +309,20 @@ func TestLinalgCLISolveSystems(t *testing.T) {
 	linalgWhole(t, `{"command":"solve","input":["x + y = 1","x + y = 2"],"status":"ok","result":"[]","solutions":[],"consistent":false,"variables":["x","y"],"method":"linear"}`,
 		"solve", "x + y = 1", "x + y = 2", "--vars", "x,y")
 	// Linear, infinitely many.
-	linalgWhole(t, `{"command":"solve","input":["x + y = 1","2*x + 2*y = 2"],"status":"ok","result":"[1, 0] + c1*[-1, 1]","basis":[{"x":"-1","y":"1"}],"consistent":true,"particular":{"x":"1","y":"0"},"variables":["x","y"],"method":"linear"}`,
+	linalgWhole(t, `{"command":"solve","input":["x + y = 1","2*x + 2*y = 2"],"status":"ok","result":"[1, 0] + c1*[-1, 1]","constants":["c1"],"basis":[{"x":"-1","y":"1"}],"consistent":true,"particular":{"x":"1","y":"0"},"variables":["x","y"],"method":"linear"}`,
 		"solve", "x + y = 1", "2*x + 2*y = 2", "--vars", "x,y")
+	// The arbitrary constant has a name of its own: with c1 on the right, in a coefficient, or as
+	// an unknown.
+	linalgWhole(t, `{"command":"solve","input":["x+y=c1","2*x+2*y=2*c1"],"status":"ok","result":"[c1, 0] + c2*[-1, 1]","constants":["c2"],"basis":[{"x":"-1","y":"1"}],"consistent":true,"particular":{"x":"c1","y":"0"},"variables":["x","y"],"method":"linear"}`,
+		"solve", "x+y=c1", "2*x+2*y=2*c1", "--vars", "x,y")
+	for _, tc := range [][]string{
+		{"[1, 0] + c2*[-c1, 1]", "solve", "x + c1*y = 1", "--vars", "x,y"},
+		{"[1, 0] + c2*[-1, 1]", "solve", "c1 + y = 1", "--vars", "c1,y"},
+	} {
+		if run := runLinalgJSON(t, tc[1:]...); run.obj.Result != tc[0] || strings.Join(run.obj.Constants, " ") != "c2" {
+			t.Errorf("%v: %s", tc[1:], run.raw)
+		}
+	}
 	// Polynomial.
 	linalgWhole(t, `{"command":"solve","input":["x^2 + y^2 = 2","x = y"],"status":"ok","result":"[[-1, -1], [1, 1]]","solutions":[{"x":"-1","y":"-1"},{"x":"1","y":"1"}],"consistent":true,"variables":["x","y"],"method":"groebner"}`,
 		"solve", "x^2 + y^2 = 2", "x = y", "--vars", "x,y")
@@ -331,10 +349,23 @@ func TestLinalgCLISolveSystems(t *testing.T) {
 	linalgWhole(t, `{"command":"solve","input":"x^2 - 1","status":"ok","result":"[[-1], [1]]","solutions":[{"x":"-1"},{"x":"1"}],"consistent":true,"variables":["x"],"method":"groebner"}`,
 		"solve", "x^2 - 1", "--vars", "x")
 
+	// Families of solutions: a free unknown is its own value, and "free" names it.
+	linalgWhole(t, `{"command":"solve","input":["x*y=0","x^2=0"],"status":"ok","result":"[[0, y]]","solutions":[{"x":"0","y":"y"}],"consistent":true,"free":[["y"]],"variables":["x","y"],"method":"groebner"}`,
+		"solve", "x*y=0", "x^2=0", "--vars", "x,y")
+	linalgWhole(t, `{"command":"solve","input":"x*y = z","status":"ok","result":"[[z/y, y, z], [x, 0, 0]]","solutions":[{"x":"z/y","y":"y","z":"z"},{"x":"x","y":"0","z":"0"}],"consistent":true,"free":[["y","z"],["x"]],"solution_conditions":[["y != 0"],[]],"variables":["x","y","z"],"method":"groebner"}`,
+		"solve", "x*y = z", "--vars", "x,y,z")
+	// A denominator, also one that removes every solution.
+	linalgWhole(t, `{"command":"solve","input":["1/x+y=2","x-y=0"],"status":"ok","result":"[[1, 1]]","solutions":[{"x":"1","y":"1"}],"consistent":true,"variables":["x","y"],"method":"groebner"}`,
+		"solve", "1/x+y=2", "x-y=0", "--vars", "x,y")
+	linalgWhole(t, `{"command":"solve","input":["x/y = 0","x = y"],"status":"ok","result":"[]","solutions":[],"consistent":false,"variables":["x","y"],"method":"groebner"}`,
+		"solve", "x/y = 0", "x = y", "--vars", "x,y")
+	// Functions of the unknowns, with an integer parameter and a condition on it.
+	linalgWhole(t, `{"command":"solve","input":["sin(x)/x=0","y=1"],"status":"ok","result":"[[2*n*pi, 1], [2*n*pi + pi, 1]]","solutions":[{"x":"2*n*pi","y":"1"},{"x":"2*n*pi + pi","y":"1"}],"parameters":["n"],"consistent":true,"solution_conditions":[["n != 0"],[]],"variables":["x","y"],"method":"substitution"}`,
+		"solve", "sin(x)/x=0", "y=1", "--vars", "x,y")
+
 	// Declined, each with no part of an answer.
-	linalgUnsupported(t, "not a polynomial", "solve", "sin(x) + y = 1", "x - y = 0", "--vars", "x,y")
-	linalgUnsupported(t, "infinitely many", "solve", "x*y = 0", "x^2*y = 0", "--vars", "x,y")
-	linalgUnsupported(t, "infinitely many", "solve", "0*x - b*x*y = 0", "d*x*y - c*y = 0", "--vars", "x,y")
+	linalgUnsupported(t, "the equations tie x to sin(x)", "solve", "sin(x) + y = 1", "x - y = 0", "--vars", "x,y")
+	linalgUnsupported(t, "the equations tie x to exp(x)", "solve", "exp(x)=y", "x+y=1", "--vars", "x,y")
 	linalgUnsupported(t, "t^5 - t - 1", "solve", "x^5 - x - 1 = y", "y = 0", "--vars", "x,y")
 
 	linalgInputError(t, "solve", "x + y = 3", "--vars", "")
@@ -347,6 +378,17 @@ func TestLinalgCLISolveSystems(t *testing.T) {
 	text, err := runLinalgText(t, "solve", "x^2 + y^2 = 2", "x = y", "--vars", "x,y")
 	if err != nil || text != "x = -1, y = -1\nx = 1, y = 1" {
 		t.Errorf("text: %q %v", text, err)
+	}
+	for _, tc := range [][]string{
+		{"x = 0, y free", "solve", "x*y=0", "x^2=0", "--vars", "x,y"},
+		{"x = z/y, y free, z free (y != 0)\nx free, y = 0, z = 0", "solve", "x*y = z", "--vars", "x,y,z"},
+		{"x = 2*n*pi, y = 1 (n != 0)\nx = 2*n*pi + pi, y = 1", "solve", "sin(x)/x=0", "y=1", "--vars", "x,y"},
+		{"no solution", "solve", "x/y = 0", "x = y", "--vars", "x,y"},
+		{"[x, y] = [c1, 0] + c2*[-1, 1]", "solve", "x+y=c1", "2*x+2*y=2*c1", "--vars", "x,y"},
+	} {
+		if text, err := runLinalgText(t, tc[1:]...); err != nil || text != tc[0] {
+			t.Errorf("%v: %q %v", tc[1:], text, err)
+		}
 	}
 	text, err = runLinalgText(t, "solve", "a*x + y = 1", "x + y = 2", "--vars", "x,y")
 	if err != nil || text != "x = -1/(a - 1), y = (2*a - 1)/(a - 1)\nconditions: a - 1 != 0" {

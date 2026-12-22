@@ -41,7 +41,7 @@ type rationalLaurentProfile struct {
 // exact rational singularity radii around z0.
 func LaurentAnnuliString(expr, variable, pointExpr string) (string, error) {
 	variable = normalizeStandaloneVariable(variable, "z")
-	parsed, pointAST, err := parseLaurentPointInputs(expr, variable, pointExpr)
+	parsed, pointAST, err := parseLaurentAnnulusInputs(expr, variable, pointExpr)
 	if err != nil {
 		return "", err
 	}
@@ -66,7 +66,11 @@ func LaurentAnnuliString(expr, variable, pointExpr string) (string, error) {
 // exact partial fractions and therefore currently require linear factors.
 func LaurentSeriesOnString(expr, variable, pointExpr, innerExpr, outerExpr, leftOrderExpr, rightOrderExpr string) (string, error) {
 	variable = normalizeStandaloneVariable(variable, "z")
-	parsed, pointAST, leftOrder, rightOrder, err := parseLaurentSeriesInputs(expr, variable, pointExpr, leftOrderExpr, rightOrderExpr)
+	_, _, leftOrder, rightOrder, err := parseLaurentSeriesInputs(expr, variable, pointExpr, leftOrderExpr, rightOrderExpr)
+	if err != nil {
+		return "", err
+	}
+	parsed, pointAST, err := parseLaurentAnnulusInputs(expr, variable, pointExpr)
 	if err != nil {
 		return "", err
 	}
@@ -117,7 +121,7 @@ func SeriesCoeffString(expr, variable, pointExpr, orderExpr string) (string, err
 	if err != nil {
 		return "", err
 	}
-	data, err := laurentSeriesDataForExpr(expr, parsed, variable, pointAST, 0, order)
+	data, err := realLineSeriesData(expr, parsed, variable, pointAST, order)
 	if err != nil {
 		return "", err
 	}
@@ -138,7 +142,7 @@ func LaurentCoeffString(expr, variable, pointExpr, orderExpr string) (string, er
 	if err != nil {
 		return "", err
 	}
-	parsed, pointAST, err := parseLaurentPointInputs(expr, variable, pointExpr)
+	parsed, pointAST, err := parseComplexLaurentInputs(expr, variable, pointExpr)
 	if err != nil {
 		return "", err
 	}
@@ -148,7 +152,7 @@ func LaurentCoeffString(expr, variable, pointExpr, orderExpr string) (string, er
 	} else {
 		rightOrder = order
 	}
-	data, err := laurentSeriesDataForExpr(expr, parsed, variable, pointAST, leftOrder, rightOrder)
+	data, err := complexLaurentSeriesData(expr, parsed, variable, pointAST, leftOrder, rightOrder)
 	if err != nil {
 		return "", err
 	}
@@ -165,11 +169,11 @@ func AnalyticPartString(expr, variable, pointExpr, orderExpr string) (string, er
 	if err != nil {
 		return "", err
 	}
-	parsed, pointAST, err := parseLaurentPointInputs(expr, variable, pointExpr)
+	parsed, pointAST, err := parseComplexLaurentInputs(expr, variable, pointExpr)
 	if err != nil {
 		return "", err
 	}
-	data, err := laurentSeriesDataForExpr(expr, parsed, variable, pointAST, 0, order)
+	data, err := complexLaurentSeriesData(expr, parsed, variable, pointAST, 0, order)
 	if err != nil {
 		return "", err
 	}
@@ -189,6 +193,10 @@ func SingularPartString(expr, variable, pointExpr, orderExpr string) (string, er
 }
 
 func buildRationalLaurentProfile(parsed ast.Expr, variable string, pointAST ast.Expr) (*rationalLaurentProfile, error) {
+	if hasBranchCutCall(parsed, variable) {
+		// log(exp(z)) is rational in the differential field, and takes several sheets on an annulus.
+		return nil, fmt.Errorf("annulus-aware Laurent diagnostics currently support rational expressions in %s", variable)
+	}
 	if isRational, err := isSeriesRationalCandidate(parsed, variable); err != nil {
 		return nil, err
 	} else if !isRational {

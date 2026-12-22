@@ -102,7 +102,15 @@ func notationFuncName(name string, args int) string {
 // cube root, binomial(n, k) as a binomial coefficient and factorial(n) as n!. Each is one
 // delimited group, except n!, whose argument is parenthesized unless it is a symbol or a
 // nonnegative integer, and which is parenthesized as the base of a power (latexBaseHasScript).
+//
+// The derivative of a function without a definition, Derivative(n)(f)(u), is written with primes up
+// to the third order, f'(u), and with the order in parentheses above it, f^{(4)}(u); with several
+// arguments it has one order for each, f^{(1,0)}(u, v). It is parenthesized as the base of a power
+// too, since f^{(4)}(u)^{2} reads the exponent on the argument.
 func (p latexPrinter) notationCall(n *CallExpr) (string, bool) {
+	if IsDerivativeCall(n) {
+		return p.notationDerivative(n), true
+	}
 	args := make([]string, len(n.Args))
 	for i, a := range n.Args {
 		args[i] = p.format(a, precLowest, false)
@@ -133,6 +141,30 @@ func (p latexPrinter) notationCall(n *CallExpr) (string, bool) {
 		return `\left(` + args[0] + `\right)!`, true
 	}
 	return "", false
+}
+
+func (p latexPrinter) notationDerivative(n *CallExpr) string {
+	orders, f, at := DerivativeParts(n)
+	list := func(items []Expr, sep string) string {
+		out := make([]string, len(items))
+		for i, item := range items {
+			out[i] = p.format(item, precLowest, false)
+		}
+		return strings.Join(out, sep)
+	}
+	var name string
+	if sym, ok := f.(*Symbol); ok && sym != nil && sym.Name != "" {
+		name = notationFuncName(sym.Name, len(at))
+	} else {
+		name = `\left(` + p.format(f, precLowest, false) + `\right)`
+	}
+	mark := "^{(" + list(orders, ",") + ")}"
+	if k, ok := orders[0].(*NumberLiteral); ok && len(orders) == 1 && k != nil && k.Value != nil && k.Value.IsInt() {
+		if k.Value.Sign() > 0 && k.Value.Cmp(big.NewRat(3, 1)) <= 0 {
+			mark = strings.Repeat("'", int(k.Value.Num().Int64()))
+		}
+	}
+	return name + mark + `\left(` + list(at, ", ") + `\right)`
 }
 
 // notationComplex prints a complex literal whose parts are integers, which is what the parser

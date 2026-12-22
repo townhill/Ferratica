@@ -12,6 +12,9 @@ import (
 func LaplacePeriodicString(expr, timeVar, transformVar, periodExpr string) (string, error) {
 	timeVar = normalizeStandaloneVariable(timeVar, "t")
 	transformVar = normalizeStandaloneVariable(transformVar, "s")
+	if timeVar == transformVar {
+		return "", fmt.Errorf("laplace_periodic: the time variable and the transform variable are both %s", timeVar)
+	}
 
 	periodAST, err := parseStandaloneExpr(periodExpr)
 	if err != nil {
@@ -143,9 +146,14 @@ func laplacePeriodicPiMultiple(expr ast.Expr) (*big.Rat, bool) {
 
 // LaplaceTransformDerivativeOperatorString applies
 // L^{-1}{d^n/ds^n F(s)} = (-t)^n f(t).
+//
+// timeVar is the variable of the answer, named as in InverseLaplaceMethodString.
 func LaplaceTransformDerivativeOperatorString(expr, transformVar, timeVar, orderExpr string) (string, error) {
 	transformVar = normalizeStandaloneVariable(transformVar, "s")
-	timeVar = normalizeStandaloneVariable(timeVar, "t")
+	timeVar, err := transformOutputVariable("laplace_transform_derivative", "time variable", timeVar, "t", transformVar, expr)
+	if err != nil {
+		return "", err
+	}
 
 	order := 1
 	if strings.TrimSpace(orderExpr) != "" {
@@ -165,9 +173,14 @@ func LaplaceTransformDerivativeOperatorString(expr, transformVar, timeVar, order
 
 // LaplaceTransformIntegralOperatorString applies
 // L^{-1}{integral_s^inf F(sigma) d sigma} = f(t)/t.
+//
+// timeVar is the variable of the answer, named as in InverseLaplaceMethodString.
 func LaplaceTransformIntegralOperatorString(expr, transformVar, timeVar string) (string, error) {
 	transformVar = normalizeStandaloneVariable(transformVar, "s")
-	timeVar = normalizeStandaloneVariable(timeVar, "t")
+	timeVar, err := transformOutputVariable("laplace_transform_integral", "time variable", timeVar, "t", transformVar, expr)
+	if err != nil {
+		return "", err
+	}
 
 	parsed, err := parseStandaloneExpr(expr)
 	if err != nil {

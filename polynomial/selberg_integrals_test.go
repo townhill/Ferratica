@@ -167,7 +167,7 @@ func TestClassicalOrthogonalDiscriminantStrings(t *testing.T) {
 	if err != nil {
 		t.Fatalf("HermiteDiscriminantString returned error: %v", err)
 	}
-	for _, want := range []string{"Hermite polynomial discriminant", "1/(2^(12))", "(3)^(3)"} {
+	for _, want := range []string{"Hermite polynomial discriminant", "1/(2^(3))", "(3)^(3)"} {
 		if !strings.Contains(hermite, want) {
 			t.Fatalf("expected %q in output:\n%s", want, hermite)
 		}

@@ -244,8 +244,14 @@ Some points to keep in mind:
 ```text
 ferratica integrate [expression] [variable] [flags]
 ferratica defint [expression] [variable] [a] [b] [flags]
+ferratica multint [expression] [x] [a] [b] [y] [c] [d]... [flags]
+ferratica diff [expression] [x] [y]...
+ferratica gradient|hessian [expression] --vars x,y
+ferratica jacobian "[f, g]" --vars x,y
+ferratica critical [expression] --vars x,y
 ferratica nsolve ["lhs = rhs"] [x] [--start x0 | --interval a,b]
-ferratica nintegrate [expression] [x] [a] [b]
+ferratica nsolve ["lhs = rhs"]... --vars x,y --start "x=1,y=2"
+ferratica nintegrate [expression] [x] [a] [b] [y] [c] [d]... [--time-limit 20s]
 ferratica inverse|rref|nullspace|charpoly|eigenvectors --matrix "[[..],[..]]"
 ferratica linsolve --matrix "[[..],[..]]" --rhs "[..]"
 ferratica solve [equation]... --vars x,y
@@ -357,11 +363,36 @@ $ ./ferratica defint "abs(x)" x --output json -- -1 2
 {"command":"defint","value":{"re":"2.500000000000000000000000e+00","im":"0.0"},"input":["abs(x)","x","-1","2"],"status":"ok","result":"5/2","antiderivative":"(1/2)*x*abs(x)","method":"ftc","elapsed_seconds":0.003,"version":"v0.1.5"}
 ```
 
+An improper integral is the limit of the antiderivative at the bound or the singular point. It is divergent when that limit is infinite or does not exist; the result is then `oo`, `-oo`, or `undefined` when it tends to neither. A singularity inside the interval makes the integral divergent: a principal value is never given.
+
+```console
+$ ./ferratica defint "x*exp(-x^2)" x 0 oo
+1/2
+$ ./ferratica defint "log(x)" x 0 1
+-1
+$ ./ferratica defint "1/x^2" x -- -1 1
+oo
+Note: the integral diverges.
+$ ./ferratica defint "1/x" x -- -1 1
+undefined
+Note: the integral diverges, and not to oo or -oo.
+```
+
+A symbol other than the variable stands for a real number. A value that needs a condition on the symbols comes with it:
+
+```console
+$ ./ferratica defint "1/(x+y)" y 1 2
+log(x + 2) - log(x + 1)
+Note: this holds for x > -1.
+```
+
+The conditions are sufficient: outside them the integral may have the same value, another one or none. Where the sign of a symbol matters, one answer is given: a real value before one with `i`, and usually the one for positive symbols.
+
 A value is printed only when it is established. Otherwise the integral is declined, with the reason, and the exit status is still 0:
 
 ```console
-$ ./ferratica defint "1/x^2" x -- -1 1
-unsupported: definite integration requires limit/singularity analysis for this integrand
+$ ./ferratica defint "x^x" x 0 1
+unsupported: definite integration unsupported for this integrand: no antiderivative was found
 ```
 
 Declining says nothing about the integral: it may converge or diverge. `--output json` prints one object with these fields:
@@ -369,38 +400,147 @@ Declining says nothing about the integral: it may converge or diverge. `--output
 | Field | Meaning |
 |---|---|
 | `input` | The four arguments |
-| `status` | `ok`; `unsupported` when the integral is declined; `error` when an argument cannot be read (exit status 1) |
-| `result` | The exact value, in the input syntax. Empty unless the status is `ok` |
-| `value` | The numeric value, `{"re": "...", "im": "..."}` with 25 significant digits, as `evalf` prints it. Absent when the result has a free symbol or a function `evalf` cannot evaluate, such as `arcsin(1)` |
-| `antiderivative` | The verified antiderivative the value was computed from. Absent for the method `curated_family` |
+| `status` | `ok`, also for a divergent integral; `unsupported` when the integral is declined; `error` when an argument cannot be read (exit status 1) |
+| `result` | The exact value, in the input syntax; `oo`, `-oo` or `undefined` for a divergent integral. Empty unless the status is `ok` |
+| `conditions` | The relations between the symbols under which the value holds, such as `["x > -1"]`. Absent when none is needed |
+| `convergence` | `convergent` or `divergent` for an improper integral: a bound is infinite, or the integrand is not bounded. Absent for a proper one |
+| `value` | The numeric value, `{"re": "...", "im": "..."}` with 25 significant digits, as `evalf` prints it. Absent when the result has a free symbol or a function `evalf` cannot evaluate, and for a divergent integral |
+| `antiderivative` | The antiderivative the value was computed from. Absent for the method `curated_family`, and when the pieces of the interval have different ones |
 | `method` | How the value was established (below) |
 | `error` | The reason, for `unsupported` and `error` |
 | `elapsed_seconds`, `version` | As for `integrate` |
 
 | `method` | Meaning |
 |---|---|
-| `curated_family` | The integrand and bounds matched a definite-integral family of the exact library. Most answered integrals over `[0, oo)` are of this kind |
+| `curated_family` | The integrand and bounds matched a definite-integral family of the exact library |
 | `ftc` | `F(b) - F(a)`, after structural rules found no possible singularity of the integrand and no possible discontinuity of the antiderivative `F` on the interval. The value was also compared with a numerical quadrature of the integrand, which can only reject it |
 | `ftc_jump_corrected` | `F` may jump inside the interval. Every jump was located and subtracted with one-sided limits, and the value agreed with a numerical quadrature |
 | `ftc_entire` | `F(b) - F(a)` with symbolic parameters, for an integrand and antiderivative that are entire in the variable (polynomials, `exp`, `sin`, `cos`, `sinh`, `cosh`). The formula then holds for every value of the bounds |
+| `ftc_limits` | The integrals the other methods decline. The interval is cut where the integrand or `F` is not continuous, and each piece is the difference of the one-sided limits of `F` at its ends. Numerical checks of the derivative of `F` and of the value can only reject it |
+
+For `ftc_limits` the points where the integrand or `F` may not be continuous are the zeros of the quantities they divide by, of the arguments of `log`, of the radicands, of the cosine for `tan` and `sec`, of the sine for `cot` and `csc`, of `1 - u` and `1 + u` for `arcsin`, `arccos` and `arctanh` of `u`, and of the arguments of `abs`, `sign`, `Ei`, `Ci`, `Chi`, `coth` and `csch`. With a symbol, a condition is stated under which there is no such zero between the bounds.
 
 These are declined:
 
-- a possible singularity of the integrand on the interval: a divisor that may vanish, a logarithm of a possibly non-positive argument, or `tan`, `cot`, `sec` or `csc` of the variable. This includes convergent cases such as `1/sqrt(x)` on `[0, 1]`;
-- a divisor that depends on the variable, when a bound is not a rational number, for example `1/(2+cos(x))` on `[0, 2*pi]`;
-- an antiderivative whose discontinuities cannot all be located, for example one written with `tan(x/2)`;
-- an infinite bound, unless a family of the exact library matches: `exp(-x)` on `[0, oo)` is answered, and `1/(1+x^2)` or `exp(-x^2)` over an infinite range is not;
-- symbolic parameters outside the entire case, for example `exp(a*x)` on `[0, 1]`, whose antiderivative divides by `a`;
-- an integrand with no verified antiderivative;
-- a value that disagrees with a numerical check. Real odd roots are the known case: `x^(1/3)` on `[-1, 1]` is declined, because the numeric values use the principal (complex) cube root of a negative number.
+- an integrand without an antiderivative the engine finds, for example `x^x`;
+- an interval on which those zeros cannot all be located, for example `(1+exp(x))/(x+exp(x))` on `[-1, 3]` or `tan(a*x)` on `[0, 1]`, or infinitely many of them, for example `tan(x)` on `[0, oo)`;
+- a function whose continuity or limit at infinity the engine does not know, for example `x/(exp(x)-1)` on `[0, oo)`, whose antiderivative has a dilogarithm there;
+- a value that a numerical check rejects.
 
-`--time-limit` stops a computation that has not finished (20 seconds unless given; `0` means no limit). The integral is then `unsupported`.
+`--time-limit` stops a computation that has not finished (20s unless given; 0 means no limit). The integral is then `unsupported`.
+
+### `multint`
+
+`multint` computes an iterated integral. Each variable is followed by its two bounds, the innermost integral first, and a bound may use the variables that come later:
+
+```console
+$ ./ferratica multint "3*x^2+y^3" x "y^2" "2*y" y 0 2
+1664/105
+$ ./ferratica multint "rho^2*sin(phi)" rho 0 "sin(phi)" phi 0 pi theta 0 "2*pi"
+(1/4)*pi^2
+```
+
+Each integral is computed as by `defint`, on the result of the one before it. The variables of the outer integrals lie between their bounds, so `y > 0` is met when `y` runs from 0 to 2, and is not stated as a condition. When one of the integrals diverges, so does the whole.
+
+```console
+$ ./ferratica multint "x*y" x 0 y y 0 a --output json
+{"steps":[{"variable":"x","result":"(1/2)*y^3","result_latex":"\\frac{1}{2} \\cdot y^{3}"},{"variable":"y","result":"(1/8)*a^4","result_latex":"\\frac{1}{8} \\cdot a^{4}"}],"command":"multint","input":["x*y","x","0","y","y","0","a"],"status":"ok","result":"(1/8)*a^4","result_latex":"\\frac{1}{8} \\cdot a^{4}","elapsed_seconds":0.006,"version":"..."}
+```
+
+The fields are those of `defint`, without `antiderivative` and `method`, and `steps`: one entry per variable, in order, with `variable`, `result` (the value of the integral up to this variable) and `result_latex`. When an integral is declined the status is `unsupported` and `error` names its variable: `integrating over x: ...`. `--time-limit` is the limit of all the integrals together.
+
+`call "iterated_integral(f, x, a, b, y, c, d)"`, `double_integral`, `triple_integral` and `volume_integral` give the same answers. There `value` is the exact result, as for every `call`, and the number is in `numeric_value`.
+
+### Partial derivatives: `diff`, `gradient`, `hessian`, `jacobian`
+
+`diff` takes one variable or several, which are differentiated in turn; `x^2` is short for `x x`:
+
+```console
+$ ./ferratica diff "x^2*y" x y
+2*x
+$ ./ferratica diff "exp(x*y)*sin(y)" x^2 y
+x*y^2*exp(x*y)*sin(y) + 2*y*exp(x*y)*sin(y) + y^2*exp(x*y)*cos(y)
+```
+
+After every step like terms are collected and common factors cancelled. The result does not depend on the order in which the variables are given.
+
+**Undefined functions.** A function the program does not have, such as `f(x)` or `f(x,y)`, is one without a definition, and the product and chain rules apply to it. The derivative is written in Mathematica's notation, which every command reads back:
+
+| Text | LaTeX | Meaning |
+|---|---|---|
+| `Derivative(1)(f)(x)` | `f'\left(x\right)` | f′(x); with 2 and 3, `f''` and `f'''` |
+| `Derivative(4)(f)(x)` | `f^{(4)}\left(x\right)` | the fourth derivative |
+| `Derivative(1, 0)(f)(x, y)` | `f^{(1,0)}\left(x, y\right)` | f differentiated once in its first argument, taken at (x, y) |
+
+```console
+$ ./ferratica diff "f(x)*g(x)" x
+Derivative(1)(f)(x)*g(x) + f(x)*Derivative(1)(g)(x)
+$ ./ferratica diff "f(x,y(x))" x
+Derivative(1, 0)(f)(x, y(x)) + Derivative(0, 1)(f)(x, y(x))*Derivative(1)(y)(x)
+$ ./ferratica diff "x^2 + y(x)^2" x
+2*x + 2*y(x)*Derivative(1)(y)(x)
+```
+
+The last one is implicit differentiation. A name that is a symbol and a function in the same input is declined, so `x(x+1)` is not taken for a product.
+
+**Lists.** A list or matrix is differentiated entry by entry: `diff "[x^2, x]" x` is `[2*x, 1]`. For a matrix, JSON also has `matrix` and `matrix_latex`.
+
+`gradient`, `hessian` and `jacobian` take the variables in `--vars`:
+
+```console
+$ ./ferratica gradient "x^2*y" --vars x,y
+[2*x*y, x^2]
+$ ./ferratica hessian "x^2*y" --vars x,y
+[[2*y, 2*x], [2*x, 0]]
+$ ./ferratica jacobian "[x*y, x^2+y]" --vars x,y
+[[y, x], [2*x, 1]]
+$ ./ferratica gradient "x^2*y" --vars x,y --direction "[3,4]"
+(6/5)*x*y + (4/5)*x^2
+```
+
+In JSON, `matrix` holds the entries as rows of strings and `result_latex` is a `bmatrix`. The gradient is a matrix of one row, the Jacobian matrix of the function. With `--direction`, `result` is the directional derivative, the gradient times the unit vector along the list, and `matrix` is still the gradient. Symbols in the direction are taken to be real, and `conditions` says when it is not zero.
+
+Without `--vars` the three names are the commands of the shell, as before: `gradient "x*y" "[x,y]"` gives `arguments` and `value`, and no LaTeX.
+
+A derivative of more than 200 steps, or with more than 4000 terms, is `unsupported`, and so is a function of the program that has no derivative rule, such as `floor`.
+
+### Critical points: `critical`
+
+`critical` solves gradient = 0 with the code of `solve --vars` and classifies each real point by the Hessian matrix. An expression that starts with a minus sign goes after `--`:
+
+```console
+$ ./ferratica critical --vars x,y -- "-2*x^2+x^4+3*y-y^3"
+x = -1, y = -1: local minimum, value -3
+x = -1, y = 1: saddle, value 1
+x = 0, y = -1: saddle, value -2
+x = 0, y = 1: local maximum, value 2
+x = 1, y = -1: local minimum, value -3
+x = 1, y = 1: saddle, value 1
+$ ./ferratica critical "x^2+x^2*y^2+y^4" --vars x,y --output json
+{"command":"critical","input":"x^2+x^2*y^2+y^4","status":"ok","result":"[[0, 0]]","result_latex":"\\left[\\left[0, 0\\right]\\right]","points":[{"point":{"x":"0","y":"0"},"point_latex":{"x":"0","y":"0"},"value":"0","value_latex":"0","classification":"undecided","determinant":"0","determinant_latex":"0"}],"variables":["x","y"],"elapsed_seconds":0.001,"version":"..."}
+```
+
+| Field of a point | Meaning |
+|---|---|
+| `point`, `point_latex` | The variables with their values |
+| `value`, `value_latex` | The value of the function there |
+| `classification` | `local_minimum` when every eigenvalue of the Hessian matrix is positive, `local_maximum` when every one is negative, `saddle` when there are both, and `undecided` otherwise |
+| `determinant`, `determinant_latex` | The determinant of the Hessian matrix. Absent where a second derivative has no value |
+
+`undecided` means that it is not known here what the point is: the Hessian test fails, or the signs depend on another symbol, as for `a*x^2+y^2`. Other symbols are taken to be real, and `conditions` lists what the points need of them. `points` is `[]` when there is no critical point. Points that are not real, or where the function has no real value, are left out. The function is taken as given: `x^2+y^2+x/x` has no value at the origin, and so no critical point there.
+
+The list is complete or there is none. The status is `unsupported` when
+
+- the function is not real around a point, as for `sqrt(-1)*x^3+x^2+y^2`, or is so only for some values of another symbol, as for `x^2+y^2+log(a)`;
+- the critical points are not isolated, as for `(x^2+y^2-1)^2`, or infinitely many, as for `sin(x)`;
+- `solve --vars` declines the equations, or it is not decided whether a solution is real;
+- the gradient may have no value at a point where the function has one, as for `sqrt(x^2+y^2)` at the origin: such a point is not found by solving gradient = 0.
 
 ### Numeric answers: `nsolve` and `nintegrate`
 
 When there is no exact answer, these two commands give a numeric one. Both print text by default and one JSON object with `--output json`. A number is printed only when the method established it; otherwise the status is `unsupported` and the reason is given.
 
-`nsolve` finds roots of an equation in one unknown. The equation may contain no other symbol.
+`nsolve` finds roots of an equation in one unknown, and with `--vars` one solution of a [system](#one-solution-of-a-system-nsolve---vars). The equations may contain no other symbol.
 
 ```console
 $ ./ferratica nsolve "x^5-x-1" x --start 1
@@ -421,7 +561,30 @@ unsupported: Newton's iteration from 1 stopped at x = 0, where |f| = 1 and the f
 
 The JSON object has `solutions` (the roots as strings), `roots` (each root as `{"re", "im"}`), `method`, `iterations`, `residual` (the largest \|f\| at the numbers printed, as measured) and `converged`, which is true for every result printed.
 
-`nintegrate`, or `nint` for short, integrates over a finite interval. The bounds are expressions with a real value, and a negative bound goes after `--`.
+#### One solution of a system: `nsolve --vars`
+
+With `--vars`, every argument is an equation, there are as many equations as unknowns, and `--start` gives each unknown a starting value.
+
+```console
+$ ./ferratica nsolve "x^2+4*x*y+y^2 = 4" "5*x^2-4*x*y+2*y^2 = 8" --vars x,y --start "x=-1,y=-0.25"
+x = -1.3926212476455828, y = -0.3481553119113957
+$ ./ferratica nsolve "exp(x) = y" "x + y = 1" --vars x,y --start "x=1,y=1"
+x = 0, y = 1
+$ ./ferratica nsolve "x^2+y^2 = -1" "x = y" --vars x,y --start "x=1,y=2"
+unsupported: Newton's method from x = 1, y = 2 stopped at x = 5.294238475254686e-09, y = 5.294238475254686e-09, where the largest residual is 1: no real solution was established from this starting point
+```
+
+This is **one** solution, the one Newton's method reaches from the starting point. Other solutions may exist, real or complex, and the result says nothing about them.
+
+The point is printed only when every equation is exactly zero there, or when the next Newton correction is below 1e-12 of the size of the point and one Newton step from each neighbouring point leads back to it. Otherwise the status is `unsupported`: no convergence in 200 iterations, a point outside the domain, a singular matrix of partial derivatives (also at a multiple solution), or a number of equations that differs from the number of unknowns.
+
+A starting value is an expression with a real value, or a number such as `1e-9`. In an equation `1e-9` means `1*e - 9`, so write `10^-9` there.
+
+In JSON, `solutions` is a list with one object, `[{"x": "0", "y": "1"}]`, as for `solve --vars`, and `variables` repeats the unknowns. `residual` is the largest \|lhs − rhs\| at the numbers printed. `method` is `newton`, or `newton-finite-difference` when an equation has no symbolic partial derivative. `iterations` and `converged` are as for one equation, and there is no `roots`.
+
+#### `nintegrate`
+
+`nintegrate`, or `nint` for short, integrates in one or several variables. The bounds are expressions with a real value, or `oo` and `-oo`, and a negative bound goes after `--`.
 
 ```console
 $ ./ferratica nintegrate "exp(-x^2)*cos(x^3)" x 0 "pi^(1/3)"
@@ -432,11 +595,30 @@ $ ./ferratica nintegrate "exp(x)" x -- -1 1
 2.3504023872876
 $ ./ferratica nintegrate "1/x" x -- -1 1
 unsupported: the integrand has no real value at x = 0, between the bounds: division by zero
+$ ./ferratica nintegrate "exp(-x^2)" x -- -oo oo
+1.7724538509055
+$ ./ferratica nintegrate "exp(sin(x*y))" x 0 pi y 0 pi
+15.50915577
+$ ./ferratica nintegrate "3*x^2+y^3" y 0 x x 0 1
+0.8
 ```
 
-The method is adaptive Gauss-Kronrod quadrature (the 7-point and 15-point rules). The JSON object has `value`, `method`, `error_estimate` and `evaluations`. The error estimate is the sum over the panels of the difference between the two rules. It is an estimate, not a bound, and the value is printed with only the digits it supports. A pole inside the interval or at a bound, a complex-valued integrand and an infinite bound are declined.
+With several variables the innermost comes first, as for [`multint`](#multint), and a bound may use the variables after its own.
 
-Both commands evaluate the function in the 256-bit arithmetic of `evalf`, with its functions (special functions included) and its principal branches, and round each value to float64. The iteration and the quadrature sums are float64, so no result carries more than the 17 digits of a float64. `ferratica nsolve --help` and `ferratica nintegrate --help` give the exact acceptance rules.
+The method is adaptive Gauss-Kronrod quadrature (the 7-point and 15-point rules). The JSON object has `value`, `method`, `error_estimate` and `evaluations`. The error estimate is the sum over the panels of the difference between the two rules. It is an estimate, not a bound, and the value is printed with only the digits it supports. A pole inside the interval or at a bound and a complex-valued integrand are declined.
+
+For several variables and for infinite bounds, each integral is first carried to a finite interval by a change of variable, and the rules have 10 and 21 points. The fields are the same:
+
+| | One variable, finite bounds | One variable, an infinite bound | Two variables | Three or more |
+| --- | --- | --- | --- | --- |
+| `method` | `adaptive-gauss-kronrod-7-15` | `transformed-adaptive-gauss-kronrod-10-21` | `iterated-adaptive-gauss-kronrod-10-21` | `iterated-adaptive-gauss-kronrod-10-21` |
+| Tolerance, relative to the integral of \|f\| | 1e-12 | 1e-12 | 1e-10 | 1e-8 |
+| Most `evaluations` | 200000 | 200000 | 100000000 | 100000000 |
+| Time limit (`--time-limit`) | none unless given | 20s | 20s | 20s |
+
+`error_estimate` includes the estimated errors of the inner integrals. An integral that diverges, that converges only by cancellation (`sin(x)/x` from 0 to `oo`), or whose estimate does not reach the tolerance within these limits is `unsupported`, with the reason.
+
+Both commands evaluate the function in the 256-bit arithmetic of `evalf`, with its functions (special functions included) and its principal branches, and round each value to float64. For several variables and infinite bounds `nintegrate` uses float64 where a bound on the rounding error shows that it is as good. The iteration and the quadrature sums are float64, so no result carries more than the 17 digits of a float64. `ferratica nsolve --help` and `ferratica nintegrate --help` give the exact acceptance rules.
 
 ### Matrices and systems of equations
 
@@ -463,6 +645,8 @@ $ ./ferratica linsolve --matrix "[[1,1],[1,-1]]" --rhs "[3,1]"
 [2, 1]
 $ ./ferratica linsolve --matrix "[[1,1],[2,2]]" --rhs "[3,6]"
 [3, 0] + c1*[-1, 1]
+$ ./ferratica linsolve --matrix "[[1,1],[2,2]]" --rhs "[c1,2*c1]"
+[c1, 0] + c2*[-1, 1]
 $ ./ferratica linsolve --matrix "[[1,1],[2,2]]" --rhs "[3,7]"
 no solution
 $ ./ferratica solve "x + y = 3" "x - y = 1" --vars x,y
@@ -474,6 +658,18 @@ $ ./ferratica solve "a*x - b*x*y = 0" "d*x*y - c*y = 0" --vars x,y
 x = c/d, y = a/b
 x = 0, y = 0
 conditions: a != 0, b != 0, c != 0, d != 0
+$ ./ferratica solve "1/x + y = 2" "x - y = 0" --vars x,y
+x = 1, y = 1
+$ ./ferratica solve "x*y = 0" "x^2 = 0" --vars x,y
+x = 0, y free
+$ ./ferratica solve "x*y = z" --vars x,y,z
+x = z/y, y free, z free (y != 0)
+x free, y = 0, z = 0
+$ ./ferratica solve "1/(2*sqrt(x)) = l" "1/(2*sqrt(y)) = l" "x + y = 1" --vars x,y,l
+x = 1/2, y = 1/2, l = sqrt(1/2)
+$ ./ferratica solve "sin(x)/x = 0" "y = 1" --vars x,y
+x = 2*n*pi, y = 1 (n != 0)
+x = 2*n*pi + pi, y = 1
 ```
 
 | Subcommand | Result |
@@ -488,13 +684,28 @@ conditions: a != 0, b != 0, c != 0, d != 0
 
 **Conditions.** A symbol is never assumed to be non-zero. Whenever the computation divides by an expression that contains a symbol, or prints one in a denominator, the irreducible factors of that expression are listed as conditions, such as `a*d - b*c != 0`. The result holds for every complex value of the symbols that satisfies all of them. Where a condition fails the result may be different: the matrix may be singular, the rank lower, or the solution set infinite. The conditions are sufficient, not always necessary.
 
-**Systems.** A system that is linear in the unknowns is solved by row reduction. A polynomial system with finitely many solutions is solved from a lexicographic Gröbner basis, one unknown at a time, and every solution is substituted into the equations and checked exactly; solutions are complex, as for a single equation. The list printed is always the complete solution set. A system that cannot be solved completely is declined with status `unsupported`: a polynomial system with infinitely many solutions, roots with no expression in radicals, an unknown in a denominator, and equations that are not polynomial (`sin`, `exp`, a root of an unknown). Nothing is solved numerically.
+**Systems.** The list printed is always the complete solution set; solutions are complex, as for a single equation.
+
+- A system that is *linear* in the unknowns is solved by row reduction. When there are infinitely many solutions, the arbitrary constants are the first of `c1`, `c2`, … that the input does not use, and `constants` lists them.
+- A *polynomial* system is solved from a lexicographic Gröbner basis, one unknown at a time, and every solution is substituted into the equations and checked exactly. When there are infinitely many solutions, each family is one entry: the unknowns in `free` may take any value, and the others are expressions in them.
+- *Denominators* with an unknown are cleared, and solutions at which one of them is zero are dropped.
+- Equations that are polynomial in *functions* of the unknowns (a root, `exp`, `log`, `sin`, `cos`, `tan`, `asin`, `acos`, `atan`) are solved by substitution when every step can be reversed. Roots and logarithms are the principal ones, so `sqrt(x) = -2` has no solution.
+
+A system that cannot be solved completely is declined with status `unsupported` and the reason:
+
+- equations that tie an unknown to a function of itself, such as `exp(x) = y` with `x + y = 1`. It has infinitely many complex solutions besides `x = 0, y = 1`;
+- a root or logarithm whose principal value depends on a symbol or a free unknown;
+- roots with no expression in radicals, and solutions that need a factorization over an algebraic extension;
+- an exponent with a symbol, `abs`, and other functions;
+- a system that reaches the work limit.
+
+Nothing is solved numerically here. For one numeric solution, use `nsolve --vars`.
 
 `--output json` prints one object. Exact values are strings in the input syntax, and `result` is the answer on one line.
 
 | Field | Subcommands | Meaning |
 |---|---|---|
-| `matrix` | `inverse`, `rref` | The resulting matrix, an array of rows of strings |
+| `matrix` | `inverse`, `rref`, `gradient`, `hessian`, `jacobian`, `diff` of a matrix | The resulting matrix, an array of rows of strings |
 | `determinant` | `inverse` | The determinant of the input |
 | `rank` | `rref`, `nullspace`, `linsolve` | The rank of the matrix, a number |
 | `pivots` | `rref` | The pivot columns, counted from 0 |
@@ -502,9 +713,13 @@ conditions: a != 0, b != 0, c != 0, d != 0
 | `variable`, `coefficients` | `charpoly` | The variable, and the coefficients from the constant term up; the last is `"1"` |
 | `eigenspaces` | `eigenvectors` | One object for each distinct eigenvalue: `eigenvalue`, `multiplicity` (algebraic), `geometric_multiplicity`, and `basis` |
 | `consistent` | `linsolve`, `solve --vars` | `false` when there is no solution |
-| `solutions` | `linsolve`, `solve --vars` | Present when the solutions are finitely many; `[]` when there is none. For `linsolve`, arrays of strings; for `solve --vars`, objects keyed by unknown, such as `[{"x": "2", "y": "1"}]`, also for one unknown |
-| `particular` | `linsolve`, `solve --vars` | One solution, when there are infinitely many. Every solution is `particular` plus a combination of `basis` |
-| `variables`, `method` | `solve --vars` | The unknowns in the order of `--vars`, and `linear` or `groebner` |
+| `solutions` | `linsolve`, `solve --vars` | The solutions; `[]` when there is none, and absent when `particular` and `basis` give them. For `linsolve`, arrays of strings; for `solve --vars`, objects keyed by unknown, such as `[{"x": "2", "y": "1"}]`, also for one unknown. A free unknown is its own value: `[{"x": "0", "y": "y"}]` |
+| `free` | `solve --vars` | For each entry of `solutions`, the unknowns that may take any value: `[["y"], []]`. Absent when there are none |
+| `solution_conditions` | `solve --vars` | For each entry of `solutions`, what it needs beyond `conditions`, of its free unknowns and integer parameters: `[["y != 0"], []]`. Absent when there is nothing |
+| `parameters` | `solve --vars` | The integer parameters of general solutions, such as `["n"]`: any integer may be put for each. Absent when there are none |
+| `particular` | `linsolve`, `solve --vars` | One solution of a linear system that has infinitely many. Every solution is `particular` plus a combination of `basis` |
+| `constants` | `linsolve`, `solve --vars` | The arbitrary constants of that combination as `result` writes them, one for each vector of `basis`: `["c1"]` |
+| `variables`, `method` | `solve --vars` | The unknowns in the order of `--vars`, and how the system was solved: `linear`, `groebner`, `substitution` (functions of the unknowns) or `single` (one equation in one unknown, solved as without `--vars`) |
 | `conditions` | all | The conditions above, as strings. Absent when there are none |
 
 Without `--vars`, `solve` takes one equation and one unknown and prints what it always printed.
@@ -524,19 +739,22 @@ $ ./ferratica diff "x*sin(x)" x --output json
 |---|---|---|
 | `result_latex` | `result` | all those listed below |
 | `solutions_latex` | `solutions` | `solve`, `dsolve`, `diophantine`, `eigenvalues`, `linsolve`; objects keyed by unknown for `solve --vars` and `dsolve --vars` |
-| `parameters_latex`, `constants_latex` | `parameters`, `constants` | `solve`, `dsolve`, `diophantine` (`C1` is `C_{1}`) |
-| `conditions_latex` | `conditions` | `sum`, `solve`, `dsolve` and the matrix subcommands. A condition is a relation, such as `r \neq 1`; an entry is `""` where `conditions` has `""` |
+| `parameters_latex`, `constants_latex` | `parameters`, `constants` | `solve`, `dsolve`, `diophantine`; `constants_latex` also `linsolve` (`C1` is `C_{1}`) |
+| `free_latex`, `solution_conditions_latex` | `free`, `solution_conditions` | `solve --vars` |
+| `conditions_latex` | `conditions` | `sum`, `defint`, `multint`, `solve`, `dsolve`, `critical`, `gradient --direction` and the matrix subcommands. A condition is a relation, such as `r \neq 1`; an entry is `""` where `conditions` has `""` |
 | `singular_solutions_latex` | `singular_solutions` | `dsolve` |
 | `factor_latex`, `unit_latex` | `factor` in each entry of `factors`, and `unit` | `factor`; `factor_latex` also for `factorint` |
 | `basis_latex` | `basis` | `groebner`, `nullspace`, `linsolve`, `solve --vars` |
-| `matrix_latex`, `determinant_latex` | `matrix`, `determinant` | `inverse`, `rref`. `matrix_latex` is an array of rows, one string per entry; the whole matrix is in `result_latex` as a `bmatrix` |
+| `matrix_latex`, `determinant_latex` | `matrix`, `determinant` | `inverse`, `rref`; `matrix_latex` also `gradient`, `hessian`, `jacobian` and `diff` of a matrix. `matrix_latex` is an array of rows, one string per entry; the whole matrix is in `result_latex` as a `bmatrix` |
 | `particular_latex` | `particular` | `linsolve`, `solve --vars` |
 | `eigenvalue_latex`, `basis_latex` | `eigenvalue` and `basis` in each entry of `eigenspaces` | `eigenvectors` |
 | `coefficients_latex` | `coefficients` | `charpoly` |
 | `left_latex`, `right_latex` | `left`, `right` | `limit`, when the two-sided limit is `undefined` |
 | `antiderivative_latex` | `antiderivative` | `defint` |
+| `result_latex` in each entry of `steps` | `result` there | `multint` |
+| `point_latex`, `value_latex`, `determinant_latex` | `point`, `value` and `determinant` in each entry of `points` | `critical` |
 
-The subcommands are `apart`, `charpoly`, `defint`, `det`, `diff`, `diophantine`, `discriminant`, `dsolve`, `eigenvalues`, `eigenvectors`, `expand`, `factor`, `factorint`, `gcd`, `groebner`, `hilbert`, `ilaplace`, `inverse`, `iztrans`, `laplace`, `limit`, `linsolve`, `nullspace`, `resultant`, `rref`, `series`, `simplify`, `solve`, `subs`, `sum`, `trigsimp` and `ztrans`. The numeric subcommands (`nsolve`, `nintegrate`, `compile`, `evalf`) have no LaTeX fields: their results are decimal numbers. `integrate` has its own field, `answer_latex`, in the same notation.
+The subcommands are `apart`, `charpoly`, `critical`, `defint`, `det`, `diff`, `diophantine`, `discriminant`, `dsolve`, `eigenvalues`, `eigenvectors`, `expand`, `factor`, `factorint`, `gcd`, `gradient`, `groebner`, `hessian`, `hilbert`, `ilaplace`, `inverse`, `iztrans`, `jacobian`, `laplace`, `limit`, `linsolve`, `multint`, `nullspace`, `resultant`, `rref`, `series`, `simplify`, `solve`, `subs`, `sum`, `trigsimp` and `ztrans`. The numeric subcommands (`nsolve`, `nintegrate`, `compile`, `evalf`) have no LaTeX fields: their results are decimal numbers. `integrate` has its own field, `answer_latex`, in the same notation.
 
 **What the LaTeX contains.** The expression alone: no `$`, `$$`, `\(` or `\[` around it, no left-hand side such as `y(t) =`, and no words. The JSON encoder escapes it, so a backslash arrives as `\\` in the JSON text and as one backslash after decoding; decode it with a JSON parser and pass the string to the renderer in display or inline mode. It uses only commands that KaTeX reads (`\frac`, `\sqrt`, `\left`, `\right`, `\cdot`, `\operatorname`, `\binom`, `\sum`, `\infty`, `bmatrix`, Greek letters and the named functions), and every example in the test suite is rendered with KaTeX 0.19 in strict mode.
 
@@ -714,21 +932,22 @@ Tab completes command names, and the up and down arrows recall history. History 
 | `int(f, x, steps)` | Show the derivation |
 | `int(f, x, trace)` or `int(f, x, trace=debug)` | Show what the engine did |
 
-Definite integrals are more limited than indefinite ones. The shell refuses an integral it cannot justify, such as one across a pole:
+The bounds may be infinite (`oo`, `-oo`), and the integrand may have a pole or another singularity between them. A value that holds only for some values of the other symbols comes with the condition, and a divergent integral is reported as one:
 
 ```console
 >>> int(x^2, x, 0, 1)
-∫_{0}^{1} x^2 dx = 1/(3)
+∫_{0}^{1} x^2 dx = 1/3
+>>> int(exp(-x^2), x, -oo, oo)
+∫_{-oo}^{oo} exp(-x^2) dx = sqrt(pi)
+>>> int(1/(x+y), y, 1, 2)
+∫_{1}^{2} 1/(x+y) dy = log(x + 2) - log(x + 1)
+Note: this holds for x > -1.
 >>> int(1/x, x, -1, 1)
-Error: definite integration requires limit/singularity analysis for this integrand
+∫_{-1}^{1} 1/x dx = undefined
+Note: the integral diverges, and not to oo or -oo.
 ```
 
-Most integrals with an infinite limit are refused too, apart from simple ones such as `int(x*exp(-x), x, 0, infinity)`, which gives `Gamma(2)`. For rational functions over the whole real line, try `residue_integral`:
-
-```console
->>> residue_integral(1/(1+x^2), x)
-residue_integral(1/(1+x^2), x) = pi
-```
+What `assume` says about the other symbols is taken as given: after `assume(x > 0)` the third answer has no note. It does not apply to the variable of integration. An integral without an antiderivative, or whose singular points cannot all be located, is refused with the reason. `defint(f, x, a, b)` and `iterated_integral` in the shell, and the [`defint`](#defint) and [`multint`](#multint) commands outside it, compute in the same way.
 
 ### Session commands
 

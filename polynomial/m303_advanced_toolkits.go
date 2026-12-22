@@ -154,6 +154,9 @@ func IsSequentiallyCompactString(setExpr string, optMetric ...string) (string, e
 }
 
 func CompactnessDataString(setExpr string, optMetric ...string) (string, error) {
+	if err := requireSupportedTopologyMetric(optMetric...); err != nil {
+		return "", err
+	}
 	set, err := parseSupportedRealSet(setExpr, "compactness_data")
 	if err != nil {
 		return "", err
@@ -167,6 +170,9 @@ func CompactnessDataString(setExpr string, optMetric ...string) (string, error) 
 }
 
 func IsTotallyBoundedString(setExpr string, optMetric ...string) (string, error) {
+	if err := requireSupportedTopologyMetric(optMetric...); err != nil {
+		return "", err
+	}
 	set, err := parseSupportedRealSet(setExpr, "is_totally_bounded")
 	if err != nil {
 		return "", err
@@ -175,6 +181,9 @@ func IsTotallyBoundedString(setExpr string, optMetric ...string) (string, error)
 }
 
 func EpsilonNetString(setExpr, epsilonExpr string, optMetric ...string) (string, error) {
+	if err := requireSupportedTopologyMetric(optMetric...); err != nil {
+		return "", err
+	}
 	set, err := parseSupportedRealSet(setExpr, "epsilon_net")
 	if err != nil {
 		return "", err
@@ -197,6 +206,9 @@ func EpsilonNetString(setExpr, epsilonExpr string, optMetric ...string) (string,
 }
 
 func LebesgueNumberDataString(coverExpr, setExpr string, optMetric ...string) (string, error) {
+	if err := requireSupportedTopologyMetric(optMetric...); err != nil {
+		return "", err
+	}
 	set, err := parseSupportedRealSet(setExpr, "lebesgue_number_data set")
 	if err != nil {
 		return "", err
@@ -245,6 +257,11 @@ func IsCauchySequenceString(seqExpr, variable string) (string, error) {
 
 func IsCompleteMetricSpaceString(spaceExpr string, optMetric ...string) (string, error) {
 	class := strings.ToLower(strings.TrimSpace(spaceExpr))
+	// C[0,1] carries the uniform metric here; it is not complete in the integral metrics.
+	uniform := class == "c[0,1]" && len(optMetric) == 1 && isUniformMetricName(optMetric[0])
+	if err := requireSupportedTopologyMetric(optMetric...); err != nil && !uniform {
+		return "", err
+	}
 	switch class {
 	case "r", "r^n", "rn", "euclidean", "closed_interval", "[a,b]", "c[0,1]":
 		return "true", nil
@@ -256,6 +273,14 @@ func IsCompleteMetricSpaceString(spaceExpr string, optMetric ...string) (string,
 		}
 		return "", fmt.Errorf("unsupported complete-space family %q", spaceExpr)
 	}
+}
+
+func isUniformMetricName(metric string) bool {
+	switch strings.ToLower(strings.TrimSpace(metric)) {
+	case "sup", "uniform", "max", "infinity":
+		return true
+	}
+	return false
 }
 
 func CompleteSubspaceDataString(spaceExpr string, optMetric ...string) (string, error) {
@@ -271,6 +296,9 @@ func CompleteSubspaceDataString(spaceExpr string, optMetric ...string) (string, 
 }
 
 func IsContractionString(mapExpr, domainExpr string, optMetric ...string) (string, error) {
+	if err := requireSupportedTopologyMetric(optMetric...); err != nil {
+		return "", err
+	}
 	ratio, ok := affineSlopeAbs(mapExpr, "x")
 	if !ok {
 		return "unknown (supported detector handles affine scalar maps)", nil
@@ -279,6 +307,9 @@ func IsContractionString(mapExpr, domainExpr string, optMetric ...string) (strin
 }
 
 func ContractionRatioString(mapExpr, domainExpr string, optMetric ...string) (string, error) {
+	if err := requireSupportedTopologyMetric(optMetric...); err != nil {
+		return "", err
+	}
 	ratio, ok := affineSlopeAbs(mapExpr, "x")
 	if !ok {
 		return "", fmt.Errorf("contraction_ratio currently supports affine scalar maps")
@@ -287,6 +318,9 @@ func ContractionRatioString(mapExpr, domainExpr string, optMetric ...string) (st
 }
 
 func BanachFixedPointDataString(mapExpr, startExpr, domainExpr string, optMetric ...string) (string, error) {
+	if err := requireSupportedTopologyMetric(optMetric...); err != nil {
+		return "", err
+	}
 	ratio, ok := affineSlopeAbs(mapExpr, "x")
 	if !ok {
 		return "", fmt.Errorf("banach_fixed_point_data currently supports affine scalar maps")
@@ -302,6 +336,9 @@ func BanachFixedPointDataString(mapExpr, startExpr, domainExpr string, optMetric
 }
 
 func FixedPointErrorBoundString(mapExpr, startExpr, nExpr string, optMetric ...string) (string, error) {
+	if err := requireSupportedTopologyMetric(optMetric...); err != nil {
+		return "", err
+	}
 	ratio, ok := affineSlopeAbs(mapExpr, "x")
 	if !ok {
 		return "", fmt.Errorf("fixed_point_error_bound currently supports affine scalar maps")
@@ -323,6 +360,9 @@ func FixedPointErrorBoundString(mapExpr, startExpr, nExpr string, optMetric ...s
 // Hausdorff compact-set distances and IFS/fractal dimension helpers.
 
 func PointSetDistanceString(pointExpr, setExpr string, optMetric ...string) (string, error) {
+	if err := requireSupportedTopologyMetric(optMetric...); err != nil {
+		return "", err
+	}
 	point, err := parseExactRationalStandalone(pointExpr, "point_set_distance point")
 	if err != nil {
 		return "", err
@@ -339,6 +379,9 @@ func PointSetDistanceString(pointExpr, setExpr string, optMetric ...string) (str
 }
 
 func SetDistanceString(leftExpr, rightExpr string, optMetric ...string) (string, error) {
+	if err := requireSupportedTopologyMetric(optMetric...); err != nil {
+		return "", err
+	}
 	left, err := parseSupportedRealSet(leftExpr, "set_distance left")
 	if err != nil {
 		return "", err
@@ -382,6 +425,9 @@ func CompactSetMetricDataString(leftExpr, rightExpr string, optMetric ...string)
 }
 
 func IsHausdorffCauchyString(seqExpr string, optMetric ...string) (string, error) {
+	if err := requireSupportedTopologyMetric(optMetric...); err != nil {
+		return "", err
+	}
 	return formatStandaloneObject([]string{
 		"sequence = " + strings.TrimSpace(seqExpr),
 		"criterion = Cauchy in Hausdorff metric",
@@ -950,15 +996,28 @@ func pointToRealSetDistance(p *big.Rat, set *realSetDescriptor) (*big.Rat, bool)
 	return best, true
 }
 
+// directedRealSetDistance is max{d(j, K) : j in J} (M303 chapter 24, Definition 2.7), one-sided by
+// definition. On a component of J the function j -> d(j, K) is piecewise linear with slopes -1, 0, 1:
+// its maximum is at an endpoint of the component or at the midpoint of a gap of K
+// (Ferratica-soykw).
 func directedRealSetDistance(left, right *realSetDescriptor) (*big.Rat, bool) {
+	r := normalizeRealSetDescriptor(right)
 	l := normalizeRealSetDescriptor(left)
 	if l.special != "" {
 		return nil, false
 	}
 	best := big.NewRat(0, 1)
 	for _, comp := range l.components {
-		for _, endpoint := range []*big.Rat{comp.lower, comp.upper} {
-			d, ok := pointToRealSetDistance(endpoint, right)
+		candidates := []*big.Rat{comp.lower, comp.upper}
+		for i := 0; r.special == "" && i+1 < len(r.components); i++ {
+			mid := new(big.Rat).Add(r.components[i].upper, r.components[i+1].lower)
+			mid.Quo(mid, big.NewRat(2, 1))
+			if mid.Cmp(comp.lower) > 0 && mid.Cmp(comp.upper) < 0 {
+				candidates = append(candidates, mid)
+			}
+		}
+		for _, candidate := range candidates {
+			d, ok := pointToRealSetDistance(candidate, right)
 			if !ok {
 				return nil, false
 			}

@@ -165,7 +165,7 @@ func analyzeComplexHolomorphic(expr ast.Expr, variable string) (holomorphicAnaly
 		}
 		arg := n.Args[0]
 		switch name {
-		case "exp", "sin", "cos", "sinh", "cosh":
+		case "exp", "sin", "cos", "sinh", "cosh", "erf", "erfc", "erfi":
 			return analysis, nil
 		case "tan", "sec":
 			analysis.region.add(restrictNonZero, ast.NewCall("cos", cloneExprAST(arg)))
@@ -389,6 +389,10 @@ func complexDerivativeAST(expr ast.Expr, variable string) (ast.Expr, error) {
 		case "exp":
 			return multiplyByDerivative(ast.NewCall("exp", arg), argDeriv), nil
 		case "log":
+			if isExponentialCall(arg) {
+				// (log(exp(u)))' = u': the unwinding number is locally constant.
+				return complexDerivativeAST(arg.(*ast.CallExpr).Args[0], variable)
+			}
 			return multiplyByDerivative(ast.NewDiv(oneExprAST(), arg), argDeriv), nil
 		case "sqrt":
 			return multiplyByDerivative(ast.NewDiv(oneExprAST(), ast.NewMul(ast.NewNumberLiteral(big.NewRat(2, 1)), ast.NewCall("sqrt", arg))), argDeriv), nil
@@ -408,6 +412,18 @@ func complexDerivativeAST(expr ast.Expr, variable string) (ast.Expr, error) {
 			return multiplyByDerivative(ast.NewCall("cosh", arg), argDeriv), nil
 		case "cosh":
 			return multiplyByDerivative(ast.NewCall("sinh", arg), argDeriv), nil
+		case "erf", "erfc", "erfi":
+			// NIST Handbook 7.2.1-7.2.2; erfi(z) = -i*erf(i*z).
+			exponent := ast.Expr(ast.NewPower(arg, ast.NewNumberLiteral(big.NewRat(2, 1))))
+			if name != "erfi" {
+				exponent = &ast.UnaryExpr{Op: ast.UnaryMinus, Expr: exponent}
+			}
+			slope := int64(2)
+			if name == "erfc" {
+				slope = -2
+			}
+			scale := ast.NewDiv(ast.NewNumberLiteral(big.NewRat(slope, 1)), ast.NewCall("sqrt", &ast.Symbol{Name: "pi"}))
+			return multiplyByDerivative(ast.NewMul(scale, ast.NewCall("exp", exponent)), argDeriv), nil
 		case "tanh":
 			return multiplyByDerivative(ast.NewPower(ast.NewCall("sech", arg), ast.NewNumberLiteral(big.NewRat(2, 1))), argDeriv), nil
 		case "sech":
@@ -482,7 +498,7 @@ func buildCRData(expr, variable string) (map[string]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	parsed = normalizeStandaloneExpr(parsed, variable)
+	parsed = normalizeComplexFunctionExpr(parsed, variable)
 	parsed = rewriteAbsSquaredToConjugateProduct(parsed)
 	cartesian := substituteSymbolAST(cloneExprAST(parsed), variable, complexCartesianArgumentExpr(variable))
 	cartesian = normalizeStandaloneExpr(cartesian, "x")
@@ -589,7 +605,7 @@ func ComplexDifferentiateString(expr, variable string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	parsed = normalizeStandaloneExpr(parsed, variable)
+	parsed = normalizeComplexFunctionExpr(parsed, variable)
 	analysis, err := analyzeComplexHolomorphic(parsed, variable)
 	if err != nil {
 		return "", err
@@ -602,11 +618,7 @@ func ComplexDifferentiateString(expr, variable string) (string, error) {
 		return "", err
 	}
 	deriv = rewriteSimpleComplexLiterals(rewriteNeutralElements(deriv))
-	return FinalizeOutput(ast.Format(deriv), OutputFinalizeOptions{
-		Variable:                      variable,
-		ApplyLegacyTrigSimplification: true,
-		PreserveAdditiveConstants:     true,
-	}), nil
+	return finalizeComplexDerivative(deriv, variable), nil
 }
 
 func ComplexDifferentiateInfoString(expr, variable string) (string, error) {
@@ -615,7 +627,7 @@ func ComplexDifferentiateInfoString(expr, variable string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	parsed = normalizeStandaloneExpr(parsed, variable)
+	parsed = normalizeComplexFunctionExpr(parsed, variable)
 	analysis, err := analyzeComplexHolomorphic(parsed, variable)
 	if err != nil {
 		return "", err
@@ -684,7 +696,7 @@ func HolomorphicString(expr, variable string, pointExpr ...string) (string, erro
 	if err != nil {
 		return "", err
 	}
-	parsed = normalizeStandaloneExpr(parsed, variable)
+	parsed = normalizeComplexFunctionExpr(parsed, variable)
 	analysis, err := analyzeComplexHolomorphic(parsed, variable)
 	if err != nil {
 		return "", err
@@ -952,7 +964,7 @@ func DifferentiableAtString(expr, variable, pointExpr string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	parsed = normalizeStandaloneExpr(parsed, variable)
+	parsed = normalizeComplexFunctionExpr(parsed, variable)
 	point, err := parseStandaloneComplexConst(pointExpr)
 	if err != nil {
 		return "", err
@@ -969,7 +981,7 @@ func DifferentiableAtString(expr, variable, pointExpr string) (string, error) {
 			if derr != nil {
 				return "", derr
 			}
-			pointDeriv, derr := substituteSingleVarIntoString(deriv, variable, pointAST)
+			pointDeriv, derr := complexDerivativeValueText(deriv, variable, pointExpr, pointAST)
 			if derr != nil {
 				return "", derr
 			}
@@ -978,13 +990,23 @@ func DifferentiableAtString(expr, variable, pointExpr string) (string, error) {
 		_ = reason
 	}
 
+	// Off the certified region the function may still be analytic: cos(sqrt(z)) is entire. Only a cut
+	// or a pole that cannot cancel is a refutation (Ferratica-4u278).
+	if _, continuity, cerr := analyzeComplexDomainAndContinuity(parsed, variable); cerr == nil {
+		if ok, violated, perr := continuity.containsPoint(complexExprToAST(point)); perr == nil && !ok {
+			if discontinuousAt(parsed, variable, complexExprToAST(point)) {
+				return "false (not continuous at " + pointExpr + ": violates " + violated + ")", nil
+			}
+			return "", fmt.Errorf("differentiability at %s is undecided: the point is outside the region where the function was certified continuous (%s)", pointExpr, violated)
+		}
+	}
 	data, err := buildCRData(expr, variable)
 	if err != nil {
-		return "false (" + err.Error() + ")", nil
+		return "", fmt.Errorf("differentiability at %s is undecided: %w", pointExpr, err)
 	}
 	deriv, ok, derr := pointDerivativeFromCRData(data, point)
 	if derr != nil {
-		return "false (" + derr.Error() + ")", nil
+		return "", fmt.Errorf("differentiability at %s is undecided: %w", pointExpr, derr)
 	}
 	if ok {
 		return "true (differentiable at " + pointExpr + " with f'(" + pointExpr + ") = " + deriv + ", but not analytic on any region there)", nil

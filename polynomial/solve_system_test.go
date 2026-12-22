@@ -240,16 +240,11 @@ func TestSolveSystemDeclined(t *testing.T) {
 		equations []string
 		vars      string
 	}{
-		{"positive-dimensional", []string{"x*y = 0", "x^2*y = 0"}, "x,y"},
-		{"one polynomial equation in two unknowns", []string{"x^2 + y^2 = 1"}, "x,y"},
-		{"degenerate parameter", []string{"0*x - b*x*y = 0", "d*x*y - c*y = 0"}, "x,y"},
 		{"transcendental", []string{"sin(x) + y = 1", "x - y = 0"}, "x,y"},
 		{"exponential", []string{"exp(x) = y", "x + y = 1"}, "x,y"},
 		{"quintic without radical roots", []string{"x^5 - x - 1 = y", "y = 0"}, "x,y"},
 		{"degree 12", []string{"x^3 + y^3 = 1", "x^4 + y = 7"}, "x,y"},
-		{"unknown in a denominator", []string{"1/x + y = 1", "x = y"}, "x,y"},
-		{"radical coefficient", []string{"sqrt(2)*x + y = 1", "x - y = 0"}, "x,y"},
-		{"general solution with an integer parameter", []string{"cos(x) = 1/2"}, "x"},
+		{"quintic from a denominator", []string{"1/x + x^4 = 1", "x = y"}, "x,y"},
 	} {
 		got, err := SolveSystemStrings(tc.equations, strings.Split(tc.vars, ","))
 		exTestDeclined(t, tc.name, err)

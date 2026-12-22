@@ -569,3 +569,28 @@ func TestAlgebraCLIDSolveExtensions(t *testing.T) {
 	requireInputError(t, "dsolve", "y' = y", "y")
 	requireInputError(t, "dsolve", "x' = y", "t", "--vars", "")
 }
+
+// TestAlgebraCLITransformVariableClash: `laplace "s*t" t s` read s*t as a function of t with the
+// parameter s and printed s/s^2 as 1/s, and `laplace t t t` printed 1/t^2. A transform variable
+// that the function contains, or that is the function's own variable, is an input error, as it
+// is for hilbert, ztrans and iztrans.
+func TestAlgebraCLITransformVariableClash(t *testing.T) {
+	requireInputError(t, "laplace", "s*t", "t", "s")
+	requireInputError(t, "laplace", "exp(-s*t)", "t", "s")
+	requireInputError(t, "laplace", "t", "t", "t")
+	requireInputError(t, "ilaplace", "t*(1/(s^2+1))", "s", "t")
+	requireInputError(t, "ilaplace", "1/s", "s", "s")
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"laplace", "a*t", "t", "s"}, "a/s^2"},
+		{[]string{"laplace", "s*t", "t", "p"}, "s/p^2"},
+		{[]string{"ilaplace", "t*(1/(s^2+1))", "s", "x"}, "t*sin(x)"},
+		{[]string{"ilaplace", "a*(1/(s^2+1))", "s", "t"}, "a*sin(t)"},
+	} {
+		if got := runAlgebraOK(t, append(tc.args, "--output", "json")...); got.Result != tc.want {
+			t.Errorf("%v = %q, want %q", tc.args, got.Result, tc.want)
+		}
+	}
+}

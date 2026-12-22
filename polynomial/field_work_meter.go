@@ -1,6 +1,9 @@
 package polynomial
 
-import "fmt"
+import (
+	"fmt"
+	"time"
+)
 
 // fieldWorkMeter accounts the representation work of exact constant-field arithmetic performed
 // on behalf of ONE budgeted computation -- the coefficient-wise reductions, the inversions modulo
@@ -32,6 +35,10 @@ type fieldWorkMeter struct {
 	// 4x4 solve over Q(a,b,c) ran 20 s past its limit (Ferratica-r0v2w). Opt-in, so the
 	// budgets of the existing metered callers, which were measured without it, keep their meaning.
 	prechargeBareiss bool
+	// deadline trips the meter as well, when it is set: a solve that is abandoned for the time limit of
+	// its request declines like one over budget (Ferratica-d15f4).
+	deadline time.Time
+	late     bool
 }
 
 func newFieldWorkMeter(limit int) *fieldWorkMeter {
@@ -55,6 +62,9 @@ func (m *fieldWorkMeter) charge(n int) error {
 	if m.limit > 0 && m.spent > m.limit {
 		m.tripped = true
 	}
+	if !m.tripped && integrationDeadlinePassed(m.deadline) {
+		m.tripped, m.late = true, true
+	}
 	return m.err()
 }
 
@@ -62,6 +72,9 @@ func (m *fieldWorkMeter) charge(n int) error {
 func (m *fieldWorkMeter) err() error {
 	if m == nil || !m.tripped {
 		return nil
+	}
+	if m.late {
+		return fmt.Errorf("%w: %w", errPolynomialCoefficientWorkBudget, errIntegrationTimeLimit)
 	}
 	return fmt.Errorf("%w: constant-field canonicalization work %d exceeds budget %d", errPolynomialCoefficientWorkBudget, m.spent, m.limit)
 }

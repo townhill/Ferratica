@@ -1541,12 +1541,19 @@ func rewriteNestedRationalPowers(expr ast.Expr) ast.Expr {
 
 // rewriteNestedRationalPowersBranchSafe applies (b^p)^q -> b^(p*q) only where it holds on principal
 // branches: Log(b^p) = p*Log(b) + 2*pi*i*K, so the merge is exact when q is an integer (the K term
-// then drops out of exp(q*Log(b^p))), when |p| <= 1 (|p*arg b| <= pi, so K = 0), or when b is a
-// positive number. (x^2)^(1/3) is not x^(2/3) for x < 0 (Corless-Jeffrey Thm 5(c), pp.30-31).
+// then drops out of exp(q*Log(b^p))), when -1 < p <= 1 (p*arg b stays in (-pi, pi], so K = 0), or
+// when b is positive. For p = -1 and arg b = pi it is not: (b^(-1))^(1/2) = -b^(-1/2) for b < 0
+// (Ferratica-lh86t). (x^2)^(1/3) is not x^(2/3) for x < 0 (Corless-Jeffrey Thm 5(c), pp.30-31).
 func rewriteNestedRationalPowersBranchSafe(expr ast.Expr) ast.Expr {
-	one := big.NewRat(1, 1)
+	minusOne := big.NewRat(-1, 1)
 	return rewriteNestedRationalPowersGuarded(expr, func(base ast.Expr, p, q *big.Rat) bool {
-		return q.IsInt() || new(big.Rat).Abs(p).Cmp(one) <= 0 || isProvablyPositiveConstantExpr(base)
+		if nestedPowerMergeIsExact(base, p, q) {
+			return true
+		}
+		// (u^(-1))^q = u^(-q) where u is positive for all real values of its symbols: 1/(x^2+4).
+		symbols := map[string]bool{}
+		collectSymbolNames(base, symbols)
+		return p.Cmp(minusOne) == 0 && positiveDomain(base, sortedKeys(symbols)) == domainWholeSpace
 	})
 }
 

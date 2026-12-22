@@ -13,8 +13,19 @@ import (
 // [y(0), y'(0), ..., y^(n-1)(0)].
 func LaplaceSolveODEString(coeffsRaw, forcingRaw, initialsRaw, timeVar, transformVar, depName string) (string, error) {
 	timeVar = normalizeStandaloneVariable(timeVar, "t")
-	transformVar = normalizeStandaloneVariable(transformVar, "s")
-	depName = normalizeStandaloneVariable(depName, "y")
+	// The transform variable and the name of the unknown are added by the answer. With "" for
+	// either, it is s or y, or the first of s1, s2, ... or y1, y2, ... that the input leaves
+	// unused: a forcing s has the transform s/s1, and with the variable s it would read s/s = 1.
+	// A name that is given must not occur in the input.
+	used := identifiersIn(coeffsRaw, forcingRaw, initialsRaw)
+	used[timeVar] = true
+	var err error
+	if transformVar, err = madeUpSymbol("laplace_solve_ode", "transform variable", transformVar, used, "s"); err != nil {
+		return "", err
+	}
+	if depName, err = madeUpSymbol("laplace_solve_ode", "name of the unknown function", depName, used, "y"); err != nil {
+		return "", err
+	}
 
 	coeffsDesc, coeffTexts, err := parseLaplaceConstantList(coeffsRaw, timeVar, transformVar)
 	if err != nil {
@@ -135,16 +146,26 @@ func LaplaceSolveODEString(coeffsRaw, forcingRaw, initialsRaw, timeVar, transfor
 // TransferFunctionString returns either a direct transfer function B(s)/A(s)
 // from coefficient lists [b_m,...,b_0], [a_n,...,a_0], or the closed-loop
 // feedback transfer P1*Q2/(P1*P2 + Q1*Q2) from four coefficient lists.
+//
+// The transform variable and the time variable t of the unit-step response are added by the
+// answer. With "" for transformVar it is s, or the first of s1, s2, ... that the coefficients
+// leave unused, and the time variable is t, or the first of t1, t2, .... A transform variable
+// that is given must not occur in a coefficient.
 func TransferFunctionString(transformVar string, raws ...string) (string, error) {
-	transformVar = normalizeStandaloneVariable(transformVar, "s")
+	used := identifiersIn(raws...)
+	transformVar, err := madeUpSymbol("transfer_function", "transform variable", transformVar, used, "s")
+	if err != nil {
+		return "", err
+	}
+	timeVar := firstUnusedSymbol(used, "t")
 
 	switch len(raws) {
 	case 2:
-		numCoeffs, _, err := parseLaplaceConstantList(raws[0], "t", transformVar)
+		numCoeffs, _, err := parseLaplaceConstantList(raws[0], timeVar, transformVar)
 		if err != nil {
 			return "", fmt.Errorf("numerator coefficients: %w", err)
 		}
-		denCoeffs, _, err := parseLaplaceConstantList(raws[1], "t", transformVar)
+		denCoeffs, _, err := parseLaplaceConstantList(raws[1], timeVar, transformVar)
 		if err != nil {
 			return "", fmt.Errorf("denominator coefficients: %w", err)
 		}
@@ -162,25 +183,25 @@ func TransferFunctionString(transformVar string, raws ...string) (string, error)
 		}
 		stepTransform := normalizeLaplaceRepeatedDenominatorDisplay(formatStandaloneQuotient(tf, transformVar), transformVar)
 		lines = append(lines, "unit_step_response_transform = "+stepTransform)
-		if stepResponse, err := InverseLaplaceString(stepTransform, transformVar, "t"); err == nil {
+		if stepResponse, err := InverseLaplaceString(stepTransform, transformVar, timeVar); err == nil {
 			lines = append(lines, "unit_step_response = "+stepResponse)
 		}
 		return strings.Join(lines, "\n"), nil
 
 	case 4:
-		p1Coeffs, _, err := parseLaplaceConstantList(raws[0], "t", transformVar)
+		p1Coeffs, _, err := parseLaplaceConstantList(raws[0], timeVar, transformVar)
 		if err != nil {
 			return "", fmt.Errorf("P1 coefficients: %w", err)
 		}
-		q1Coeffs, _, err := parseLaplaceConstantList(raws[1], "t", transformVar)
+		q1Coeffs, _, err := parseLaplaceConstantList(raws[1], timeVar, transformVar)
 		if err != nil {
 			return "", fmt.Errorf("Q1 coefficients: %w", err)
 		}
-		p2Coeffs, _, err := parseLaplaceConstantList(raws[2], "t", transformVar)
+		p2Coeffs, _, err := parseLaplaceConstantList(raws[2], timeVar, transformVar)
 		if err != nil {
 			return "", fmt.Errorf("P2 coefficients: %w", err)
 		}
-		q2Coeffs, _, err := parseLaplaceConstantList(raws[3], "t", transformVar)
+		q2Coeffs, _, err := parseLaplaceConstantList(raws[3], timeVar, transformVar)
 		if err != nil {
 			return "", fmt.Errorf("Q2 coefficients: %w", err)
 		}
@@ -338,10 +359,11 @@ func laplaceTextIsZero(exprRaw, variable string) bool {
 }
 
 func laplaceConvolutionIntegralDisplay(forcingRaw, kernelRaw, timeVar string) (string, error) {
-	tauVar := "tau"
-	if timeVar == tauVar {
-		tauVar = "sigma"
-	}
+	// The integration variable is one that neither factor writes: a parameter tau of the forcing
+	// would otherwise be read as the variable.
+	used := identifiersIn(forcingRaw, kernelRaw)
+	used[timeVar] = true
+	tauVar := firstUnusedSymbol(used, "tau", "sigma")
 	forcingTau, err := substituteSingleVarIntoString(forcingRaw, timeVar, ast.NewVariable(tauVar))
 	if err != nil {
 		return "", err

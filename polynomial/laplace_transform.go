@@ -8,9 +8,16 @@ import (
 )
 
 // LaplaceString computes a supported symbolic one-sided Laplace transform.
+//
+// expr is a function of timeVar ("" means t). transformVar is the variable of the answer: ""
+// means s, or the first of s1, s2, ... when expr contains s as a parameter, and a name that is
+// given must not occur in expr (transformOutputVariable).
 func LaplaceString(expr, timeVar, transformVar string) (string, error) {
 	timeVar = normalizeStandaloneVariable(timeVar, "t")
-	transformVar = normalizeStandaloneVariable(transformVar, "s")
+	transformVar, err := transformOutputVariable("laplace", "transform variable", transformVar, "s", timeVar, expr)
+	if err != nil {
+		return "", err
+	}
 
 	parsed, err := parseStandaloneExpr(expr)
 	if err != nil {
@@ -37,9 +44,16 @@ func InverseLaplaceString(expr, transformVar, timeVar string) (string, error) {
 
 // InverseLaplaceMethodString computes a supported symbolic inverse one-sided
 // Laplace transform and allows explicit routing hints such as "auto" or "residue".
+//
+// expr is a function of transformVar ("" means s). timeVar is the variable of the answer: ""
+// means t, or the first of t1, t2, ... when expr contains t as a parameter, and a name that is
+// given must not occur in expr (transformOutputVariable).
 func InverseLaplaceMethodString(expr, transformVar, timeVar, method string) (string, error) {
 	transformVar = normalizeStandaloneVariable(transformVar, "s")
-	timeVar = normalizeStandaloneVariable(timeVar, "t")
+	timeVar, err := transformOutputVariable("inverse_laplace", "time variable", timeVar, "t", transformVar, expr)
+	if err != nil {
+		return "", err
+	}
 
 	parsed, err := parseStandaloneExpr(expr)
 	if err != nil {

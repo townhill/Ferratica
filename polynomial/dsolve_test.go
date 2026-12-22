@@ -61,7 +61,7 @@ func TestDSolveFirstOrderFamilies(t *testing.T) {
 			variable: "t",
 			contains: []string{
 				"type = bernoulli_first_order",
-				"general_solution = y = ((exp(-t)+C1)/exp(-t))^(-1)",
+				"general_solution = y = ((C1 + exp(-t)) / exp(-t))^(-1)",
 			},
 		},
 		{
@@ -401,5 +401,54 @@ func TestSpecialODEFamilyString(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// DSolveString is the REPL's entry. It must decline an equation that already uses a name the
+// general solution gives to an arbitrary constant: y' = C1 used to come out as y = (x + 1)*C1,
+// the user's symbol merged with the constant.
+func TestDSolveStringDeclinesReservedConstantNames(t *testing.T) {
+	reserved := []struct{ ode, name string }{
+		{"y' = C1", "C1"},
+		{"y' = C1*y", "C1"},
+		{"y' + C2*y = x", "C2"},
+		{"y'' + C2*y = 0", "C2"},
+		{"y'' = C1 + x", "C1"},
+		{"y''' + y' = C3", "C3"},
+		{"y' = -x/(C1*y)", "C1"},
+		{"diff(y(x), x) = C12", "C12"},
+	}
+	for _, tc := range reserved {
+		out, err := DSolveString(tc.ode, "y", "x")
+		if err == nil {
+			t.Errorf("DSolveString(%q) = %q, want an error naming %s", tc.ode, out, tc.name)
+			continue
+		}
+		if !strings.Contains(err.Error(), "the name "+tc.name+",") {
+			t.Errorf("DSolveString(%q) error = %v, want it to name %s", tc.ode, err, tc.name)
+		}
+	}
+
+	// Names that only resemble a constant's are the user's own parameters and still solve.
+	allowed := []struct{ ode, want string }{
+		{"y' = c1", "general_solution = y = C1 + x*c1"},
+		{"y' = C", "C1"},
+		{"y' = C1a", "C1a"},
+		{"y' = aC1", "aC1"},
+	}
+	for _, tc := range allowed {
+		out, err := DSolveString(tc.ode, "y", "x")
+		if err != nil {
+			t.Errorf("DSolveString(%q): %v", tc.ode, err)
+			continue
+		}
+		if !strings.Contains(out, tc.want) {
+			t.Errorf("DSolveString(%q) = %q, want it to contain %q", tc.ode, out, tc.want)
+		}
+	}
+
+	// Classification names no constant, so it still answers.
+	if out, err := ODEClassifyString("y' = C1", "y", "x"); err != nil || !strings.Contains(out, "first_order_linear") {
+		t.Errorf("ODEClassifyString(y' = C1) = %q, %v", out, err)
 	}
 }
