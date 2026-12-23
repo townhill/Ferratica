@@ -17,7 +17,12 @@ func SimplifyString(expr string, variable string, tracers ...Tracer) (string, er
 // requested output syntax. PNG rendering is not currently supported.
 func SimplifyStringWithRenderMode(expr string, variable string, syntax OutputSyntax, tracers ...Tracer) (string, error) {
 	// Public output is read as an identity, so its radical rewrites must hold on every branch.
-	out, err := simplifyStringInternalMode(expr, variable, true, tracers...)
+	out, err := "", error(nil)
+	if _, ok := readCases(expr); ok {
+		out, err = SimplifyExactString(expr)
+	} else {
+		out, err = simplifyStringInternalMode(expr, variable, true, tracers...)
+	}
 	if err != nil {
 		return "", err
 	}

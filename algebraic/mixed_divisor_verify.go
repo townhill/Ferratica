@@ -51,18 +51,18 @@ func (e *mxElem) isZero() bool {
 	return true
 }
 
-func mxLCM(a, b mxPoly) mxPoly {
-	g := mxGCD(a, b)
-	q, _ := mxExactDiv(mxMul(a, b), g)
-	return mxMonic(q)
+func (F *mxField) lcm(a, b mxPoly) mxPoly {
+	g := F.gcd(a, b)
+	q, _ := F.exactDiv(F.mul(a, b), g)
+	return F.monic(q)
 }
 
 // elemFromFracs puts Σ fr[i]·y^i over a common monic denominator.
-func elemFromFracs(fr []mxFrac) *mxElem {
+func (F *mxField) elemFromFracs(fr []mxFrac) *mxElem {
 	den := mxOne()
 	for _, f := range fr {
 		if !f.isZero() {
-			den = mxLCM(den, f.den)
+			den = F.lcm(den, f.den)
 		}
 	}
 	out := &mxElem{A: make([]mxPoly, len(fr)), den: den}
@@ -70,8 +70,8 @@ func elemFromFracs(fr []mxFrac) *mxElem {
 		if f.isZero() {
 			continue
 		}
-		cof, _ := mxExactDiv(den, f.den)
-		out.A[i] = mxMul(f.num, cof)
+		cof, _ := F.exactDiv(den, f.den)
+		out.A[i] = F.mul(f.num, cof)
 	}
 	return out
 }
@@ -111,15 +111,15 @@ func (c *MixedRadicalCurve) elemFromAlgebraic(u *AlgebraicFunction) (*mxElem, er
 		if mxRFContainsVar(coef, c.yVar) {
 			return nil, fmt.Errorf("%w: coefficient mentions %q", ErrMixedDivisorInvalid, c.yVar)
 		}
-		num, den, err := mxFromRF(coef, c.thetaVar)
+		num, den, err := c.F.fromRF(coef, c.thetaVar)
 		if err != nil {
 			return nil, fmt.Errorf("%w: %v", ErrMixedDivisorInvalid, err)
 		}
-		if fr[i], err = mxFracOf(num, den); err != nil {
+		if fr[i], err = c.F.fracOf(num, den); err != nil {
 			return nil, fmt.Errorf("%w: %v", ErrMixedDivisorInvalid, err)
 		}
 	}
-	return elemFromFracs(fr), nil
+	return c.F.elemFromFracs(fr), nil
 }
 
 func (c *MixedRadicalCurve) elemToAlgebraic(e *mxElem) *AlgebraicFunction {
@@ -145,11 +145,11 @@ func (c *MixedRadicalCurve) elemInverse(e *mxElem) (*mxElem, error) {
 	if e.isZero() {
 		return nil, fmt.Errorf("mixed divisor: inverting zero")
 	}
-	w, ok := mxFractionFreeSolve(c.inverseSystem(e), c.n)
+	w, ok := c.F.fractionFreeSolve(c.inverseSystem(e), c.n)
 	if !ok {
 		return nil, fmt.Errorf("mixed divisor: fraction-free elimination of the multiplication matrix did not complete")
 	}
-	w.A = scaleElemCoeffs(w.A, e.den)
+	w.A = c.F.scaleElemCoeffs(w.A, e.den)
 	if !c.elemIsOne(c.elemMul(e, w)) {
 		return nil, fmt.Errorf("mixed divisor: computed inverse fails u·(1/u) = 1")
 	}
@@ -171,7 +171,7 @@ func (c *MixedRadicalCurve) inverseSystem(e *mxElem) [][]mxPoly {
 			}
 			entry := e.A[i]
 			if i+j >= n {
-				entry = mxMul(entry, c.g)
+				entry = c.F.mul(entry, c.g)
 			}
 			row := (i + j) % n
 			m[row][j] = mxAdd(m[row][j], entry)
@@ -181,10 +181,10 @@ func (c *MixedRadicalCurve) inverseSystem(e *mxElem) [][]mxPoly {
 	return m
 }
 
-func scaleElemCoeffs(a []mxPoly, f mxPoly) []mxPoly {
+func (F *mxField) scaleElemCoeffs(a []mxPoly, f mxPoly) []mxPoly {
 	out := make([]mxPoly, len(a))
 	for i := range a {
-		out[i] = mxMul(a[i], f)
+		out[i] = F.mul(a[i], f)
 	}
 	return out
 }
@@ -193,7 +193,7 @@ func scaleElemCoeffs(a []mxPoly, f mxPoly) []mxPoly {
 // polynomial matrix m (modified in place); on success every diagonal entry is ±det and the last
 // column holds the corresponding multiple of the solution. ok=false on a singular matrix or an
 // inexact division.
-func mxFractionFreeSolve(m [][]mxPoly, n int) (*mxElem, bool) {
+func (F *mxField) fractionFreeSolve(m [][]mxPoly, n int) (*mxElem, bool) {
 	prev := mxOne()
 	for k := 0; k < n; k++ {
 		piv := -1
@@ -215,8 +215,8 @@ func mxFractionFreeSolve(m [][]mxPoly, n int) (*mxElem, bool) {
 				if j == k {
 					continue
 				}
-				num := mxSub(mxMul(m[k][k], m[i][j]), mxMul(m[i][k], m[k][j]))
-				q, ok := mxExactDiv(num, prev)
+				num := mxSub(F.mul(m[k][k], m[i][j]), F.mul(m[i][k], m[k][j]))
+				q, ok := F.exactDiv(num, prev)
 				if !ok {
 					return nil, false
 				}
@@ -241,18 +241,18 @@ func mxFractionFreeSolve(m [][]mxPoly, n int) (*mxElem, bool) {
 			return nil, false
 		}
 	}
-	lcInv := mxLC(det).Inv()
-	out.den = mxScale(det, lcInv)
+	lcInv := F.cinv(mxLC(det))
+	out.den = F.scale(det, lcInv)
 	for i := range out.A {
-		out.A[i] = mxScale(out.A[i], lcInv)
+		out.A[i] = F.scale(out.A[i], lcInv)
 	}
 	return out, true
 }
 
 // elemMul returns a·b, reduced by y^n = g, over the product denominator.
 func (c *MixedRadicalCurve) elemMul(a, b *mxElem) *mxElem {
-	prod := mxYMulMod(mxYPoly(a.A), mxYPoly(b.A), c.n, c.g, nil)
-	return &mxElem{A: []mxPoly(prod), den: mxMul(a.den, b.den)}
+	prod := c.F.yMulMod(mxYPoly(a.A), mxYPoly(b.A), c.n, c.g, nil)
+	return &mxElem{A: []mxPoly(prod), den: c.F.mul(a.den, b.den)}
 }
 
 func (c *MixedRadicalCurve) elemIsOne(e *mxElem) bool {
@@ -271,20 +271,20 @@ func (c *MixedRadicalCurve) unramifiedGroupMin(P mxPoly, T mxYPoly, B []mxPoly, 
 	if N <= 0 {
 		return 0, false
 	}
-	M := mxPow(P, N)
-	gM := mxMod(gRed, M)
+	M := c.F.pow(P, N)
+	gM := c.F.mod(gRed, M)
 	bRed := make(mxYPoly, c.n)
 	for i := 0; i < c.n && i < len(B); i++ {
-		bRed[i] = mxMod(B[i], M)
+		bRed[i] = c.F.mod(B[i], M)
 	}
-	tRed := mxYReduce(mxYReduceCoeffs(T, M), c.n, gM, M)
-	prod := mxYMulMod(bRed, mxYPowMod(tRed, N, c.n, gM, M), c.n, gM, M)
+	tRed := c.F.yReduce(c.F.yReduceCoeffs(T, M), c.n, gM, M)
+	prod := c.F.yMulMod(bRed, c.F.yPowMod(tRed, N, c.n, gM, M), c.n, gM, M)
 	val := N
 	for _, coef := range prod {
 		if mxIsZero(coef) {
 			continue
 		}
-		if v := mxMultiplicity(P, coef); v < val {
+		if v := c.F.multiplicity(P, coef); v < val {
 			val = v
 		}
 	}
@@ -294,14 +294,18 @@ func (c *MixedRadicalCurve) unramifiedGroupMin(P mxPoly, T mxYPoly, B []mxPoly, 
 // checkFinitePrime verifies v = sign·coeff at every place over the prime of the groups gs.
 func (c *MixedRadicalCurve) checkFinitePrime(gs []*mxGroup, x *mxElem, sign int) (bool, string) {
 	P := gs[0].P
-	pieces, mults := mxRefineByAll(P, []mxPoly{x.den})
+	pieces, mults := c.F.refineByAll(P, []mxPoly{x.den})
 	for k, pc := range pieces {
 		mu := mults[0][k]
 		for _, grp := range gs {
 			t := sign * grp.coeff
 			switch grp.kind {
+			case mxPartiallyRamified:
+				if !c.checkPartial(grp, pc, x, mu, sign) {
+					return false, "incorrect valuation over a partially ramified prime"
+				}
 			case mxTotallyRamified:
-				v, ok := ramifiedMinValuation(c.n, grp.m, pc, x.A)
+				v, ok := c.F.ramifiedMinValuation(c.n, grp.m, pc, x.A)
 				if !ok || v-c.n*mu != t {
 					return false, fmt.Sprintf("valuation %d (not %d) at the ramified place over %v",
 						v-c.n*mu, t, mxToRF(pc, c.thetaVar))
@@ -324,13 +328,13 @@ func (c *MixedRadicalCurve) checkFinitePrime(gs []*mxGroup, x *mxElem, sign int)
 
 // ramifiedMinValuation is min_i (n·ν_P(a_i) + i·m) over the nonzero a_i: the minimum over the
 // totally ramified places over the factors of P of v_p(Σ a_i y^i).
-func ramifiedMinValuation(n, m int, P mxPoly, a []mxPoly) (int, bool) {
+func (F *mxField) ramifiedMinValuation(n, m int, P mxPoly, a []mxPoly) (int, bool) {
 	best, found := 0, false
 	for i, ai := range a {
 		if mxIsZero(ai) {
 			continue
 		}
-		v := n*mxMultiplicity(P, ai) + i*m
+		v := n*F.multiplicity(P, ai) + i*m
 		if !found || v < best {
 			best, found = v, true
 		}
@@ -344,20 +348,20 @@ func (c *MixedRadicalCurve) checkOffSupport(D *mxDivisor, x *mxElem) (bool, stri
 		if mxIsZero(a) {
 			continue
 		}
-		num := mxMul(a, c.d[i])
-		bad, _ := mxExactDiv(x.den, mxGCD(x.den, num))
+		num := c.F.mul(a, c.d[i])
+		bad, _ := c.F.exactDiv(x.den, c.F.gcd(x.den, num))
 		for _, row := range D.finite {
 			P := row[0].P
 			for {
-				gg := mxGCD(bad, P)
+				gg := c.F.gcd(bad, P)
 				if mxDeg(gg) < 1 {
 					break
 				}
-				bad, _ = mxExactDiv(bad, gg)
+				bad, _ = c.F.exactDiv(bad, gg)
 			}
 		}
 		if mxDeg(bad) >= 1 {
-			return false, fmt.Sprintf("pole at a place over %v outside the support", mxToRF(mxMonic(bad), c.thetaVar))
+			return false, fmt.Sprintf("pole at a place over %v outside the support", mxToRF(c.F.monic(bad), c.thetaVar))
 		}
 	}
 	return true, ""
@@ -378,6 +382,13 @@ func (c *MixedRadicalCurve) checkInfinity(D *mxDivisor, x *mxElem, sign int) (bo
 		return true, ""
 	}
 	switch c.infKind {
+	case mxPartiallyRamified:
+		for _, grp := range D.infinite {
+			if !c.checkPartial(grp, grp.P, x, 0, sign) {
+				return false, "incorrect valuation over a partially ramified infinity"
+			}
+		}
+		return true, ""
 	case mxTotallyRamified:
 		t := sign * D.infinite[0].coeff
 		best, found := 0, false
@@ -442,8 +453,8 @@ func (c *MixedRadicalCurve) chartCoefficients(x *mxElem, _ *mxDivisor) (int, fun
 	}
 	revDen := mxReverse(x.den, degDen)
 	return mu, func(N int) []mxPoly {
-		M := mxPow(mxChartS(), N)
-		inv, ok := mxInvMod(revDen, M)
+		M := c.F.pow(mxChartS(), N)
+		inv, ok := c.F.invMod(revDen, M)
 		if !ok {
 			return nil
 		}
@@ -452,8 +463,8 @@ func (c *MixedRadicalCurve) chartCoefficients(x *mxElem, _ *mxDivisor) (int, fun
 			if mxIsZero(a) {
 				continue
 			}
-			term := mxMul(mxMonomial(polynomial.NewRationalOne(), e[i]-mu), mxReverse(a, mxDeg(a)))
-			out[i] = mxMod(mxMul(term, inv), M)
+			term := c.F.mul(mxMonomial(polynomial.NewRationalOne(), e[i]-mu), mxReverse(a, mxDeg(a)))
+			out[i] = c.F.mod(c.F.mul(term, inv), M)
 		}
 		return out
 	}, true

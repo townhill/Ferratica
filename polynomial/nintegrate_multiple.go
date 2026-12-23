@@ -146,12 +146,15 @@ type nintegrateFunction struct {
 }
 
 func newNIntegrateFunction(parsed ast.Expr, text string) (*nintegrateFunction, error) {
-	if callsFloat64OnlyFunction(parsed) {
+	if !needsStepValues(parsed) && callsFloat64OnlyFunction(parsed) {
 		return &nintegrateFunction{float: normalizeStandaloneExpr(parsed, "")}, nil
 	}
 	ev, err := NewAnswerEvaluator(text, "")
 	if err != nil {
 		return nil, err
+	}
+	if needsStepValues(parsed) {
+		ev.EvaluateSteps()
 	}
 	return &nintegrateFunction{big: ev}, nil
 }
@@ -248,6 +251,11 @@ type nintegrateSample struct{ value, err, abs float64 }
 func NIntegrateRanges(ctx context.Context, expr string, ranges []IntegrationRange) (*NIntegrateResult, error) {
 	if len(ranges) == 1 && nintegrateInfiniteBound(ranges[0].Lower) == 0 && nintegrateInfiniteBound(ranges[0].Upper) == 0 {
 		return NIntegrateString(expr, ranges[0].Variable, ranges[0].Lower, ranges[0].Upper)
+	}
+	if len(ranges) == 1 {
+		if res, handled, err := nintegrateByCases(ctx, expr, ranges[0]); handled {
+			return res, err
+		}
 	}
 	return nintegrateRangesWithin(ctx, expr, ranges, nintegrateTolerance(len(ranges)))
 }

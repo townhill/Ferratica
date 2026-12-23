@@ -219,13 +219,12 @@ func hyperbolicAsExponentials(e ast.Expr) (ast.Expr, bool) {
 // candidate is returned only with a certificate that it is the same function as the input
 // (simplifyCertified, which uses no branch-dependent identity), and the shortest certified
 // candidate wins. With no certified candidate the input is returned as it was read: not
-// simplifying is always right. With assumptions in force (assume / --assume) the engine's own
-// answer is returned, since the certificate does not model them.
+// simplifying is always right.
+//
+// With assumptions in force (assume / --assume) the input is first rewritten by rules that hold at
+// every point the assumptions allow, and the certificate compares with the rewritten input
+// (assumption_rewrite.go).
 func SimplifyAutoString(expr string) (string, error) {
-	all, inside, err := ExprSymbolsString(expr)
-	if err != nil {
-		return "", err
-	}
 	parsed, err := parseStandaloneExpr(expr)
 	if err != nil {
 		return "", err
@@ -235,28 +234,37 @@ func SimplifyAutoString(expr string) (string, error) {
 	if folded := foldGaussianConstants(parsed); !sameExprAST(folded, parsed) {
 		parsed, expr = folded, ast.Format(folded)
 	}
-	variable := "x"
-	pick := func(list []string) bool {
-		if len(list) == 0 {
-			return false
+	if anyAssumptionInForce() {
+		fieldAnswer, err := SimplifyString(expr, simplifyVariable(parsed))
+		if err != nil {
+			fieldAnswer = ""
 		}
-		variable = list[0]
-		for _, s := range list {
-			if s == "x" {
-				variable = s
+		best := simplifyWithAssumptions(parsed, fieldAnswer)
+		if valued := substituteAssumedValues(parsed); !sameExprAST(valued, parsed) {
+			// An equation x = y + 1 is used where it leaves fewer symbols or a shorter answer.
+			if text := simplifyWithAssumptions(valued, ""); simplerUnderEquations(text, best) {
+				best = text
 			}
 		}
-		return true
+		return complexLiteralPublicNotation(best), nil
 	}
-	if !pick(inside) {
-		pick(all)
+	best, err := simplifyCertifiedText(expr, parsed)
+	if err != nil {
+		return "", err
 	}
-	primary, primaryErr := SimplifyString(expr, variable)
-	if anyAssumptionInForce() {
-		return primary, primaryErr
+	return complexLiteralPublicNotation(best), nil
+}
+
+// simplifyCertifiedText is the shortest certified simplification of parsed, with no assumption in
+// force, or parsed as it was read. expr is the text of parsed.
+func simplifyCertifiedText(expr string, parsed ast.Expr) (string, error) {
+	all, inside, err := ExprSymbolsString(expr)
+	if err != nil {
+		return "", err
 	}
+	variable := simplifyVariableOf(all, inside)
 	var candidates []string
-	if primaryErr == nil {
+	if primary, err := SimplifyString(expr, variable); err == nil {
 		candidates = append(candidates, primary)
 	}
 	if rewritten, changed := hyperbolicAsExponentials(parsed); changed {
@@ -287,11 +295,21 @@ func SimplifyAutoString(expr string) (string, error) {
 		}
 		best, found = c, true
 	}
-	return complexLiteralPublicNotation(best), nil
+	return best, nil
+}
+
+// simplerUnderEquations reports whether text holds fewer symbols than best, or as many and is shorter.
+func simplerUnderEquations(text, best string) bool {
+	a, _, errA := ExprSymbolsString(text)
+	b, _, errB := ExprSymbolsString(best)
+	if errA != nil || errB != nil || len(a) == len(b) {
+		return len(text) < len(best)
+	}
+	return len(a) < len(b)
 }
 
 func anyAssumptionInForce() bool {
 	assumptionRegistry.RLock()
 	defer assumptionRegistry.RUnlock()
-	return len(assumptionRegistry.bySymbol) > 0
+	return len(assumptionRegistry.bySymbol)+len(assumptionRegistry.relations) > 0
 }

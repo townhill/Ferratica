@@ -26,6 +26,14 @@ const (
 	Comma
 	LBracket
 	RBracket
+
+	// Comparison signs, read in the conditions of piecewise(value, condition, ...).
+	Less
+	LessEqual
+	Greater
+	GreaterEqual
+	Equal
+	NotEqual
 )
 
 var typeNames = map[Type]string{
@@ -44,6 +52,13 @@ var typeNames = map[Type]string{
 	Comma:    "COMMA",
 	LBracket: "LBRACKET",
 	RBracket: "RBRACKET",
+
+	Less:         "<",
+	LessEqual:    "<=",
+	Greater:      ">",
+	GreaterEqual: ">=",
+	Equal:        "=",
+	NotEqual:     "!=",
 }
 
 // String returns a stable debug name for the token type.
@@ -52,6 +67,11 @@ func (t Type) String() string {
 		return name
 	}
 	return fmt.Sprintf("Type(%d)", int(t))
+}
+
+// IsComparison reports whether the type is one of the signs < <= > >= = !=.
+func (t Type) IsComparison() bool {
+	return t >= Less && t <= NotEqual
 }
 
 // Position is a 1-based cursor used to track the location of tokens.

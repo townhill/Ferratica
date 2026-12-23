@@ -156,6 +156,7 @@ func definiteIntegrateDirect(expr, variable, lower, upper string, tracer Tracer,
 		tracer.PopSection()
 		if report != nil {
 			report.Method = DefiniteMethodCuratedFamily
+			report.Conditions, _ = definiteFamilyConditions(parsed, variable, upperExpr)
 		}
 		return direct, nil
 	}
@@ -777,7 +778,19 @@ func definiteRatInClosedInterval(x, lower, upper *big.Rat) bool {
 	return x.Cmp(lower) >= 0 && x.Cmp(upper) <= 0
 }
 
+// definiteIntegrateSpecialCasesStringParsed is the value of a curated family. A family that does not hold
+// under the assumptions is no match (definite_family_conditions.go).
 func definiteIntegrateSpecialCasesStringParsed(parsed ast.Expr, variable, lower, upper string, upperExpr ast.Expr) (string, bool, error) {
+	value, ok, err := definiteCuratedFamilyValue(parsed, variable, lower, upper, upperExpr)
+	if ok && err == nil {
+		if _, holds := definiteFamilyConditions(parsed, variable, upperExpr); !holds {
+			return "", false, nil
+		}
+	}
+	return value, ok, err
+}
+
+func definiteCuratedFamilyValue(parsed ast.Expr, variable, lower, upper string, upperExpr ast.Expr) (string, bool, error) {
 	if !isZeroBound(lower) {
 		return "", false, nil
 	}

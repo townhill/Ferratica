@@ -31,11 +31,17 @@ import (
 //  6. A nonzero τ_p goes to the log part of Prop 2.13 (p.141; mixed_log_part.go): the residue
 //     divisor, its torsion order, the log term, and (E₃) for the rest. CLAUDE.md §7 (partial
 //     implementation): the rational procedure needs every τ_p in Q (so the Q-span V of the residues
-//     is one-dimensional) and the places carrying them are ramified places, whole fibres, single
-//     sheets of a square root, or places at infinity it can tell apart. For odd quadratic remainders a twist
-//     handles independent square-root directions (mixed_quadratic_residue.go). General
-//     algebraic residue spaces still decline. The correct version takes a Q-basis of V over
-//     Q̄ (Bronstein 1990, Prop 2.13; Schultz §3, pp.5-6) and one divisor per basis element.
+//     is one-dimensional). The normalized finite and infinite coordinates also separate
+//     partially ramified radical fibres. For odd quadratic remainders a twist
+//     handles independent square-root directions (mixed_quadratic_residue.go). When both
+//     decline, residues that are algebraic numbers of any degree go to
+//     mixed_log_part_algebraic.go: one divisor per Q-irreducible factor of R(z), over the number
+//     field of one root, the log terms summed over the roots, and the rational procedure for the
+//     rest. Q-dependent residues are proved non-elementary by the divisor of a linear form
+//     (mixed_log_part_trace.go). Still declining: algebraic residues at the places over θ = ∞,
+//     and an elementary integrand whose logarithms need several one-root divisors combined. The
+//     correct version takes a Q-basis of V over Q̄ (Bronstein 1990, Prop 2.13; Schultz §3,
+//     pp.5-6) and one divisor per basis element.
 //
 // Every failure of a step is a decline; a non-elementary verdict is returned only from a step that
 // PROVES it, and only after f = g' + h is re-checked exactly. Elementary results of the pipeline
@@ -61,8 +67,8 @@ func (c *MixedLogCaseCertificate) String() string {
 }
 
 // mixedLogCaseInScope reports whether f is in the scope of this driver: a field tower in which the
-// curve's base variable θ is a logarithm (ExtensionLog), and y is a radical over k(θ). The finer
-// conditions (θ directly below y, a coprime squarefree layer, the arithmetic of k) are checked by
+// curve's base variable θ is a logarithm (ExtensionLog). General curves use the trace system
+// over Q(x). The finer conditions on radical layers and the arithmetic of k are checked by
 // the steps themselves, each of which declines outside its scope.
 func mixedLogCaseInScope(basis *IntegralBasis, D *polynomial.DiffOperator, field *polynomial.DifferentialField) (string, bool) {
 	if basis == nil || basis.Extension == nil || D == nil || field == nil {
@@ -74,7 +80,9 @@ func mixedLogCaseInScope(basis *IntegralBasis, D *polynomial.DiffOperator, field
 		return fmt.Sprintf("%s is not a logarithm of the field tower", theta), false
 	}
 	if !isRadicalMinimalPoly(basis.Extension) {
-		return "the minimal polynomial is not a radical y^n − A(θ) (CLAUDE.md §7: Prop 2.14's Puiseux route for general curves is not implemented)", false
+		if _, ok := mrCurveBase(basis.Extension, D, field); !ok {
+			return "the general curve needs a logarithmic monomial over Q(x)", false
+		}
 	}
 	return "", true
 }
@@ -107,6 +115,19 @@ func mixedLogCaseOutcome(
 	D *polynomial.DiffOperator,
 	field *polynomial.DifferentialField,
 ) (*IntegrationResult, bool) {
+	return mixedLogCaseOutcomeOf(f, basis, D, field, true)
+}
+
+// mixedLogCaseOutcomeOf is mixedLogCaseOutcome; algebraicResidues = false leaves out the step for
+// algebraic residues (mixed_log_part_algebraic.go), which calls back here for the remainder it
+// has freed of them.
+func mixedLogCaseOutcomeOf(
+	f *AlgebraicFunction,
+	basis *IntegralBasis,
+	D *polynomial.DiffOperator,
+	field *polynomial.DifferentialField,
+	algebraicResidues bool,
+) (*IntegrationResult, bool) {
 	if f == nil || f.Extension == nil {
 		return nil, false
 	}
@@ -126,6 +147,9 @@ func mixedLogCaseOutcome(
 	if h.Rep == nil || h.Rep.IsZero() {
 		// f = g' exactly: Hermite reduction alone integrates f.
 		return verifyMixedCaseResult(f, &IntegrationResult{RationalPart: g, IsElementary: true}, basis, D, field)
+	}
+	if !isRadicalMinimalPoly(f.Extension) {
+		return mixedCurveRemainder(f, g, h, basis, D, field, true)
 	}
 	inf := MixedInfiniteResidues(h, basis, D, field)
 	if proved, why := inf.ProvesNonElementary(); proved {
@@ -165,7 +189,16 @@ func mixedLogCaseOutcome(
 	if res, ok := mixedZeroFibreLog(f, basis, D, field); ok {
 		return res, true
 	}
-	return mixedNormalFibreLog(f, basis, D, field)
+	if res, ok := mixedNormalFibreLog(f, basis, D, field); ok {
+		return res, true
+	}
+	if !algebraicResidues {
+		return nil, false
+	}
+	// An algebraic residue of any degree: Prop 2.13 one orbit of residues at a time, over the
+	// number field of the orbit (mixed_log_part_algebraic.go). It runs last, so that everything
+	// the steps above decide keeps its answer.
+	return mixedAlgebraicResidueLogPart(f, g, h, basis, D, field, inf)
 }
 
 // certifyMixedRadicalResult marks an elementary result of the pipeline on k(θ, y)
@@ -180,8 +213,11 @@ func certifyMixedRadicalResult(f *AlgebraicFunction, basis *IntegralBasis, D *po
 		// A successful first pass can already contain the exponential
 		// fibre trace. Check that result before the public display
 		// rewrites it, just as on the logarithmic route.
-		if basis == nil || basis.Extension == nil || len(res.LogTerms) == 0 ||
-			!isRadicalMinimalPoly(basis.Extension) || !mixedExponentialMonomial(basis.Extension, D, field) {
+		if basis == nil || basis.Extension == nil || !isRadicalMinimalPoly(basis.Extension) {
+			return
+		}
+		if !purelyAlgebraicOverExponential(res, basis.Extension, field) &&
+			(len(res.LogTerms) == 0 || !mixedExponentialMonomial(basis.Extension, D, field)) {
 			return
 		}
 	}
@@ -189,6 +225,25 @@ func certifyMixedRadicalResult(f *AlgebraicFunction, basis *IntegralBasis, D *po
 		res.VerifiedExactly = true
 		res.verifiedInCore = true
 	}
+}
+
+// purelyAlgebraicOverExponential reports whether res is a function R of k(θ, y) alone, with no
+// logarithmic or arctangent term, over a base variable θ that the tower adjoins as an exponential.
+//
+// It does not ask for mixedExponentialMonomial. That condition proves that θ is transcendental over
+// k with no new constants, which a non-elementary verdict needs. An answer needs only D(R) = f, an
+// identity of rational functions in x, θ, y and the parameters that the caller checks exactly.
+// So θ = x^n = exp(n*log(x)) qualifies although Dη = n/x has only a simple pole: before the basis
+// was normalized over k(θ)'s coefficient field, (x^(4*(n-1))*(a+b*x^n))^(1/4) declined in the
+// integral basis, and once it was answered here its exact check was not exported.
+func purelyAlgebraicOverExponential(res *IntegrationResult, ext *AlgebraicExtension, field *polynomial.DifferentialField) bool {
+	if res == nil || len(res.LogTerms) > 0 || len(res.ArctanTerms) > 0 ||
+		res.RationalPart == nil || res.RationalPart.Rep == nil || res.RationalPart.Rep.IsZero() ||
+		ext == nil || field == nil {
+		return false
+	}
+	base := field.GetExtension(ext.BaseVar)
+	return base != nil && base.Type == polynomial.ExtensionExp
 }
 
 // mixedInfiniteResiduesAllZero reports whether every infinite place has a defined τ_p equal to 0.
@@ -302,7 +357,8 @@ func mixedFiniteResiduesAllZero(h *AlgebraicFunction, basis *IntegralBasis, D *p
 	}
 	in, why := newMixedResultantInput(h, T, D, field)
 	if in == nil {
-		return false, "R(z): " + why
+		groups, why := mixedNormalizedResidues(h, D, field)
+		return why == "" && len(groups) == 0, why
 	}
 	R, why := in.residuePolynomial()
 	if R == nil {

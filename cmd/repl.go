@@ -998,6 +998,10 @@ func dispatchStandalone(name string, args []string, outputSyntax polynomial.Outp
 		}
 	}
 
+	if err := casesDeclinedByRepl(name, args); err != nil {
+		return "", true, err
+	}
+
 	switch name {
 	case "latex":
 		if len(args) != 1 {
@@ -1021,7 +1025,7 @@ func dispatchStandalone(name string, args []string, outputSyntax polynomial.Outp
 
 	case "assume":
 		if len(args) < 1 || len(args) > 2 {
-			return "", true, fmt.Errorf("usage: assume(symbol, predicate) or assume(symbol relation 0)")
+			return "", true, fmt.Errorf("usage: assume(symbol, predicate) or assume(relation)")
 		}
 		res, err := polynomial.AssumeString(args...)
 		if err != nil {
@@ -15337,7 +15341,7 @@ var replCommandTopics = map[string]string{
 }
 
 var replCommandHelpEntries = map[string]replCommandHelp{
-	"assume":                                      {Name: "assume", Usage: "assume(symbol, predicate) or assume(symbol relation 0)", Description: "Record symbolic domain assumptions used by guarded simplification.", Example: "assume(x > 0)", Topic: "calculus"},
+	"assume":                                      {Name: "assume", Usage: "assume(symbol, predicate) or assume(relation)", Description: "Record symbolic domain assumptions used by guarded simplification.", Example: "assume(x > 0)", Topic: "calculus"},
 	"assumptions":                                 {Name: "assumptions", Usage: "assumptions()", Description: "List current symbolic domain assumptions.", Example: "assumptions()", Topic: "calculus"},
 	"clear_assumptions":                           {Name: "clear_assumptions", Usage: "clear_assumptions()", Description: "Clear all symbolic domain assumptions.", Example: "clear_assumptions()", Topic: "calculus"},
 	"partial":                                     {Name: "partial", Usage: "partial(expr, var)", Description: "Exact partial derivative with respect to one variable.", Example: "partial(x^2*y, x)", Topic: "calculus"},

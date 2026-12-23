@@ -74,8 +74,64 @@ func LimitStringWithTrace(expr, variable, pointExpr, dir string, tracers ...Trac
 	return limitStringInternalWithOptions(expr, variable, pointExpr, tracer, richTracer, limitEvalOptions{}, dir)
 }
 
+// limitStringInternalWithOptions is the limit of one expression. A function by cases goes to
+// limitByCases, and so does one with max, min or heaviside when the engine has declined it.
 func limitStringInternalWithOptions(expr, variable, pointExpr string, tracer Tracer, richTracer *RichConsoleTracer, opts limitEvalOptions, dirOpt ...string) (string, error) {
 	variable = normalizeStandaloneVariable(variable, "x")
+	pointExpr, err := boundWithoutCases(pointExpr)
+	if err != nil {
+		return "", err
+	}
+	cases, byCases := readCases(expr)
+	if !byCases {
+		result, err := limitStringWhole(expr, variable, pointExpr, tracer, richTracer, opts, dirOpt...)
+		if err == nil {
+			return result, nil
+		}
+		if cases, byCases = stepsRoute(expr); !byCases {
+			return "", err
+		}
+		dir, dirErr := parseLimitDirection(dirOpt...)
+		if dirErr != nil {
+			return "", err
+		}
+		if result, casesErr := limitByCases(cases, variable, pointExpr, dir, opts); casesErr == nil {
+			return result, nil
+		}
+		return "", err
+	}
+	dir, err := parseLimitDirection(dirOpt...)
+	if err != nil {
+		return "", err
+	}
+	var result string
+	withoutAssumptions([]string{variable}, func() { // the values that equations give to the parameters
+		cases = substituteAssumedValues(cases)
+		if !isInfiniteBound(pointExpr) {
+			pointExpr = RewriteUnderAssumptions(pointExpr)
+		}
+		result, err = limitByCases(cases, variable, pointExpr, dir, opts)
+	})
+	if err == nil && richTracer != nil {
+		richTracer.PrintLimitHeader(expr, variable, pointExpr, dir)
+		richTracer.PrintLimitResult(expr, variable, pointExpr, dir, result)
+	}
+	return result, err
+}
+
+// limitStringWhole is the limit of an expression by the rules, and under assumptions by an expansion
+// as well (assumption_limit.go).
+func limitStringWhole(expr, variable, pointExpr string, tracer Tracer, richTracer *RichConsoleTracer, opts limitEvalOptions, dirOpt ...string) (string, error) {
+	rules := func(expr, pointExpr string) (string, error) {
+		return limitStringByRules(expr, variable, pointExpr, tracer, richTracer, opts, dirOpt...)
+	}
+	if !anyAssumptionInForce() || opts.disableComplexHeuristics {
+		return rules(expr, pointExpr)
+	}
+	return limitUnderAssumptions(expr, variable, pointExpr, rules, dirOpt...) // assumption_limit.go
+}
+
+func limitStringByRules(expr, variable, pointExpr string, tracer Tracer, richTracer *RichConsoleTracer, opts limitEvalOptions, dirOpt ...string) (string, error) {
 	if tracer == nil {
 		tracer = NoOpTracer{}
 	}
@@ -92,6 +148,7 @@ func limitStringInternalWithOptions(expr, variable, pointExpr string, tracer Tra
 		tracer.PopSection()
 		return "", err
 	}
+	asWritten := parsed
 	parsed = limitNormalize(parsed, variable)
 	tracer.AddStep("Normalized form", "Converted the input into the internal AST used for exact limit analysis.", formatExpr(parsed))
 
@@ -129,17 +186,24 @@ func limitStringInternalWithOptions(expr, variable, pointExpr string, tracer Tra
 	}
 	var result string
 	switch pointKind {
-	case limitPointPosInf:
+	case limitPointPosInf, limitPointNegInf:
 		tracer.PushSection("Analyze Limit at Infinity")
-		result, err = limitAtInfinityStringWithTrace(parsed, variable, false, traceCtx)
-		tracer.PopSection()
-	case limitPointNegInf:
-		tracer.PushSection("Analyze Limit at Infinity")
-		result, err = limitAtInfinityStringWithTrace(parsed, variable, true, traceCtx)
+		// The normal form writes the argument of abs through its real and imaginary parts, so the
+		// absolute value is read first.
+		isNegInfinity := pointKind == limitPointNegInf
+		if out, ok := limitAtInfinityOfAbs(asWritten, variable, isNegInfinity, traceCtx); ok {
+			result = out
+		} else {
+			result, err = limitAtInfinityStringWithTrace(parsed, variable, isNegInfinity, traceCtx)
+		}
 		tracer.PopSection()
 	default:
 		tracer.PushSection("Analyze Finite Limit")
-		result, err = limitAtFinitePointStringWithTrace(parsed, variable, pointAST, dir, 8, traceCtx)
+		result, err = limitWithExpansion(traceCtx, func(ctx *limitTraceContext) (string, error) {
+			return limitAtFinitePointStringWithTrace(parsed, variable, pointAST, dir, 8, ctx)
+		}, func() (string, error) {
+			return limitByExpansion(asWritten, pointAST, variable, dir, false)
+		})
 		tracer.PopSection()
 	}
 	if err != nil {
@@ -1352,6 +1416,9 @@ func limitAtInfinityStringWithTrace(parsed ast.Expr, variable string, isNegInfin
 		return out, nil
 	}
 
+	if out, ok := limitAtInfinityOfAbs(parsed, variable, isNegInfinity, traceCtx); ok {
+		return out, nil
+	}
 	one := ast.NewNumberLiteral(big.NewRat(1, 1))
 	tVar := chooseFreshAuxVar(parsed, "t")
 	reciprocal := ast.NewDiv(one, ast.NewVariable(tVar))
@@ -1362,7 +1429,11 @@ func limitAtInfinityStringWithTrace(parsed ast.Expr, variable string, isNegInfin
 	transformed := substituteSymbolAST(parsed, variable, replacement)
 	transformed = simplifyLimitWorkingAST(transformed, tVar)
 	traceLimitStep(traceCtx, "Infinity-to-zero transform", "Substituted x = 1/t (or -1/t) and reduced the problem to a finite limit at t = 0.", formatExpr(transformed))
-	out, err := limitAtFinitePointStringWithTrace(transformed, tVar, ast.NewNumberLiteral(big.NewRat(0, 1)), "+", 8, traceCtx)
+	out, err := limitWithExpansion(traceCtx, func(ctx *limitTraceContext) (string, error) {
+		return limitAtFinitePointStringWithTrace(transformed, tVar, ast.NewNumberLiteral(big.NewRat(0, 1)), "+", 8, ctx)
+	}, func() (string, error) {
+		return limitByExpansion(parsed, nil, variable, "", isNegInfinity)
+	})
 	if err == nil {
 		traceLimitStep(traceCtx, "Transformed limit", "Resolved the reciprocal finite-point problem.", out)
 	}

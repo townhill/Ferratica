@@ -31,6 +31,17 @@ func TryEvaluateNumericString(expr string, decimalPlaces int) (string, bool, err
 		}
 	}
 
+	if holdsCases(parsed) {
+		// A function by cases is a number once every condition is decided.
+		parsed = pwReduce(parsed, decideConstants)
+		if isPwUndefined(parsed) {
+			return UndefinedText, true, nil
+		}
+		if holdsCases(parsed) {
+			return "", false, nil
+		}
+	}
+
 	prec := decimalPrecisionBits(decimalPlaces)
 	eps := epsilonForDecimalPlaces(decimalPlaces, prec)
 	if value, handled, err := tryEvaluateNumericComplexSpecialExpr(parsed, decimalPlaces, prec, eps); handled {

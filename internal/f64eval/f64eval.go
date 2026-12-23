@@ -18,6 +18,12 @@
 // number, which is the principal z^(1/3), a negative number to a non-integer power, arcsin(2)) is
 // NaN, as is any later value computed from it, and a pole gives an infinity. The caller reports
 // a value that is not finite as missing.
+//
+// CASES. A function by cases, piecewise(value, condition, ..., otherwise), has the value of the
+// first condition that holds, whatever the other values are. A condition is 1, 0, or NaN when it has
+// no truth value, because a side of a comparison is not finite; the function is NaN where such a
+// condition is reached, and where none holds. = and != compare the two float64 values exactly.
+// heaviside(0) is NaN: its value is a convention that this program does not fix.
 package f64eval
 
 import (
@@ -60,6 +66,16 @@ const (
 	opPow
 	opNeg
 	opCall // replace the top by funcs[arg](top)
+	opMax
+	opMin
+	// The truth of a comparison or a connective: 1, 0, or NaN for none.
+	opLess
+	opLessEqual
+	opEqual
+	opNotEqual
+	opAnd
+	opOr
+	opSelect // value, condition, rest: the value where the condition is 1, the rest where it is 0
 )
 
 type instr struct {
@@ -80,7 +96,8 @@ type Program struct {
 // Functions lists, sorted, the lower-case names of the functions a Program evaluates. A name
 // is matched without regard to case, as evalf matches it.
 func Functions() []string {
-	out := make([]string, 0, len(realFunctions))
+	out := make([]string, 0, len(realFunctions)+2)
+	out = append(out, "max", "min") // of any number of arguments
 	for name := range realFunctions {
 		out = append(out, name)
 	}
@@ -144,6 +161,96 @@ var realFunctions = map[string]func(float64) float64{
 	"abs":  math.Abs,
 	"erf":  math.Erf,
 	"erfc": math.Erfc,
+	// The functions with a step.
+	"sign":      sign,
+	"sgn":       sign,
+	"floor":     math.Floor,
+	"ceil":      math.Ceil,
+	"ceiling":   math.Ceil,
+	"heaviside": heaviside,
+}
+
+func sign(x float64) float64 {
+	switch {
+	case x > 0:
+		return 1
+	case x < 0:
+		return -1
+	}
+	return math.Abs(x) // 0, and NaN for NaN
+}
+
+func heaviside(x float64) float64 {
+	switch {
+	case x > 0:
+		return 1
+	case x < 0:
+		return 0
+	}
+	return math.NaN()
+}
+
+// comparisonOps are the opcodes of the comparisons. a > b is b < a, with the operands swapped.
+var comparisonOps = map[string]struct {
+	op   opcode
+	swap bool
+}{
+	ast.LessHead:         {opLess, false},
+	ast.LessEqualHead:    {opLessEqual, false},
+	ast.GreaterHead:      {opLess, true},
+	ast.GreaterEqualHead: {opLessEqual, true},
+	ast.EqualHead:        {opEqual, false},
+	ast.NotEqualHead:     {opNotEqual, false},
+}
+
+func finite(x float64) bool { return !math.IsNaN(x) && !math.IsInf(x, 0) }
+
+// compareTruth is the truth of a comparison: NaN when a side is not finite, that is, has no value or
+// lies beyond the float64 numbers.
+func compareTruth(op opcode, a, b float64) float64 {
+	if !finite(a) || !finite(b) {
+		return math.NaN()
+	}
+	holds := false
+	switch op {
+	case opLess:
+		holds = a < b
+	case opLessEqual:
+		holds = a <= b
+	case opEqual:
+		holds = a == b
+	case opNotEqual:
+		holds = a != b
+	}
+	if holds {
+		return 1
+	}
+	return 0
+}
+
+// connectiveTruth is a and b, or a or b: decided by one part when that part settles it.
+func connectiveTruth(op opcode, a, b float64) float64 {
+	settles := 0.0
+	if op == opOr {
+		settles = 1
+	}
+	switch {
+	case a == settles || b == settles:
+		return settles
+	case math.IsNaN(a) || math.IsNaN(b):
+		return math.NaN()
+	}
+	return 1 - settles
+}
+
+func selectCase(value, condition, rest float64) float64 {
+	switch condition {
+	case 1:
+		return value
+	case 0:
+		return rest
+	}
+	return math.NaN()
 }
 
 // Go's math package, on amd64 with go1.25, fails on some arguments whose value is representable,
@@ -345,6 +452,19 @@ func (c *compiler) binary(op opcode) {
 	c.p.code = append(c.p.code, instr{op: op})
 }
 
+// selection emits opSelect, or folds it when its three operands are constants.
+func (c *compiler) selection() {
+	c.depth -= 2
+	if c.constTail(3) {
+		n := len(c.p.code)
+		v := selectCase(c.p.code[n-3].k, c.p.code[n-2].k, c.p.code[n-1].k)
+		c.p.code = c.p.code[:n-2]
+		c.p.code[n-3] = instr{op: opConst, k: v}
+		return
+	}
+	c.p.code = append(c.p.code, instr{op: opSelect})
+}
+
 // unary emits op (opNeg, or opCall of funcs[arg]), or folds it on a constant operand.
 func (c *compiler) unary(op opcode, arg int32) {
 	if c.constTail(1) {
@@ -431,7 +551,17 @@ func (c *compiler) compile(e ast.Expr) error {
 		if ast.IsListCall(n) {
 			return &UnsupportedError{"a list has no float64 value"}
 		}
+		if ast.IsPiecewiseCall(n) {
+			return c.cases(ast.PiecewiseCases(n))
+		}
 		name := strings.ToLower(n.Callee.Name)
+		if name == "max" || name == "min" {
+			op := opMax
+			if name == "min" {
+				op = opMin
+			}
+			return c.chain(op, n.Args)
+		}
 		fn, ok := realFunctions[name]
 		if !ok {
 			return &UnsupportedError{fmt.Sprintf("the function %s has no float64 evaluation", n.Callee.Name)}
@@ -455,8 +585,85 @@ func (c *compiler) compile(e ast.Expr) error {
 	return nil
 }
 
+// chain emits the operands with op between them, from the left.
+func (c *compiler) chain(op opcode, operands []ast.Expr) error {
+	if len(operands) == 0 {
+		return &UnsupportedError{"max and min need an argument"}
+	}
+	for i, a := range operands {
+		if err := c.operand(a); err != nil {
+			return err
+		}
+		if i > 0 {
+			c.binary(op)
+		}
+	}
+	return nil
+}
+
+// operand compiles a value or a condition.
+func (c *compiler) operand(e ast.Expr) error {
+	if sign, left, right, ok := ast.ComparisonParts(e); ok {
+		how := comparisonOps[sign]
+		if how.swap {
+			left, right = right, left
+		}
+		if err := c.compile(left); err != nil {
+			return err
+		}
+		if err := c.compile(right); err != nil {
+			return err
+		}
+		c.binary(how.op)
+		return nil
+	}
+	if head, parts, ok := ast.ConnectiveParts(e); ok {
+		op := opAnd
+		if head == ast.OrHead {
+			op = opOr
+		}
+		return c.chain(op, parts)
+	}
+	return c.compile(e)
+}
+
+func (c *compiler) cases(cases []ast.Case) error {
+	selections := 0
+	for _, one := range cases {
+		if err := c.compile(one.Value); err != nil {
+			return err
+		}
+		if one.Condition == nil {
+			break
+		}
+		if err := c.operand(one.Condition); err != nil {
+			return err
+		}
+		selections++
+	}
+	if selections == len(cases) {
+		c.push(instr{op: opConst, k: math.NaN()})
+	}
+	for range selections {
+		c.selection()
+	}
+	return nil
+}
+
 func applyBinary(op opcode, a, b float64) float64 {
 	switch op {
+	case opMax, opMin:
+		if math.IsNaN(a) || math.IsNaN(b) {
+			return math.NaN() // math.Max(+Inf, NaN) is +Inf
+		}
+		if op == opMax {
+			return math.Max(a, b)
+		}
+		return math.Min(a, b)
+	case opLess, opLessEqual, opEqual, opNotEqual:
+		return compareTruth(op, a, b)
+	case opAnd, opOr:
+		return connectiveTruth(op, a, b)
 	case opAdd:
 		return a + b
 	case opSub:
@@ -511,6 +718,12 @@ func (p *Program) Eval(args []float64) float64 {
 			st[sp-1] = -st[sp-1]
 		case opCall:
 			st[sp-1] = p.funcs[in.arg](st[sp-1])
+		case opSelect:
+			sp -= 2
+			st[sp-1] = selectCase(st[sp-1], st[sp], st[sp+1])
+		default:
+			sp--
+			st[sp-1] = applyBinary(in.op, st[sp-1], st[sp])
 		}
 	}
 	return st[0]

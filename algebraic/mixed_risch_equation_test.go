@@ -383,13 +383,7 @@ func TestMixedRischEquationExceptionalExponents(t *testing.T) {
 		s := newMRTestSetting(t, false, 2, func(x, th *polynomial.RationalFunc) *polynomial.RationalFunc { return th.Mul(th.Mul(th).Add(x)) })
 		v := s.inv(s.y())
 		f := s.deriv(s.y()).Mul(v).Add(s.el(s.th))
-		out := SolveMixedRischEquation(f, s.rhs(f, v), s.D, s.field)
-		if out == nil || out.Proof != nil {
-			t.Fatalf("a solvable equation was proved unsolvable: %+v", out)
-		}
-		if out.Solution == nil && !strings.Contains(out.Declined, "Prop 3.3(iii)") {
-			t.Fatalf("declined for another reason: %s", out.Declined)
-		}
+		s.requireSolution("ramified residue", f, s.rhs(f, v))
 	})
 	t.Run("no pole at infinity although g vanishes there", func(t *testing.T) {
 		// z = x solves z' + (−1/x + 1/y)·z = x/y. E·g vanishes at θ = ∞ while Z = x has order 0
@@ -570,14 +564,6 @@ func TestMixedRischEquationSubstitutionStep(t *testing.T) {
 // TestMixedRischEquationDeclines: each documented decline returns Declined, never a verdict.
 func TestMixedRischEquationDeclines(t *testing.T) {
 	one := polynomial.NewRationalOne()
-	t.Run("work budget", func(t *testing.T) {
-		s := mrC1(t)
-		power := one
-		for i := 0; i < 30; i++ {
-			power = power.Mul(s.th)
-		}
-		s.requireDeclined("weight 60", s.el(mrRat(2, 1).Mul(s.x)), s.el(power), "budget")
-	})
 	t.Run("parameter in the radicand", func(t *testing.T) {
 		s := newMRTestSetting(t, false, 2, func(x, th *polynomial.RationalFunc) *polynomial.RationalFunc { return x.Mul(mrVar("b")).Add(th) })
 		s.requireDeclined("k is not Q(x)", s.deriv(s.y()), s.el(one), "")
@@ -659,12 +645,18 @@ func TestMixedRischEquationWiredIntoRischDEGeneral(t *testing.T) {
 			t.Fatalf("expected a certified negative with bound zero, got %+v, %v", res, err)
 		}
 	})
-	t.Run("declined stays undecided", func(t *testing.T) {
-		// At the rational place -18 gives a genuine exceptional weight
-		// 54. The work limit cannot turn that into a certified negative.
+	t.Run("coupled cubic at genuine weight 54", func(t *testing.T) {
 		s := newMRTestSetting(t, false, 3, func(x, th *polynomial.RationalFunc) *polynomial.RationalFunc { return th.Mul(th.Mul(th).Add(x)) })
 		f := s.y().Scale(mrRat(-18, 1).Div(s.th))
-		s.requireDeclined("genuine exceptional weight", f, s.el(one), "budget")
+		res, err := polynomial.RischDEGeneral(mrRationalFuncOf(t, f), mrRationalFuncOf(t, s.el(one)), s.D, s.field, "y")
+		if err != nil || res == nil || res.HasSolution || res.Certificate == nil || !strings.Contains(res.Certificate.String(), "W(Z) ≤ 54") {
+			t.Fatalf("expected a certified negative at weight 54, got %+v, %v", res, err)
+		}
+	})
+	t.Run("declined stays undecided", func(t *testing.T) {
+		s := newMRTestSetting(t, false, 2, func(x, th *polynomial.RationalFunc) *polynomial.RationalFunc { return th.Add(x.Mul(mrVar("b"))) })
+		f := s.y()
+		s.requireDeclined("parameter outside the base field", f, s.el(one), "")
 		res, err := polynomial.RischDEGeneral(mrRationalFuncOf(t, f), mrRationalFuncOf(t, s.el(one)), s.D, s.field, "y")
 		if err == nil && res != nil && !res.HasSolution {
 			t.Fatalf("a declined equation was decided: %v", res.Certificate)
@@ -864,7 +856,7 @@ func TestMixedRischEquationProofEligibleSweep(t *testing.T) {
 // a_(k+1) = (N − k/2)·a_k, of degree 2N in y, for every positive integer N. The exceptional order
 // 2N at θ = ∞ comes from μ (Prop 3.4(iii)). When it does not fit a machine integer it must not be
 // dropped: with the bound left at 0 the solver certified "no solution" for N = 10^19 (review of
-// PR 450). Small N must be solved; an N beyond the weight budget or the integer range declines.
+// PR 450). Small N must be solved; orders outside the finite degree range must stay undecided.
 func TestMixedRischEquationHugeExceptionalOrderIsNotAProof(t *testing.T) {
 	s := newMRTestSetting(t, false, 2, func(_, th *polynomial.RationalFunc) *polynomial.RationalFunc { return th })
 	one := s.el(polynomial.NewRationalOne())
@@ -872,12 +864,11 @@ func TestMixedRischEquationHugeExceptionalOrderIsNotAProof(t *testing.T) {
 		minusN := polynomial.NewRationalConst(new(big.Rat).SetInt(new(big.Int).Neg(N)))
 		return s.el(minusN, polynomial.NewRationalOne().Div(s.th)) // 1/y = y/θ
 	}
-	for _, N := range []int64{1, 2, 3, 5} {
+	for _, N := range []int64{1, 2, 3, 5, 30} {
 		s.requireSolution(fmt.Sprintf("N = %d", N), coefficient(big.NewInt(N)), one)
 	}
 	huge := []*big.Int{
-		big.NewInt(30),      // degree 60: beyond the weight budget
-		big.NewInt(1 << 29), // 2N = 2^30: the largest order converted
+		big.NewInt(1 << 29), // 2N = 2^30: the first unrepresentable expansion width
 		big.NewInt(1 << 31),
 		big.NewInt(1 << 62),
 		new(big.Int).Exp(big.NewInt(10), big.NewInt(19), nil), // 2N overflows int64
@@ -1127,6 +1118,48 @@ func TestMixedRischEquationRegularOrbits(t *testing.T) {
 		o := mlcIntegrate(t, expr)
 		if o.Semantics != polynomial.IntegrationSemanticProvedElementary || o.Certificate == nil || !o.Certificate.Verified {
 			t.Errorf("%s: %s %s", expr, o.Semantics, o.Formatted)
+		}
+	}
+}
+
+func TestMixedRischHigherNormalPoles(t *testing.T) {
+	one := polynomial.NewRationalOne()
+	for _, logarithm := range []bool{false, true} {
+		for _, n := range []int{2, 3} {
+			t.Run(fmt.Sprintf("log=%v/n=%d", logarithm, n), func(t *testing.T) {
+				s := newMRTestSetting(t, logarithm, n, func(x, th *polynomial.RationalFunc) *polynomial.RationalFunc {
+					P := th.Sub(x)
+					return one.Add(P.Mul(P))
+				})
+				P := s.th.Sub(s.x)
+				dp := s.D.DerivRationalFunc(P)
+				b := one.Div(P.Mul(P))
+				// At y=1 only, (y-1)/P² is regular, so τ=2. All other
+				// sheets see a double pole. The numerator of z vanishes
+				// to order two on precisely those other sheets.
+				f := s.el(mrRat(2, 1).Mul(dp).Div(P).Sub(b), b)
+				c := make([]*polynomial.RationalFunc, n)
+				for i := range c {
+					c[i] = b
+				}
+				z := s.el(c...)
+				g := s.rhs(f, z)
+				p := mrOrbitProblem(t, s, f, g)
+				extra, ok := p.normalExceptionalDenominator()
+				if !ok || extra.Degree() != 2 {
+					t.Fatalf("lost simple branch: %v, %v", extra, p.gaps)
+				}
+				s.requireSolution("hidden normal pole", f, g)
+				s.requireProof("higher poles on all branches", s.el(b), s.el(one))
+				// A separate simple pole at θ+1 must not also inflate P.
+				q := s.th.Add(one)
+				f = s.el(b.Add(s.D.DerivRationalFunc(q).Div(q)))
+				p = mrOrbitProblem(t, s, f, s.el(one))
+				extra, ok = p.normalExceptionalDenominator()
+				if !ok || extra.Degree() != 1 || !mxRFEqual(extra.Const, one) {
+					t.Fatalf("wrong support: %v", extra)
+				}
+			})
 		}
 	}
 }

@@ -94,12 +94,25 @@ func (v *dfEnv) knowAssumptions() {
 				signs &= known.signs
 			}
 		}
-		if signs != dfSome && signs != 0 {
+		if signs == 0 {
+			v.fail(dfContradiction)
+		}
+		if signs != dfSome {
 			v.know(x, signs)
 		}
 		if s.UnitInterval {
 			v.know(v.sub(dfOneForm, x), dfPos|dfNil)
 			v.know(v.add(dfOneForm, x), dfPos|dfNil)
+		}
+		if s.Integer {
+			v.knowInteger(name)
+			v.tightenInteger(x)
+		}
+	}
+	v.knowRelations()
+	for _, s := range assumedSymbols() { // integers found by the comparisons
+		if v.integerNames[s] {
+			v.tightenInteger(dfSymbolForm(s))
 		}
 	}
 }
@@ -158,6 +171,8 @@ func (v *dfEnv) primitive(u *dfForm) (*dfForm, bool) {
 	return s, m.c.Sign() < 0
 }
 
+const dfFactsContradict = "the conditions the result needs contradict each other"
+
 // know records a fact.
 func (v *dfEnv) know(u *dfForm, signs int) {
 	if u.isZero() || u.isConstant() {
@@ -172,7 +187,7 @@ func (v *dfEnv) know(u *dfForm, signs int) {
 			v.facts.list[i].signs &= signs
 			v.facts.seen = nil
 			if v.facts.list[i].signs == 0 {
-				v.fail("the conditions the result needs contradict each other")
+				v.fail(dfFactsContradict)
 			}
 			return
 		}
@@ -365,11 +380,16 @@ func (v *dfEnv) callSign(a *dfAtom) int {
 	}
 	w := a.args[0]
 	if !v.isReal(w) {
+		if a.name == "abs" {
+			return dfPos | dfNil
+		}
 		return dfSome
 	}
 	switch a.name {
 	case "cosh", "sech":
 		return dfPos
+	case dfParityName:
+		return dfPos | dfNeg
 	case "abs":
 		s := v.signSet(w)
 		out := s & dfNil
@@ -852,7 +872,7 @@ func dfEvaluate(text string, point map[string]complex128) (complex128, bool) {
 func (v *dfEnv) isRealShape(u *dfForm) bool {
 	for _, t := range u.terms {
 		for _, f := range t.f {
-			if f.a.kind == dfMinusOne {
+			if f.a.kind == dfMinusOne || f.a.kind == dfSymbol && !v.realSymbol(f.a.name) {
 				return false
 			}
 			for _, a := range f.a.args {
@@ -869,7 +889,7 @@ func (v *dfEnv) isRealShape(u *dfForm) bool {
 var dfRealEverywhere = map[string]bool{
 	"sin": true, "cos": true, "tan": true, "cot": true, "sec": true, "csc": true, "arctan": true,
 	"sinh": true, "cosh": true, "tanh": true, "coth": true, "sech": true, "csch": true, "arcsinh": true,
-	"abs": true, "sign": true, "floor": true, "erf": true, "erfi": true, "FresnelS": true, "FresnelC": true,
+	"abs": true, "sign": true, "floor": true, dfParityName: true, "erf": true, "erfi": true, "FresnelS": true, "FresnelC": true,
 	"Si": true, "Shi": true, "Ti_2": true, "Gamma": true, "Digamma": true, "zeta": true, "Hypergeometric1F1": true,
 }
 
@@ -892,11 +912,14 @@ func (v *dfEnv) isRealFactor(f dfFactor) bool {
 	case dfPrime:
 		return true
 	case dfSymbol:
-		return f.e.IsInt() || v.atomSign(f.a)&dfNeg == 0
+		return v.realSymbol(f.a.name) && (f.e.IsInt() || v.atomSign(f.a)&dfNeg == 0)
 	case dfExp:
 		return v.isReal(f.a.args[0])
 	case dfBase:
 		return v.isReal(f.a.args[0]) && (f.e.IsInt() || v.signSet(f.a.args[0])&dfNeg == 0)
+	}
+	if v.complexSymbols && f.a.name == "abs" {
+		return true // the absolute value of any complex number
 	}
 	for _, a := range f.a.args {
 		if !v.isReal(a) {
@@ -1161,7 +1184,7 @@ func (v *dfEnv) conditions() (needs []dfFact, relations []string) {
 	// Drop an assumption that follows from the others.
 	for i := 0; i < len(assumed); {
 		others := append(append([]dfFact(nil), assumed[:i]...), assumed[i+1:]...)
-		w := &dfEnv{facts: &dfFacts{list: append([]dfFact(nil), others...)}, signs: v.signs}
+		w := &dfEnv{facts: &dfFacts{list: append([]dfFact(nil), others...)}, signs: v.signs, integerNames: v.integerNames}
 		implied := false
 		if _, ok := dfTry(func() { implied = w.signSet(assumed[i].u)&^assumed[i].signs == 0 }); ok && implied || v.excludesZero(others, assumed[i]) {
 			assumed = others

@@ -516,14 +516,6 @@ func TestMixedInfiniteResiduesDeclines(t *testing.T) {
 			want: "not a logarithm",
 		},
 		{
-			name: "nonconstant residue field with a ρ-dependent coefficient",
-			build: func() (*AlgebraicFunction, *IntegralBasis, *polynomial.DiffOperator, *polynomial.DifferentialField) {
-				ext := mirRadical(x.Mul(th).Mul(th).Add(one), 2)
-				return mirElem(ext, nil, one.Div(x.Mul(th).Mul(th))), mirBasis(ext), logOverQx(), nil
-			},
-			want: "out of scope",
-		},
-		{
 			name: "missing input",
 			build: func() (*AlgebraicFunction, *IntegralBasis, *polynomial.DiffOperator, *polynomial.DifferentialField) {
 				return nil, nil, nil, nil
@@ -579,10 +571,61 @@ func TestCheckMixedResidueSum(t *testing.T) {
 	if !chk.Decided || !chk.Zero {
 		t.Fatalf("degree-2 place: %+v, want a decided zero", chk)
 	}
-	// A declined infinite place decides nothing.
+	// The moving coefficient ρ/x equals D(2ρ) for ρ²=x. Its
+	// contribution now vanishes, so the finite sum survives.
 	extD := mirRadical(x.Mul(th).Mul(th).Add(one), 2)
 	resD := MixedInfiniteResidues(mirElem(extD, nil, one.Div(x.Mul(th).Mul(th))), mirBasis(extD), logOverQx(), nil)
-	if chk = CheckMixedResidueSum([]MixedFiniteResidue{{one, 1}}, true, resD); chk.Decided || chk.ProvesNonElementary {
+	if chk = CheckMixedResidueSum([]MixedFiniteResidue{{one, 1}}, true, resD); !chk.Decided || !chk.ProvesNonElementary || !mirEqual(chk.Sum, one) {
+		t.Fatalf("moving residue: %+v, want a certified sum of one", chk)
+	}
+	// Even with a nonzero finite sum, a declined infinite place
+	// decides nothing. Exercise the contract independently of which
+	// coefficient equations the solver currently supports.
+	unknown := &MixedInfiniteResidueResult{N: 2, G: 2, Ramification: 1, ThetaDegree: 2, Places: []MixedInfinitePlace{{Degree: 2, Ramification: 1, Status: InfiniteResidueDeclined}}}
+	if chk = CheckMixedResidueSum([]MixedFiniteResidue{{one, 1}}, true, unknown); chk.Decided || chk.ProvesNonElementary {
 		t.Fatalf("declined infinity: %+v, want undecided", chk)
+	}
+}
+
+// ρ² = ±x. The coefficient ρ/x is D(2ρ), whereas ρ/(x+1)
+// would require a rational primitive with a simple pole at −1.
+func TestMixedInfiniteResiduesMovingField(t *testing.T) {
+	one, x, th := sfConst(1, 1), sfVar("x"), sfVar("t1")
+	for _, n := range []int{2, 4} {
+		ext := mirRadical(powRationalFunc(x, n/2).Mul(powRationalFunc(th, n)).Add(one), n)
+		for _, den := range []*polynomial.RationalFunc{x, x.Add(one)} {
+			f := mirElem(ext, one.Div(x.Mul(th)), one.Div(den.Mul(th).Mul(th)))
+			res := MixedInfiniteResidues(f, mirBasis(ext), logOverQx(), nil)
+			if res.Reason != "" || len(res.Places) != n/2 {
+				t.Fatalf("n=%d: %+v", n, res)
+			}
+			for _, place := range res.Places {
+				if place.Degree != 2 || place.RhoPower != 2 {
+					t.Fatalf("wrong moving place: %+v", place)
+				}
+				if den == x {
+					tau := mirMustTauConst(t, place)
+					sum, ok := place.ResidueSumContribution()
+					if !mirEqual(tau, one.Neg()) || !ok || !mirEqual(sum, sfConst(-2, 1)) {
+						t.Fatalf("τ=%v, sum=%v", tau, sum)
+					}
+				} else if place.Status != InfiniteResidueUndefined {
+					t.Fatalf("expected obstruction: %+v", place)
+				}
+			}
+		}
+	}
+}
+
+// θ^m/(x(θ−1)) has θ^(-1) coefficient 1/x at arbitrary m.
+func TestMixedInfiniteLongExpansion(t *testing.T) {
+	x, th := sfVar("x"), sfVar("t1")
+	ext := mirRadical(th.Add(x), 2)
+	for _, m := range []int{257, 300} {
+		f := mirElem(ext, thetaPower("t1", m).Div(x.Mul(th.Sub(sfConst(1, 1)))))
+		res := MixedInfiniteResidues(f, mirBasis(ext), logOverQx(), nil)
+		if res.Reason != "" || len(res.Places) != 1 || !mirEqual(mirMustTauConst(t, res.Places[0]), sfConst(-2, 1)) {
+			t.Fatalf("order %d: %+v", m, res)
+		}
 	}
 }

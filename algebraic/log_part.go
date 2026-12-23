@@ -229,6 +229,10 @@ func integrateLogPartCore(f *AlgebraicFunction, basis *IntegralBasis, D *polynom
 		return nil, err
 	}
 
+	if f.Rep.IsZero() {
+		return nil, nil // Hermite reduction left nothing to integrate, whatever the poles of dx are
+	}
+
 	// 1. Express f = A/D
 	coords, err := getCoordinates(f, basis, tracer)
 	if err != nil {
@@ -295,52 +299,16 @@ func integrateLogPartCore(f *AlgebraicFunction, basis *IntegralBasis, D *polynom
 		"Computed the common denominator D of the differential coordinates before Trager residue reduction.",
 		fmt.Sprintf("D = %s", compactAlgebraicTraceFormula(denomPoly.String())))
 
-	// For polynomial integrands (denomPoly = 1), we need to incorporate the
-	// denominator from the differential dx. When the base variable is transcendental
-	// (e.g., tan(x)), dx = du/D(u), so the differential form f*dx becomes f/D(u)*du.
-	// The poles come from D(u), not from f itself.
-	//
-	// For example, with y² = u where u = tan(x):
-	// ∫ y dx = ∫ y / (1+u²) du
-	// The poles are at 1+u² = 0, i.e., u = ±i.
-	//
-	// We need to find the transcendental extension variable with the highest degree
-	// derivative numerator. We skip algebraic extension derivatives (which have
-	// non-constant denominators involving the extension variable).
+	// A denominator of degree 0 leaves only the poles of the differential dx = dθ/D(θ) itself.
 	usedDerivDenom := false
-	if denomPoly.Degree() == 0 && D != nil && D.VarDeriv != nil {
-		var bestVar string
-		var bestDeriv *polynomial.RationalFunc
-		var bestDegree int = -1
-
-		for varName, derivRat := range D.VarDeriv {
-			if derivRat != nil && derivRat.Num != nil {
-				// Skip if this is the algebraic extension variable itself
-				if varName == basis.Extension.ExtVar {
-					continue
-				}
-				// Skip if Den depends on ExtVar or is complex.
-				if derivRat.Den != nil && derivRat.Den.Degree() > 0 {
-					// Check if Den depends on non-base variables
-					if derivRat.Den.Var != basis.Extension.BaseVar && derivRat.Den.Var != "" {
-						continue
-					}
-				}
-				deg := derivRat.Num.Degree()
-				if deg > bestDegree {
-					bestDegree = deg
-					bestVar = varName
-					bestDeriv = derivRat
-				}
-			}
+	if denomPoly.Degree() == 0 {
+		derivDenom, err := differentialPoleDenominator(basis.Extension, D)
+		if err != nil {
+			return nil, err
 		}
-
-		if bestDeriv != nil && bestDegree > 0 {
-			derivDenom, err := polyMVToPolyOverField(bestDeriv.Num, bestVar)
-			if err == nil && derivDenom != nil && derivDenom.Degree() > 0 {
-				denomPoly = derivDenom
-				usedDerivDenom = true
-			}
+		if derivDenom != nil {
+			denomPoly = derivDenom
+			usedDerivDenom = true
 		}
 	}
 
@@ -395,11 +363,8 @@ func integrateLogPartCore(f *AlgebraicFunction, basis *IntegralBasis, D *polynom
 	// took over 30 s each before the guard on R(z) discarded them. A decline, never a verdict. It
 	// replaces whatever the malformed resultant used to end in: that guard, R(z) = 0, a work-budget
 	// error, or a NonElementaryLogPartError that described D and not the integrand.
-	poleVar := basis.Extension.BaseVar
-	if usedDerivDenom {
-		poleVar = denomPoly.Var // the denominator of dx = dt/D(t) is a polynomial in t
-	}
-	if badVar, bad := poleDenominatorNonConstantVar(denomPoly, basis.Extension.BaseVar, poleVar, D, field); bad {
+	baseVar := basis.Extension.BaseVar
+	if badVar, bad := poleDenominatorNonConstantVar(denomPoly, baseVar, baseVar, D, field); bad {
 		return nil, &ResidueCoefficientsNotConstantError{Var: badVar, PoleDenominator: compactAlgebraicTraceFormula(denomPoly.String())}
 	}
 
@@ -1502,34 +1467,14 @@ func combineRationalResidueBasisColumn(
 		denomPoly = polynomial.NewPolyOverFieldConst(polynomial.NewRationalOne())
 	}
 	usedDerivDenom := false
-	if denomPoly.Degree() == 0 && D != nil && D.VarDeriv != nil {
-		var bestVar string
-		var bestDeriv *polynomial.RationalFunc
-		bestDegree := -1
-		for varName, derivRat := range D.VarDeriv {
-			if derivRat != nil && derivRat.Num != nil {
-				if varName == basis.Extension.ExtVar {
-					continue
-				}
-				if derivRat.Den != nil && derivRat.Den.Degree() > 0 {
-					if derivRat.Den.Var != basis.Extension.BaseVar && derivRat.Den.Var != "" {
-						continue
-					}
-				}
-				deg := derivRat.Num.Degree()
-				if deg > bestDegree {
-					bestDegree = deg
-					bestVar = varName
-					bestDeriv = derivRat
-				}
-			}
+	if denomPoly.Degree() == 0 {
+		derivDenom, err := differentialPoleDenominator(basis.Extension, D)
+		if err != nil {
+			return LogTerm{}, false, nil // not combined; the log part has declined such an input already
 		}
-		if bestDeriv != nil && bestDegree > 0 {
-			derivDenom, err := polyMVToPolyOverField(bestDeriv.Num, bestVar)
-			if err == nil && derivDenom != nil && derivDenom.Degree() > 0 {
-				denomPoly = derivDenom
-				usedDerivDenom = true
-			}
+		if derivDenom != nil {
+			denomPoly = derivDenom
+			usedDerivDenom = true
 		}
 	}
 
@@ -2243,11 +2188,13 @@ var ErrResidueCoefficientsNotConstant = errors.New("residue polynomial coefficie
 
 // ResidueCoefficientsNotConstantError carries which variable was found (Var) and the offending
 // polynomial, for diagnostics: PoleDenominator when the hypothesis already failed on the denominator
-// D of the integrand, so that R(z) was never computed, and Rz when it failed on R(z) itself.
+// D of the integrand, so that R(z) was never computed, and Rz when it failed on R(z) itself. BaseVar is
+// set when D is a polynomial in Var while the curve is over BaseVar (differentialPoleDenominator).
 type ResidueCoefficientsNotConstantError struct {
 	Var             string
 	Rz              string
 	PoleDenominator string
+	BaseVar         string
 }
 
 func (e *ResidueCoefficientsNotConstantError) Error() string {
@@ -2259,6 +2206,9 @@ func (e *ResidueCoefficientsNotConstantError) Error() string {
 		return ErrResidueCoefficientsNotConstant.Error()
 	}
 	if den := strings.TrimSpace(e.PoleDenominator); den != "" {
+		if e.BaseVar != "" {
+			return "pole denominator D = " + den + " of the differential is a polynomial in " + v + ", not in the base variable " + e.BaseVar + " of the curve"
+		}
 		return "pole denominator coefficients are not constants: variable " + v + " appears in a coefficient of D = " + den
 	}
 	msg := ErrResidueCoefficientsNotConstant.Error() + ": variable " + v + " appears in a coefficient"
@@ -3196,34 +3146,14 @@ func combineResidueLogTerm(f *AlgebraicFunction, logTerms []LogTerm, basis *Inte
 	}
 
 	usedDerivDenom := false
-	if denomPoly.Degree() == 0 && D != nil && D.VarDeriv != nil {
-		var bestVar string
-		var bestDeriv *polynomial.RationalFunc
-		bestDegree := -1
-		for varName, derivRat := range D.VarDeriv {
-			if derivRat != nil && derivRat.Num != nil {
-				if varName == basis.Extension.ExtVar {
-					continue
-				}
-				if derivRat.Den != nil && derivRat.Den.Degree() > 0 {
-					if derivRat.Den.Var != basis.Extension.BaseVar && derivRat.Den.Var != "" {
-						continue
-					}
-				}
-				deg := derivRat.Num.Degree()
-				if deg > bestDegree {
-					bestDegree = deg
-					bestVar = varName
-					bestDeriv = derivRat
-				}
-			}
+	if denomPoly.Degree() == 0 {
+		derivDenom, err := differentialPoleDenominator(basis.Extension, D)
+		if err != nil {
+			return LogTerm{}, false, nil // not combined; the log part has declined such an input already
 		}
-		if bestDeriv != nil && bestDegree > 0 {
-			derivDenom, err := polyMVToPolyOverField(bestDeriv.Num, bestVar)
-			if err == nil && derivDenom != nil && derivDenom.Degree() > 0 {
-				denomPoly = derivDenom
-				usedDerivDenom = true
-			}
+		if derivDenom != nil {
+			denomPoly = derivDenom
+			usedDerivDenom = true
 		}
 	}
 

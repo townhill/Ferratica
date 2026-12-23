@@ -37,6 +37,7 @@ type algebraLaTeX struct {
 	ParametersLaTeX any `json:"parameters_latex,omitempty"`
 	// ConditionsLaTeX keeps the "" of a solution without a condition.
 	ConditionsLaTeX any        `json:"conditions_latex,omitempty"`
+	ExcludedLaTeX   []string   `json:"excluded_latex,omitempty"`
 	ConstantsLaTeX  any        `json:"constants_latex,omitempty"`
 	BasisLaTeX      any        `json:"basis_latex,omitempty"`
 	ParticularLaTeX any        `json:"particular_latex,omitempty"`
@@ -79,6 +80,7 @@ func attachLaTeX(command string, out *algebraJSON) {
 	l.SolutionsLaTeX = latexLike(out.Solutions, polynomial.ResultLaTeX)
 	l.ParametersLaTeX = latexLike(out.Parameters, polynomial.ResultLaTeX)
 	l.ConditionsLaTeX = latexLike(out.Conditions, conditionOrNone)
+	l.ExcludedLaTeX, _ = latexStrings(out.Excluded, polynomial.ConditionLaTeX)
 	l.ConstantsLaTeX = latexLike(out.Constants, polynomial.ResultLaTeX)
 	l.BasisLaTeX = latexLike(out.Basis, polynomial.ResultLaTeX)
 	l.ParticularLaTeX = latexLike(out.Particular, polynomial.ResultLaTeX)

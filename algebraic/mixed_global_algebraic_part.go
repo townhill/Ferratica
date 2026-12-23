@@ -3,7 +3,6 @@ package algebraic
 import (
 	"errors"
 	"fmt"
-	"math/big"
 
 	"ferratica/polynomial"
 )
@@ -55,21 +54,13 @@ import (
 //     UNIQUE (see the precondition below), so a solution that is not in k[θ] proves that no
 //     polynomial one exists.
 //
-// PRECONDITION, checked and not assumed: a has a squarefree layer A_m (in θ over k) of positive
-// degree with gcd(m, n) = 1. Then
-//
-//	(a) y^n − a is irreducible over C̄k(θ) (Capelli, Lang, Algebra, Ch. VI §9 Thm 9.1, p.297: a is
-//	    not a p-th power for any prime p | n, nor in −4F^4 when 4 | n, since p ∤ m);
-//	(b) the places over A_m are totally ramified, while an algebraic constant-field extension is
-//	    unramified (Stichtenoth, GTM 254, Thm 3.6.3, p.114), so k is algebraically closed in K: the
-//	    regularity Bronstein assumes on p.128;
-//	(c) for 2 ≤ i ≤ n, B' + (M_ii/E)·B = 0 has no nonzero solution in k(θ). Such a B gives
-//	    (B·w_i)' = 0, so B·w_i = κ is a constant, κ^n = a^(i−1)·(B/d_i)^n is a constant of k(θ),
-//	    i.e. lies in C, and v_P(a^(i−1)) = (i−1)·m ≡ 0 (mod n) at every P | A_m, impossible for
-//	    0 < i−1 < n. Two solutions of the inhomogeneous equation therefore coincide.
-//
-// A radical failing the test is declined, never decided (CLAUDE.md §7: the test is sufficient, not
-// necessary; the general case needs Const(K) and the homogeneous solutions decided by other means).
+// PRECONDITION. The multiplicities of the nonconstant layers A_m,
+// together with n, have gcd one. Thus for each prime p dividing n
+// some geometric order of a is prime to p. By Capelli (Lang VI §9,
+// Thm 9.1) the radical is irreducible even after extending constants.
+// For 0<i<n a homogeneous solution would give a constant B y^i/d_i.
+// Its nth power forces n | i m at every layer, hence n | i. Thus
+// the inhomogeneous solution in each nontrivial coordinate is unique.
 //
 // OUTCOMES. Solved carries the B_i, the log terms (d_j, v_j), v = Σ B_i w_i, and an exact
 // self-check: f − v' − Σ d_j v_j'/v_j = 0 in K by exact differentiation with the full derivation,
@@ -79,9 +70,8 @@ import (
 // and the arithmetic of k(θ) is canonical (no algebraic constants and no algebraic generator below θ,
 // where a representative can hide a zero). Everything else is Declined with a reason.
 //
-// CLAUDE.md §7 (scope, documented): only θ = log(η) (ExtensionLog) directly below y; only simple
-// radicals y^n = a with a ∈ k[θ]; only fields whose k(θ) part is given (field non-nil). Not wired
-// into the integration pipeline.
+// The diagonal equations here apply to radicals. For other curves over
+// Q(x)(θ), mixedCurveLogSystem solves (S_log) in trace coordinates.
 
 // GlobalAlgebraicPartStatus is the outcome of SolveLogarithmicGlobalAlgebraicPart.
 type GlobalAlgebraicPartStatus int
@@ -139,12 +129,15 @@ type GlobalAlgebraicPartResult struct {
 const globalAlgebraicPartTheorem = "Bronstein 1990, Prop 2.15 and (S_log2), p.146 (with Prop 2.14, p.143)"
 
 // SolveLogarithmicGlobalAlgebraicPart solves (E₃), f = v' + Σ d_j v_j'/v_j, for a normal f in
-// K = k(θ, y), y^n = a ∈ k[θ], θ = log(η) a monomial over k, by the global approach of Bronstein
-// 1990 (Prop 2.15, p.146). f.Extension must be y^n − a over the base variable θ. D is the full
+// K = k(θ, y), θ = log(η) a monomial over k, by the global approach of Bronstein
+// 1990 (p.146). Non-binomial curves require k = Q(x). D is the full
 // derivation of k(θ) (θ and the generators of k), used for the exact self-check. field describes
 // the tower: θ is its top extension (an ExtensionLog), or the extension directly below a top
 // ExtensionAlgebraic for y. See the file comment for the three outcomes.
 func SolveLogarithmicGlobalAlgebraicPart(f *AlgebraicFunction, D *polynomial.DiffOperator, field *polynomial.DifferentialField) *GlobalAlgebraicPartResult {
+	if f != nil && f.Extension != nil && !isRadicalMinimalPoly(f.Extension) {
+		return mixedCurveLogSystem(f, D, field)
+	}
 	prob, why := newGlobalAlgebraicPartProblem(f, D, field)
 	if prob == nil {
 		return &GlobalAlgebraicPartResult{Status: GlobalAlgebraicPartDeclined, Reason: why}
@@ -307,22 +300,21 @@ func (p *globalAlgebraicPartProblem) setRadicalBasis() string {
 	if err != nil {
 		return fmt.Sprintf("squarefree factorization of the radicand failed: %v", err)
 	}
-	if !radicandHasCoprimeLayer(layers, n) {
-		return fmt.Sprintf("no squarefree layer of the radicand has multiplicity prime to %d, so irreducibility, regularity and the uniqueness of the radical equations are not certified (CLAUDE.md §7)", n)
+	if !radicandOrdersCoprime(layers, n) {
+		return fmt.Sprintf("the branch orders are not jointly prime to %d, so irreducibility, regularity and the uniqueness of the radical equations are not certified (CLAUDE.md §7)", n)
 	}
 	p.n = n
 	p.radicand = aPoly
 	return p.buildRadicalBasis(layers)
 }
 
-// radicandHasCoprimeLayer reports a layer A_m of positive θ-degree with gcd(m, n) = 1.
-func radicandHasCoprimeLayer(layers []*polynomial.PolyOverField, n int) bool {
+func radicandOrdersCoprime(layers []*polynomial.PolyOverField, n int) bool {
 	for m := 1; m < len(layers); m++ {
-		if layers[m] != nil && layers[m].Degree() > 0 && new(big.Int).GCD(nil, nil, big.NewInt(int64(m)), big.NewInt(int64(n))).Int64() == 1 {
-			return true
+		if layers[m] != nil && layers[m].Degree() > 0 {
+			n = gcdInt(n, m)
 		}
 	}
-	return false
+	return n == 1
 }
 
 func (p *globalAlgebraicPartProblem) buildRadicalBasis(layers []*polynomial.PolyOverField) string {

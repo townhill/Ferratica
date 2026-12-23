@@ -36,6 +36,10 @@ func DifferentiateString(expr, variable string, tracers ...Tracer) (string, erro
 // |u| with a u that need not be real, abs(log(x)) (abs_derivative.go; Ferratica-c0dff).
 func DifferentiateFunctionString(expr, variable string, tracers ...Tracer) (string, error) {
 	variable = normalizeStandaloneVariable(variable, "x")
+	if _, ok := readCases(expr); ok {
+		res, err := DiffPartialString(expr, []string{variable})
+		return res.Text, err
+	}
 	reason := "The expression has a real or imaginary part, a conjugate, or the absolute value of an argument that need not be real, so the chain rule with D abs(u) = re(conjugate(u)*u')/abs(u) was applied to the expression as written."
 	var out string
 	if parsed, err := parseStandaloneExpr(expr); err != nil || !needsRealVariableRules(parsed, variable) {

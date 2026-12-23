@@ -170,6 +170,16 @@ func distributionalSignDerivativeAST(arg, argDeriv ast.Expr, variable string) (a
 	)), nil
 }
 
+// halfOfDistribution is half of what distributionalSignDerivativeAST returns, 0 or 2*delta(u)*u'.
+func halfOfDistribution(twice ast.Expr) ast.Expr {
+	if product, ok := twice.(*ast.BinaryExpr); ok && product.Op == ast.BinaryMul {
+		if q, ok := evalNumericRat(product.Left); ok && q.Cmp(big.NewRat(2, 1)) == 0 {
+			return product.Right
+		}
+	}
+	return rewriteNeutralElements(ast.NewMul(ast.NewNumberLiteral(big.NewRat(1, 2)), twice))
+}
+
 func isZeroExprAST(expr ast.Expr) bool {
 	rat, ok := evalNumericRat(expr)
 	return ok && rat != nil && rat.Sign() == 0

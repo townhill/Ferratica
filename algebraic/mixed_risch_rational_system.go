@@ -70,6 +70,19 @@ func mrConstantKernel(rows []mxPoly, cols int, x string) ([][]*big.Rat, bool) {
 // vector assumption or reconstruction from one coordinate is needed.
 // These scalar equations are used ONLY for necessary bounds.
 func (cv *mrCurve) scalarEquation(A, B []mxPoly, i int) (a, rhs []hzPoly, ok bool) {
+	row, order, ok := mrScalarRelation(A, B, i, cv.baseField.DerivOp)
+	if !ok {
+		return nil, nil, false
+	}
+	polys, ok := mrClearRow(row, cv.x)
+	if !ok || hzIsZero(polys[order]) {
+		return nil, nil, false
+	}
+	return polys[:order+1], polys[order+1:], true
+}
+
+// mrScalarRelation also works before restriction from Q(x)(θ) to Q(x).
+func mrScalarRelation(A, B []mxPoly, i int, dx *polynomial.DiffOperator) (mxPoly, int, bool) {
 	n := len(A)
 	u := mxMonomial(polynomial.NewRationalOne(), i)
 	v := make(mxPoly, len(B))
@@ -83,7 +96,7 @@ func (cv *mrCurve) scalarEquation(A, B []mxPoly, i int) (a, rhs []hzPoly, ok boo
 		if rel := mxNullspace(rows, j+1); len(rel) != 0 {
 			r := rel[0]
 			if mxRFZero(r[j]) {
-				return nil, nil, false
+				return nil, 0, false
 			}
 			var sum mxPoly
 			for l, c := range r {
@@ -93,13 +106,8 @@ func (cv *mrCurve) scalarEquation(A, B []mxPoly, i int) (a, rhs []hzPoly, ok boo
 			for k := range B {
 				line = append(line, mxAt(sum, k))
 			}
-			polys, ok := mrClearRow(line, cv.x)
-			if !ok || hzIsZero(polys[j]) {
-				return nil, nil, false
-			}
-			return polys[:j+1], polys[j+1:], true
+			return line, j, true
 		}
-		dx := cv.baseField.DerivOp
 		next := make(mxPoly, n)
 		for k := range next {
 			next[k] = dx.DerivRationalFunc(mxAt(u, k))
@@ -116,7 +124,7 @@ func (cv *mrCurve) scalarEquation(A, B []mxPoly, i int) (a, rhs []hzPoly, ok boo
 		}
 		u = next
 	}
-	return nil, nil, false
+	return nil, 0, false
 }
 
 func mrPolynomialDerivative(p hzPoly) hzPoly {

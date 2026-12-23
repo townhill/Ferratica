@@ -16,7 +16,8 @@ import (
 // over the original field on the twist Y²=g/q. All these twists become
 // isomorphic after extending constants. Treat only zero residues at
 // infinity here, so no place there can be missing from any divisor.
-// Remaining general number-field residue bases are tracked in klnpt.
+// Residues of higher degree, and square roots this descent declines, go to
+// mixed_log_part_algebraic.go (Ferratica-klnpt).
 type quadraticResidueClass struct {
 	q *big.Rat
 	// For each root r of S in this class, the residues after dividing

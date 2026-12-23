@@ -73,6 +73,11 @@ import (
 // components solved give τ_p = −r·Σ C_i ω^i, a constant of k(ω); for a place of degree 1 it lies
 // in Const(k). A zero component needs no call: (0, 0) solves it and C_i is unique.
 //
+// MOVING RESIDUES. Over Q(x) write c = q s^l with l the gcd of g and
+// all orders of c, and set m=g/l. In the basis ρ^j ω^i for ρ^m=sω
+// (ω^l=q), the blocks j>0 have no constant term in Definition 2.10.
+// solvePlace solves their twisted rational differential equations.
+//
 // GROUPED PLACES. When c is not found to be q·s^g but every α_j' with j' ≥ 1 vanishes, a = α_0 ∈ k
 // at EVERY place over θ = ∞, so all of them share one τ, decided over k as above. The split of the
 // places into k-places is then not computed: the result is one entry flagged Grouped whose Degree
@@ -83,16 +88,10 @@ import (
 //   - Only radical minimal polynomials L·y^n + F_0 (L, F_0 ∈ k(θ)). A general F needs the Newton
 //     polygon of F at θ = ∞ over k and Puiseux expansions with coefficients in algebraic
 //     extensions of k; it declines with the reason.
-//   - When c is not q·s^g (q ∈ Q, s ∈ k found by the exact perfect-power test) and some α_j'
-//     with j' ≥ 1 is nonzero, a lies in k(ρ) with ρ^g = c and ρ' = (c'/(g·c))·ρ ≠ 0: deciding
-//     a = v' + C·θ' there is limited integration over an algebraic extension of k (componentwise
-//     a system of Risch DEs b' + (j c'/(g c))·b = A_j over k once the factor of Z^g − c over k is
-//     known). That recursive integration is out of scope and declines with the reason.
 //   - Algebraic constants in the constant field, algebraic generators in k, and constants q that
 //     are not rational numbers (a symbolic parameter in c) decline: the Q-factorization of
 //     W^g − q would no longer describe the k-places.
 //   - Undecided limited integration (the Chapter 7 solver records an undecided step) declines.
-//   - Series orders above mixedInfiniteMaxSeriesOrder decline (a cost guard, never a verdict).
 //
 // WHICH k. The limited-integration solver works over the coefficient field it builds below θ (the
 // tower below θ when a field is given, otherwise the D-closure of the variables of its input).
@@ -103,10 +102,6 @@ import (
 //
 // Nothing here is a negative verdict except a PROVED undefined τ_p (Prop 2.11) and, through
 // CheckMixedResidueSum, a nonzero certified residue sum (Prop 2.12). A decline decides nothing.
-
-// mixedInfiniteMaxSeriesOrder bounds the number of series terms computed for one coefficient. It
-// is a cost guard (CLAUDE.md §7), never a verdict: beyond it the computation declines.
-const mixedInfiniteMaxSeriesOrder = 256
 
 // mixedOmegaVar names the variable of W^g − q handed to the factorizer.
 const mixedOmegaVar = "mixedInfOmega"
@@ -143,12 +138,13 @@ type MixedInfinitePlace struct {
 	// Grouped marks an entry standing for EVERY place over θ = ∞, whose split into k-places was not
 	// computed. τ is common to all of them.
 	Grouped bool
-	// RhoScale is s ∈ k with ρ = s·ω, ρ the residue of y^r/θ^(d/g) at p (nil when Grouped).
+	// RhoScale is s ∈ k with ρ^RhoPower = s·ω, ρ the residue of y^r/θ^(d/g) at p (nil when Grouped).
 	RhoScale *polynomial.RationalFunc
+	RhoPower int // degree of ρ over k(ω), zero when grouped
 	// OmegaMinPoly is the monic minimal polynomial of ω over Q, coefficients from degree 0 up
 	// (nil when Grouped). ω = 1 (W − 1) for g = 1.
 	OmegaMinPoly []*big.Rat
-	// PuiseuxA is the θ^(-1)-coefficient a of the Puiseux expansion of f at p, a = Σ_i A[i]·ω^i
+	// PuiseuxA is the θ^(-1)-coefficient a of the Puiseux expansion of f at p, a = Σ_{j,i} A[j·deg(φ)+i]·ρ^j·ω^i
 	// with A[i] ∈ k (one entry when Grouped).
 	PuiseuxA []*polynomial.RationalFunc
 	// Status is the outcome of Definition 2.10.
@@ -173,7 +169,7 @@ func (p MixedInfinitePlace) TauInConstants() (*polynomial.RationalFunc, bool) {
 }
 
 // ResidueSumContribution returns the contribution of this entry to the sum of Prop 2.12, i.e. the
-// sum of τ over the places of k̄K it stands for: Tr_{Q(ω)/Q}(τ_p) = Σ_i Tau[i]·Tr(ω^i) (conjugate
+// sum of τ over the places of k̄K it stands for: RhoPower·Tr_{Q(ω)/Q}(τ_p) (conjugate
 // places carry conjugate τ), which is deg(p)·τ_p when τ_p ∈ Const(k); Degree·τ for a Grouped entry.
 func (p MixedInfinitePlace) ResidueSumContribution() (*polynomial.RationalFunc, bool) {
 	if p.Status != InfiniteResidueDefined || len(p.Tau) == 0 {
@@ -192,6 +188,9 @@ func (p MixedInfinitePlace) ResidueSumContribution() (*polynomial.RationalFunc, 
 			continue
 		}
 		sum = sum.Add(c.Mul(polynomial.NewRationalConst(traces[i])))
+	}
+	if p.RhoPower > 1 {
+		sum = sum.Mul(mxRatConst(int64(p.RhoPower)))
 	}
 	return sum.Simplify(), true
 }
@@ -245,14 +244,14 @@ func MixedInfiniteResidues(f *AlgebraicFunction, basis *IntegralBasis, D *polyno
 		return res
 	}
 	for _, grp := range groups {
-		place := MixedInfinitePlace{Ramification: prob.r, Grouped: grp.grouped, RhoScale: grp.s, OmegaMinPoly: grp.phi}
+		place := MixedInfinitePlace{Ramification: prob.r, Grouped: grp.grouped, RhoScale: grp.s, RhoPower: grp.power, OmegaMinPoly: grp.phi}
 		if grp.grouped {
 			place.Degree = prob.g
 		} else {
-			place.Degree = len(grp.phi) - 1
+			place.Degree = grp.power * (len(grp.phi) - 1)
 		}
 		place.PuiseuxA = prob.groupCoefficient(alpha, grp)
-		place.Status, place.Tau, place.Reason = prob.solveDefinition210(place.PuiseuxA)
+		place.Status, place.Tau, place.Reason = prob.solvePlace(place.PuiseuxA, grp)
 		res.Places = append(res.Places, place)
 	}
 	return res
@@ -438,9 +437,6 @@ func (p *mixedInfiniteProblem) alphaCoefficients() ([]*polynomial.RationalFunc, 
 		if m < 0 {
 			continue
 		}
-		if m > mixedInfiniteMaxSeriesOrder {
-			return nil, fmt.Sprintf("the expansion needs %d series terms, beyond the cost guard %d (CLAUDE.md §7)", m+1, mixedInfiniteMaxSeriesOrder)
-		}
 		fSer := seriesQuotient(reverseRationalCoeffs(num), reverseRationalCoeffs(den), m)
 		var pw []*polynomial.RationalFunc
 		if jp == 0 {
@@ -462,8 +458,10 @@ func (p *mixedInfiniteProblem) alphaCoefficients() ([]*polynomial.RationalFunc, 
 
 // mixedPlaceGroup describes one k-place (or the Grouped union) over θ = ∞.
 type mixedPlaceGroup struct {
-	s       *polynomial.RationalFunc // ρ = s·ω
-	phi     []*big.Rat               // monic minimal polynomial of ω over Q, degree 0 upwards
+	s       *polynomial.RationalFunc // ρ^power = s·ω
+	power   int
+	x       string     // Q(x) base for nonconstant ρ^power/ω
+	phi     []*big.Rat // monic minimal polynomial of ω over Q, degree 0 upwards
 	grouped bool
 }
 
@@ -473,26 +471,41 @@ func (p *mixedInfiniteProblem) placeGroups(alpha []*polynomial.RationalFunc) ([]
 	one := big.NewRat(1, 1)
 	if p.g == 1 {
 		// ρ = c ∈ k: one place, totally ramified, residue field k.
-		return []mixedPlaceGroup{{s: p.c, phi: []*big.Rat{big.NewRat(-1, 1), one}}}, ""
+		return []mixedPlaceGroup{{s: p.c, power: 1, phi: []*big.Rat{big.NewRat(-1, 1), one}}}, ""
 	}
+	l, x := p.g, ""
 	q, s, ok := constantTimesPower(p.c, p.g)
 	if !ok {
-		for jp := 1; jp < p.g; jp++ {
-			if !alpha[jp].IsZero() {
-				return nil, fmt.Sprintf("the places over %s = ∞ have residue fields k(ρ) with ρ^%d = %s, not found to be a rational multiple of a %d-th power in k, and a involves ρ (α_%d = %s ≠ 0); ρ' = (c'/(%d·c))·ρ ≠ 0, so deciding a = v' + c·θ' is limited integration over an algebraic extension of k, which is out of scope (CLAUDE.md §7)",
-					p.theta, p.g, p.c, p.g, jp, alpha[jp], p.g)
-			}
+		common := true
+		for _, a := range alpha[1:] {
+			common = common && a.IsZero()
 		}
-		return []mixedPlaceGroup{{grouped: true}}, ""
+		if common {
+			return []mixedPlaceGroup{{grouped: true}}, ""
+		}
+		vars, closed := splitFibreLowerFieldVars(append([]*polynomial.RationalFunc{p.c, p.dTheta}, alpha...), p.theta, "", p.D)
+		if !closed || len(vars) != 1 || p.D.VarDeriv[vars[0]] == nil || !p.D.VarDeriv[vars[0]].IsOne() {
+			return nil, "a moving residue field requires a Q(x) base"
+		}
+		x = vars[0]
+		var c *polynomial.RationalFunc
+		l, s, c, ok = mrSpecialPower(p.c, x, p.g)
+		if !ok {
+			return nil, "the leading coefficient could not be decomposed"
+		}
+		q, ok = mxRFRat(c)
+		if !ok {
+			return nil, "non-rational leading constant"
+		}
 	}
-	w := polynomial.NewPolyOverFieldMonomial(mixedOmegaVar, polynomial.NewRationalOne(), p.g).
+	w := polynomial.NewPolyOverFieldMonomial(mixedOmegaVar, polynomial.NewRationalOne(), l).
 		Sub(polynomial.NewPolyOverFieldConst(polynomial.NewRationalConst(q)))
 	factors, cert, err := factorUnivariateQCertifiedFn(w)
 	if err != nil {
-		return nil, fmt.Sprintf("factorization of W^%d − %s over Q failed: %v", p.g, q.RatString(), err)
+		return nil, fmt.Sprintf("factorization of W^%d − %s over Q failed: %v", l, q.RatString(), err)
 	}
 	if !cert {
-		return nil, fmt.Sprintf("W^%d − %s: %s", p.g, q.RatString(), factorizationNotCertifiedReason)
+		return nil, fmt.Sprintf("W^%d − %s: %s", l, q.RatString(), factorizationNotCertifiedReason)
 	}
 	var groups []mixedPlaceGroup
 	total := 0
@@ -502,48 +515,76 @@ func (p *mixedInfiniteProblem) placeGroups(alpha []*polynomial.RationalFunc) ([]
 		}
 		phi, ok := monicRationalCoefficients(fac)
 		if !ok {
-			return nil, fmt.Sprintf("a factor of W^%d − %s has non-rational coefficients", p.g, q.RatString())
+			return nil, fmt.Sprintf("a factor of W^%d − %s has non-rational coefficients", l, q.RatString())
 		}
-		groups = append(groups, mixedPlaceGroup{s: s, phi: phi})
+		groups = append(groups, mixedPlaceGroup{s: s, phi: phi, power: p.g / l, x: x})
 		total += len(phi) - 1
 	}
-	if total != p.g {
-		return nil, fmt.Sprintf("the factors of W^%d − %s have total degree %d", p.g, q.RatString(), total)
+	if total != l {
+		return nil, fmt.Sprintf("the factors of W^%d − %s have total degree %d", l, q.RatString(), total)
 	}
 	sort.SliceStable(groups, func(i, j int) bool { return phiKey(groups[i].phi) < phiKey(groups[j].phi) })
 	return groups, ""
 }
 
-// groupCoefficient returns the components A_i of a = Σ_j' α_j' (s·ω)^(j') reduced modulo φ(ω).
+// Write c = q s^l, m = g/l, ρ^m = s ω, φ(ω) = 0. The orders of
+// s and m have gcd one, so 1,...,ρ^(m-1) remain independent over
+// the algebraic closure of the constants adjoined to Q(x).
 func (p *mixedInfiniteProblem) groupCoefficient(alpha []*polynomial.RationalFunc, grp mixedPlaceGroup) []*polynomial.RationalFunc {
 	if grp.grouped {
 		return []*polynomial.RationalFunc{alpha[0]}
 	}
-	m := len(grp.phi) - 1
-	out := make([]*polynomial.RationalFunc, m)
+	d, m := len(grp.phi)-1, grp.power
+	out := make([]*polynomial.RationalFunc, d*m)
 	for i := range out {
 		out[i] = polynomial.NewRationalZero()
 	}
-	pows := omegaPowers(grp.phi, p.g-1)
-	sPow := polynomial.NewRationalOne()
-	for jp := 0; jp < p.g; jp++ {
-		if jp > 0 {
-			sPow = sPow.Mul(grp.s).Simplify()
-		}
-		if alpha[jp].IsZero() {
+	pows := omegaPowers(grp.phi, p.g/m-1)
+	for j, a := range alpha {
+		if a.IsZero() {
 			continue
 		}
-		coef := alpha[jp].Mul(sPow)
-		for i := 0; i < m; i++ {
-			if pows[jp][i].Sign() != 0 {
-				out[i] = out[i].Add(coef.Mul(polynomial.NewRationalConst(pows[jp][i])))
+		coef := a.Mul(powRationalFunc(grp.s, j/m))
+		for i, w := range pows[j/m] {
+			if w.Sign() != 0 {
+				k := (j%m)*d + i
+				out[k] = out[k].Add(coef.Mul(polynomial.NewRationalConst(w))).Simplify()
 			}
 		}
 	}
-	for i := range out {
-		out[i] = out[i].Simplify()
-	}
 	return out
+}
+
+// In Definition 2.10, normalized trace puts v and the constant in
+// k(ρ). The constant belongs to Q(ω), since the remaining extension
+// is geometrically integral. Thus only the ρ^0 block contains C Dθ.
+// For j>0 solve b' + j c'/(g c) b = A_ji, including the derivative
+// of the basis element. A rational obstruction in any block suffices.
+func (p *mixedInfiniteProblem) solvePlace(A []*polynomial.RationalFunc, grp mixedPlaceGroup) (InfiniteResidueStatus, []*polynomial.RationalFunc, string) {
+	if grp.power < 2 {
+		return p.solveDefinition210(A)
+	}
+	cv := &mrCurve{x: grp.x, baseField: polynomial.NewDifferentialField(grp.x)}
+	twist := cv.baseField.DerivOp.DerivRationalFunc(p.c).Div(p.c).Div(mxRatConst(int64(p.g)))
+	d := len(grp.phi) - 1
+	for i := d; i < len(A); i++ {
+		if A[i].IsZero() {
+			continue
+		}
+		a := twist.Mul(mxRatConst(int64(i / d))).Simplify()
+		basis, ok := cv.rationalSystem([]mxPoly{{a}}, []mxPoly{{A[i]}})
+		if !ok {
+			return InfiniteResidueDeclined, nil, "could not solve a moving residue component"
+		}
+		found := false
+		for _, b := range basis {
+			found = found || b.c[0].Sign() != 0
+		}
+		if !found {
+			return InfiniteResidueUndefined, nil, fmt.Sprintf("the ρ^%d ω^%d component requires b' + (%v)b = %v over Q(%s), which has no rational solution. Hence τ is undefined by Definition 2.10", i/d, i%d, a, A[i], grp.x)
+		}
+	}
+	return p.solveDefinition210(A[:d])
 }
 
 // solveDefinition210 decides a = v' + C·θ' componentwise (see the file comment) and returns the

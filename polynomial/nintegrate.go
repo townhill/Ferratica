@@ -16,6 +16,10 @@ package polynomial
 // ARITHMETIC. float64. The integrand is evaluated by the 256-bit evaluator of evalf (nsolve.go,
 // numericRealFunction) and each value rounded to float64; the sums are float64 sums.
 //
+// FUNCTIONS BY CASES. The interval is cut at the points where the case changes, when these are found
+// exactly (nintegrateByCases, piecewise_numeric.go), and the parts are added. Otherwise the halving
+// closes in on the changes as it does on the jump of sign(x). max, min and heaviside go the same way.
+//
 // THE ERROR ESTIMATE is the sum over the panels of |K15 - G7|, each raised to the rounding floor
 // 50 * 2^-52 * (integral of |f| over the panel by K15). It is the plain difference of the two rules,
 // without QUADPACK's (200*err/resasc)^1.5 sharpening, so for a smooth integrand it is far above the
@@ -231,7 +235,13 @@ func NIntegrateString(expr, variable, a, b string) (*NIntegrateResult, error) {
 			return nil, err
 		}
 	}
+	if res, handled, err := nintegrateByCases(context.Background(), expr, IntegrationRange{variable, a, b}); handled {
+		return res, err
+	}
 	f, err := numericRealFunction(expr, variable)
+	if needsStepValues(parsed) {
+		f, err = numericFunctionWithSteps(expr, variable)
+	}
 	if err != nil {
 		return nil, err
 	}

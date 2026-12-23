@@ -236,3 +236,34 @@ func TestMixedRischEquationRationalSystemBasis(t *testing.T) {
 		}
 	}
 }
+
+func TestMixedRischLargeFamilies(t *testing.T) {
+	one := polynomial.NewRationalOne()
+	t.Run("forced degree", func(t *testing.T) {
+		s := mrC1(t)
+		power := one
+		for i := 0; i < 30; i++ {
+			power = power.Mul(s.th)
+		}
+		s.requireProof("weight 60", s.el(mrRat(2, 1).Mul(s.x)), s.el(power))
+	})
+	t.Run("eleven homogeneous constants", func(t *testing.T) {
+		// At weight n(n-1) the shift by (n-1)Dθ/θ cancels 1-n on every
+		// sheet. All n rational homogeneous directions survive.
+		const n = 11
+		s := newMRTestSetting(t, false, n, func(x, th *polynomial.RationalFunc) *polynomial.RationalFunc {
+			h := one
+			for i := 0; i < n; i++ {
+				h = h.Mul(th)
+			}
+			return h.Add(x)
+		})
+		f, g := s.el(mrRat(1-n, 1)), s.el(mxToRF(mxMonomial(one, n-1), "theta"))
+		p := mrOrbitProblem(t, s, f, g)
+		gens, incomplete, why := p.cv.eliminate(p.f, p.g, n*(n-1))
+		if why != "" || incomplete != "" || len(gens) != n+1 {
+			t.Fatalf("%d generators: %s %s", len(gens), why, incomplete)
+		}
+		s.requireSolution("z=xθ^(n-1)", f, g)
+	})
+}

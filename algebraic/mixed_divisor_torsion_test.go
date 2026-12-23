@@ -112,8 +112,8 @@ func TestMixedTorsionEllipticInfiniteOrder(t *testing.T) {
 
 // A degree-2 place on y^2 = θ^3 + x^2: the line y = θ + x meets the curve at (0, x) and at the
 // place p over θ^2 − θ − 2x where y = θ + x. So p − 2∞ ~ −((0, x) − ∞), of order 3. The
-// elliptic route declines (p has degree 2 and is not a whole fiber); the search finds the order.
-func TestMixedTorsionDegreeTwoPlaceBySearch(t *testing.T) {
+// elliptic route declines (p has degree 2 and is not a whole fiber); good reduction bounds the order.
+func TestMixedTorsionDegreeTwoPlace(t *testing.T) {
 	c := mxtCurve(t, 2, "t^3+x^2")
 	D := []MixedPlaceGroup{mxtFinite(t, "t^2-t-2*x", mxtY(t, "-t-x", "1"), 1), mxtInfinity(nil, -2)}
 	mxtExpectNotPrincipal(t, c, D)
@@ -123,8 +123,7 @@ func TestMixedTorsionDegreeTwoPlaceBySearch(t *testing.T) {
 }
 
 // Genus 2: div(y − x) = 5·(0, x) − 5·∞ on y^2 = θ^5 + x^2, and no smaller multiple is principal.
-// The positive-only search finds the order; with a smaller budget it must decline, never answer.
-func TestMixedTorsionGenusTwoSearch(t *testing.T) {
+func TestMixedTorsionGenusTwo(t *testing.T) {
 	c := mxtCurve(t, 2, "t^5+x^2")
 	if c.Genus() != 2 {
 		t.Fatalf("genus %d, want 2", c.Genus())
@@ -136,12 +135,11 @@ func TestMixedTorsionGenusTwoSearch(t *testing.T) {
 	if err != nil {
 		t.Fatalf("resolve: %v", err)
 	}
-	res, err := c.searchPrincipalMultiple(resolved, 2, 4)
-	if err != nil {
-		t.Fatalf("search: %v", err)
-	}
-	if res.Status != MixedTorsionUndecided || !strings.Contains(res.Reason, "not a proof") {
-		t.Fatalf("exhausted search returned %v (%s), want an undecided decline", res.Status, res.Reason)
+	for k := 2; k < 5; k++ {
+		res, err := c.decidePrincipalResolved(resolved.scaled(k))
+		if err != nil || res.Status != MixedNotPrincipal {
+			t.Fatalf("unexpected multiple %d: %+v (%v)", k, res, err)
+		}
 	}
 }
 
@@ -193,7 +191,7 @@ func TestMixedElementInverseAgreesWithExtensionInverse(t *testing.T) {
 			c := mxtCurve(t, tc.n, tc.g)
 			u := mxtElem(t, c, tc.coeffs...)
 			e := mustMxElem(t, c, u)
-			if _, ok := mxFractionFreeSolve(c.inverseSystem(e), c.n); !ok {
+			if _, ok := c.F.fractionFreeSolve(c.inverseSystem(e), c.n); !ok {
 				t.Fatalf("the fraction-free elimination did not complete")
 			}
 			w, err := c.elemInverse(e)
@@ -215,11 +213,11 @@ func TestMixedElementInverseAgreesWithExtensionInverse(t *testing.T) {
 	}
 }
 
-func TestMixedTorsionRejectsUnsupported(t *testing.T) {
+func TestMixedTorsionPartialFibreDegree(t *testing.T) {
 	c := mxtCurve(t, 4, "t^2*(t+x)")
 	D := []MixedPlaceGroup{mxtFinite(t, "t", nil, 1), mxtInfinity(nil, -1)}
-	if _, err := c.DecideTorsion(D); !errors.Is(err, ErrMixedDivisorUnsupported) {
-		t.Fatalf("error %v, want ErrMixedDivisorUnsupported", err)
+	if _, err := c.DecideTorsion(D); !errors.Is(err, ErrMixedDivisorNonzeroDegree) {
+		t.Fatalf("error %v, want ErrMixedDivisorNonzeroDegree", err)
 	}
 }
 
@@ -307,5 +305,62 @@ func TestMixedTorsionFibreAnnihilator(t *testing.T) {
 	res, ok, err := c.fibreTorsion(div)
 	if err != nil || !ok || res.Order != 3 {
 		t.Fatalf("translated support with order a proper divisor: %+v %v", res, err)
+	}
+}
+
+func TestMixedNormalizedTorsion(t *testing.T) {
+	// Repeated factors give singular plane models. The affine point
+	// count alone would miss the two normalized branches over t=0.
+	c := mxtCurve(t, 4, "t^2*(t+x^2)")
+	group := []MixedPlaceGroup{mxtFinite(t, "t", mxtY(t, "-x", "1"), 1), mxtInfinity(nil, -1)}
+	d, err := c.resolveDivisor(group)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := c.normalizedTorsion(d)
+	if err != nil || got.Status != MixedTorsionFinite || got.Order != 2 || got.Generator == nil {
+		t.Fatalf("repeated branch: %+v %v", got, err)
+	}
+	mxtExpectOrder(t, c, group, 2, mxtElem(t, c, "-x", "0", "1/t"))
+	// A degree-zero class of infinite order on a singular plane model.
+	c = mxtCurve(t, 3, "(t+1)^2*(t^2+t+x^3)")
+	group = []MixedPlaceGroup{mxtFinite(t, "t", mxtY(t, "-x", "1"), 1), mxtInfinity(nil, -1)}
+	got, err = c.DecideTorsion(group)
+	if err != nil || got.Status != MixedTorsionInfinite || got.Primes[0] == got.Primes[1] {
+		t.Fatalf("genus two: %+v %v", got, err)
+	}
+	// A collision at x=1 cannot be used for a two-prime certificate.
+	c = mxtCurve(t, 3, "(t+1)^2*(t+x)")
+	if model := c.goodModel(); model == nil || model.point["x"].Cmp(big.NewRat(1, 1)) == 0 {
+		t.Fatal("used singular specialization")
+	}
+}
+
+func TestMixedClosedPointCounts(t *testing.T) {
+	for _, tc := range []struct {
+		n int
+		g string
+	}{{2, "t^5-t+1"}, {3, "t^3+t+1"}, {3, "t^4-t+2"}, {4, "t^3+t+1"}} {
+		c := mxtCurve(t, tc.n, tc.g)
+		model := c.goodModel()
+		if model == nil {
+			t.Fatal(tc.g)
+		}
+		checked := 0
+		for _, p := range []int64{5, 7, 11} {
+			image, ok := model.reduction(p)
+			if !ok {
+				continue
+			}
+			got, ok := c.normalizedOrder(image)
+			reference, valid := c.jacobianOrderModP(mxToRF(c.g, "t").Num, p)
+			if !ok || !valid || got.Cmp(reference) != 0 {
+				t.Fatalf("n=%d p=%d %s: got %v, reference %v", tc.n, p, tc.g, got, reference)
+			}
+			checked++
+		}
+		if checked == 0 {
+			t.Fatal("no good reduction")
+		}
 	}
 }

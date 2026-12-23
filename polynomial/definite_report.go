@@ -105,8 +105,42 @@ func DefiniteIntegrateReportWithTrace(expr, variable, lower, upper string, trace
 // are not repeated in the conditions. What the direct families and endpoint subtraction decline goes
 // to the pieces between the singular points (definite_improper.go). The assumptions about the
 // variable are set aside by the caller.
+//
+// A function by cases is integrated case by case (piecewise_calculus.go), and so is max, min and
+// heaviside when everything else has declined.
 func definiteIntegrateGiven(expr, variable, lower, upper string, given []dfFact, tracer Tracer) (*DefiniteIntegralReport, error) {
+	report, err := definiteIntegrateRoutes(expr, variable, lower, upper, given, tracer)
+	if err == nil && report.Convergence != DefiniteDivergent && definiteHoldsInteger(report.Value) {
+		// The forms know sin(n*pi) and cos(n*pi), and not exp(i*n*pi + c).
+		report.Value = RewriteResultUnderAssumptions(report.Value, false)
+	}
+	return report, err
+}
+
+func definiteIntegrateRoutes(expr, variable, lower, upper string, given []dfFact, tracer Tracer) (*DefiniteIntegralReport, error) {
 	variable = normalizeStandaloneVariable(variable, "x")
+	for _, bound := range []*string{&lower, &upper} {
+		value, err := boundWithoutCases(*bound)
+		if err != nil {
+			return nil, fmt.Errorf("definite integration declined: %w", err)
+		}
+		*bound = value
+	}
+	if parsed, ok := readCases(expr); ok {
+		return definiteByCases(parsed, variable, lower, upper, given, tracer)
+	}
+	report, err := definiteIntegrateWhole(expr, variable, lower, upper, given, tracer)
+	if err != nil {
+		if cases, ok := stepsRoute(expr); ok {
+			if byCases, casesErr := definiteByCases(cases, variable, lower, upper, given, tracer); casesErr == nil {
+				return byCases, nil
+			}
+		}
+	}
+	return report, err
+}
+
+func definiteIntegrateWhole(expr, variable, lower, upper string, given []dfFact, tracer Tracer) (*DefiniteIntegralReport, error) {
 	report := &DefiniteIntegralReport{}
 	value, declined := definiteIntegrateDirect(expr, variable, lower, upper, tracer, report)
 	parsed, err := parseStandaloneExpr(expr)
@@ -125,9 +159,17 @@ func definiteIntegrateGiven(expr, variable, lower, upper string, given []dfFact,
 		if report.Method == DefiniteMethodCuratedFamily && definiteUnboundedAtEnd(expr, variable, lower, upper) {
 			report.Convergence = DefiniteConvergent
 		}
-		return report, nil
+		if !definiteHoldsInteger(report.Value) {
+			return report, nil
+		}
 	}
+	// The pieces know that a symbol is an integer, and they state n != 0 where the simpler value needs
+	// it; without an answer from them the direct one stands.
+	direct := report
 	if !definiteBoundReadable(lower) || !definiteBoundReadable(upper) || astHasRootOfCall(parsed) {
+		if declined == nil {
+			return direct, nil
+		}
 		return nil, declined
 	}
 	found := report.primitive
@@ -141,6 +183,9 @@ func definiteIntegrateGiven(expr, variable, lower, upper string, given []dfFact,
 		report = answer.report()
 		answer.trace(tracer, variable, report)
 		return report, nil
+	}
+	if declined == nil {
+		return direct, nil
 	}
 	if why == "" || !found.ok {
 		err = fmt.Errorf("definite integration unsupported for this integrand: no antiderivative was found")

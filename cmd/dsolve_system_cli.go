@@ -39,6 +39,13 @@ func dsolveSystemOp(cmd *cobra.Command, args []string, out *algebraJSON) error {
 		}
 	}
 	conditions, _ := cmd.Flags().GetStringArray("ic")
+	if len(out.Assumptions) > 0 {
+		polynomial.ForgetAssumptions(append(append([]string(nil), functions...), variable)...)
+		equations = append([]string(nil), equations...)
+		for i, eq := range equations {
+			equations[i] = polynomial.AssumedValuesInEquation(eq)
+		}
+	}
 	res, err := polynomial.DSolveLinearSystemString(equations, functions, variable, conditions)
 	if err != nil {
 		return err

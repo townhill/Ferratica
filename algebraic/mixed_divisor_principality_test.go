@@ -339,10 +339,19 @@ func TestMixedPrincipalityRejectsInvalidAndUnsupportedInput(t *testing.T) {
 			}
 		})
 	}
-	t.Run("radicand not reduced", func(t *testing.T) {
-		if _, err := NewMixedRadicalCurve(2, mxtRF(t, "t^2*(t+x)"), "t", "y"); !errors.Is(err, ErrMixedDivisorUnsupported) {
-			t.Fatalf("error %v, want ErrMixedDivisorUnsupported", err)
-		}
+	t.Run("nonreduced radicand", func(t *testing.T) {
+		// W=y/t has W²=t+x². Thus W−x has divisor P₊−∞.
+		c := mxtCurve(t, 2, "t^2*(t+x^2)")
+		D := []MixedPlaceGroup{mxtFinite(t, "t", mxtY(t, "-x", "1"), 1), mxtInfinity(nil, -1)}
+		mxtExpectOrder(t, c, D, 1, mxtElem(t, c, "-x", "1/t"))
+	})
+	t.Run("jointly coprime branch orders", func(t *testing.T) {
+		// No individual order is coprime to six. The orders 2 and 3
+		// together certify the field. The pullback of t has divisor
+		// 3 times the fibre at zero minus 3 times that at infinity.
+		c := mxtCurve(t, 6, "t^2*(t+1)^3*(t+2)^3")
+		D := []MixedPlaceGroup{mxtFinite(t, "t", nil, 3), mxtInfinity(nil, -3)}
+		mxtExpectOrder(t, c, D, 1, mxtElem(t, c, "t"))
 	})
 	t.Run("irreducibility not certified", func(t *testing.T) {
 		// y^4 = (θ^2 + x)^2·... has every multiplicity and deg g even: Capelli not certified.
@@ -350,29 +359,33 @@ func TestMixedPrincipalityRejectsInvalidAndUnsupportedInput(t *testing.T) {
 			t.Fatalf("error %v, want ErrMixedDivisorUnsupported", err)
 		}
 	})
-	t.Run("partially ramified support", func(t *testing.T) {
-		// y^4 = θ^2·(θ + x): over θ the multiplicity is 2 and gcd(2, 4) = 2.
-		c4 := mxtCurve(t, 4, "t^2*(t+x)")
+	t.Run("partially ramified support with nonzero degree", func(t *testing.T) {
+		c := mxtCurve(t, 4, "t^2*(t+x)")
 		D := []MixedPlaceGroup{mxtFinite(t, "t", nil, 1), mxtInfinity(nil, -1)}
-		if _, err := c4.DecidePrincipal(D); !errors.Is(err, ErrMixedDivisorUnsupported) {
-			t.Fatalf("error %v, want ErrMixedDivisorUnsupported", err)
-		}
-	})
-	t.Run("partially ramified infinity", func(t *testing.T) {
-		c4 := mxtCurve(t, 4, "t^2+x")
-		D := []MixedPlaceGroup{mxtFinite(t, "t", nil, 1), mxtInfinity(nil, -2)}
-		if _, err := c4.DecidePrincipal(D); !errors.Is(err, ErrMixedDivisorUnsupported) {
-			t.Fatalf("error %v, want ErrMixedDivisorUnsupported", err)
+		if _, err := c.DecidePrincipal(D); !errors.Is(err, ErrMixedDivisorNonzeroDegree) {
+			t.Fatalf("incorrect residue degree: %v", err)
 		}
 	})
 }
 
-// Positive verdicts need no constant-field certificate: y^3 = θ^3 + x has no certified degree-one
-// place (∞ is unramified and θ^3 + x has no linear factor), yet div(θ/(θ − 1)) is found.
-func TestMixedPrincipalityPositiveWithoutConstantFieldCertificate(t *testing.T) {
+func TestMixedPartiallyRamifiedConditions(t *testing.T) {
+	// W=y²/t has residues ±x. W−x cuts out twice the positive
+	// place over t=0, and has a double pole at infinity.
+	c := mxtCurve(t, 4, "t^2*(t+x^2)")
+	D := []MixedPlaceGroup{mxtFinite(t, "t", mxtY(t, "-x", "1"), 2), mxtInfinity(nil, -2)}
+	mxtExpectPrincipal(t, c, D, mxtElem(t, c, "-x", "0", "1/t"))
+	mxtExpectPrincipal(t, c, []MixedPlaceGroup{mxtFinite(t, "t", nil, 2), mxtInfinity(nil, -4)}, mxtElem(t, c, "t"))
+	c = mxtCurve(t, 4, "t^2+x")
+	D = []MixedPlaceGroup{mxtInfinity(mxtY(t, "-1", "1"), 2), mxtInfinity(mxtY(t, "1", "1"), -2)}
+	mxtExpectPrincipal(t, c, D, mxtElem(t, c, "-t", "0", "1"))
+	mxtExpectPrincipal(t, c, []MixedPlaceGroup{mxtFinite(t, "t", nil, 1), mxtInfinity(nil, -2)}, mxtElem(t, c, "t"))
+}
+
+// No rational branch point is needed for the geometric certificate.
+func TestMixedPrincipalityGeometricConstantField(t *testing.T) {
 	c := mxtCurve(t, 3, "t^3+x")
-	if ok, _ := c.ConstantFieldCertified(); ok {
-		t.Fatalf("constant field unexpectedly certified")
+	if ok, _ := c.ConstantFieldCertified(); !ok {
+		t.Fatalf("constant field not certified")
 	}
 	if c.Genus() != 1 {
 		t.Fatalf("genus %d, want 1", c.Genus())

@@ -76,6 +76,11 @@ func TestIntegrateJSONVerificationFields(t *testing.T) {
 		{"asinh", "asinh(x)", "antiderivative", true, false, "proved_elementary", "verified"},
 		{"pending review", "1/(1+4*x^4)^(1/4)", "antiderivative", false, true, "elementary_pending_review", "*"},
 		{"non-elementary", "x^x", "non_elementary", false, false, "proved_non_elementary", ""},
+		// The mixed-case log part with algebraic residues (Ferratica-klnpt): ±√(1 ± √2) on
+		// y² = x² + log(x), and a genus-1 control whose residue divisor over Q[z]/(quartic) has no
+		// principal multiple (algebraic/mixed_log_part_algebraic_test.go has the argument).
+		{"algebraic residues, mixed log part", "(1-2*log(x))*(4*x^2+2*log(x))/((log(x)^2-2*x^4)*sqrt(x^2+log(x)))", "antiderivative", true, false, "proved_elementary", "verified"},
+		{"algebraic residues, non-torsion", "sqrt(log(x)^3-2*log(x)+x^2*(log(x)+2))/(x^2*(log(x)^2-2))", "non_elementary", false, false, "proved_non_elementary", ""},
 		{"undecided", "exp(sin(x))", "undecided", false, false, "unsupported", ""},
 	}
 	for _, tc := range cases {

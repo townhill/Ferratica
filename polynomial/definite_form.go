@@ -81,6 +81,17 @@ type dfEnv struct {
 	depth int            // recursion guard of the sign rules
 	chain int            // the number of facts combined so far (linearSign)
 	signs map[string]int // signs of constants, which do not depend on the facts
+	// complexSymbols says that a symbol stands for a complex number unless realNames holds it
+	// (assumption_rewrite.go). Otherwise every symbol is real, as in a definite integral.
+	complexSymbols bool
+	realNames      map[string]bool
+	// integerNames holds the symbols that stand for an integer (definite_integers.go).
+	integerNames map[string]bool
+}
+
+// realSymbol reports whether the symbol stands for a real number.
+func (v *dfEnv) realSymbol(name string) bool {
+	return !v.complexSymbols || name == "pi" || v.realNames[name]
 }
 
 func newDfEnv() *dfEnv { return &dfEnv{facts: &dfFacts{}, signs: map[string]int{}} }
@@ -391,6 +402,12 @@ func (v *dfEnv) mulTerms(a, b dfTerm) (dfTerm, *dfForm) {
 				}
 				f = dfFactor{f.a, e}
 			}
+		case dfCall:
+			if f.a.name == dfParityName {
+				if f.e = dfParityExponent(f.e); f.e.Sign() == 0 {
+					return
+				}
+			}
 		case dfBase:
 			if f.e.IsInt() && (merged || f.e.Sign() > 0) {
 				extra(v.powInt(f.a.args[0], f.e.Num().Int64()))
@@ -626,6 +643,11 @@ func (v *dfEnv) termPowInt(t dfTerm, n int64) *dfForm {
 			}
 			out.f = append(out.f, dfFactor{f.a, e})
 		default:
+			if f.a.kind == dfCall && f.a.name == dfParityName {
+				if e = dfParityExponent(e); e.Sign() == 0 {
+					continue
+				}
+			}
 			out.f = append(out.f, dfFactor{f.a, e})
 		}
 	}
@@ -722,7 +744,7 @@ func (v *dfEnv) pow(u *dfForm, r *big.Rat) *dfForm {
 	if len(s.terms) == 1 {
 		return v.mul2(outer, v.termPow(s.terms[0], r))
 	}
-	if w, c, ok := v.perfectSquare(s); ok && v.isRealShape(w) && v.positive(c) {
+	if w, c, ok := v.perfectSquare(s); ok && v.isRealShape(w) && (!v.complexSymbols || v.isReal(w)) && v.positive(c) {
 		size := v.call("abs", []*dfForm{w}) // (w^2)^r = abs(w)^(2*r) for a real w
 		return v.mul2(outer, v.mul2(v.pow(c, r), v.pow(size, new(big.Rat).Add(r, r))))
 	}
@@ -874,7 +896,9 @@ func (v *dfEnv) termPow(t dfTerm, r *big.Rat) *dfForm {
 		return v.mul2(out, v.minusOnePower(e.Mul(e, r)))
 	case len(rest.f) == 1 && rest.c.Sign() > 0:
 		f := rest.f[0]
-		if f.e.Cmp(dfMinusOneRat) > 0 && f.e.Cmp(dfOneRat) <= 0 {
+		// An exponential that is not positive keeps its own atom under the root: exp(z)^(1/2) is not
+		// exp(z/2) for every complex z, and mulTerms joins the exponents of dfExp atoms.
+		if f.a.kind != dfExp && f.e.Cmp(dfMinusOneRat) > 0 && f.e.Cmp(dfOneRat) <= 0 {
 			return v.mul2(out, dfAtomForm(f.a, new(big.Rat).Mul(f.e, r)))
 		}
 	}
@@ -890,6 +914,9 @@ func (t dfTerm) isImaginaryPi() bool {
 // exp is exp(u): rational multiples of logarithms and of i*pi are folded into powers.
 func (v *dfEnv) exp(u *dfForm) *dfForm {
 	out := dfOneForm
+	if rest, parity, ok := v.takeWholeTurns(u, dfImagUnit, 2); ok {
+		u, out = rest, parity
+	}
 	arg := &dfForm{}
 	for _, t := range u.terms {
 		switch {
@@ -1158,9 +1185,20 @@ func (v *dfEnv) fromAST(e ast.Expr) *dfForm {
 		if n != nil && n.Value != nil {
 			return dfRatForm(n.Value)
 		}
+	case *ast.ComplexLiteral:
+		if v.complexSymbols && n != nil && n.Real != nil && n.Imag != nil && n.Real.IsInt() && n.Imag.IsInt() {
+			re, _ := n.Real.Rat(nil)
+			im, _ := n.Imag.Rat(nil)
+			return v.add(dfRatForm(re), v.scale(dfImagUnit, im))
+		}
 	case *ast.Symbol:
 		if n == nil || n.Name == "" {
 			break
+		}
+		if v.complexSymbols {
+			if _, constant := IsBuiltinConstantName(n.Name); !constant && !isInfiniteBound(n.Name) {
+				return dfSymbolForm(n.Name) // E and Pi are ordinary symbols of the simplifier
+			}
 		}
 		switch n.Name {
 		case "pi", "Pi", "PI", "π":
@@ -1220,6 +1258,9 @@ func (v *dfEnv) fromAST(e ast.Expr) *dfForm {
 func (v *dfEnv) power(l, r *dfForm) *dfForm {
 	if q, ok := r.rat(); ok {
 		return v.pow(l, q)
+	}
+	if v.neg(l).isOne() && v.isIntegerForm(r) {
+		return v.parity(r)
 	}
 	if l.isZero() {
 		v.fail("a power of zero with an exponent that is not a number")

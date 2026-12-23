@@ -5,13 +5,13 @@ import (
 	"sync"
 )
 
-// The Risch differential equation on a radical curve with a coefficient that CONTAINS the radical
+// The Risch differential equation on a mixed curve
 // (Ferratica-a0n0w; Bronstein 1990, Part 3, pp.160-170; PART3_INVESTIGATION.md Stage 3).
 //
 // The solver lives in the algebraic package (algebraic/mixed_risch_equation.go), which this
 // package cannot import. It registers itself here, as the limited-integration residue obstruction
 // does (limited_integrate_algebraic_obstruction.go). RischDEAlgebraic calls the hook for
-// Dy + f*y = g over k(theta)(y), y^n = a, when f involves y and the tower is x, theta, y with
+// Dy + f*y = g over k(theta)(y), when f involves y or the basis is coupled and the tower is x, theta, y with
 // theta one exponential or logarithm.
 //
 // The three outcomes are kept apart (CLAUDE.md "declining is not a proof"):
@@ -58,7 +58,10 @@ const mixedRadicalRischStep = "RischDE on a radical curve over k(theta) (Bronste
 // rischDEMixedRadical tries the Part 3 solver. handled is false when the equation is outside the
 // shape it is called for, no solver is registered, or the solver declined.
 func rischDEMixedRadical(f, g, minPoly *PolyOverField, fieldVar string, D *DiffOperator, field *DifferentialField) (res *RischDEResult, handled bool) {
-	if f == nil || f.Degree() < 1 || field == nil || len(field.Extensions) < 2 {
+	if f == nil || minPoly == nil || field == nil || len(field.Extensions) < 2 {
+		return nil, false
+	}
+	if f.Degree() < 1 && (len(field.Extensions) != 2 || isBinomialPoly(minPoly)) {
 		return nil, false
 	}
 	if len(field.Extensions) > 2 {

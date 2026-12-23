@@ -224,6 +224,12 @@ func (p latexPrinter) format(e Expr, parentPrec int, isRightChild bool) string {
 		if n == nil || n.Callee == nil {
 			return "<?>"
 		}
+		if IsPiecewiseCall(n) {
+			return p.piecewise(n, parentPrec)
+		}
+		if IsCondition(n) {
+			return p.condition(n)
+		}
 		name := strings.ToLower(n.Callee.Name)
 		if p.notation {
 			if out, ok := p.notationCall(n); ok {

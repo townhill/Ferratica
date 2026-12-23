@@ -19,6 +19,7 @@
   - [Definite integrals from the command line: `defint`](#definite-integrals-from-the-command-line-defint)
   - [Iterated integrals from the command line: `multint`](#iterated-integrals-from-the-command-line-multint)
 - [8. Differentiation & Simplification](#8-differentiation--simplification)
+  - [Functions defined by cases: `piecewise`](#functions-defined-by-cases-piecewise)
 - [9. Calculus Tools](#9-calculus-tools)
 - [10. Polynomial Algebra](#10-polynomial-algebra)
 - [11. Number Theory](#11-number-theory)
@@ -399,7 +400,7 @@ $ ferratica nsolve "x^2+1 = 0" x --start 1
 unsupported: Newton's iteration from 1 stopped at x = 0, where |f| = 1 and the function does not change sign; the derivative vanishes there: no real root was established from this starting value
 ```
 
-**Arithmetic.** The function is evaluated in the 256-bit complex arithmetic of `evalf`, with its functions and principal branches, and each value is rounded to float64. The iteration runs on float64 numbers, and a root is printed with the digits of a float64 and no more. A point where the value is not real counts as outside the domain. An expression with `abs`, `sgn`, `floor` or `ceil`, which `evalf` does not have, is evaluated in plain float64 arithmetic with the elementary real functions.
+**Arithmetic.** The function is evaluated in the 256-bit complex arithmetic of `evalf`, with its functions and principal branches, and each value is rounded to float64. The iteration runs on float64 numbers, and a root is printed with the digits of a float64 and no more. A point where the value is not real counts as outside the domain. An expression with `abs`, `sgn`, `floor` or `ceil` is evaluated in plain float64 arithmetic with the elementary real functions.
 
 **Methods, and what each establishes.**
 
@@ -655,6 +656,8 @@ Note: the integral diverges.
 integral diverges. What you have told the shell with `assume` about the other symbols is taken as
 given and not repeated: after `assume(a > 0)` the second answer has no note. An assumption about the
 variable of integration is not used, because that variable only runs between the bounds.
+`assume` also reads comparisons of expressions, such as `assume(a > 2*b)`, `assume(0 < a < 1)` and
+`assume(m != n)`, and `assume(n integer)` gives `sin(n*pi) = 0` in the values.
 `defint(f, x, a, b)` gives the same answers. The next section says how they are found.
 
 #### Step-by-step trace
@@ -681,8 +684,14 @@ ferratica defint "f(x)" x a b --output json      # one JSON object
 ferratica defint "abs(x)" x --output json -- -1 2   # a negative bound goes after "--"
 ```
 The bounds are expressions: numbers, constants such as `pi/2`, a symbol, or `oo` and `-oo`.
+`--assume "a > 0"` states an assumption about another symbol, and may be repeated; the README lists
+what it reads and the other commands that take it.
 
 ```text
+$ ferratica defint "sin(m*x)*sin(n*x)" x 0 pi --assume "m > 0" --assume "n > m" \
+    --assume "m integer" --assume "n integer"
+0
+
 $ ferratica defint "sqrt(1+4*x^2)" x 0 1
 (1/4)*log(sqrt(5) + 2) + (1/2)*sqrt(5)
 
@@ -883,6 +892,56 @@ Simplify rational expressions by cancelling common factors.
 simplify((x^2 - 1)/(x - 1)) = x + 1
 ```
 
+### Functions defined by cases: `piecewise`
+
+```text
+piecewise(value, condition, value, condition, ..., otherwise)
+```
+
+The value is that of the first condition that holds. The last value, `otherwise`, may be left out: where no condition holds, the function is then undefined. `if(condition, value, otherwise)` is read as the same thing with one condition.
+
+A condition is a comparison with `<`, `<=`, `>`, `>=`, `=` or `!=`, a chain such as `0 < x <= 3`, or several of these joined by `and` and `or`, where `and` binds tighter and parentheses group. `==`, `≤`, `≥` and `≠` are read as `=`, `<=`, `>=` and `!=`. A comparison is read only there: `x > 0` is not an expression of its own. What is printed uses the first form and reads back as the same expression; `result_latex` uses `\begin{cases}`.
+
+```console
+$ ferratica subs "piecewise(x^2, x<0, x)" x=2
+2
+$ ferratica subs "piecewise(x^2, x<0, x)" x=a+1
+piecewise((a+1)^2, a+1 < 0, a+1)
+$ ferratica diff "piecewise(1-x, x<3, 2*x^2-15*x+25)" x
+piecewise(-1, x < 3, 4*x-15, x > 3)
+$ ferratica limit "piecewise(x^2+x, x<0, 1-x)" x 0
+undefined
+$ ferratica limit "piecewise(x^2+x, x<0, 1-x)" x 0 --direction right
+1
+$ ferratica defint "piecewise(-x, x<0, x)" x -- -1 2
+5/2
+$ ferratica integrate "piecewise(-x, x<0, x)" x
+piecewise(-1/2*x^2, x <= 0, 1/2*x^2)
+```
+
+| Command | What it does with cases |
+|---|---|
+| `simplify`, `subs` | Decide each condition between numbers and exact constants (`pi > 3`), drop the cases that cannot apply and keep the others. The result is `undefined` where no case applies, or where a side of the condition that decides has no value or is not real. A comparison that cannot be decided stays. |
+| `compile`, `evalf` | The value at each point. Where no case applies, `compile` has `null` and `evalf` an error. |
+| `nintegrate` | Adds the integrals over the parts on which one case holds. |
+| `diff` | Differentiates case by case. A point where two cases meet is included only when the derivative exists there. The points left out are listed in the JSON field `excluded`, as conditions such as `"x = 3"`, with `excluded_latex`. With conditions whose break points are not found (`sin(x) > 0`), or whose order depends on a parameter, the printed conditions are strict instead, and there is no `excluded`. |
+| `limit` | Takes the case that holds on the side the limit comes from. The two-sided limit exists when both sides agree. |
+| `defint` | Sums over the cases; `method` is `cases`. Declined when the bounds cannot be compared with the break points, and when the function is undefined on part of the interval. |
+| `integrate` | An antiderivative by cases, continuous where the integrand is, or `unsupported`. |
+
+Every other command, `solve`, `series`, `dsolve` and `laplace` among them, is `unsupported` for a function by cases.
+
+`--assume` decides conditions on the symbols, in the commands that take the flag. `diff` differentiates without the assumptions and then drops the cases, and the points of `excluded`, that they rule out. An assumption cannot itself hold a function by cases.
+
+```console
+$ ferratica simplify "piecewise(1, a>0, 2)" --assume "a > 1"
+1
+$ ferratica defint "piecewise(1, x<a, 2)" x 0 3 --assume "0 < a < 3"
+6 - a
+```
+
+**Functions with a step.** `abs`, `sign`, `max`, `min`, `floor`, `ceiling` and `heaviside` have their values at numbers and exact constants: `simplify "floor(-pi)"` is `-4`. `max`, `min` and `heaviside` are differentiated and integrated by cases where that is needed; the derivative of `heaviside(x)` is `delta(x)`. `heaviside(0)` is left as it is, and has no numeric value, because its value is a convention.
+
 ---
 
 ## 9. Calculus Tools
@@ -922,6 +981,19 @@ oo
 ```
 
 The CLI prints infinite results as `oo` and `-oo`. With `--output json`, a directed request includes `direction` as `"left"` or `"right"`. For an `undefined` two-sided limit, the response includes `left` and `right` together when both values are available. For the first example these are `"-1"` and `"1"`. An undecided limit has status `unsupported` and a reason in `error`.
+
+The rules cover quotients, products and differences with square roots, cube roots and rational powers of polynomials, at a point and at `oo` and `-oo`, and at infinity the absolute value of whatever has a limit there:
+
+```console
+$ ferratica limit "sqrt(x^2+1)/x" x -- -oo
+-1
+$ ferratica limit "sqrt(x^2+x)-x" x oo
+1/2
+$ ferratica limit "abs((2+k)*(-1+x)/(1+k))" k oo
+abs(x - 1)
+```
+
+`--time-limit` stops a computation that has not finished (20s unless given; 0 means no limit). The computation also stops when it has taken 2 GiB of memory. Either way the limit is `unsupported`, which says nothing about it. So is a limit that was found only under a condition on a symbol (`sqrt(a*x^2+1)/x` at `oo` needs `a != 0`; the reason names the condition), and one where the function is unbounded and not real (`sqrt(x)` at `-oo`).
 
 The variable approaches along the real axis at a real point. Square roots, logarithms and fractional powers use principal complex values. For negative real `x`, `sqrt(x) = i*sqrt(-x)`, so the left limit at zero is `0`.
 
@@ -969,7 +1041,7 @@ $ ferratica sum "a*r^k" k 0 n --output json
 {"command":"sum","input":["a*r^k","k","0","n"],"status":"ok","result":"(a*r^(n+1) - a)/(r - 1)","conditions":["r != 1"],...}
 ```
 
-In JSON, `conditions` is a list of strings such as `"r != 1"`, `"abs(r) < 1"` and `"n < 2"`, all of which must hold. The field is absent when the result needs no condition. `result` is the same string as the first line of the text output. The strings are for display: `!=` and `<` are not operators the expression parser reads.
+In JSON, `conditions` is a list of strings such as `"r != 1"`, `"abs(r) < 1"` and `"n < 2"`, all of which must hold. The field is absent when the result needs no condition. `result` is the same string as the first line of the text output. The strings are for display: the parser reads a comparison only as a condition of [`piecewise`](#functions-defined-by-cases-piecewise).
 
 **Infinite series.** With an upper limit of `oo` (also `inf` or `infinity`), the result is the limit of the partial sums, and JSON adds `convergence`:
 

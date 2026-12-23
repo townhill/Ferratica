@@ -45,6 +45,9 @@ type Parser struct {
 	cur  lexer.Token
 	peek lexer.Token
 	errs []ParseError
+	// inCondition: a condition is being read (conditions.go), where the words and and or join its
+	// parts and are not symbols.
+	inCondition bool
 }
 
 // New creates a parser for the provided source text.
@@ -64,7 +67,7 @@ func Parse(src string) (ast.Expr, []ParseError) {
 		return nil, p.errs
 	}
 	if p.peek.Type != lexer.EOF {
-		p.addError(p.peek.Span, fmt.Sprintf("unexpected token %s after expression", p.peek.Type))
+		p.addUnexpected(fmt.Sprintf("unexpected token %s after expression", p.peek.Type))
 	}
 	if len(p.errs) > 0 {
 		return nil, p.errs
@@ -83,7 +86,7 @@ func (p *Parser) parseExpr(precedence int) ast.Expr {
 		return nil
 	}
 
-	for p.peek.Type != lexer.EOF {
+	for p.peek.Type != lexer.EOF && !p.peekConnective() {
 		if sym, ok := left.(*ast.Symbol); ok && p.peek.Type == lexer.LParen && precedence < precCall {
 			p.nextToken()
 			call := p.parseCallExpression(sym)
@@ -134,6 +137,10 @@ func (p *Parser) parseExpr(precedence int) ast.Expr {
 func (p *Parser) parsePrefix() ast.Expr {
 	switch p.cur.Type {
 	case lexer.Ident:
+		if p.inCondition && connectiveHead(p.cur) != "" {
+			p.addError(p.cur.Span, fmt.Sprintf("expected an expression, got the word %s", p.cur.Lexeme))
+			return nil
+		}
 		if strings.EqualFold(p.cur.Lexeme, "i") {
 			return newComplexFromFloats(newFloatZero(), newFloatOne())
 		}
@@ -273,6 +280,12 @@ func (p *Parser) parseListLiteral() ast.Expr {
 }
 
 func (p *Parser) parseCallExpression(callee *ast.Symbol) ast.Expr {
+	if strings.EqualFold(callee.Name, ast.PiecewiseHead) {
+		return p.parsePiecewise()
+	}
+	if strings.EqualFold(callee.Name, "if") && p.firstArgumentCompares() {
+		return p.parseIf()
+	}
 	if p.peek.Type == lexer.RParen {
 		p.nextToken()
 		return &ast.CallExpr{Callee: callee}
@@ -464,7 +477,7 @@ func (p *Parser) expectPeek(t lexer.Type) bool {
 		p.nextToken()
 		return true
 	}
-	p.addError(p.peek.Span, fmt.Sprintf("expected %s, got %s", t, p.peek.Type))
+	p.addUnexpected(fmt.Sprintf("expected %s, got %s", t, p.peek.Type))
 	return false
 }
 

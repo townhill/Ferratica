@@ -78,10 +78,21 @@ Beside the common fields, --output json has:
                                         integrals the other methods decline. The derivative of F
                                         and the value are compared with the integrand numerically,
                                         at sample values of the symbols, which can only reject them.
+                    cases               the sum over the parts of the interval on which one case of
+                                        a function by cases holds, each by one of the methods above.
+                                        The bounds must be comparable with the points where the
+                                        cases change. max, min and heaviside are integrated so when
+                                        nothing else applies.
 
 --time-limit stops a computation that has not finished (20s unless given; 0 means no limit). The
 integral is then "unsupported", which is not a verdict.`,
 		4, 4, defintOp)
+	acceptAssumptions(c, `The value holds for the symbols that satisfy them, and "conditions" does not repeat what follows from
+them. An integer n is what Fourier coefficients need:
+  ferratica defint "sin(n*x)^2" x 0 pi --assume "n integer" --assume "n != 0"
+  pi/2
+Those about the variable of integration are not used.`,
+		commandAssumptions{bound: argumentAt(1), inputs: inputAt(0, 2, 3)})
 	c.Flags().Duration("time-limit", defaultIntegrateTimeLimit, "Stop the computation after this long and decline the integral (0: no limit)")
 }
 
@@ -95,6 +106,9 @@ func defintOp(cmd *cobra.Command, args []string, out *algebraJSON) error {
 		return polynomial.DefiniteIntegrateReport(args[0], args[1], args[2], args[3])
 	})
 	if err != nil {
+		return err
+	}
+	if report.Conditions, err = polynomial.OpenConditions(report.Conditions); err != nil {
 		return err
 	}
 	reportDefinite(out, report.Value, report.Conditions, report.Convergence)

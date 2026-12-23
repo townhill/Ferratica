@@ -17,11 +17,13 @@ import (
 // coefficient belongs to a single copy b^s k[t]/P, 0<=s<r. This
 // also records the twist of the leading coefficient at ramified places.
 type mrFibre struct {
-	cv            *mrCurve
-	d, r, sign    int // sign = +1 at infinity, -1 at zero
-	unit, modulus mxPoly
-	dlogB         *polynomial.RationalFunc
-	places        []mrPlace
+	cv              *mrCurve
+	d, r, sign      int // sign = +1 at infinity, -1 at zero
+	unit, modulus   mxPoly
+	dlogB           *polynomial.RationalFunc
+	places          []mrPlace
+	geometricDegree int                      // degree of b over Q̄(x)
+	scale           *polynomial.RationalFunc // b^geometricDegree = scale·ω
 }
 
 type mrPlace struct {
@@ -59,6 +61,7 @@ func (cv *mrCurve) fibre(zero bool) (*mrFibre, bool) {
 	if !ok {
 		return nil, false
 	}
+	f.geometricDegree, f.scale = cv.n/l, h
 	if l == 1 {
 		f.places = []mrPlace{{f.modulus, mxOne()}}
 		return f, true

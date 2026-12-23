@@ -99,6 +99,9 @@ func dfNumeric(e ast.Expr, point map[string]float64) (complex128, bool) {
 
 var dfSampleValues = []float64{0.7, 1.3, 2.2, -0.6, -1.4, 3.1, 0.25, -2.6, 5.3, 0.06, 1.05, -0.12, 12.5, -11, 0.45, 40}
 
+// dfSampleIntegers are the values of a symbol that is an integer; as many as dfSampleValues.
+var dfSampleIntegers = []float64{1, 2, 3, -1, -2, 4, 5, -3, 7, 0, 6, -4, 12, -11, 9, 40}
+
 // samplePoints returns up to n points that satisfy the facts about the symbols.
 func (v *dfEnv) samplePoints(names []string, n int) []map[string]float64 {
 	facts := v.withoutVariable(v.facts.list)
@@ -132,6 +135,9 @@ func (v *dfEnv) samplePoints(names []string, n int) []map[string]float64 {
 				k = int(state>>16) + 7*j
 			}
 			point[name] = dfSampleValues[k%len(dfSampleValues)]
+			if v.integerNames[name] {
+				point[name] = dfSampleIntegers[k%len(dfSampleIntegers)]
+			}
 		}
 		good := true
 		for j, f := range facts {

@@ -44,7 +44,7 @@ func normalizeGlobalBasisAtInfinity(
 
 	baseVar := ext.BaseVar
 	n := len(global)
-	if len(local) != n {
+	if n == 0 || len(local) != n {
 		return nil, nil, fmt.Errorf("local and global bases must have the same size")
 	}
 
@@ -52,10 +52,11 @@ func normalizeGlobalBasisAtInfinity(
 	w := make([]*AlgebraicFunction, n)
 	copy(w, global)
 
-	// Iteration limit to prevent infinite loops (though it should converge)
-	maxIter := 16 * n
-
-	for iter := 0; iter < maxIter; iter++ {
+	// Trager §2.3, p.254. Each unimodular replacement strictly
+	// increases one row order. Their sum is bounded above by the
+	// unchanged order of det M. Check that invariant after each step.
+	var previous []int
+	for {
 		// 1. Compute change-of-basis matrix M where w_i = sum M_ij v_j
 		M, err := changeOfBasisMatrix(ext, local, w)
 		if err != nil {
@@ -68,38 +69,46 @@ func normalizeGlobalBasisAtInfinity(
 			return nil, nil, fmt.Errorf("representationOrders failed: %w", err)
 		}
 
-		// 3. Build scaled matrix M_hat and scaling factors r_i
-		// M_hat_ij = r_i * M_ij, where r_i = x^{-k_i}
+		if previous != nil {
+			improved := false
+			for i, v := range k {
+				if v < previous[i] {
+					return nil, nil, fmt.Errorf("normalization decreased order of row %d", i)
+				}
+				improved = improved || v > previous[i]
+			}
+			if !improved {
+				return nil, nil, fmt.Errorf("normalization failed to increase a row order")
+			}
+		}
+		previous = k
+
+		// ord∞(θ) = −1, so θ^k takes a row of order k to order zero.
 		Mh, r, err := buildScaledMatrix(M, k, baseVar)
 		if err != nil {
 			return nil, nil, fmt.Errorf("buildScaledMatrix failed: %w", err)
 		}
 
-		// 4. Evaluate M_hat at infinity to get matrix N over constants
-		N, err := evaluationMatrix(Mh, baseVar)
-		if err != nil {
-			return nil, nil, fmt.Errorf("evaluationMatrix failed: %w", err)
+		// N is over the coefficient field k. In a mixed tower its
+		// entries need not be rational numbers. Compute ker(Nᵀ)
+		// over k, retaining the whole leading coefficient in each row.
+		nt := make([][]*polynomial.RationalFunc, n)
+		for j := range nt {
+			nt[j] = make([]*polynomial.RationalFunc, n)
+			for i := range Mh {
+				v, ok := thetaValueAtInfinity(Mh[i][j], baseVar, 0)
+				if !ok {
+					return nil, nil, fmt.Errorf("cannot evaluate scaled entry (%d,%d) at infinity", i, j)
+				}
+				nt[j][i] = v
+			}
 		}
-
-		// 5. Check if N is non-singular
-		det := N.Determinant() // N is *Matrix (from matrix.go but with constant entries)
-
-		if !det.IsZero() {
-			// Success: w is normal at infinity and r_i·w_i is a local integral basis there.
+		kernel := mxNullspace(nt, n)
+		if len(kernel) == 0 {
 			return w, r, nil
 		}
-
-		// 6. Not normal: find kernel vector c such that c * N = 0
-		c, err := findKernelVector(N)
-		if err != nil {
-			return nil, nil, fmt.Errorf("findKernelVector failed: %w", err)
-		}
-
-		// 7. Update basis using kernel vector c
-		w = updateBasisFromKernel(w, k, c, baseVar)
+		w = updateBasisFromKernel(w, k, kernel[0], baseVar)
 	}
-
-	return nil, nil, fmt.Errorf("NormalizeBasisAtInfinityWithLocal: did not converge after %d iterations", maxIter)
 }
 
 // CoeffMatrix represents a matrix with entries in K(x).
@@ -206,131 +215,6 @@ func scaleBasis(global []*AlgebraicFunction, r []*polynomial.RationalFunc) []*Al
 	return scaled
 }
 
-func evalAtInfinity(f *polynomial.RationalFunc, baseVar string) (*polynomial.RationalFunc, error) {
-	if f == nil || f.IsZero() {
-		return polynomial.NewRationalZero(), nil
-	}
-
-	numPOF, err := polyMVToPolyOverField(f.Num, baseVar)
-	if err != nil {
-		return nil, err
-	}
-	denPOF, err := polyMVToPolyOverField(f.Den, baseVar)
-	if err != nil {
-		return nil, err
-	}
-
-	v := polynomial.RationalFuncValuationAtInfinity(numPOF, denPOF)
-
-	if v > 0 {
-		return polynomial.NewRationalZero(), nil
-	}
-	if v < 0 {
-		return nil, fmt.Errorf("evalAtInfinity called on function with negative ord_inf: %d", v)
-	}
-
-	ln := getConstantRat(numPOF.LeadingCoeff())
-	ld := getConstantRat(denPOF.LeadingCoeff())
-	// Leading coefficients that are not nonzero rational constants (e.g. tower-variable
-	// coefficients from a trig-radical curve, Ferratica-wdwa: the Timofeev case
-	// (-cos(2x)+2tan²x)/(cos²x·(tan(x)tan(2x))^(3/2)) panicked the whole audit binary
-	// here with a big.Rat division by zero) must be a typed decline, not a crash — the
-	// callers propagate the error and the integrator falls back honestly.
-	if ln == nil || ld == nil || ld.Sign() == 0 {
-		return nil, fmt.Errorf("evalAtInfinity: leading coefficient at infinity is not a nonzero rational constant")
-	}
-
-	val := new(big.Rat).Quo(ln, ld)
-	return polynomial.NewRationalConst(val), nil
-}
-
-func evaluationMatrix(Mh CoeffMatrix, baseVar string) (*Matrix, error) {
-	n := len(Mh)
-	m := len(Mh[0])
-	N := NewMatrix(n, m)
-
-	for i := 0; i < n; i++ {
-		for j := 0; j < m; j++ {
-			val, err := evalAtInfinity(Mh[i][j], baseVar)
-			if err != nil {
-				return nil, fmt.Errorf("evalAtInfinity M_hat[%d][%d] failed: %w", i, j, err)
-			}
-			N.Set(i, j, val)
-		}
-	}
-	return N, nil
-}
-
-func findKernelVector(N *Matrix) ([]*big.Rat, error) {
-	rows := N.Rows
-	cols := N.Cols
-
-	NT := NewMatrix(cols, rows)
-	for i := 0; i < rows; i++ {
-		for j := 0; j < cols; j++ {
-			NT.Set(j, i, N.Get(i, j))
-		}
-	}
-
-	NT.Triangulate()
-
-	pivotCols := make([]bool, rows)
-
-	for r := 0; r < NT.Rows; r++ {
-		for c := 0; c < NT.Cols; c++ {
-			val := NT.Get(r, c)
-			if !val.IsZero() {
-				pivotCols[c] = true
-				break
-			}
-		}
-	}
-
-	freeCol := -1
-	for c := 0; c < rows; c++ {
-		if !pivotCols[c] {
-			freeCol = c
-			break
-		}
-	}
-
-	if freeCol == -1 {
-		return nil, fmt.Errorf("matrix is non-singular, no kernel vector found")
-	}
-
-	sol := make([]*big.Rat, rows)
-	for i := range sol {
-		sol[i] = big.NewRat(0, 1)
-	}
-	sol[freeCol] = big.NewRat(1, 1)
-
-	// Re-find pivots to map col -> row
-	pivots := make(map[int]int)
-	for r := 0; r < NT.Rows; r++ {
-		for c := 0; c < NT.Cols; c++ {
-			if !NT.Get(r, c).IsZero() {
-				pivots[c] = r
-				break
-			}
-		}
-	}
-
-	for c := rows - 1; c >= 0; c-- {
-		if pivotCols[c] {
-			r := pivots[c]
-			sum := new(big.Rat).SetInt64(0)
-			for k := c + 1; k < rows; k++ {
-				valRat := getConstantRat(NT.Get(r, k))
-				term := new(big.Rat).Mul(valRat, sol[k])
-				sum.Add(sum, term)
-			}
-			sol[c] = sum.Neg(sum)
-		}
-	}
-
-	return sol, nil
-}
-
 func getConstantRat(r *polynomial.RationalFunc) *big.Rat {
 	if r.IsZero() {
 		return big.NewRat(0, 1)
@@ -349,7 +233,7 @@ func getConstantRat(r *polynomial.RationalFunc) *big.Rat {
 func updateBasisFromKernel(
 	w []*AlgebraicFunction,
 	k []int,
-	c []*big.Rat,
+	c []*polynomial.RationalFunc,
 	baseVar string,
 ) []*AlgebraicFunction {
 
@@ -358,7 +242,7 @@ func updateBasisFromKernel(
 	bestK := math.MaxInt
 
 	for i := 0; i < n; i++ {
-		if c[i].Sign() == 0 {
+		if mxRFZero(c[i]) {
 			continue
 		}
 		if i0 == -1 || k[i] < bestK {
@@ -374,7 +258,7 @@ func updateBasisFromKernel(
 	var wNew *AlgebraicFunction
 
 	for i := 0; i < n; i++ {
-		if c[i].Sign() == 0 {
+		if mxRFZero(c[i]) {
 			continue
 		}
 		// r_i = x^(k_i) (buildScaledMatrix), so sum c_i·r_i·w_i vanishes to higher order at
@@ -386,8 +270,7 @@ func updateBasisFromKernel(
 		exp := k[i] - bestK
 		factor := baseVarPowerRational(baseVar, exp)
 
-		cRat := polynomial.NewRationalConst(c[i])
-		scalar := factor.Mul(cRat)
+		scalar := factor.Mul(c[i])
 
 		term := w[i].Scale(scalar)
 

@@ -2,7 +2,10 @@ package cmd
 
 import (
 	"errors"
+	"fmt"
+	"runtime/metrics"
 	"strings"
+	"time"
 
 	"ferratica/polynomial"
 
@@ -15,7 +18,13 @@ func registerLimitCommand() {
 right (+) to approach from one side. The points oo and -oo take no direction.
 An infinite limit prints as oo or -oo, and a limit that does not exist as undefined.
 Roots, logarithms and powers use principal complex values, so sqrt(x) tends to
-zero even from the left at zero.
+zero even from the left at zero, and sqrt(x^2+1)/x to -1 at -oo.
+
+A limit that is not found is "unsupported", with the reason in "error". That is no statement
+about the limit. It includes a limit that was found only under a condition on a symbol, such as
+sqrt(a*x^2+1)/x at oo, and a function that grows without bound and is not real, such as sqrt(x)
+at -oo. --time-limit stops a computation that has not finished; it also stops, whatever the time
+limit, when it has taken 2 GiB of memory.
 
 JSON includes direction only when requested. For an undefined two-sided limit,
 it includes left and right if both one-sided values are known.
@@ -23,7 +32,12 @@ it includes left and right if both one-sided values are known.
   ferratica limit "abs(x)/x" x 0 --direction left
   ferratica limit "1/(x+2)" x -- -2 --direction right`,
 		3, 3, runLimit)
+	acceptAssumptions(c, `They decide the signs that a limit depends on, such as that of a in exp(-a*x) at oo:
+  ferratica limit "exp(-a*x)" x oo --assume "a > 0"
+  0
+Those about the variable of the limit are not used.`, commandAssumptions{bound: argumentAt(1)})
 	c.Flags().String("direction", "", "Approach a finite point from the left (-) or right (+)")
+	c.Flags().Duration("time-limit", defaultIntegrateTimeLimit, "Stop the computation after this long and decline the limit (0: no limit)")
 }
 
 func runLimit(cmd *cobra.Command, args []string, out *algebraJSON) error {
@@ -46,28 +60,90 @@ func runLimit(cmd *cobra.Command, args []string, out *algebraJSON) error {
 			return badInput("--direction requires a finite limit point, got %q", point)
 		}
 	}
-	res, err := polynomial.LimitString(expr, variable, point, out.Direction)
+	limit, _ := cmd.Flags().GetDuration("time-limit")
+	started := time.Now()
+	res, err := boundedLimit(limit, func() (string, error) {
+		return polynomial.LimitString(expr, variable, point, out.Direction)
+	})
 	out.Result = limitResultText(res)
 	output, _ := cmd.Flags().GetString("output")
 	if err == nil && out.Direction == "" && out.Result == "undefined" && strings.EqualFold(strings.TrimSpace(output), "json") {
-		// Optional detail must never change an already established two-sided result.
-		_ = guardedAlgebraOp(limitSides, cmd, args, out)
+		// Optional detail must never change an already established two-sided result, so it gets
+		// what is left of the time and is left out when that runs out.
+		side := func(name string) (string, error) {
+			rest := limit
+			if limit > 0 {
+				rest = max(limit-time.Since(started), time.Nanosecond)
+			}
+			return boundedLimit(rest, func() (string, error) { return limitSide(args, name) })
+		}
+		if left, err := side("left"); err == nil {
+			if right, err := side("right"); err == nil {
+				out.Left, out.Right = left, right
+			}
+		}
 	}
 	return err
 }
 
-// limitSides skips the series search for optional JSON detail. Publish the pair
-// only if both sides have values, including signed infinities.
-func limitSides(_ *cobra.Command, args []string, out *algebraJSON) error {
-	left, err := polynomial.LimitStringNoSeriesFallback(args[0], args[1], args[2], "left")
-	left = limitResultText(left)
-	if err != nil || left == "" || left == "undefined" {
-		return err
+// limitSide is a one-sided limit for the optional JSON detail, without the series search. A side
+// without a value, finite or infinite, is an error: the pair is published only when both have one.
+func limitSide(args []string, side string) (string, error) {
+	value, err := polynomial.LimitStringNoSeriesFallback(args[0], args[1], args[2], side)
+	value = limitResultText(value)
+	if err == nil && (value == "" || value == "undefined") {
+		err = errors.New("no one-sided value")
 	}
-	right, err := polynomial.LimitStringNoSeriesFallback(args[0], args[1], args[2], "right")
-	right = limitResultText(right)
-	if err == nil && right != "" && right != "undefined" {
-		out.Left, out.Right = left, right
+	return value, err
+}
+
+// limitMemoryBound is the size of the heap at which limit gives up. A limit that is found needs far
+// less, and an expansion that runs away reaches it long before the default time limit.
+const limitMemoryBound = 2 << 30
+
+// boundedLimit is compute under the time limit of --time-limit and under limitMemoryBound.
+func boundedLimit(limit time.Duration, compute func() (string, error)) (string, error) {
+	res, err := withinTimeLimit(limit, func() (*string, error) {
+		return withinMemoryBound(limitMemoryBound, func() (*string, error) {
+			s, err := compute()
+			return &s, err
+		})
+	})
+	if res == nil {
+		return "", err
 	}
-	return err
+	return *res, err
+}
+
+// withinMemoryBound runs compute and returns what it returns, or an error that declines the problem
+// when the heap has grown to bound bytes. compute then keeps running until the process exits, as in
+// withinTimeLimit.
+func withinMemoryBound[T any](bound uint64, compute func() (*T, error)) (*T, error) {
+	type answer struct {
+		value *T
+		err   error
+	}
+	done := make(chan answer, 1)
+	go func() {
+		defer func() {
+			if r := recover(); r != nil {
+				done <- answer{err: fmt.Errorf("internal error: %v", r)}
+			}
+		}()
+		value, err := compute()
+		done <- answer{value, err}
+	}()
+	tick := time.NewTicker(20 * time.Millisecond)
+	defer tick.Stop()
+	heap := []metrics.Sample{{Name: "/memory/classes/heap/objects:bytes"}}
+	for {
+		select {
+		case a := <-done:
+			return a.value, a.err
+		case <-tick.C:
+			if metrics.Read(heap); heap[0].Value.Uint64() >= bound {
+				return nil, fmt.Errorf("the computation was stopped at the memory bound of %d MiB. This is not a verdict", bound>>20)
+			}
+		}
+	}
 }

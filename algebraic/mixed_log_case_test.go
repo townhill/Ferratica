@@ -69,8 +69,7 @@ func TestMixedLogCaseDefinedInfiniteResiduesDoNotProve(t *testing.T) {
 	}
 }
 
-// TestMixedLogCaseScope: the driver declines outside the logarithmic case and for non-radical
-// curves, and needs a field.
+// TestMixedLogCaseScope: the driver declines outside the logarithmic case and needs a field.
 func TestMixedLogCaseScope(t *testing.T) {
 	x, th := sfVar("x"), sfVar("t1")
 	ext := mirRadical(th.Mul(th).Add(x), 2)
@@ -94,8 +93,8 @@ func TestMixedLogCaseScope(t *testing.T) {
 			Add(polynomial.NewPolyOverFieldMonomial("y", x, 1)).
 			Sub(polynomial.NewPolyOverFieldConst(th)), "t1", "y")
 	logField := mirLogField(t)
-	if _, ok := mixedLogCaseInScope(mirBasis(nonRadical), logField.DerivOp, logField); ok {
-		t.Fatalf("y^2 + x·y − θ: in scope, want a decline (Prop 2.14's Puiseux route is not implemented)")
+	if _, ok := mixedLogCaseInScope(mirBasis(nonRadical), logField.DerivOp, logField); !ok {
+		t.Fatalf("y^2 + x·y − θ: expected the coupled logarithmic system")
 	}
 	if _, ok := mixedLogCaseInScope(basis, logField.DerivOp, logField); !ok {
 		t.Fatalf("y^2 = θ^2 + x over θ = log x: want in scope")

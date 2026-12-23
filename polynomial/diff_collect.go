@@ -753,8 +753,8 @@ func (c *dcCollector) knownPartial(a *dcAtom, i int) *dcSum {
 		dcFail("%s is a function of this program: Derivative is only for a function without a definition", a.name)
 	}
 	switch strings.ToLower(a.name) {
-	case "abs", "modulus", "sgn", "sign":
-		// Their rules, u/abs(u) and 2*delta(u), are those of a real argument.
+	case "abs", "modulus", "sgn", "sign", "heaviside":
+		// Their rules, u/abs(u), 2*delta(u) and delta(u), are those of a real argument.
 		if a.args[i].hasUnit() {
 			dcFail("the derivative of %s is only supported for a real argument", a.name)
 		}

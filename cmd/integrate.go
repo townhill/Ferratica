@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"errors"
 	"fmt"
 	"regexp"
 	"strings"
@@ -18,6 +19,7 @@ var algebraicLogDisplayFlag string
 var outputSyntaxFlag string
 var evalPointsFlag string
 var timeLimitFlag time.Duration
+var assumeFlag []string
 
 // defaultIntegrateTimeLimit is the default of --time-limit.
 const defaultIntegrateTimeLimit = 20 * time.Second
@@ -75,7 +77,9 @@ never a verdict. With --trace or --steps there is no limit unless the flag is gi
 JSON. --output json prints one JSON object on one line:
   input, variable   the integrand and the variable of integration
   status            "antiderivative", "non_elementary", "undecided" or "error"; "non_elementary" only
-                    when semantics is proved_non_elementary or certified_abelian_integral
+                    when semantics is proved_non_elementary or certified_abelian_integral. For a
+                    function by cases also "unsupported", with the reason in error: no
+                    antiderivative by cases was found, which is not a verdict
   answer, note      the two lines of the text output (note is "" when none is printed)
   answer_latex      the answer in LaTeX: the antiderivative alone, without "\int ... =" and without
                     $ delimiters; with status "antiderivative" only. It is written in the notation
@@ -99,6 +103,11 @@ JSON. --output json prints one JSON object on one line:
   error             with status "error" only (an invalid variable, or a failed integration); the
                     exit status is then non-zero
   elapsed_seconds, version
+
+Functions by cases. The antiderivative of piecewise(value, condition, ..., otherwise) is given by
+cases, with constants that make it continuous where the integrand is; it takes one antiderivative
+of each value. max, min and heaviside are integrated by their cases:
+  ferratica integrate "piecewise(x^2, x < 1, x)" x
 
 Numeric values. --eval-points FILE evaluates the antiderivative at the points of a JSON file; with
 --output json the values are the object's "values":
@@ -129,6 +138,11 @@ Conventions of the evaluator, the ones the integrator's answers are written in:
                       three take the limit from below (Im z -> 0-). AppellF1(a, b, b', c, x, y) is
                       evaluated only for c = a + 1, the form the integrator prints
   floor, ceiling      of the real part of the argument
+  abs(z)              the modulus; sign, max, min and heaviside take real arguments, and
+                      heaviside(0) has no value
+  piecewise(...)      the value of the first condition that holds; an error where none does. Two
+                      sides that agree to 15 digits are compared exactly, a coordinate being the
+                      number its shortest decimal form writes
   GAMMA(s, z), GammaInc(s, z)  the upper incomplete gamma function; gamma(s, z) the lower one
   lambert_w(z)        the principal branch W_0
   omega(n, k)         exp(2*pi*i*k/n)
@@ -164,6 +178,26 @@ Conventions of the evaluator, the ones the integrator's answers are written in:
 			}
 			return err
 		}
+		var assumptions []string
+		if len(assumeFlag) > 0 {
+			defer polynomial.ClearAssumptions()
+			if assumptions, err = readAssumptions(cmd); err != nil {
+				cmd.SilenceUsage = true
+				if jsonOutput {
+					cmd.SilenceErrors = true
+					out := integrateJSON{Input: expr, Variable: varName, Status: "error", Error: err.Error(), Version: buildVersion()}
+					out.ElapsedSeconds = time.Since(argsStarted).Seconds()
+					if printErr := printIntegrateJSON(out); printErr != nil {
+						return printErr
+					}
+				}
+				return err
+			}
+			polynomial.ForgetAssumptions(varName)
+		}
+		// The integrand under the assumptions; without any it is expr itself.
+		integrand := polynomial.RewriteUnderAssumptions(expr)
+
 		// The arguments are well formed: a failure from here on is about the integrand, and is
 		// reported as one line without the usage text.
 		cmd.SilenceUsage = true
@@ -179,17 +213,21 @@ Conventions of the evaluator, the ones the integrator's answers are written in:
 		}
 		started := time.Now()
 		if jsonOutput {
-			out := integrateJSON{Input: expr, Variable: varName, Version: buildVersion()}
+			out := integrateJSON{Input: expr, Variable: varName, Assumptions: assumptions, Version: buildVersion()}
 			mode, err := polynomial.ParseAlgebraicLogDisplayMode(algebraicLogDisplayFlag)
 			if err != nil {
 				return err
 			}
 			answer := outcomeWithinTimeLimit(integrateTimeLimit(cmd), func() timedAnswer {
-				text, note, outcome, err := integrationAnswerOutcome(nil, expr, varName, mode, polynomial.OutputSyntaxText, false, nil)
+				text, note, outcome, err := integrationAnswerOutcome(nil, integrand, varName, mode, polynomial.OutputSyntaxText, false, nil)
 				return timedAnswer{text: text, note: note, outcome: outcome, err: err}
 			})
 			text := answer.text
-			if intErr := answer.err; intErr != nil {
+			if intErr := answer.err; errors.Is(intErr, polynomial.ErrCasesDeclined) {
+				out.Status, out.Error = "unsupported", intErr.Error()
+				out.ElapsedSeconds = time.Since(started).Seconds()
+				return printIntegrateJSON(out)
+			} else if intErr != nil {
 				out.Status, out.Error = "error", intErr.Error()
 				out.ElapsedSeconds = time.Since(started).Seconds()
 				if err := printIntegrateJSON(out); err != nil {
@@ -239,14 +277,18 @@ Conventions of the evaluator, the ones the integrator's answers are written in:
 
 		var stepsRep *polynomial.StepsReport
 		if stepsFlag {
-			if stepsRep, err = printIntegrationSteps(expr, varName, mode); err != nil {
+			if stepsRep, err = printIntegrationSteps(integrand, varName, mode); err != nil {
 				return fmt.Errorf("steps failed: %w", err)
 			}
 		}
 
 		result, note, err := answerWithinTimeLimit(integrateTimeLimit(cmd), func() (string, string, error) {
-			return integrationAnswer(stepsRep, expr, varName, mode, outputSyntax, traceFlag != "", tracer)
+			return integrationAnswer(stepsRep, integrand, varName, mode, outputSyntax, traceFlag != "", tracer)
 		})
+		if errors.Is(err, polynomial.ErrCasesDeclined) {
+			fmt.Println("unsupported: " + err.Error())
+			return nil
+		}
 		if err != nil {
 			return fmt.Errorf("integration failed: %w", err)
 		}
@@ -356,5 +398,9 @@ func init() {
 	integrateCmd.Flags().StringVar(&outputSyntaxFlag, "output", "text", "Output syntax: text|latex|png|json")
 	integrateCmd.Flags().StringVar(&evalPointsFlag, "eval-points", "", "JSON file of points at which to evaluate the antiderivative (see the long help)")
 	integrateCmd.Flags().DurationVar(&timeLimitFlag, "time-limit", defaultIntegrateTimeLimit, "Stop the search after this long and report the integral as undecided (0: no limit)")
+	integrateCmd.Flags().StringArrayVar(&assumeFlag, "assume", nil, assumeFlagUsage)
+	integrateCmd.Long += "\n\n" + assumeSyntaxHelp + `
+Those about the other symbols simplify the integrand, and the antiderivative is that of the integrand
+under them. Those about the variable are not used: an antiderivative of abs(x) is one for every x.`
 	rootCmd.AddCommand(integrateCmd)
 }

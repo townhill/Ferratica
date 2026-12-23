@@ -38,6 +38,24 @@ When an integral is declined, status is "unsupported" and "error" names its vari
 --time-limit stops a computation that has not finished (20s unless given; 0 means no limit). It is
 the limit of all the integrals together.`,
 		4, -1, multintOp)
+	acceptAssumptions(c, `They are used as by defint. Those about the variables of integration are not used.`, commandAssumptions{
+		bound: func(args []string) []string {
+			var out []string
+			for i := 1; i < len(args); i += 3 {
+				out = append(out, strings.TrimSpace(args[i]))
+			}
+			return out
+		},
+		inputs: func(args []string) []int {
+			out := []int{0}
+			for i := 1; i < len(args); i++ {
+				if i%3 != 1 {
+					out = append(out, i)
+				}
+			}
+			return out
+		},
+	})
 	c.Flags().Duration("time-limit", defaultIntegrateTimeLimit, "Stop the computation after this long and decline the integral (0: no limit)")
 }
 
@@ -71,6 +89,9 @@ func multintOp(cmd *cobra.Command, args []string, out *algebraJSON) error {
 		steps[i] = multintStepJSON{Variable: s.Variable, Result: result, ResultLaTeX: latexString(result)}
 	}
 	out.Steps = steps
+	if report.Conditions, err = polynomial.OpenConditions(report.Conditions); err != nil {
+		return err
+	}
 	reportIterated(report, out)
 	if value, ok := defintNumericValue(out.Result); ok {
 		out.Value = value

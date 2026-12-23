@@ -38,8 +38,10 @@ type algebraJSON struct {
 	NumericValue any             `json:"numeric_value,omitempty"`
 	Trace        []catalogueStep `json:"trace,omitempty"`
 	Input        any             `json:"input"`
-	Status       string          `json:"status"` // ok, unsupported or error
-	Result       string          `json:"result"`
+	// Assumptions are those of --assume, as the engine read them (assume_flag.go).
+	Assumptions []string `json:"assumptions,omitempty"`
+	Status      string   `json:"status"` // ok, unsupported or error
+	Result      string   `json:"result"`
 	// The _latex fields: the mathematical fields once more, in LaTeX (algebra_latex.go).
 	algebraLaTeX
 	Error      string `json:"error,omitempty"`
@@ -51,10 +53,13 @@ type algebraJSON struct {
 	// solution excludes ("n != 0"), "" for none. Present only when some solution has one.
 	// For sum, defint and multint it lists what the result needs ("r != 1", "abs(r) < 1"), and is
 	// absent for none.
-	Conditions any    `json:"conditions,omitempty"`
-	Constants  any    `json:"constants,omitempty"`
-	Family     string `json:"family,omitempty"`
-	Basis      any    `json:"basis,omitempty"`
+	Conditions any `json:"conditions,omitempty"`
+	// Excluded is that of diff: the points, as equations ("x = 3"), where a function by cases has a
+	// value and the result says nothing about its derivative.
+	Excluded  []string `json:"excluded,omitempty"`
+	Constants any      `json:"constants,omitempty"`
+	Family    string   `json:"family,omitempty"`
+	Basis     any      `json:"basis,omitempty"`
 	// Order and SingularSolutions are those of dsolve: the order of the equation, and solutions
 	// outside the family in Solutions (y = 0 of a Bernoulli equation). For dsolve, Conditions
 	// lists what the solution needs ("t != 0").
@@ -206,8 +211,19 @@ func runAlgebraCommand(cmd *cobra.Command, args []string, minArgs, maxArgs int, 
 		runErr = errAlgebraInput{runErr}
 	}
 	started := time.Now()
+	if runErr == nil && cmd.Flags().Changed("assume") {
+		defer polynomial.ClearAssumptions()
+		if out.Assumptions, runErr = readAssumptions(cmd); runErr == nil {
+			args = assumingArgs(cmd, args)
+		}
+	}
 	if runErr == nil {
-		runErr = guardedAlgebraOp(op, cmd, args, &out)
+		runErr = declineCases(cmd, args)
+	}
+	if runErr == nil {
+		if runErr = guardedAlgebraOp(op, cmd, args, &out); runErr == nil && len(out.Assumptions) > 0 {
+			resultsAssuming(cmd, &out)
+		}
 	}
 	out.ElapsedSeconds = time.Since(started).Seconds()
 
@@ -382,29 +398,24 @@ rational numbers:
 Each entry of a list or matrix is simplified on its own:
   ferratica simplify "[x+x, y*y]"
   [2*x, y^2]
---assume states an assumption on a symbol, in the
-syntax of the REPL's assume, and may be repeated:
-  ferratica simplify "sqrt(x^2)" --assume "x > 0"`,
+Every answer is the same function as the input, on principal branches and for complex values of the
+symbols; --assume says what may be used beyond that:
+  ferratica simplify "sqrt(x^2)" --assume "x > 0"
+  x
+  ferratica simplify "cos(n*pi)" --assume "n integer"
+  (-1)^n`,
 		1, 1, func(cmd *cobra.Command, args []string, out *algebraJSON) error {
 			if err := needExpr(args[0]); err != nil {
 				return err
-			}
-			assumptions, _ := cmd.Flags().GetStringArray("assume")
-			if len(assumptions) > 0 {
-				defer polynomial.ClearAssumptionsString()
-			}
-			for _, a := range assumptions {
-				if _, err := polynomial.AssumeString(a); err != nil {
-					return badInput("--assume %q: %v", a, err)
-				}
 			}
 			res, err := overListEntries(args[0], polynomial.SimplifyExactString)
 			out.Result = res
 			return err
 		})
-	simplifyCmd.Flags().StringArray("assume", nil, `Assumption such as "x > 0" (repeatable)`)
+	acceptAssumptions(simplifyCmd, `The answer agrees with the input wherever the assumptions hold. An expression that cannot be
+simplified under them is returned as it is.`, commandAssumptions{})
 
-	newAlgebraCommand("trigsimp [expression]", "Simplify with the trigonometric identities",
+	trigsimpCmd := newAlgebraCommand("trigsimp [expression]", "Simplify with the trigonometric identities",
 		`Each entry of a list or matrix is simplified on its own.
   ferratica trigsimp "2*sin(x)*cos(x)"`,
 		1, 2, func(cmd *cobra.Command, args []string, out *algebraJSON) error {
@@ -420,6 +431,9 @@ syntax of the REPL's assume, and may be repeated:
 			})
 			return err
 		})
+
+	acceptAssumptions(trigsimpCmd, `The expression is rewritten under them before and after: sin(n*pi) is 0 for an integer n.`,
+		commandAssumptions{inputs: inputAt(0), results: true})
 
 	solveCmd := newAlgebraCommand(`solve ["lhs = rhs"] [x]`, "Solve an equation for one unknown, or a system with --vars",
 		`"solutions" lists the solutions. An equation with infinitely many solutions gets its general
@@ -455,6 +469,12 @@ An expression without "=" is solved as expression = 0.
 			if err != nil {
 				return err
 			}
+			if len(out.Assumptions) > 0 {
+				polynomial.ForgetAssumptions(res.Parameters...)
+				for i, s := range res.Solutions {
+					res.Solutions[i] = rewriteResultAssuming(s, false)
+				}
+			}
 			out.Solutions, out.Parameters = res.Solutions, res.Parameters
 			// An excluded member is printed beside its family: "2*n*pi (n != 0)"
 			// (Ferratica-dh7bu).
@@ -473,7 +493,29 @@ An expression without "=" is solved as expression = 0.
 		})
 	solveCmd.Flags().String("vars", "", "The unknowns of a system, in order: x,y (every argument is then an equation)")
 
-	newAlgebraCommand("laplace [expression] [t] [s]", "Laplace transform",
+	acceptAssumptions(solveCmd, `Those about the other symbols simplify the equations and the solutions, and conditions that follow
+from them are left out: x^2 = a^2 has the solutions a and -a. Those about an unknown are not used, so
+a solution that they exclude is still listed.`, commandAssumptions{
+		bound: func(args []string) []string {
+			if solveCmd.Flags().Changed("vars") {
+				vars, _ := solveCmd.Flags().GetString("vars")
+				return strings.Split(strings.ReplaceAll(strings.Trim(strings.TrimSpace(vars), "[]"), " ", ""), ",")
+			}
+			return argumentAt(1)(args)
+		},
+		inputs: func(args []string) []int {
+			if !solveCmd.Flags().Changed("vars") {
+				return []int{0}
+			}
+			all := make([]int, len(args))
+			for i := range all {
+				all[i] = i
+			}
+			return all
+		},
+	})
+
+	laplaceCmd := newAlgebraCommand("laplace [expression] [t] [s]", "Laplace transform",
 		`  ferratica laplace "exp(-2*t)*sin(3*t)" t s`,
 		3, 3, func(cmd *cobra.Command, args []string, out *algebraJSON) (err error) {
 			if err := errors.Join(needExpr(args[0]), needVar(args[1], args[2])); err != nil {
@@ -486,7 +528,10 @@ An expression without "=" is solved as expression = 0.
 			return err
 		})
 
-	newAlgebraCommand("ilaplace [expression] [s] [t]", "Inverse Laplace transform",
+	acceptAssumptions(laplaceCmd, `Those about the symbols other than the two variables simplify the function and the transform.`,
+		commandAssumptions{bound: argumentAt(1, 2), inputs: inputAt(0), results: true})
+
+	ilaplaceCmd := newAlgebraCommand("ilaplace [expression] [s] [t]", "Inverse Laplace transform",
 		`  ferratica ilaplace "1/(s^2+1)" s t`,
 		3, 3, func(cmd *cobra.Command, args []string, out *algebraJSON) (err error) {
 			if err := errors.Join(needExpr(args[0]), needVar(args[1], args[2])); err != nil {
@@ -499,6 +544,9 @@ An expression without "=" is solved as expression = 0.
 			out.Result = polynomial.TidyDisplayString(res)
 			return err
 		})
+
+	acceptAssumptions(ilaplaceCmd, `Those about the symbols other than the two variables simplify the transform and the function.`,
+		commandAssumptions{bound: argumentAt(1, 2), inputs: inputAt(0), results: true})
 
 	newAlgebraCommand("hilbert [expression] [t] [x]", "Hilbert transform of a rational function",
 		hilbertLongHelp(), // algebra_cli_hilbert_help.go: description and tested examples
@@ -677,6 +725,9 @@ numerically at several points.`,
 			out.Text = dsolveSolutionLines(dependent, variable, append(append([]string(nil), res.Solutions...), res.Singular...))
 			return nil
 		})
+	acceptAssumptions(dsolveCmd, `They decide whether characteristic roots are real: the solutions of y'' - a*y = 0 are exponential
+functions for a > 0 and sines and cosines for a < 0. Those about the function and its variable are
+not used, and a system (--vars) uses only the values that equations such as a = 2 give.`, commandAssumptions{})
 	dsolveCmd.Flags().StringArray("ic", nil, `Initial condition such as "y(0) = 1" or "y'(0) = 0" (repeatable)`)
 	dsolveCmd.Flags().String("vars", "", "The unknown functions of a system, in order: x,y (the arguments are then the equations and the variable)")
 	dsolveCmd.Flags().String("known", "", "One solution of the homogeneous linear equation, such as x: the equation is solved by reduction of order")
@@ -701,7 +752,7 @@ numerically at several points.`,
 
 	registerLimitCommand()
 
-	newAlgebraCommand("series [expression] [x] [point] [order]", "Truncated series expansion",
+	seriesCmd := newAlgebraCommand("series [expression] [x] [point] [order]", "Truncated series expansion",
 		`The result is the series up to and including (x - point)^order, without an order term.
   ferratica series "exp(x)" x 0 6`,
 		4, 4, func(cmd *cobra.Command, args []string, out *algebraJSON) (err error) {
@@ -714,6 +765,9 @@ numerically at several points.`,
 			out.Result, err = polynomial.SeriesExprString(args[0], args[1], args[2], args[3])
 			return err
 		})
+
+	acceptAssumptions(seriesCmd, `Those about the symbols other than the variable of the expansion simplify the expression, the point
+and the coefficients.`, commandAssumptions{bound: argumentAt(1), inputs: inputAt(0, 2), results: true, terms: true})
 
 	newAlgebraCommand("gcd [p] [q] [x]", "Greatest common divisor of two polynomials",
 		`Multivariate over Q, primitive with a positive leading term. With a variable the gcd is taken
@@ -901,7 +955,10 @@ The lex order and moduli of 2^31 and above always use Buchberger's algorithm.`,
 	groebnerCmd.Flags().String("modulus", "", "Compute over GF(p) for this prime p")
 	groebnerCmd.Flags().String("method", polynomial.GroebnerMethodF4, "Algorithm: f4 (modular over Q, checked probabilistically) | buchberger (exact)")
 
-	newAlgebraCommand("sum [expression] [k] [lo] [hi]", "Closed form of a sum", sumLongHelp, 4, 4, runSum)
+	sumCmd := newAlgebraCommand("sum [expression] [k] [lo] [hi]", "Closed form of a sum", sumLongHelp, 4, 4, runSum)
+	acceptAssumptions(sumCmd, `Conditions that follow from them are left out: r^k from 0 to oo needs no condition for 0 < r < 1. A
+sum that was found only under a condition they contradict is declined. Those about the summation
+index are not used.`, commandAssumptions{bound: argumentAt(1), inputs: inputAt(0, 2, 3)})
 
 	newAlgebraCommand("diophantine [a] [b] [c]", "Integer solutions of a*x + b*y = c",
 		`"solutions" holds x and y, in that order, in terms of the integer parameter.
@@ -988,7 +1045,10 @@ functions are those of evalf with a real float64 kernel:
 and the constants pi and e. Each takes its principal value, as in evalf; a point where some value
 is not real on that branch (sqrt or log of a negative number, cbrt of a negative number, which is
 the principal z^(1/3), a negative number to a non-integer power, arcsin(2)) or not finite (a pole)
-gets null. An expression with any other function, or with the imaginary unit i, is declined with
+gets null. max and min take any number of arguments, and a function by cases, piecewise(value,
+condition, ..., otherwise), has the value of the first condition that holds; it is null where none
+does, and where a side of a condition that decides has no finite value. = and != compare float64
+values exactly. heaviside(0) is null. An expression with any other function, or with the imaginary unit i, is declined with
 status "unsupported". A symbol that is not in --vars, or a point with the wrong number of
 coordinates, is an error.`,
 		1, 1, func(cmd *cobra.Command, args []string, out *algebraJSON) error {
@@ -1140,6 +1200,9 @@ func matrixFlag(cmd *cobra.Command, out *algebraJSON) (string, error) {
 	matrix, err := exprArgText(cmd, given)
 	if err != nil {
 		return "", errAlgebraInput{err}
+	}
+	if err := casesDeclinedBy(cmd.Name(), matrix); err != nil {
+		return "", err
 	}
 	if !strings.HasPrefix(strings.TrimSpace(matrix), "[[") {
 		return "", badInput(`--matrix takes rows such as "[[a,b],[c,d]]", got %q`, matrix)

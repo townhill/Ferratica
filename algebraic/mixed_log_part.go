@@ -8,8 +8,10 @@
 // D_i = Σ_p q_ip·p where τ_p = Σ_i (q_ip/h_i)·r_i. If (E₂) has a solution, every D_i has a principal
 // positive multiple n_i·D_i = div(w_i), and h − Σ (r_i/(n_i·h_i))·w_i'/w_i satisfies (E₃).
 //
-// Scope (CLAUDE.md §7: the rest declines, it never decides): every τ_p is RATIONAL, so V = Q and
-// l = 1. With H the common denominator, D = Σ_p H·τ_p·p. Then:
+// Scope of THIS file (CLAUDE.md §7: the rest declines here, it never decides): every τ_p is
+// RATIONAL, so V = Q and l = 1. Algebraic residues at the finite places are peeled off first by
+// mixed_log_part_algebraic.go, which then calls this procedure on what is left. With H the common
+// denominator, D = Σ_p H·τ_p·p. Then:
 //
 //  1. The finite places come from R(z) = res_θ(res_y(A − z·T', F), T) (Prop 2.6, p.136), whose roots
 //     are the τ_p/r_p. Its roots must all be rational. For each root z₀ the places with that
@@ -23,9 +25,11 @@
 //     Each place over a root α of T contributes multiplicity r_p to its root in R (R is the product
 //     of A(α, β) − z·T'(α) over the n roots β of y^n = g(α), counted with multiplicity). So the
 //     groups found for z₀ must account for its multiplicity EXACTLY, and every root of R must be
-//     rational; otherwise the place assignment is incomplete and the step declines.
-//  2. The infinite places come from MixedInfiniteResidues (Def 2.10, p.140): one entry, or for
-//     n = 2 two degree-one places told apart by the leading value ρ of y/θ^(d/2).
+//     rational. The fast assignment above is used only when the count agrees.
+//     For arbitrary split fibres and repeated factors, mixedNormalizedResidues
+//     works in W on the normalization and uses the complete residue gcd.
+//  2. MixedInfiniteResidues (Def 2.10, p.140) supplies the places at infinity.
+//     Their factors use the normalized coordinate W=y^r/θ^(d/g).
 //  3. Σ deg(p)·τ_p = 0 is checked (Prop 2.12, p.141); a nonzero sum proves non-elementarity.
 //  4. The torsion order of [D] (mixed_divisor_torsion.go). Infinite order: no positive multiple of D
 //     is principal, so (E₂) has no solution and ∫h is not elementary (Prop 2.13).
@@ -238,7 +242,7 @@ func mixedFiniteResidueGroups(h *AlgebraicFunction, basis *IntegralBasis, D *pol
 	}
 	in, why := newMixedResultantInput(h, T, D, field)
 	if in == nil {
-		return nil, "R(z): " + why
+		return mixedNormalizedResidues(h, D, field)
 	}
 	R, why := in.residuePolynomial()
 	if R == nil {
@@ -259,8 +263,7 @@ func mixedFiniteResidueGroups(h *AlgebraicFunction, basis *IntegralBasis, D *pol
 	for i, z0 := range roots {
 		groups, count := data.placesWithResidue(z0)
 		if count != mults[i] {
-			return nil, fmt.Sprintf("the places with residue %s account for multiplicity %d of %d in R",
-				z0.RatString(), count, mults[i])
+			return mixedNormalizedResidues(h, D, field)
 		}
 		out = append(out, groups...)
 	}
@@ -308,62 +311,100 @@ func newMixedPlaceData(in *mixedResultantInput) (*mixedPlaceData, string) {
 	return d, ""
 }
 
+// mixedPlaceCut is the set of places whose τ_p/r_p is one given constant z0 (cut) or a root of one
+// given polynomial (cutPoly), as the three kinds of the fast assignment (file comment, step 1):
+// the ramified primes, the whole unramified fibres, and (n = 2) the single sheets y = −shift over
+// half. count is the number of roots of R, with multiplicity, that these places account for, and
+// also Σ r_p·deg(p) over them.
+type mixedPlaceCut struct {
+	ram, whole, half, shift mxPoly
+	count                   int
+}
+
+// cut finds the places with τ_p/r_p = z0 for a constant z0 of the field F (nil: z0 ∈ Q(params)).
+// T, T', g and A have their coefficients in k, so they are elements of k_E as they stand
+// (mixed_divisor_field.go); only z0 brings the generator of F in. ok=false is a decline.
+func (d *mixedPlaceData) cut(F *mxField, z0 *polynomial.RationalFunc) (*mixedPlaceCut, bool) {
+	H := make([]mxPoly, d.n)
+	copy(H, d.A)
+	H[0] = mxSub(d.A[0], F.scale(d.TPrime, z0))
+	return d.cutBy(F, H)
+}
+
+// cutBy finds the places over the roots of T at which H = Σ H[i]·y^i, an element of
+// k_E[θ][y]/(y^n − g), vanishes: the ramified places over gcd(T, g, H₀) (y = 0 there), the whole
+// fibres over gcd(U, H₀, …, H_{n−1}), U = T/gcd(T, g), and, for n = 2, the sheet y = −H₀/H₁ where
+// H₁ is a unit, over gcd(U/gcd(U, H₁), H₀² − g·H₁²). cut is the case H = A − z₀·T'
+// (mixed_log_part_trace.go has the case of a polynomial in the residue).
+func (d *mixedPlaceData) cutBy(F *mxField, H []mxPoly) (*mixedPlaceCut, bool) {
+	if len(H) != d.n {
+		return nil, false
+	}
+	out := &mixedPlaceCut{ram: F.gcd(d.ram, H[0]), whole: F.gcd(d.un, H[0])}
+	for i := 1; i < d.n; i++ {
+		out.whole = F.gcd(out.whole, H[i])
+	}
+	out.count = d.n*mxDeg(out.ram) + d.n*mxDeg(out.whole)
+	if d.n == 2 {
+		unit, ok := F.exactDiv(d.un, F.gcd(d.un, H[1]))
+		if !ok {
+			return nil, false
+		}
+		out.half = F.gcd(unit, mxSub(F.mul(H[0], H[0]), F.mul(d.g, F.mul(H[1], H[1]))))
+		if mxDeg(out.half) >= 1 {
+			inv, ok := F.invMod(H[1], out.half)
+			if !ok {
+				return nil, false
+			}
+			out.shift = F.mod(F.mul(H[0], inv), out.half) // the place is y = −shift
+		}
+		out.count += mxDeg(out.half)
+	}
+	return out, true
+}
+
+// halfFactor is the factor y + shift that singles out the sheet y = −shift over cut.half.
+func (d *mixedPlaceData) halfFactor(cut *mixedPlaceCut) *polynomial.PolyOverField {
+	factor := polynomial.NewPolyOverFieldMonomial(d.y, polynomial.NewRationalOne(), 1)
+	if !mxIsZero(cut.shift) {
+		factor = factor.Add(polynomial.NewPolyOverFieldConst(mxToRF(cut.shift, d.t)))
+	}
+	return factor
+}
+
 // placesWithResidue returns the groups whose τ_p/r_p is z0 (none when z0 = 0) and the multiplicity
 // of z0 in R that they account for.
 func (d *mixedPlaceData) placesWithResidue(z0 *big.Rat) ([]mixedResidueGroup, int) {
-	E0 := mxSub(d.A[0], mxScale(d.TPrime, polynomial.NewRationalConst(z0)))
-	ramZ := mxGCD(d.ram, E0)
-	whole := mxGCD(d.un, E0)
-	for i := 1; i < d.n; i++ {
-		whole = mxGCD(whole, d.A[i])
-	}
-	count := d.n*mxDeg(ramZ) + d.n*mxDeg(whole)
-	var half, shift mxPoly
-	if d.n == 2 {
-		unit, ok := mxExactDiv(d.un, mxGCD(d.un, d.A[1]))
-		if !ok {
-			return nil, -1
-		}
-		half = mxGCD(unit, mxSub(mxMul(E0, E0), mxMul(d.g, mxMul(d.A[1], d.A[1]))))
-		if mxDeg(half) >= 1 {
-			inv, ok := mxInvMod(d.A[1], half)
-			if !ok {
-				return nil, -1
-			}
-			shift = mxMod(mxMul(E0, inv), half) // the place is y = −shift
-		}
-		count += mxDeg(half)
+	cut, ok := d.cut(nil, polynomial.NewRationalConst(z0))
+	if !ok {
+		return nil, -1
 	}
 	if z0.Sign() == 0 {
-		return nil, count
+		return nil, cut.count
 	}
 	var out []mixedResidueGroup
-	if mxDeg(ramZ) >= 1 {
+	if mxDeg(cut.ram) >= 1 {
 		out = append(out, mixedResidueGroup{
-			group:  MixedPlaceGroup{Prime: mxToRF(ramZ, d.t)},
+			group:  MixedPlaceGroup{Prime: mxToRF(cut.ram, d.t)},
 			tau:    new(big.Rat).Mul(z0, big.NewRat(int64(d.n), 1)),
-			degree: mxDeg(ramZ),
+			degree: mxDeg(cut.ram),
 		})
 	}
-	if mxDeg(whole) >= 1 {
+	if mxDeg(cut.whole) >= 1 {
 		out = append(out, mixedResidueGroup{
-			group:  MixedPlaceGroup{Prime: mxToRF(whole, d.t)},
+			group:  MixedPlaceGroup{Prime: mxToRF(cut.whole, d.t)},
 			tau:    new(big.Rat).Set(z0),
-			degree: d.n * mxDeg(whole),
+			degree: d.n * mxDeg(cut.whole),
 		})
 	}
-	if mxDeg(half) >= 1 {
-		factor := polynomial.NewPolyOverFieldMonomial(d.y, polynomial.NewRationalOne(), 1)
-		if !mxIsZero(shift) {
-			factor = factor.Add(polynomial.NewPolyOverFieldConst(mxToRF(shift, d.t)))
-		}
+	if mxDeg(cut.half) >= 1 {
 		out = append(out, mixedResidueGroup{
-			group:  MixedPlaceGroup{Prime: mxToRF(half, d.t), Factor: factor},
+			group:  MixedPlaceGroup{Prime: mxToRF(cut.half, d.t), Factor: d.halfFactor(cut)},
 			tau:    new(big.Rat).Set(z0),
-			degree: mxDeg(half),
+			degree: mxDeg(cut.half),
 		})
 	}
-	return out, count
+	return out, cut.count
 }
 
 // mixedRationalRootMultiplicities returns the distinct roots of R and their multiplicities, or a
@@ -455,9 +496,8 @@ func mixedInfiniteResidueGroups(inf *MixedInfiniteResidueResult, curve *MixedRad
 		return nil, "the infinite τ_p were not computed"
 	}
 	split := len(inf.Places) > 1
-	if split && (inf.N != 2 || len(inf.Places) != 2 || inf.Ramification != 1 ||
-		2*curve.InfinityChartShift() != inf.ThetaDegree) {
-		return nil, "the places over θ = ∞ are not two degree-one places of a square root"
+	if curve == nil || inf.N != curve.n || inf.ThetaDegree != curve.delta || inf.Ramification != curve.n/gcdInt(curve.n, curve.delta) {
+		return nil, "incompatible normalized infinity charts"
 	}
 	var out []mixedResidueGroup
 	for _, p := range inf.Places {
@@ -477,24 +517,20 @@ func mixedInfiniteResidueGroups(inf *MixedInfiniteResidueResult, curve *MixedRad
 		}
 		grp := MixedPlaceGroup{AtInfinity: true}
 		if split {
-			omega, ok := mixedRationalOmega(p.OmegaMinPoly)
-			if p.Grouped || p.RhoScale == nil || !ok {
-				return nil, "an infinite place has no leading value in k"
+			// W = y^r/θ^(d/g) has residue ρ with ρ^m = s·ω.
+			// Clear s from φ(W^m/s) in the normalized chart.
+			m, d := p.RhoPower, len(p.OmegaMinPoly)-1
+			if p.Grouped || p.RhoScale == nil || m < 1 || d < 1 || m*d != p.Degree {
+				return nil, "an infinite place has no certified factor"
 			}
-			// The place where y/θ^(d/2) → ρ = s·ω is the zero of Y − ρ in the chart Y = y/θ^(d/2).
-			rho := p.RhoScale.Mul(polynomial.NewRationalConst(omega))
-			grp.Factor = polynomial.NewPolyOverFieldMonomial(y, polynomial.NewRationalOne(), 1).
-				Add(polynomial.NewPolyOverFieldConst(rho.Neg()))
+			var factor mxPoly
+			for i, a := range p.OmegaMinPoly {
+				v := polynomial.NewRationalConst(a).Mul(powRationalFunc(p.RhoScale, d-i))
+				factor = mxAdd(factor, mxMonomial(v, i*m))
+			}
+			grp.Factor = mrAsPolynomial(factor, y)
 		}
 		out = append(out, mixedResidueGroup{group: grp, tau: tau, degree: p.Degree})
 	}
 	return out, ""
-}
-
-// mixedRationalOmega returns ω when its minimal polynomial (coefficients from degree 0) is linear.
-func mixedRationalOmega(mp []*big.Rat) (*big.Rat, bool) {
-	if len(mp) != 2 || mp[0] == nil || mp[1] == nil || mp[1].Sign() == 0 {
-		return nil, false
-	}
-	return new(big.Rat).Neg(new(big.Rat).Quo(mp[0], mp[1])), true
 }

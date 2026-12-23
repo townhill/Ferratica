@@ -148,7 +148,7 @@ func setMatrixResult(out *algebraJSON, rows [][]string) {
 }
 
 func init() {
-	newAlgebraCommand("diff [expression] [x]...", "Derivative of an expression",
+	diffCmd := newAlgebraCommand("diff [expression] [x]...", "Derivative of an expression",
 		`Differentiates by the chain rule on the expression as written; the result is not simplified
 beyond removing zeros and ones, multiplying the numbers in each product into one coefficient and
 writing a + -b as a - b.
@@ -165,6 +165,10 @@ argument. So y(x) gives implicit differentiation:
   ferratica diff "x^2 + y(x)^2" x
 A list or a matrix is differentiated entry by entry; for a matrix, "matrix" holds the entries:
   ferratica diff "[x^2, sin(x)]" x
+A function by cases is differentiated case by case. A point where two cases meet belongs to a case of
+the derivative when the function is differentiable there; otherwise it is left out, and "excluded"
+names it (["x = 3"]). max and min are differentiated by their cases:
+  ferratica diff "piecewise(x^2, x < 0, 1-x)" x
 Declined ("unsupported"): a function of the program that has no derivative rule (floor), a name that
 is both a symbol and a function, as in x(x+1), which reads as the function x at x+1, and a
 derivative of more than 200 steps or 4000 terms.`,
@@ -180,9 +184,12 @@ derivative of more than 200 steps or 4000 terms.`,
 			if err != nil {
 				return err
 			}
-			out.Result, out.Matrix = res.Text, res.Matrix
+			out.Result, out.Matrix, out.Excluded = res.Text, res.Matrix, res.Excluded
 			return nil
 		})
+
+	acceptAssumptions(diffCmd, `The derivative is taken without them and then simplified under them: that of abs(x) is 1 for x > 0.`,
+		commandAssumptions{results: true})
 
 	gradientCmd := newFieldCommand("gradient [expression] --vars x,y", "gradient", "Gradient of a function",
 		`"result" is the list of the first derivatives, in the order of --vars, with like terms collected

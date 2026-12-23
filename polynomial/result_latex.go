@@ -89,6 +89,9 @@ func parseResultExpression(text string) (ast.Expr, bool) {
 	// it. Derivative(1)(f)(x) is one call, so two follow its first group; none follows any other.
 	var groups []int
 	follow, name := 0, ""
+	// connectives: the words and and or join two conditions of a function by cases. They stand
+	// between operands as an operator does, and are then no symbols of the tree.
+	connectives := false
 	for tok := scanner.Next(); tok.Type != lexer.EOF; tok = scanner.Next() {
 		if tok.Type == lexer.Number && strings.ContainsAny(tok.Lexeme, ".eE") {
 			return nil, false
@@ -98,6 +101,10 @@ func parseResultExpression(text string) (ast.Expr, bool) {
 		// with *, so operands side by side mean the text is not a result expression.
 		endsOperand := previous == lexer.Ident || previous == lexer.Number || previous == lexer.Imag ||
 			previous == lexer.RParen || previous == lexer.RBracket
+		if tok.Type == lexer.Ident && endsOperand && (tok.Lexeme == "and" || tok.Lexeme == "or") {
+			connectives, previous, name = true, lexer.Comma, ""
+			continue
+		}
 		switch tok.Type {
 		case lexer.Ident, lexer.Number, lexer.Imag:
 			if endsOperand {
@@ -130,6 +137,9 @@ func parseResultExpression(text string) (ast.Expr, bool) {
 	if len(errs) > 0 || tree == nil || !typesettable(tree) {
 		return nil, false
 	}
+	if connectives && (exprMentionsSymbol(tree, "and") || exprMentionsSymbol(tree, "or")) {
+		return nil, false
+	}
 	// The text printer and the parser must agree on this tree: printed and read again it is the
 	// same tree. The LaTeX printer places its parentheses by the rules of the text printer, so
 	// this is a check of those rules on the very tree that is typeset.
@@ -160,7 +170,7 @@ func typesettable(e ast.Expr) bool {
 		}
 		return false
 	case *ast.CallExpr:
-		if n == nil || n.Callee == nil || !safeLaTeXName(n.Callee.Name) {
+		if n == nil || n.Callee == nil || !safeLaTeXName(n.Callee.Name) && !ast.IsCondition(n) {
 			return false
 		}
 		for _, a := range n.Args {

@@ -84,6 +84,14 @@ func (s *Scanner) Next() Token {
 		return s.emit(LBracket, startPos, startOffset)
 	case ']':
 		return s.emit(RBracket, startPos, startOffset)
+	case '<', '>', '=', '!':
+		return s.scanComparison(r, startPos, startOffset)
+	case '≤':
+		return s.emit(LessEqual, startPos, startOffset)
+	case '≥':
+		return s.emit(GreaterEqual, startPos, startOffset)
+	case '≠':
+		return s.emit(NotEqual, startPos, startOffset)
 	case '.':
 		// Support leading decimal point numbers like .5.
 		if s.scanNumberRest(true) {
@@ -96,6 +104,32 @@ func (s *Scanner) Next() Token {
 	default:
 		return s.emit(Illegal, startPos, startOffset)
 	}
+}
+
+// scanComparison reads the comparison sign that starts with first: < <= > >= = == !=. The sign ==
+// is another spelling of =. A "!" that no "=" follows is no token.
+func (s *Scanner) scanComparison(first rune, startPos Position, startOffset int) Token {
+	withEqual := false
+	if r, size, ok := s.peek(); ok && r == '=' {
+		s.advance(r, size)
+		withEqual = true
+	}
+	typ := Illegal
+	switch {
+	case first == '=':
+		typ = Equal
+	case first == '!' && withEqual:
+		typ = NotEqual
+	case first == '<' && withEqual:
+		typ = LessEqual
+	case first == '<':
+		typ = Less
+	case first == '>' && withEqual:
+		typ = GreaterEqual
+	case first == '>':
+		typ = Greater
+	}
+	return s.emit(typ, startPos, startOffset)
 }
 
 func (s *Scanner) skipWhitespace() {

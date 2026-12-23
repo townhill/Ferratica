@@ -74,6 +74,9 @@ func formatInfix(e Expr, parentPrec int, isRightChild bool) string {
 			orders, f, at := DerivativeParts(n)
 			return fmt.Sprintf("Derivative(%s)(%s)(%s)", formatArgs(orders), formatInfix(f, precLowest, false), formatArgs(at))
 		}
+		if IsCondition(n) {
+			return formatCondition(n)
+		}
 		args := make([]string, len(n.Args))
 		for i, arg := range n.Args {
 			argStr := formatInfix(arg, precLowest, false)

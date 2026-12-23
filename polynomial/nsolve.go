@@ -126,6 +126,21 @@ func numericRealFunction(expr, variable string) (numericRealFunc, error) {
 	if err != nil {
 		return nil, err
 	}
+	return realValuesOf(ev, variable), nil
+}
+
+// numericFunctionWithSteps is numericRealFunction for an expression with cases, or with max, min or
+// heaviside.
+func numericFunctionWithSteps(expr, variable string) (numericRealFunc, error) {
+	ev, err := NewAnswerEvaluator(expr, variable)
+	if err != nil {
+		return nil, err
+	}
+	ev.EvaluateSteps()
+	return realValuesOf(ev, variable), nil
+}
+
+func realValuesOf(ev *AnswerEvaluator, variable string) numericRealFunc {
 	return func(x float64) (float64, error) {
 		if math.IsNaN(x) || math.IsInf(x, 0) {
 			return 0, fmt.Errorf("the point is not finite")
@@ -143,7 +158,7 @@ func numericRealFunction(expr, variable string) (numericRealFunc, error) {
 			return 0, fmt.Errorf("the value is not real")
 		}
 		return re, nil
-	}, nil
+	}
 }
 
 // callsFloat64OnlyFunction reports a call of a function that evalNumericExprFloat64 has and the
@@ -197,6 +212,9 @@ func NumericRealConstantString(expr string) (float64, error) {
 		return 0, err
 	}
 	f, err := numericRealFunction(ast.Format(parsed), noVariable)
+	if needsStepValues(parsed) {
+		f, err = numericFunctionWithSteps(ast.Format(parsed), noVariable)
+	}
 	if err != nil {
 		return 0, err
 	}

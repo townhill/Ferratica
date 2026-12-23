@@ -8,18 +8,19 @@
 // div(u) − D effective of degree 0, hence zero (Stichtenoth Thm 1.4.11, p.19). We compute
 // L(−D) EXACTLY by linear algebra over k:
 //
-//  1. Finite poles. d = Π P^r_P with r_P = max(0, ⌈−q/e⌉) over the groups at P (e = 1 or n).
+//  1. Finite poles. d = Π P^r_P with r_P = max(0, ⌈−q/e⌉) over the groups at P (e = n/gcd(n,m)).
 //     Then A = u·d is integral at every finite place, i.e. A = Σ β_i·y^i/d_i with β_i ∈ k[θ]
 //     (Trager §2.5, p.255: y^i/d_i is a k[θ]-basis of the integral closure).
 //  2. Infinity. The infinite integral basis y^i/θ^ρ_i is diagonal in the same y^i (Trager's
 //     basis is normal at infinity, Prop 2.11), so the conditions at infinity are degree bounds
 //     deg β_i <= B_i, one per i, plus linear conditions when the places at infinity are
-//     unramified and carry different coefficients.
+//     split and carry different coefficients.
 //  3. Zeros. At an unramified group the condition v(A) >= t on every place of the group is
 //     "every coefficient of A·T^t mod F is divisible by P^t" (the cofactor T of
 //     mixed_divisor_verify.go). At a totally ramified place it is ν_P(β_i) >= τ_i for each i
 //     (v_p(β_i y^i/d_i) = n·ν_P(β_i) − n·⌊im/n⌋ + i·m). All are k-linear in the coefficients
-//     of the β_i.
+//     of the β_i. Intermediate indices use one congruence block per valuation
+//     class modulo e in mixed_divisor_partial.go.
 //
 // A nonzero nullspace vector gives the generator, which is then VERIFIED independently
 // (mixed_divisor_verify.go) before it is returned. An empty nullspace proves L(−D) = {0} over K;
@@ -133,20 +134,20 @@ func (c *MixedRadicalCurve) solveLMinusD(D *mxDivisor) (*mxElem, error) {
 	r := make([]int, len(D.finite))
 	for k, row := range D.finite {
 		e := 1
-		if row[0].kind == mxTotallyRamified {
-			e = n
+		if row[0].kind != mxUnramified {
+			e = n / gcdInt(n, row[0].m)
 		}
 		for _, grp := range row {
 			if need := ceilDivInt(-grp.coeff, e); need > r[k] {
 				r[k] = need
 			}
 		}
-		d = mxMul(d, mxPow(row[0].P, r[k]))
+		d = c.F.mul(d, c.F.pow(row[0].P, r[k]))
 	}
 	Dfull := make([]mxPoly, n)
 	degD := make([]int, n)
 	for i := 0; i < n; i++ {
-		Dfull[i] = mxMul(c.d[i], d)
+		Dfull[i] = c.F.mul(c.d[i], d)
 		degD[i] = mxDeg(Dfull[i])
 	}
 	bound := make([]int, n)
@@ -161,15 +162,14 @@ func (c *MixedRadicalCurve) solveLMinusD(D *mxDivisor) (*mxElem, error) {
 		for i := range bound {
 			bound[i] = degD[i] + floorDivInt(-q-i*c.delta, n)
 		}
-	case c.infKind == mxUnramified:
+	default:
+		e := n / gcdInt(c.mInf, n)
 		for _, grp := range D.infinite {
-			lambda = min(lambda, grp.coeff)
+			lambda = min(lambda, floorDivInt(grp.coeff, e))
 		}
 		for i := range bound {
-			bound[i] = degD[i] - c.c*i - lambda
+			bound[i] = degD[i] - c.rho[i] - lambda
 		}
-	default:
-		return nil, fmt.Errorf("%w: partially ramified places at infinity in the support", ErrMixedDivisorUnsupported)
 	}
 	offset := make([]int, n)
 	m := 0
@@ -188,7 +188,9 @@ func (c *MixedRadicalCurve) solveLMinusD(D *mxDivisor) (*mxElem, error) {
 		for _, grp := range row {
 			var block [][]*polynomial.RationalFunc
 			var err error
-			if grp.kind == mxTotallyRamified {
+			if grp.kind == mxPartiallyRamified {
+				block, err = c.partialConditions(grp, grp.coeff+(n/gcdInt(n, grp.m))*r[k], Dfull, bound, offset, m)
+			} else if grp.kind == mxTotallyRamified {
 				block = c.ramifiedConditions(grp, grp.coeff+n*r[k], bound, offset, m)
 			} else {
 				block, err = c.unramifiedConditions(grp, grp.coeff+r[k], bound, offset, m)
@@ -199,7 +201,15 @@ func (c *MixedRadicalCurve) solveLMinusD(D *mxDivisor) (*mxElem, error) {
 			addBlock(block)
 		}
 	}
-	if D.infiniteSupport() && c.infKind == mxUnramified {
+	if D.infiniteSupport() && c.infKind == mxPartiallyRamified {
+		for _, grp := range D.infinite {
+			block, err := c.partialConditions(grp, grp.coeff-(n/gcdInt(n, grp.m))*lambda, Dfull, bound, offset, m)
+			if err != nil {
+				return nil, err
+			}
+			addBlock(block)
+		}
+	} else if D.infiniteSupport() && c.infKind == mxUnramified {
 		for _, grp := range D.infinite {
 			block, err := c.infinityConditions(grp, grp.coeff-lambda, Dfull, degD, bound, offset, m)
 			if err != nil {
@@ -208,7 +218,7 @@ func (c *MixedRadicalCurve) solveLMinusD(D *mxDivisor) (*mxElem, error) {
 			addBlock(block)
 		}
 	}
-	basis := mxNullspace(rows, m)
+	basis := c.F.nullspace(rows, m)
 	if len(basis) == 0 {
 		return nil, nil
 	}
@@ -219,13 +229,13 @@ func (c *MixedRadicalCurve) solveLMinusD(D *mxDivisor) (*mxElem, error) {
 		if bound[i] >= 0 {
 			beta = mxDense(append(mxPoly(nil), v[offset[i]:offset[i]+bound[i]+1]...))
 		}
-		f, err := mxFracOf(beta, Dfull[i])
+		f, err := c.F.fracOf(beta, Dfull[i])
 		if err != nil {
 			return nil, err
 		}
 		fr[i] = f
 	}
-	return elemFromFracs(fr), nil
+	return c.F.elemFromFracs(fr), nil
 }
 
 // unramifiedConditions imposes v(A) >= t on the places of an unramified finite group, A = Σ β_i
@@ -235,10 +245,10 @@ func (c *MixedRadicalCurve) unramifiedConditions(grp *mxGroup, t int, bound, off
 		return nil, nil
 	}
 	n := c.n
-	M := mxPow(grp.P, t)
+	M := c.F.pow(grp.P, t)
 	L := mxDeg(M)
-	gM := mxMod(c.g, M)
-	tt := mxYPowMod(mxYReduce(mxYReduceCoeffs(grp.T, M), n, gM, M), t, n, gM, M)
+	gM := c.F.mod(c.g, M)
+	tt := c.F.yPowMod(c.F.yReduce(c.F.yReduceCoeffs(grp.T, M), n, gM, M), t, n, gM, M)
 	block := make([][]*polynomial.RationalFunc, n*L)
 	for i := range block {
 		block[i] = make([]*polynomial.RationalFunc, m)
@@ -247,15 +257,15 @@ func (c *MixedRadicalCurve) unramifiedConditions(grp *mxGroup, t int, bound, off
 		if bound[i] < 0 {
 			continue
 		}
-		inv, ok := mxInvMod(c.d[i], M)
+		inv, ok := c.F.invMod(c.d[i], M)
 		if !ok {
 			return nil, fmt.Errorf("mixed divisor: d_%d is not invertible modulo an unramified prime", i)
 		}
-		yi := mxYMulMod(mxUnitY(i, n), tt, n, gM, M)
+		yi := c.F.yMulMod(mxUnitY(i, n), tt, n, gM, M)
 		for k := 0; k <= bound[i]; k++ {
-			base := mxMod(mxMul(mxMonomial(polynomial.NewRationalOne(), k), inv), M)
+			base := c.F.mod(c.F.mul(mxMonomial(polynomial.NewRationalOne(), k), inv), M)
 			for j := 0; j < n; j++ {
-				vec := mxCoeffVector(mxMod(mxMul(base, yi[j]), M), L)
+				vec := mxCoeffVector(c.F.mod(c.F.mul(base, yi[j]), M), L)
 				for l := 0; l < L; l++ {
 					block[j*L+l][offset[i]+k] = vec[l]
 				}
@@ -280,14 +290,14 @@ func (c *MixedRadicalCurve) ramifiedConditions(grp *mxGroup, t int, bound, offse
 		if tau <= 0 {
 			continue
 		}
-		M := mxPow(grp.P, tau)
+		M := c.F.pow(grp.P, tau)
 		L := mxDeg(M)
 		rowsI := make([][]*polynomial.RationalFunc, L)
 		for l := range rowsI {
 			rowsI[l] = make([]*polynomial.RationalFunc, m)
 		}
 		for k := 0; k <= bound[i]; k++ {
-			vec := mxCoeffVector(mxMod(mxMonomial(polynomial.NewRationalOne(), k), M), L)
+			vec := mxCoeffVector(c.F.mod(mxMonomial(polynomial.NewRationalOne(), k), M), L)
 			for l := 0; l < L; l++ {
 				rowsI[l][offset[i]+k] = vec[l]
 			}
@@ -305,9 +315,9 @@ func (c *MixedRadicalCurve) infinityConditions(grp *mxGroup, t int, Dfull []mxPo
 	}
 	n := c.n
 	s := mxChartS()
-	M := mxPow(s, t)
-	gM := mxMod(c.ghat, M)
-	tt := mxYPowMod(mxYReduce(mxYReduceCoeffs(grp.T, M), n, gM, M), t, n, gM, M)
+	M := c.F.pow(s, t)
+	gM := c.F.mod(c.ghat, M)
+	tt := c.F.yPowMod(c.F.yReduce(c.F.yReduceCoeffs(grp.T, M), n, gM, M), t, n, gM, M)
 	block := make([][]*polynomial.RationalFunc, n*t)
 	for i := range block {
 		block[i] = make([]*polynomial.RationalFunc, m)
@@ -316,15 +326,15 @@ func (c *MixedRadicalCurve) infinityConditions(grp *mxGroup, t int, Dfull []mxPo
 		if bound[i] < 0 {
 			continue
 		}
-		inv, ok := mxInvMod(mxReverse(Dfull[i], degD[i]), M)
+		inv, ok := c.F.invMod(mxReverse(Dfull[i], degD[i]), M)
 		if !ok {
 			return nil, fmt.Errorf("mixed divisor: reversed denominator not invertible at infinity")
 		}
-		yi := mxYMulMod(mxUnitY(i, n), tt, n, gM, M)
+		yi := c.F.yMulMod(mxUnitY(i, n), tt, n, gM, M)
 		for k := 0; k <= bound[i]; k++ {
-			base := mxMod(mxMul(mxMonomial(polynomial.NewRationalOne(), bound[i]-k), inv), M)
+			base := c.F.mod(c.F.mul(mxMonomial(polynomial.NewRationalOne(), bound[i]-k), inv), M)
 			for j := 0; j < n; j++ {
-				vec := mxCoeffVector(mxMod(mxMul(base, yi[j]), M), t)
+				vec := mxCoeffVector(c.F.mod(c.F.mul(base, yi[j]), M), t)
 				for l := 0; l < t; l++ {
 					block[j*t+l][offset[i]+k] = vec[l]
 				}

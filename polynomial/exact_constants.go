@@ -36,8 +36,13 @@ var exactInverses = map[string]bool{
 
 // SimplifyExactString is SimplifyAutoString with exact constants: the values of the inverse
 // trigonometric functions at the table arguments and the reduced roots of rational numbers. A
-// result that holds neither is the text of SimplifyAutoString, unchanged.
+// result that holds neither is the text of SimplifyAutoString, unchanged. abs, sign, max, min,
+// floor, ceiling and heaviside of numbers and exact constants have their values (foldStepValues), and
+// a function by cases is simplified case by case (simplifyCases).
 func SimplifyExactString(expr string) (string, error) {
+	if parsed, ok := readCases(expr); ok {
+		return simplifyCases(parsed)
+	}
 	result, err := SimplifyAutoString(expr)
 	for round := 0; err == nil && round < exactConstantRounds; round++ {
 		parsed, errParse := parseStandaloneExpr(result)
@@ -46,6 +51,9 @@ func SimplifyExactString(expr string) (string, error) {
 		}
 		// Folding comes after simplifying: arcsin(x/x) is arcsin(1).
 		folded, changed := foldExactConstants(parsed)
+		if stepped := foldStepValues(folded); !sameExprAST(stepped, folded) {
+			folded, changed = stepped, true
+		}
 		if !changed {
 			return result, nil
 		}
@@ -326,14 +334,18 @@ func (r *DefiniteIntegralReport) foldExactConstants() {
 
 // SubsArithmeticString is SubsExprString followed by the arithmetic on numbers: x^2*y at x = 1,
 // y = 2 is 2. An operation with a symbol in it is left as it is written, and so is one without a
-// value (1/0, 0^0) or with a value too large to print.
+// value (1/0, 0^0) or with a value too large to print. The functions with a step have their values
+// at numbers, and the cases of a function by cases that cannot apply are dropped. The result is
+// "undefined" where no case applies.
 func SubsArithmeticString(expr string, bindings map[string]string) (string, error) {
 	substituted, err := substituteBindings(expr, bindings)
 	if err != nil {
 		return "", err
 	}
-	folded, _ := foldNumbers(substituted)
-	return ast.Format(folded), nil
+	if holdsCases(substituted) {
+		return substituteIntoCases(substituted)
+	}
+	return ast.Format(foldNumbersAndSteps(substituted)), nil
 }
 
 // foldNumbers evaluates the operations of e whose operands are all numbers, from the inside out,

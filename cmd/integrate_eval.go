@@ -21,9 +21,12 @@ const evalValueDigits = 25
 type integrateJSON struct {
 	Input    string `json:"input"`
 	Variable string `json:"variable"`
+	// Assumptions are those of --assume, as the engine read them; absent for none.
+	Assumptions []string `json:"assumptions,omitempty"`
 	// Status is "antiderivative", "non_elementary", "undecided", or "error". It is "non_elementary"
 	// exactly when Semantics is a proof, proved_non_elementary or certified_abelian_integral
-	// (outcomeStatus); an integral with no answer and no proof is "undecided".
+	// (outcomeStatus); an integral with no answer and no proof is "undecided". For a function by cases
+	// it may be "unsupported", with the reason in Error (polynomial.ErrCasesDeclined).
 	Status string `json:"status"`
 	Answer string `json:"answer"`
 	// AnswerLaTeX is Answer typeset in LaTeX: the antiderivative alone, without `\int ... =` and without
@@ -201,6 +204,7 @@ func evalAnswerAt(answer, variable string, points []map[string]complex128) []eva
 	if err != nil {
 		return fail(err.Error())
 	}
+	evaluator.EvaluateSteps()
 	for i, point := range points {
 		v := evaluator.Eval(point)
 		if v.Err != "" {

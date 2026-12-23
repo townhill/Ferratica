@@ -312,6 +312,13 @@ func (d standaloneRealDiff) call(expr *ast.CallExpr, variable string) (ast.Expr,
 		outer = ast.NewDiv(cloneExprAST(arg), ast.NewCall("abs", cloneExprAST(arg)))
 	case "sgn", "sign":
 		return distributionalSignDerivativeAST(arg, argDeriv, variable)
+	case "heaviside":
+		// heaviside(u) = (1 + sgn(u))/2 away from u = 0.
+		twice, err := distributionalSignDerivativeAST(arg, argDeriv, variable)
+		if err != nil {
+			return nil, err
+		}
+		return halfOfDistribution(twice), nil
 	case "arcsin", "asin":
 		outer = ast.NewDiv(ast.NewNumberLiteral(big.NewRat(1, 1)), ast.NewCall("sqrt", ast.NewSub(ast.NewNumberLiteral(big.NewRat(1, 1)), ast.NewPower(cloneExprAST(arg), ast.NewNumberLiteral(big.NewRat(2, 1))))))
 	case "arccos", "acos":

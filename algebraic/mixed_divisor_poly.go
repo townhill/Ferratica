@@ -4,7 +4,9 @@
 //
 // The setting is Bronstein's mixed case (Bronstein 1990, §1, pp.128-130): K = k(θ, y) with θ
 // transcendental over k and y algebraic over k(θ). Here k = Q(params) — x is only a
-// coefficient, the derivation plays no role — so every object below lives over the field k:
+// coefficient, the derivation plays no role — or k = E(params) for a number field E = Q[z]/(P)
+// (mixed_divisor_field.go: the methods take the field as their receiver, and a nil *mxField is
+// Q(params)). Every object below lives over the field k:
 //
 //   - mxPoly:  a univariate polynomial in θ (or in the chart variable s = 1/θ), dense, with
 //     coefficients *polynomial.RationalFunc in the parameters (θ-free);
@@ -119,18 +121,18 @@ func mxNeg(a mxPoly) mxPoly {
 
 func mxSub(a, b mxPoly) mxPoly { return mxAdd(a, mxNeg(b)) }
 
-func mxScale(a mxPoly, c *polynomial.RationalFunc) mxPoly {
+func (F *mxField) scale(a mxPoly, c *polynomial.RationalFunc) mxPoly {
 	if mxRFZero(c) {
 		return nil
 	}
 	out := make(mxPoly, len(a))
 	for i := range a {
-		out[i] = mxAt(a, i).Mul(c)
+		out[i] = F.cmul(mxAt(a, i), c)
 	}
 	return mxDense(out)
 }
 
-func mxMul(a, b mxPoly) mxPoly {
+func (F *mxField) mul(a, b mxPoly) mxPoly {
 	da, db := mxDeg(a), mxDeg(b)
 	if da < 0 || db < 0 {
 		return nil
@@ -149,19 +151,19 @@ func mxMul(a, b mxPoly) mxPoly {
 			if bj.IsZero() {
 				continue
 			}
-			out[i+j] = out[i+j].Add(ai.Mul(bj))
+			out[i+j] = out[i+j].Add(F.cmul(ai, bj))
 		}
 	}
 	return mxDense(out)
 }
 
-// mxDivMod returns (q, r) with a = q·b + r and deg r < deg b.
-func mxDivMod(a, b mxPoly) (mxPoly, mxPoly, error) {
+// divMod returns (q, r) with a = q·b + r and deg r < deg b.
+func (F *mxField) divMod(a, b mxPoly) (mxPoly, mxPoly, error) {
 	db := mxDeg(b)
 	if db < 0 {
 		return nil, nil, fmt.Errorf("mixed divisor: polynomial division by zero")
 	}
-	inv := mxAt(b, db).Inv()
+	inv := F.cinv(mxAt(b, db))
 	rem := mxDense(a)
 	if mxDeg(rem) < db {
 		return nil, rem, nil
@@ -174,80 +176,80 @@ func mxDivMod(a, b mxPoly) (mxPoly, mxPoly, error) {
 		if rem[dr].IsZero() {
 			continue
 		}
-		coef := rem[dr].Mul(inv)
+		coef := F.cmul(rem[dr], inv)
 		quo[dr-db] = coef
 		for i := 0; i < db; i++ {
 			bi := mxAt(b, i)
 			if bi.IsZero() {
 				continue
 			}
-			rem[dr-db+i] = rem[dr-db+i].Sub(coef.Mul(bi))
+			rem[dr-db+i] = rem[dr-db+i].Sub(F.cmul(coef, bi))
 		}
 		rem[dr] = polynomial.NewRationalZero()
 	}
 	return mxDense(quo), mxDense(rem), nil
 }
 
-// mxMod returns a mod m; a nil or constant m reduces everything to zero (k[v]/(1) = 0).
-func mxMod(a, m mxPoly) mxPoly {
+// mod returns a mod m; a nil or constant m reduces everything to zero (k[v]/(1) = 0).
+func (F *mxField) mod(a, m mxPoly) mxPoly {
 	if mxDeg(m) < 1 {
 		return nil
 	}
-	_, r, _ := mxDivMod(a, m)
+	_, r, _ := F.divMod(a, m)
 	return r
 }
 
-// mxExactDiv returns a/b when b divides a.
-func mxExactDiv(a, b mxPoly) (mxPoly, bool) {
-	q, r, err := mxDivMod(a, b)
+// exactDiv returns a/b when b divides a.
+func (F *mxField) exactDiv(a, b mxPoly) (mxPoly, bool) {
+	q, r, err := F.divMod(a, b)
 	if err != nil || !mxIsZero(r) {
 		return nil, false
 	}
 	return q, true
 }
 
-func mxMonic(a mxPoly) mxPoly {
+func (F *mxField) monic(a mxPoly) mxPoly {
 	if mxIsZero(a) {
 		return nil
 	}
-	return mxScale(a, mxLC(a).Inv())
+	return F.scale(a, F.cinv(mxLC(a)))
 }
 
-// mxGCD returns the monic gcd (zero for gcd(0, 0)).
-func mxGCD(a, b mxPoly) mxPoly {
+// gcd returns the monic gcd (zero for gcd(0, 0)).
+func (F *mxField) gcd(a, b mxPoly) mxPoly {
 	a, b = mxDense(a), mxDense(b)
 	for !mxIsZero(b) {
-		_, r, _ := mxDivMod(a, b)
+		_, r, _ := F.divMod(a, b)
 		a, b = b, r
 	}
-	return mxMonic(a)
+	return F.monic(a)
 }
 
-func mxCoprime(a, b mxPoly) bool { return mxDeg(mxGCD(a, b)) == 0 }
+func (F *mxField) coprime(a, b mxPoly) bool { return mxDeg(F.gcd(a, b)) == 0 }
 
-// mxInvMod returns a^{-1} mod m by the extended Euclidean algorithm; ok=false when gcd(a, m)
+// invMod returns a^{-1} mod m by the extended Euclidean algorithm; ok=false when gcd(a, m)
 // is not 1. Requires deg m >= 1.
-func mxInvMod(a, m mxPoly) (mxPoly, bool) {
+func (F *mxField) invMod(a, m mxPoly) (mxPoly, bool) {
 	if mxDeg(m) < 1 {
 		return nil, false
 	}
-	r0, r1 := mxDense(m), mxMod(a, m)
+	r0, r1 := mxDense(m), F.mod(a, m)
 	s0, s1 := mxPoly(nil), mxOne()
 	for mxDeg(r1) > 0 {
-		q, r, _ := mxDivMod(r0, r1)
+		q, r, _ := F.divMod(r0, r1)
 		r0, r1 = r1, r
-		s0, s1 = s1, mxSub(s0, mxMul(q, s1))
+		s0, s1 = s1, mxSub(s0, F.mul(q, s1))
 	}
 	if mxIsZero(r1) {
 		return nil, false
 	}
-	return mxMod(mxScale(s1, mxAt(r1, 0).Inv()), m), true
+	return F.mod(F.scale(s1, F.cinv(mxAt(r1, 0))), m), true
 }
 
-func mxPow(a mxPoly, e int) mxPoly {
+func (F *mxField) pow(a mxPoly, e int) mxPoly {
 	out := mxOne()
 	for i := 0; i < e; i++ {
-		out = mxMul(out, a)
+		out = F.mul(out, a)
 	}
 	return out
 }
@@ -274,16 +276,16 @@ func mxReverse(a mxPoly, d int) mxPoly {
 	return mxDense(out)
 }
 
-// mxMultiplicity returns the largest j with p^j | a, for a != 0 and deg p >= 1. For a squarefree
+// multiplicity returns the largest j with p^j | a, for a != 0 and deg p >= 1. For a squarefree
 // p this is the minimum over the irreducible factors P' of p of v_{P'}(a): p^j | a iff every
 // P'^j | a.
-func mxMultiplicity(p, a mxPoly) int {
+func (F *mxField) multiplicity(p, a mxPoly) int {
 	if mxIsZero(a) || mxDeg(p) < 1 {
 		return 0
 	}
 	count := 0
 	for {
-		q, ok := mxExactDiv(a, p)
+		q, ok := F.exactDiv(a, p)
 		if !ok {
 			return count
 		}
@@ -292,24 +294,24 @@ func mxMultiplicity(p, a mxPoly) int {
 	}
 }
 
-// mxSquarefreeDecomposition returns (lc, s) with a = lc·Π_j s[j]^(j+1), each s[j] monic and
+// squarefreeDecomposition returns (lc, s) with a = lc·Π_j s[j]^(j+1), each s[j] monic and
 // squarefree, the s[j] pairwise coprime (Yun's algorithm; characteristic zero).
-func mxSquarefreeDecomposition(a mxPoly) (*polynomial.RationalFunc, []mxPoly) {
+func (F *mxField) squarefreeDecomposition(a mxPoly) (*polynomial.RationalFunc, []mxPoly) {
 	if mxDeg(a) < 1 {
 		return mxLC(a), nil
 	}
 	lc := mxLC(a)
-	f := mxMonic(a)
+	f := F.monic(a)
 	fp := mxDerivative(f)
-	b := mxGCD(f, fp)
-	c, _ := mxExactDiv(f, b)
-	w, _ := mxExactDiv(fp, b)
+	b := F.gcd(f, fp)
+	c, _ := F.exactDiv(f, b)
+	w, _ := F.exactDiv(fp, b)
 	d := mxSub(w, mxDerivative(c))
 	var out []mxPoly
 	for mxDeg(c) > 0 {
-		ai := mxGCD(c, d)
-		c, _ = mxExactDiv(c, ai)
-		dq, _ := mxExactDiv(d, ai)
+		ai := F.gcd(c, d)
+		c, _ = F.exactDiv(c, ai)
+		dq, _ := F.exactDiv(d, ai)
 		d = mxSub(dq, mxDerivative(c))
 		out = append(out, ai)
 	}
@@ -326,14 +328,14 @@ type mxPiece struct {
 	mult  int
 }
 
-// mxRefineByMultiplicity splits the squarefree p into coprime pieces on each of which b != 0
+// refineByMultiplicity splits the squarefree p into coprime pieces on each of which b != 0
 // has uniform multiplicity (a gcd-only coprime refinement; no factorization over k).
-func mxRefineByMultiplicity(p, b mxPoly) []mxPiece {
+func (F *mxField) refineByMultiplicity(p, b mxPoly) []mxPiece {
 	var out []mxPiece
-	cur, rem := mxMonic(p), mxDense(b)
+	cur, rem := F.monic(p), mxDense(b)
 	for m := 0; mxDeg(cur) > 0; m++ {
-		g := mxGCD(cur, rem)
-		h, _ := mxExactDiv(cur, g)
+		g := F.gcd(cur, rem)
+		h, _ := F.exactDiv(cur, g)
 		if mxDeg(h) > 0 {
 			out = append(out, mxPiece{piece: h, mult: m})
 		}
@@ -341,19 +343,19 @@ func mxRefineByMultiplicity(p, b mxPoly) []mxPiece {
 			break
 		}
 		cur = g
-		rem, _ = mxExactDiv(rem, g)
+		rem, _ = F.exactDiv(rem, g)
 	}
 	return out
 }
 
-// mxRefineByAll refines p so that every polynomial of bs has uniform multiplicity on each piece.
+// refineByAll refines p so that every polynomial of bs has uniform multiplicity on each piece.
 // The returned multiplicities are those of bs[0]; mults[k][i] gives bs[k] on piece i.
-func mxRefineByAll(p mxPoly, bs []mxPoly) ([]mxPoly, [][]int) {
-	pieces := []mxPoly{mxMonic(p)}
+func (F *mxField) refineByAll(p mxPoly, bs []mxPoly) ([]mxPoly, [][]int) {
+	pieces := []mxPoly{F.monic(p)}
 	for _, b := range bs {
 		var next []mxPoly
 		for _, pc := range pieces {
-			for _, r := range mxRefineByMultiplicity(pc, b) {
+			for _, r := range F.refineByMultiplicity(pc, b) {
 				next = append(next, r.piece)
 			}
 		}
@@ -363,7 +365,7 @@ func mxRefineByAll(p mxPoly, bs []mxPoly) ([]mxPoly, [][]int) {
 	for k, b := range bs {
 		mults[k] = make([]int, len(pieces))
 		for i, pc := range pieces {
-			mults[k][i] = mxMultiplicity(pc, b)
+			mults[k][i] = F.multiplicity(pc, b)
 		}
 	}
 	return pieces, mults
@@ -420,8 +422,8 @@ func mxFromPolyMV(p *polynomial.PolyMV, v string) (mxPoly, error) {
 	return mxFromPolyOverField(pof, v)
 }
 
-// mxFromRF splits r ∈ k(v) into num/den with den monic in v.
-func mxFromRF(r *polynomial.RationalFunc, v string) (mxPoly, mxPoly, error) {
+// fromRF splits r ∈ k(v) into num/den with den monic in v.
+func (F *mxField) fromRF(r *polynomial.RationalFunc, v string) (mxPoly, mxPoly, error) {
 	if mxRFZero(r) {
 		return nil, mxOne(), nil
 	}
@@ -436,13 +438,17 @@ func mxFromRF(r *polynomial.RationalFunc, v string) (mxPoly, mxPoly, error) {
 	if mxIsZero(den) {
 		return nil, nil, fmt.Errorf("mixed divisor: zero denominator")
 	}
-	lcInv := mxLC(den).Inv()
-	return mxScale(num, lcInv), mxScale(den, lcInv), nil
+	num, den = F.canonPoly(num), F.canonPoly(den)
+	if mxIsZero(den) {
+		return nil, nil, fmt.Errorf("mixed divisor: zero denominator")
+	}
+	lcInv := F.cinv(mxLC(den))
+	return F.scale(num, lcInv), F.scale(den, lcInv), nil
 }
 
-// mxPolyFromRF converts r, which must be a polynomial in v, into an mxPoly.
-func mxPolyFromRF(r *polynomial.RationalFunc, v string) (mxPoly, error) {
-	num, den, err := mxFromRF(r, v)
+// polyFromRF converts r, which must be a polynomial in v, into an mxPoly.
+func (F *mxField) polyFromRF(r *polynomial.RationalFunc, v string) (mxPoly, error) {
+	num, den, err := F.fromRF(r, v)
 	if err != nil {
 		return nil, err
 	}
@@ -469,24 +475,24 @@ func mxToRF(a mxPoly, v string) *polynomial.RationalFunc {
 // mxFrac is an element num/den of k(v), reduced, with den monic.
 type mxFrac struct{ num, den mxPoly }
 
-func mxFracOf(num, den mxPoly) (mxFrac, error) {
+func (F *mxField) fracOf(num, den mxPoly) (mxFrac, error) {
 	if mxIsZero(den) {
 		return mxFrac{}, fmt.Errorf("mixed divisor: fraction with zero denominator")
 	}
 	if mxIsZero(num) {
 		return mxFrac{den: mxOne()}, nil
 	}
-	g := mxGCD(num, den)
-	n, _ := mxExactDiv(num, g)
-	d, _ := mxExactDiv(den, g)
-	lcInv := mxLC(d).Inv()
-	return mxFrac{num: mxScale(n, lcInv), den: mxScale(d, lcInv)}, nil
+	g := F.gcd(num, den)
+	n, _ := F.exactDiv(num, g)
+	d, _ := F.exactDiv(den, g)
+	lcInv := F.cinv(mxLC(d))
+	return mxFrac{num: F.scale(n, lcInv), den: F.scale(d, lcInv)}, nil
 }
 
 func (a mxFrac) isZero() bool { return mxIsZero(a.num) }
 
-// mxNullspace returns a basis of {v ∈ k^ncols : rows·v = 0} by Gauss-Jordan elimination.
-func mxNullspace(rows [][]*polynomial.RationalFunc, ncols int) [][]*polynomial.RationalFunc {
+// nullspace returns a basis of {v ∈ k^ncols : rows·v = 0} by Gauss-Jordan elimination.
+func (F *mxField) nullspace(rows [][]*polynomial.RationalFunc, ncols int) [][]*polynomial.RationalFunc {
 	mat := make([][]*polynomial.RationalFunc, 0, len(rows))
 	for _, r := range rows {
 		row := make([]*polynomial.RationalFunc, ncols)
@@ -517,9 +523,9 @@ func mxNullspace(rows [][]*polynomial.RationalFunc, ncols int) [][]*polynomial.R
 			continue
 		}
 		mat[rank], mat[piv] = mat[piv], mat[rank]
-		inv := mat[rank][col].Inv()
+		inv := F.cinv(mat[rank][col])
 		for j := col; j < ncols; j++ {
-			mat[rank][j] = mat[rank][j].Mul(inv)
+			mat[rank][j] = F.cmul(mat[rank][j], inv)
 		}
 		for r := 0; r < len(mat); r++ {
 			if r == rank || mat[r][col].IsZero() {
@@ -528,7 +534,7 @@ func mxNullspace(rows [][]*polynomial.RationalFunc, ncols int) [][]*polynomial.R
 			f := mat[r][col]
 			for j := col; j < ncols; j++ {
 				if !mat[rank][j].IsZero() {
-					mat[r][j] = mat[r][j].Sub(f.Mul(mat[rank][j]))
+					mat[r][j] = mat[r][j].Sub(F.cmul(f, mat[rank][j]))
 				}
 			}
 		}
@@ -576,22 +582,22 @@ func mxYAt(a mxYPoly, i int) mxPoly {
 	return a[i]
 }
 
-// mxYReduce folds y^n = g (n >= 1) and reduces every coefficient modulo M (M of degree < 1
+// yReduce folds y^n = g (n >= 1) and reduces every coefficient modulo M (M of degree < 1
 // means no coefficient reduction). The result has exactly n entries.
-func mxYReduce(a mxYPoly, n int, g, M mxPoly) mxYPoly {
+func (F *mxField) yReduce(a mxYPoly, n int, g, M mxPoly) mxYPoly {
 	work := make(mxYPoly, max(len(a), n))
 	copy(work, a)
 	for k := len(work) - 1; k >= n; k-- {
 		if mxIsZero(work[k]) {
 			continue
 		}
-		work[k-n] = mxAdd(work[k-n], mxMul(work[k], g))
+		work[k-n] = mxAdd(work[k-n], F.mul(work[k], g))
 		work[k] = nil
 	}
 	out := make(mxYPoly, n)
 	for i := 0; i < n; i++ {
 		if mxDeg(M) >= 1 {
-			out[i] = mxMod(work[i], M)
+			out[i] = F.mod(work[i], M)
 		} else {
 			out[i] = mxDense(work[i])
 		}
@@ -599,7 +605,7 @@ func mxYReduce(a mxYPoly, n int, g, M mxPoly) mxYPoly {
 	return out
 }
 
-func mxYMulMod(a, b mxYPoly, n int, g, M mxPoly) mxYPoly {
+func (F *mxField) yMulMod(a, b mxYPoly, n int, g, M mxPoly) mxYPoly {
 	da, db := mxYDeg(a), mxYDeg(b)
 	if da < 0 || db < 0 {
 		return make(mxYPoly, n)
@@ -613,18 +619,18 @@ func mxYMulMod(a, b mxYPoly, n int, g, M mxPoly) mxYPoly {
 			if mxIsZero(b[j]) {
 				continue
 			}
-			t := mxMul(a[i], b[j])
+			t := F.mul(a[i], b[j])
 			if mxDeg(M) >= 1 {
-				t = mxMod(t, M)
+				t = F.mod(t, M)
 			}
 			prod[i+j] = mxAdd(prod[i+j], t)
 		}
 	}
-	return mxYReduce(prod, n, g, M)
+	return F.yReduce(prod, n, g, M)
 }
 
-// mxYMulPlain multiplies a and b in (k[v]/(M))[y] without any reduction in y.
-func mxYMulPlain(a, b mxYPoly, M mxPoly) mxYPoly {
+// yMulPlain multiplies a and b in (k[v]/(M))[y] without any reduction in y.
+func (F *mxField) yMulPlain(a, b mxYPoly, M mxPoly) mxYPoly {
 	da, db := mxYDeg(a), mxYDeg(b)
 	if da < 0 || db < 0 {
 		return mxYPoly{}
@@ -632,30 +638,30 @@ func mxYMulPlain(a, b mxYPoly, M mxPoly) mxYPoly {
 	prod := make(mxYPoly, da+db+1)
 	for i := 0; i <= da; i++ {
 		for j := 0; j <= db; j++ {
-			prod[i+j] = mxMod(mxAdd(prod[i+j], mxMul(a[i], b[j])), M)
+			prod[i+j] = F.mod(mxAdd(prod[i+j], F.mul(a[i], b[j])), M)
 		}
 	}
 	return prod
 }
 
-func mxYPowMod(a mxYPoly, e, n int, g, M mxPoly) mxYPoly {
+func (F *mxField) yPowMod(a mxYPoly, e, n int, g, M mxPoly) mxYPoly {
 	out := make(mxYPoly, n)
 	out[0] = mxOne()
 	for i := 0; i < e; i++ {
-		out = mxYMulMod(out, a, n, g, M)
+		out = F.yMulMod(out, a, n, g, M)
 	}
 	return out
 }
 
-// mxYDivMonic divides a by the monic (in y) b over k[v]/(M), with coefficients reduced mod M.
-func mxYDivMonic(a, b mxYPoly, M mxPoly) (mxYPoly, mxYPoly, error) {
+// yDivMonic divides a by the monic (in y) b over k[v]/(M), with coefficients reduced mod M.
+func (F *mxField) yDivMonic(a, b mxYPoly, M mxPoly) (mxYPoly, mxYPoly, error) {
 	db := mxYDeg(b)
-	if db < 0 || !mxIsZero(mxMod(mxSub(b[db], mxOne()), M)) {
+	if db < 0 || !mxIsZero(F.mod(mxSub(b[db], mxOne()), M)) {
 		return nil, nil, fmt.Errorf("mixed divisor: divisor is not monic in y")
 	}
 	rem := make(mxYPoly, len(a))
 	for i := range a {
-		rem[i] = mxMod(a[i], M)
+		rem[i] = F.mod(a[i], M)
 	}
 	da := mxYDeg(rem)
 	if da < db {
@@ -663,22 +669,22 @@ func mxYDivMonic(a, b mxYPoly, M mxPoly) (mxYPoly, mxYPoly, error) {
 	}
 	quo := make(mxYPoly, da-db+1)
 	for k := da; k >= db; k-- {
-		coef := mxMod(rem[k], M)
+		coef := F.mod(rem[k], M)
 		if mxIsZero(coef) {
 			continue
 		}
 		quo[k-db] = coef
 		for i := 0; i <= db; i++ {
-			rem[k-db+i] = mxMod(mxSub(rem[k-db+i], mxMul(coef, b[i])), M)
+			rem[k-db+i] = F.mod(mxSub(rem[k-db+i], F.mul(coef, b[i])), M)
 		}
 	}
 	return quo, rem, nil
 }
 
-func mxYReduceCoeffs(a mxYPoly, M mxPoly) mxYPoly {
+func (F *mxField) yReduceCoeffs(a mxYPoly, M mxPoly) mxYPoly {
 	out := make(mxYPoly, len(a))
 	for i := range a {
-		out[i] = mxMod(a[i], M)
+		out[i] = F.mod(a[i], M)
 	}
 	return out
 }

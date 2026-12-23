@@ -56,6 +56,8 @@ type AnswerEvaluator struct {
 	// records that the recovery declined for that binding.
 	roots map[string][]rsBlockRoots
 	memo  bigAppellMemo
+	// steps: see EvaluateSteps. settled: the expression is what casesAt has left at the point.
+	steps, settled bool
 	// rootsUseVariable: a root polynomial mentions the variable, so the roots are recovered at each point.
 	rootsUseVariable bool
 }
@@ -183,6 +185,16 @@ func (ev *AnswerEvaluator) evalWith(point map[string]complex128, exact map[strin
 	}
 	if missing := ev.unboundSymbol(point); missing != "" {
 		return AnswerValue{Err: "unbound symbol " + missing}
+	}
+	if !ev.settled && ev.resolvesAt() {
+		// The case that applies at the point (piecewise_numeric.go).
+		expr, err := ev.casesAt(point, exact)
+		if err != nil {
+			return AnswerValue{Err: err.Error()}
+		}
+		one := *ev
+		one.expr, one.settled = expr, true
+		return one.evalWith(point, exact)
 	}
 	roots, ok := ev.rootsAt(point)
 	if !ok {

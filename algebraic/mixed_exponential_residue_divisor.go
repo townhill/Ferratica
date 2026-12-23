@@ -3,6 +3,7 @@ package algebraic
 import (
 	"fmt"
 	"math/big"
+	"strings"
 
 	"ferratica/polynomial"
 )
@@ -13,7 +14,7 @@ import (
 // 2.19–2.20 and Def 2.21 (p.153), Props 2.22–2.24 (pp.154–155). Notes:
 // docs/bronstein_1990_mixed_case.md §5.4 step 4 and §5.5.
 //
-// INPUT. f ∈ K = k(θ, y), k = Q(x), θ = exp(η), y^n = a with a squarefree in θ, and f REDUCED:
+// INPUT. f ∈ K = k(θ, y), k = Q(x), θ = exp(η), y^n = a with a polynomial in θ, and f REDUCED:
 // normal, and integral at every place over θ = 0 and θ = ∞ (p.148). Then any v in Liouville's form
 // lies in k (Lemmas 1.8 and 2.7), which leaves (E₄), p.152:
 //
@@ -41,23 +42,21 @@ import (
 // zero: a nonconstant rational function has a derivative with a multiple pole or one that does not
 // vanish at infinity. Algebraic δ_i change nothing, by taking a trace to k.
 //
-// THE SPECIAL PLACES (scope; everything else declines). Over θ = 0 the values of the basis
-// y^i are y^i when θ ∤ a, and 0 for i ≥ 1 when θ | a. Over θ = ∞, with c = deg a/n an integer, the
-// chart variable Y = y/θ^c has Y^n = lc(a) and f = Σ e_i·Y^i there with e_i the value of
-// (coefficient of y^i)·θ^(i·c); when gcd(n, deg a) = 1 the place is totally ramified and its value
-// is e_0. Handled:
+// THE SPECIAL PLACES. Use the same normalized fibres as the Risch equation.
+// For m = ord(a), h = gcd(n,m), the residue coordinate is W = y^(n/h) T^(-m/h).
+// Reduce the constant coefficient modulo every closed factor of W^h − lc(a).
+// For a moving residue field take the normalized trace over Q̄(x) on
+// each geometric factor separately. If (E₄) holds, the η' coefficient
+// is unchanged: the constants are fixed and the log derivatives trace
+// to log derivatives of norms. This gives necessary valuations, not a
+// sufficiency test for (E₄). Only a verified primitive establishes that.
+// Distinct constant conjugates can have different η' coefficients;
+// retain every constant-field coordinate and check that the forced
+// valuations are rational before assembling one rational divisor.
 //
-//   - one totally ramified place (θ | a, or gcd(n, deg a) = 1): value e_0, r = n, degree 1;
-//   - n = 2 and the constant s (a(0), or lc(a)) a square in k: two places of degree one, values
-//     e_0 ± e_1·√s, r = 1;
-//   - Z^n − s irreducible over C̄k (certified by a squarefree layer of s of multiplicity prime to n;
-//     Capelli, Lang, Algebra VI §9 Thm 9.1) and e_i = 0 for i ≥ 1: one place of degree n, value e_0.
-//
-// CLAUDE.md §7 (partial): a fibre with Z^n − s irreducible and some e_i ≠ 0 (i ≥ 1) has its value in
-// the residue field k(Z); Def 2.21 then needs ∫ Σ_{i≥1} e_i·Z^i over k(Z) to be a sum of logarithms,
-// an integration in k̄ that is not wired here. Fibres that split only over C̄k, partially ramified
-// fibres, irrational τ_p and a Q-span of dimension ≥ 2 decline as in the logarithmic case
-// (mixed_log_part.go).
+// ALGEBRAIC RESIDUES at the normal places are peeled off first by algebraicResidueStage
+// (mixed_log_part_algebraic.go): one divisor per Q-irreducible factor of the residue polynomial,
+// over the number field of one root. The τ_p at the special places must be rational.
 //
 // THE LOG PART. With every τ_p rational, D = H·Σ τ_p·p. Σ deg(p)·τ_p = 0 (Prop 2.23) is checked as a
 // guard on the place assignment.
@@ -71,105 +70,60 @@ type mixedExpSpecialPlace struct {
 	group  MixedPlaceGroup
 	ram    int
 	degree int
-	eps    int // +1 over θ = 0, −1 over θ = ∞
-	value  *polynomial.RationalFunc
+	eps    int    // +1 over θ = 0, −1 over θ = ∞
+	value  mxPoly // normalized geometric trace in the constant power basis
 	where  string
 }
 
-// specialPlaces lists the places over θ = 0 and θ = ∞ with v_p(f) for the reduced f with basis
-// coefficients comps (the radicand is squarefree, so the basis is 1, y, …, y^(n−1)).
+// specialPlaces evaluates in the normalized residue coordinates. The integral
+// basis components refer to y^i/d_i, while expand takes the power basis.
 func (p *mixedExpProblem) specialPlaces(comps []*polynomial.RationalFunc) ([]mixedExpSpecialPlace, string) {
-	e := make([]*polynomial.RationalFunc, p.n)
+	rad, err := polyOverFieldToRationalFuncExact(p.radicand)
+	if err != nil || rad == nil || len(comps) != p.n {
+		return nil, "missing special-fibre data"
+	}
+	cv := &mrCurve{n: p.n, d: p.radDeg, x: p.x, theta: p.theta, isExp: true, a: rad, etaPrime: p.etaPrime, D: p.D, baseField: p.baseField}
+	u := cv.zero()
 	for i, c := range comps {
-		v, ok := thetaValueAtZero(c, p.theta)
+		u[i] = c.Div(p.dI[i]).Simplify()
+	}
+	var out []mixedExpSpecialPlace
+	for _, zero := range []bool{true, false} {
+		f, ok := cv.fibre(zero)
 		if !ok {
-			return nil, "the reduced integrand has a pole over θ = 0"
+			return nil, "failed to factor a special fibre"
 		}
-		e[i] = v
-	}
-	radicand, err := polyOverFieldToRationalFuncExact(p.radicand)
-	if err != nil || radicand == nil {
-		return nil, "the radicand could not be converted"
-	}
-	a0, ok := thetaValueAtZero(radicand, p.theta)
-	if !ok {
-		return nil, "the radicand could not be evaluated at θ = 0"
-	}
-	zero, why := p.fibrePlaces(a0, e, 1, MixedPlaceGroup{Prime: thetaPower(p.theta, 1)}, "θ = 0", a0.IsZero())
-	if why != "" {
-		return nil, why
-	}
-
-	g := gcdInt(p.n, p.radDeg)
-	if g != 1 && g != p.n {
-		return nil, "the places over θ = ∞ are partially ramified"
-	}
-	eInf := make([]*polynomial.RationalFunc, p.n)
-	for i, c := range comps {
-		// κ_i = i·deg a/n when n | deg a: the coefficient of Y^i in the chart at infinity.
-		v, ok := thetaValueAtInfinity(c, p.theta, p.kappa[i])
+		series, ok := f.expand(u, 0)
 		if !ok {
-			return nil, "the reduced integrand has a pole over θ = ∞"
+			return nil, "failed to expand at a special fibre"
 		}
-		eInf[i] = v
-	}
-	lc := p.radicand.LeadingCoeff().Simplify()
-	inf, why := p.fibrePlaces(lc, eInf, -1, MixedPlaceGroup{AtInfinity: true}, "θ = ∞", g == 1)
-	if why != "" {
-		return nil, why
-	}
-	return append(zero, inf...), ""
-}
-
-// fibrePlaces resolves one special fibre: Z^n = s in the fibre's coordinate, f = Σ e_i·Z^i there.
-func (p *mixedExpProblem) fibrePlaces(s *polynomial.RationalFunc, e []*polynomial.RationalFunc, eps int,
-	whole MixedPlaceGroup, where string, ramified bool) ([]mixedExpSpecialPlace, string) {
-	if ramified {
-		return []mixedExpSpecialPlace{{group: whole, ram: p.n, degree: 1, eps: eps, value: e[0], where: where}}, ""
-	}
-	if s == nil || s.IsZero() {
-		return nil, "the fibre over " + where + " has no constant"
-	}
-	if p.n == 2 {
-		if b, ok := sqrtInLowerField(s); ok && !b.IsZero() {
-			y := polynomial.NewPolyOverFieldMonomial(p.ext.ExtVar, polynomial.NewRationalOne(), 1)
-			plus, minus := whole, whole
-			plus.Factor = y.Sub(polynomial.NewPolyOverFieldConst(b))
-			minus.Factor = y.Add(polynomial.NewPolyOverFieldConst(b))
-			return []mixedExpSpecialPlace{
-				{group: plus, ram: 1, degree: 1, eps: eps, value: e[0].Add(e[1].Mul(b)).Simplify(), where: where + ", sheet +"},
-				{group: minus, ram: 1, degree: 1, eps: eps, value: e[0].Sub(e[1].Mul(b)).Simplify(), where: where + ", sheet −"},
-			}, ""
+		for j, place := range f.places {
+			group := MixedPlaceGroup{AtInfinity: !zero}
+			where := "θ = ∞"
+			if zero {
+				group.Prime, where = thetaPower(p.theta, 1), "θ = 0"
+			}
+			if len(f.places) > 1 {
+				group.Factor = mrAsPolynomial(f.coordinates(place.mod, 0), p.ext.ExtVar)
+				where += fmt.Sprintf(", factor %d", j+1)
+			}
+			if series.highest(place, 0) > 0 {
+				return nil, "the reduced integrand has a pole over " + where
+			}
+			v := mxMod(series[0], place.mod)
+			// b^n = a0 = c h^l. Over the algebraic constants the
+			// irreducible factors are b^(n/l)−hω. Trace kills all
+			// powers except multiples of n/l. The retained ω powers
+			// already have degree below that of its minimal polynomial.
+			var trace mxPoly
+			for i := 0; i < len(v); i += f.geometricDegree {
+				j := i / f.geometricDegree
+				trace = mxAdd(trace, mxMonomial(mxAt(v, i).Mul(powRationalFunc(f.scale, j)), j))
+			}
+			out = append(out, mixedExpSpecialPlace{group: group, ram: f.r, degree: mxDeg(place.mod) / f.r, eps: -f.sign, value: trace, where: where})
 		}
 	}
-	if !p.radicalIrreducibleOverConstants(s) {
-		return nil, "the places over " + where + " are not certified: Z^n − s is not certified irreducible over C̄k (CLAUDE.md §7)"
-	}
-	for i := 1; i < p.n; i++ {
-		if !e[i].IsZero() {
-			return nil, "the value over " + where + " lies in a proper extension of k (CLAUDE.md §7: Def 2.21 then needs an integration in k̄)"
-		}
-	}
-	return []mixedExpSpecialPlace{{group: whole, ram: 1, degree: p.n, eps: eps, value: e[0], where: where}}, ""
-}
-
-// radicalIrreducibleOverConstants certifies that Z^n − s is irreducible over C̄(x): the numerator or
-// the denominator of s ∈ Q(x) has a squarefree layer of multiplicity prime to n, so s is not a
-// constant times a p-th power for any prime p | n, nor a constant times a square when 4 | n
-// (Capelli; Lang, Algebra, Ch. VI §9 Thm 9.1, p.297).
-func (p *mixedExpProblem) radicalIrreducibleOverConstants(s *polynomial.RationalFunc) bool {
-	s = s.Simplify()
-	for _, part := range []*polynomial.PolyMV{s.Num, s.Den} {
-		poly, err := polynomial.PolyMVToPolyOverFieldSafe(part, p.x)
-		if err != nil || poly == nil || poly.Degree() < 1 {
-			continue
-		}
-		layers, err := polynomial.Squarefree(poly)
-		if err == nil && radicandHasCoprimeLayer(layers, p.n) {
-			return true
-		}
-	}
-	return false
+	return out, ""
 }
 
 // inBaseField reports that r involves neither θ nor y.
@@ -246,6 +200,25 @@ func (p *mixedExpProblem) logDerivativeCoefficient(R *polynomial.RationalFunc) (
 	return nil, mixedExpCoefficientUndefined
 }
 
+// Subtract the constant coordinate at the reference place. This
+// is a constant linear combination of its conjugate values with
+// weights summing to one (invert the Vandermonde matrix). Higher
+// coordinates are differences with weights summing to zero. If all
+// higher η' coefficients vanish, the reference and all its conjugates
+// have the same coefficient, including before taking geometric trace.
+func (p *mixedExpProblem) forcedCoefficient(pl, ref mixedExpSpecialPlace) (*big.Rat, mixedExpCoefficientStatus) {
+	for i := 1; i < len(pl.value); i++ {
+		c, status := p.logDerivativeCoefficient(mxAt(pl.value, i))
+		if status != mixedExpCoefficientDefined {
+			return nil, status
+		}
+		if c.Sign() != 0 {
+			return nil, mixedExpCoefficientDeclined
+		}
+	}
+	return p.logDerivativeCoefficient(mxAt(pl.value, 0).Sub(mxAt(ref.value, 0)).Simplify())
+}
+
 // mixedExpLogPartOutcome is the outcome of the residue-divisor stage.
 type mixedExpLogPartOutcome struct {
 	// Result is the elementary integral of the reduced integrand: log terms of the divisor step and
@@ -258,9 +231,13 @@ type mixedExpLogPartOutcome struct {
 // residueDivisorStage runs Props 2.22–2.24 on the reduced integrand fr. basis is the caller's
 // integral basis (only its extension is used). ok = false is a decline.
 func (p *mixedExpProblem) residueDivisorStage(fr *AlgebraicFunction, basis *IntegralBasis) (*mixedExpLogPartOutcome, bool) {
-	if !squarefreeInMainVar(p.radicand) {
-		return nil, false
-	}
+	return p.residueDivisorStageOf(fr, basis, true)
+}
+
+// residueDivisorStageOf is residueDivisorStage; algebraicResidues = false leaves out the step for
+// algebraic residues at the normal places (algebraicResidueStage), which calls back here for the
+// remainder it has freed of them.
+func (p *mixedExpProblem) residueDivisorStageOf(fr *AlgebraicFunction, basis *IntegralBasis, algebraicResidues bool) (*mixedExpLogPartOutcome, bool) {
 	comps, why := p.components(fr)
 	if comps == nil || why != "" || !p.componentsNormal(comps) {
 		return nil, false
@@ -290,22 +267,22 @@ func (p *mixedExpProblem) residueDivisorStage(fr *AlgebraicFunction, basis *Inte
 			if cert, _ := certifyMixedResultantCriterion(fr, T, p.D, p.field); cert != nil {
 				return prove("normal residue", cert.Description+": "+cert.Proof, "Bronstein 1990, Props 2.6 and 2.9, pp.136 and 138")
 			}
-			return nil, false
+			if !algebraicResidues {
+				return nil, false
+			}
+			return p.algebraicResidueStage(fr, basis, places, prove)
 		}
 		groups = append(groups, fin...)
 	}
 
-	// τ at the special places (Def 2.21, p.153), with τ = 0 at the reference place.
-	ref := places[0]
-	for _, pl := range places[1:] {
-		diff := pl.value.Sub(ref.value).Simplify()
-		c, status := p.logDerivativeCoefficient(diff)
+	// Equation (E₄) implies all conjugate differences have the
+	// indicated decomposition. Test their coordinates, including
+	// those at the reference place.
+	for _, pl := range places {
+		c, status := p.forcedCoefficient(pl, places[0])
 		switch status {
 		case mixedExpCoefficientUndefined:
-			return prove("special residue",
-				fmt.Sprintf("the values of the reduced integrand at the special places (%s) and (%s) differ by %v, which is not c·η' + Σ c_i·δ_i'/δ_i for any constant c, so τ_p is undefined",
-					pl.where, ref.where, diff),
-				"Bronstein 1990, Lemma 2.20 and Def 2.21 (p.153), Prop 2.22 (p.154)")
+			return prove("special residue", fmt.Sprintf("the conjugate values over %s and %s require a coefficient that is not c·η' plus logarithmic derivatives, so (E₄) has no solution", pl.where, places[0].where), "Bronstein 1990, Lemma 2.20 and Def 2.21 (p.153), Prop 2.22 (p.154)")
 		case mixedExpCoefficientDeclined:
 			return nil, false
 		}
@@ -346,7 +323,7 @@ func (p *mixedExpProblem) residueDivisorStage(fr *AlgebraicFunction, basis *Inte
 		switch tor.Status {
 		case MixedTorsionInfinite:
 			return prove("log part",
-				fmt.Sprintf("every τ_p is rational, so D = %s; no positive multiple of D is principal: %s", described, tor.Reason),
+				fmt.Sprintf("an elementary solution requires the rational residue divisor D = %s; no positive multiple of D is principal: %s", described, tor.Reason),
 				"Bronstein 1990, Prop 2.24, pp.154–155 (Props 1.16–1.17, pp.129–130)")
 		case MixedTorsionFinite:
 		default:
@@ -384,7 +361,7 @@ func (p *mixedExpProblem) residueDivisorStage(fr *AlgebraicFunction, basis *Inte
 			return nil, false
 		}
 		return prove("remainder",
-			fmt.Sprintf("the reduced integrand has residue divisor D = %s, and after removing its logarithm the remainder %v is not in k = Q(%s)",
+			fmt.Sprintf("an elementary solution requires D = %s, but after removing its logarithm the remainder %v is not in k = Q(%s)",
 				described, rest, p.x),
 			"Bronstein 1990, Lemmas 1.8 and 2.7 (pp.123, 138), Props 2.22 and 2.24 (pp.154–155)")
 	}
@@ -411,10 +388,71 @@ func (p *mixedExpProblem) residueDivisorStage(fr *AlgebraicFunction, basis *Inte
 	return &mixedExpLogPartOutcome{Result: out}, true
 }
 
-// residuesVanish re-derives, for the remainder left after the logarithm of the torsion generator W
-// was removed, that every τ_p is zero: no residue at a normal place and no multiple of η' between
-// the special places. That holds exactly when div(W) = N·D on the places the stage accounted for,
-// so the "remainder" proof does not rest on the generator alone. Anything undecided is false.
+// algebraicResidueStage is the stage for a reduced integrand with an algebraic residue at a normal
+// place: the conjugate sums of mixed_log_part_algebraic.go, then the rational stage on the rest
+// (Ferratica-klnpt).
+//
+// A logarithmic derivative is integral at the special places and has simple poles at the normal
+// ones (Lemma 2.20, p.153), so the rest is again reduced. The τ_p at the special places are
+// rational whenever they are defined: forcedCoefficient solves for them over Q(x).
+func (p *mixedExpProblem) algebraicResidueStage(
+	fr *AlgebraicFunction,
+	basis *IntegralBasis,
+	places []mixedExpSpecialPlace,
+	prove func(step, reason, theorem string) (*mixedExpLogPartOutcome, bool),
+) (*mixedExpLogPartOutcome, bool) {
+	setting := mixedOrbitSetting{
+		equation: "(E₄)",
+		theorem:  "Bronstein 1990, Props 2.6 and 2.24, pp.136 and 154–155 (Props 1.16–1.17, pp.129–130)",
+	}
+	for _, pl := range places {
+		c, status := p.forcedCoefficient(pl, places[0])
+		switch status {
+		case mixedExpCoefficientUndefined:
+			return prove("special residue", fmt.Sprintf("the conjugate values over %s and %s require a coefficient that is not c·η' plus logarithmic derivatives, so (E₄) has no solution", pl.where, places[0].where), "Bronstein 1990, Lemma 2.20 and Def 2.21 (p.153), Prop 2.22 (p.154)")
+		case mixedExpCoefficientDeclined:
+			return nil, false
+		}
+		if c.Sign() != 0 {
+			setting.rationalElsewhere = true
+		}
+	}
+	logs, ok := mixedAlgebraicResidueLogs(fr, basis, p.D, p.field, setting)
+	if !ok {
+		return nil, false
+	}
+	if logs.proof != nil {
+		return prove(logs.proof.Step, logs.proof.Reason, logs.proof.Theorem)
+	}
+	// The derivative of the sums was computed by a trace; check it with the verifier's own
+	// differentiation before anything is concluded about the rest.
+	if !verifyIntegrationResultExactly(logs.deriv, &IntegrationResult{IsElementary: true, LogTerms: logs.terms}, basis, p.D, p.field) {
+		return nil, false
+	}
+	rest := fr.Add(logs.deriv.Scale(polynomial.NewRationalFuncFromInt(-1)))
+	if rest == nil || rest.Rep == nil {
+		return nil, false
+	}
+	sub, ok := p.residueDivisorStageOf(rest, basis, false)
+	if !ok || sub == nil {
+		return nil, false
+	}
+	if sub.Proof != nil {
+		return prove(sub.Proof.Step,
+			fmt.Sprintf("the algebraic residues are those of verified conjugate sums of logarithms (%s), so the integral is elementary iff the integral of the rest is; for the rest: %s",
+				strings.Join(logs.notes, "; "), sub.Proof.Reason),
+			"Bronstein 1990, Props 2.4 and 2.24, pp.135 and 154–155; "+sub.Proof.Theorem)
+	}
+	if sub.Result == nil {
+		return nil, false
+	}
+	sub.Result.LogTerms = append(append([]LogTerm(nil), logs.terms...), sub.Result.LogTerms...)
+	return sub, true
+}
+
+// residuesVanish rechecks that the normal residues and all forced
+// special coefficients of the remainder vanish. It is used only as
+// a consistency check before a remainder obstruction.
 func (p *mixedExpProblem) residuesVanish(rest *AlgebraicFunction, basis *IntegralBasis) bool {
 	comps, why := p.components(rest)
 	if comps == nil || why != "" || !p.componentsNormal(comps) {
@@ -424,8 +462,8 @@ func (p *mixedExpProblem) residuesVanish(rest *AlgebraicFunction, basis *Integra
 	if why != "" || len(places) < 2 {
 		return false
 	}
-	for _, pl := range places[1:] {
-		c, status := p.logDerivativeCoefficient(pl.value.Sub(places[0].value).Simplify())
+	for _, pl := range places {
+		c, status := p.forcedCoefficient(pl, places[0])
 		if status != mixedExpCoefficientDefined || c.Sign() != 0 {
 			return false
 		}

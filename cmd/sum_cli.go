@@ -54,6 +54,9 @@ func runSum(cmd *cobra.Command, args []string, out *algebraJSON) error {
 	if err != nil {
 		return err
 	}
+	if rep.Conditions, err = polynomial.OpenConditions(rep.Conditions); err != nil {
+		return err
+	}
 	out.Result, out.Convergence = rep.Result, rep.Convergence
 	var note string
 	if len(rep.Conditions) > 0 {

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"slices"
 	"sort"
 	"strings"
 
@@ -173,6 +174,10 @@ type DiffResult struct {
 	Text string
 	// Matrix holds the entries when the input is a matrix: a list of lists of equal length.
 	Matrix [][]string
+	// Excluded names the points where the function is defined and Text says nothing about its
+	// derivative, as equations ("x = 3"): those where two cases of a function by cases meet and the
+	// function is not differentiable, or was not shown to be. See piecewise_diff.go.
+	Excluded []string
 }
 
 // DiffPartialString differentiates expr with respect to each of variables in turn. A list is
@@ -195,19 +200,20 @@ func DiffPartialString(expr string, variables []string) (DiffResult, error) {
 	sort.Strings(variables)
 	list, isList := parsed.(*ast.CallExpr)
 	if !isList || !ast.IsListCall(list) {
-		text, err := diffEntry(parsed, variables)
-		return DiffResult{Text: text}, err
+		text, excluded, err := diffEntry(parsed, variables)
+		return DiffResult{Text: text, Excluded: excluded}, err
 	}
-	text, err := diffListText(list, variables)
+	var excluded []string
+	text, err := diffListText(list, variables, &excluded)
 	if err != nil {
 		return DiffResult{}, err
 	}
-	out := DiffResult{Text: text}
+	out := DiffResult{Text: text, Excluded: excluded}
 	if rows, ok := diffMatrixRows(list); ok {
 		out.Matrix = make([][]string, len(rows))
 		for i, row := range rows {
 			for _, entry := range row {
-				t, err := diffEntry(entry, variables)
+				t, _, err := diffEntry(entry, variables)
 				if err != nil {
 					return DiffResult{}, err
 				}
@@ -218,14 +224,21 @@ func DiffPartialString(expr string, variables []string) (DiffResult, error) {
 	return out, nil
 }
 
-func diffListText(list *ast.CallExpr, variables []string) (string, error) {
+// diffListText also collects the excluded points of the entries, each once.
+func diffListText(list *ast.CallExpr, variables []string, excluded *[]string) (string, error) {
 	entries := make([]string, len(list.Args))
 	for i, a := range list.Args {
 		var err error
 		if inner, ok := a.(*ast.CallExpr); ok && ast.IsListCall(inner) {
-			entries[i], err = diffListText(inner, variables)
+			entries[i], err = diffListText(inner, variables, excluded)
 		} else {
-			entries[i], err = diffEntry(a, variables)
+			var points []string
+			entries[i], points, err = diffEntry(a, variables)
+			for _, p := range points {
+				if !slices.Contains(*excluded, p) {
+					*excluded = append(*excluded, p)
+				}
+			}
 		}
 		if err != nil {
 			return "", err
@@ -285,7 +298,25 @@ func diffHoldsList(e ast.Expr) bool {
 	return found
 }
 
-func diffEntry(e ast.Expr, variables []string) (string, error) {
+// diffEntry is the derivative of one expression, and the points it leaves out (DiffResult.Excluded).
+// max and min have no rule of their own: they are differentiated by cases once the rules have
+// declined them.
+func diffEntry(e ast.Expr, variables []string) (text string, excluded []string, err error) {
+	if holdsCases(e) {
+		return diffByCases(e, variables)
+	}
+	text, err = diffEntryByRules(e, variables)
+	if err != nil {
+		if cases, ok := stepsAsCases(e, "max", "min"); ok {
+			if byCases, points, casesErr := diffByCases(cases, variables); casesErr == nil {
+				return byCases, points, nil
+			}
+		}
+	}
+	return text, nil, err
+}
+
+func diffEntryByRules(e ast.Expr, variables []string) (string, error) {
 	if len(variables) == 1 && !diffNeedsCollector(e) && !diffHoldsList(e) {
 		text, err := diffExprText(e, variables[0])
 		switch {

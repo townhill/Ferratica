@@ -724,6 +724,41 @@ Nothing is solved numerically here. For one numeric solution, use `nsolve --vars
 
 Without `--vars`, `solve` takes one equation and one unknown and prints what it always printed.
 
+### Assumptions
+
+`--assume` says something about the symbols, and may be repeated. The flag is accepted by `simplify`, `trigsimp`, `integrate`, `defint`, `multint`, `limit`, `sum`, `series`, `solve`, `dsolve`, `diff`, `laplace` and `ilaplace`.
+
+```console
+$ ./ferratica simplify "sqrt(a^2*b^4)" --assume "a < 0" --assume "b > 0"
+-b^2*a
+$ ./ferratica defint "sin(n*x)^2" x 0 pi --assume "n integer" --assume "n != 0"
+(1/2)*pi
+$ ./ferratica limit "exp(-a*x)" x oo --assume "a > 0"
+0
+```
+
+| Write | Meaning |
+|---|---|
+| `x real`, `n integer` | The symbol is real, or an integer |
+| `x positive`, `negative`, `nonnegative`, `nonpositive`, `nonzero`, `unit_interval` | The sign, in words; `unit_interval` is `-1 <= x <= 1` |
+| `x > 0`, `a > 2*b`, `m != n` | Two expressions compared with `<`, `<=`, `>`, `>=` or `!=` |
+| `0 < x < 1` | A chain of comparisons |
+| `x = y + 1` | An equation. A symbol that it determines is replaced by its value |
+
+Without an assumption, a symbol in `simplify` is any complex number. A comparison with `<`, `<=`, `>` or `>=` makes its symbols real; `!=` and `=` do not. An assumption about a constant such as `pi`, a word that is not in the table, and assumptions that are found to contradict each other are errors.
+
+An answer holds at every point that the assumptions allow, and an expression that nothing can be said about is returned as it is. What each command does:
+
+- `simplify` and `trigsimp` use the assumptions for `abs`, `sgn`, roots, logarithms, powers and multiples of `pi`.
+- `defint` and `multint` use them for the signs of the other symbols and for integers, and `sum` for its conditions. A condition that follows from the assumptions is not repeated.
+- `limit` uses them for the signs that decide the limit.
+- `dsolve` uses them to choose between exponentials and `sin` and `cos`; with `--vars` only the values of equations are used.
+- `integrate`, `series`, `solve`, `diff`, `laplace` and `ilaplace` simplify the input or the result under them.
+
+The variable of an integral, a sum, a limit, a series or a transform is bound in the problem, so an assumption about it is not used there. `solve` does not use an assumption about its unknown either: `x^2 = 4` with `x > 0` still has two solutions. `diff` does use what is assumed about its variable: the derivative of `abs(x)` is `1` for `x > 0`.
+
+With `--output json`, `assumptions` lists the assumptions as they were read, such as `["a > 0", "n integer"]`. It is absent when there are none.
+
 ### LaTeX in JSON output
 
 With `--output json`, the algebra subcommands also give their results as LaTeX, so that a frontend can show the formula without typesetting the text itself. A frontend should render the LaTeX it is given and fall back to the text field only when the LaTeX field is absent.
@@ -806,6 +841,8 @@ $ ./ferratica factor "12*k^3-5*k^2-6*k-1" --output json
 |---|---|
 | Exponential and logarithm | `exp`, `log` or `ln` (natural logarithm) |
 | Roots and absolute value | `sqrt`, `cbrt`, `abs` |
+| Functions with a step | `sign`, `floor`, `ceiling`, `max`, `min`, `heaviside` |
+| Functions by cases | `piecewise(x^2, x<0, x)`: `x^2` where `x<0`, and `x` elsewhere |
 | Trigonometric | `sin` `cos` `tan` `sec` `csc` `cot` |
 | Inverse trigonometric | `asin` `acos` `atan` ..., or `arcsin` `arccos` `arctan` ... |
 | Hyperbolic and inverse | `sinh` `cosh` `tanh` `sech` `csch` `coth`, `asinh` `acosh` `atanh` ..., or `arcsinh` ... |
@@ -1017,6 +1054,19 @@ $ ferratica limit "1/(x+2)" x -- -2 --direction left
 ```
 
 With `--output json`, only directed requests include `direction` (`"left"` or `"right"`). When a two-sided result is `undefined`, Ferratica adds both one-sided values if available, such as `"left":"-1","right":"1"` for the first example. An undecided limit returns `unsupported` with a reason. Roots, logarithms and fractional powers use principal complex values, so even from the left `sqrt(x)` tends to zero at zero.
+
+The rules cover quotients, products and differences with square roots, cube roots and rational powers of polynomials, at a point and at `oo` and `-oo`, and at infinity the absolute value of whatever has a limit there:
+
+```console
+$ ferratica limit "sqrt(x^2+1)/x" x -- -oo
+-1
+$ ferratica limit "sqrt(x^2+x)-x" x oo
+1/2
+$ ferratica limit "abs((2+k)*(-1+x)/(1+k))" k oo
+abs(x - 1)
+```
+
+`--time-limit` stops a computation that has not finished (20s unless given; 0 means no limit). The computation also stops when it has taken 2 GiB of memory. Either way the limit is `unsupported`, which says nothing about it. So is a limit that was found only under a condition on a symbol (`sqrt(a*x^2+1)/x` at `oo` needs `a != 0`; the reason names the condition), and one where the function is unbounded and not real (`sqrt(x)` at `-oo`).
 
 **Sums.** `sum` takes the summand, the index, and the two limits, both inclusive. The upper limit may be `oo`. The summand is a sum of *hypergeometric terms* in the index: rational functions, powers such as `r^k` or `3^(-k)` with a numeric or symbolic base, `factorial(a*k + b)` and `binomial(a*k + b, c*k + d)`, and products of these. Write `factorial(k)`, not `k!`.
 

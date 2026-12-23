@@ -165,9 +165,6 @@ func (f *mrFibre) principalParts(F, G mrElem, A int) ([]mrGenerator, string) {
 			}
 			gens = next
 		}
-		if len(gens) > mixedRischMaxGenerators {
-			return nil, "the family in system (S) exceeds the free-constant budget"
-		}
 	}
 	out := make([]mrGenerator, len(gens))
 	for k, gen := range gens {

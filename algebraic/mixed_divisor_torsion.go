@@ -14,7 +14,7 @@
 //   - For squarefree radical curves use the Jacobian orders of two
 //     good reductions (mixed_jacobian_order.go). If the point count or
 //     specialization is unavailable, or the radicand has repeated roots,
-//     keep the positive-only search. Exhaustion proves nothing.
+//     use the normalization and the streamed closed-point enumeration.
 //
 // THE ELLIPTIC ROUTE (Silverman, The Arithmetic of Elliptic Curves, 2nd ed.):
 //
@@ -52,9 +52,8 @@ import (
 	"ferratica/polynomial"
 )
 
-// MixedTorsionSearchBound caps the positive-only search for a principal multiple outside the
-// good-reduction routes. CLAUDE.md §7 override: a budget, not a bound on torsion orders; exhausting it is
-// an undecided verdict.
+// Deprecated: MixedTorsionSearchBound is retained for source compatibility.
+// DecideTorsion uses certified orders and no longer imposes a search limit.
 const MixedTorsionSearchBound = 12
 
 // MixedTorsionStatus is the outcome of DecideTorsion.
@@ -112,7 +111,9 @@ func (c *MixedRadicalCurve) DecideTorsion(groups []MixedPlaceGroup) (*MixedTorsi
 	case MixedPrincipalityUndecided:
 		return &MixedTorsionResult{Status: MixedTorsionUndecided, Reason: first.Reason}, nil
 	}
-	if c.genus == 1 && c.n == 2 && c.delta == 3 {
+	// The elliptic route computes with the coordinates of the points in Q(params); over a number
+	// field of constants the Jacobian routes below decide instead.
+	if c.F == nil && c.genus == 1 && c.n == 2 && c.delta == 3 {
 		res, decided, err := c.ellipticTorsion(D)
 		if err != nil {
 			return nil, err
@@ -127,27 +128,7 @@ func (c *MixedRadicalCurve) DecideTorsion(groups []MixedPlaceGroup) (*MixedTorsi
 	if res, decided, err := c.fibreTorsion(D); decided || err != nil {
 		return res, err
 	}
-	return c.searchPrincipalMultiple(D, 2, MixedTorsionSearchBound)
-}
-
-func (c *MixedRadicalCurve) searchPrincipalMultiple(D *mxDivisor, from, to int) (*MixedTorsionResult, error) {
-	for k := from; k <= to; k++ {
-		res, err := c.decidePrincipalResolved(D.scaled(k))
-		if err != nil {
-			return nil, err
-		}
-		switch res.Status {
-		case MixedPrincipal:
-			return &MixedTorsionResult{Status: MixedTorsionFinite, Order: k, Generator: res.Generator,
-				Reason: fmt.Sprintf("%d·D is principal and no smaller positive multiple is", k)}, nil
-		case MixedPrincipalityUndecided:
-			return &MixedTorsionResult{Status: MixedTorsionUndecided,
-				Reason: fmt.Sprintf("principality of %d·D undecided: %s", k, res.Reason)}, nil
-		}
-	}
-	return &MixedTorsionResult{Status: MixedTorsionUndecided,
-		Reason: fmt.Sprintf("no multiple k·D with k <= %d is principal; search budget exhausted "+
-			"(CLAUDE.md §7), not a proof of infinite order", to)}, nil
+	return c.normalizedTorsion(D)
 }
 
 // mxECPoint is a point of Y^2 = X^3 + A·X + B over k, or O.
@@ -388,7 +369,7 @@ func mxIsPrime(p int64) bool {
 	if p < 2 {
 		return false
 	}
-	for d := int64(2); d*d <= p; d++ {
+	for d := int64(2); d <= p/d; d++ {
 		if p%d == 0 {
 			return false
 		}
@@ -488,8 +469,8 @@ func (c *MixedRadicalCurve) fibreTorsion(D *mxDivisor) (*MixedTorsionResult, boo
 			if g.kind != mxUnramified || mxDeg(g.P) != 1 {
 				return nil, false, nil
 			}
-			value := mxMod(c.g, g.P)
-			if mxDeg(value) != 0 || !mxIsZero(mxMod(mxSub(c.g, value), mxPow(g.P, c.delta))) {
+			value := c.F.mod(c.g, g.P)
+			if mxDeg(value) != 0 || !mxIsZero(c.F.mod(mxSub(c.g, value), c.F.pow(g.P, c.delta))) {
 				return nil, false, nil
 			}
 			support = true

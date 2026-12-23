@@ -56,6 +56,12 @@ pole or another non-integrable singularity that no sample hits, such as 1/x on -
 on 0..2, or an integrand that oscillates too fast). An integrable singularity inside the
 interval should be made a bound: integrate the two parts and add them.
 
+A function by cases, piecewise(value, condition, ..., otherwise), is integrated in one variable over
+each part of the interval on which one case holds, and the parts are added; "error_estimate" and
+"evaluations" are the sums, and "method" names the methods of the parts, joined by " + ". So are max,
+min and heaviside. When the points where the case changes are not found exactly, and in several
+variables, the halving closes in on them. Declined: an interval on part of which no case applies.
+
 Infinite bounds and several variables. Each integral is taken over (0, 1) after a change of
 variable, which carries an infinite range to a finite one and makes a square root at a finite bound
 smooth. The panels are halved as above, with the 21-point Kronrod and the 10-point Gauss rule. In

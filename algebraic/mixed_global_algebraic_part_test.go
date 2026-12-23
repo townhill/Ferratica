@@ -431,3 +431,13 @@ func TestGlobalAlgebraicPartTowerAndParameter(t *testing.T) {
 		}
 	})
 }
+
+func TestMixedGlobalJointRamification(t *testing.T) {
+	s := newMRTestSetting(t, true, 6, func(x, th *polynomial.RationalFunc) *polynomial.RationalFunc {
+		return powRationalFunc(th, 2).Mul(powRationalFunc(th.Add(x), 3))
+	})
+	got := SolveLogarithmicGlobalAlgebraicPart(s.deriv(s.y()), s.D, s.field)
+	if got.Status != GlobalAlgebraicPartSolved || !got.Result.VerifiedExactly {
+		t.Fatalf("joint orders 2 and 3: %+v", got)
+	}
+}

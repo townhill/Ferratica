@@ -438,6 +438,9 @@ func solveSystemOp(cmd *cobra.Command, args []string, out *algebraJSON) error {
 		out.Result = affineText(res.Particular, res.Basis, res.Constants)
 		out.Text = vectorText(res.Variables) + " = " + out.Result
 	}
+	if res.Conditions, err = polynomial.OpenConditions(res.Conditions); err != nil {
+		return err
+	}
 	setConditions(out, res.Conditions)
 	return nil
 }

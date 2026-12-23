@@ -116,7 +116,32 @@ func dsolveReportFields(report string) map[string]string {
 // A linear equation takes any number of conditions (dsolveApplyLinearConditions): fewer than
 // the order leave some constants in the answer, redundant ones are accepted when consistent, and
 // inconsistent ones are an error.
+//
+// The assumptions in force about the function and its variable are set aside. The others give values
+// to symbols and decide whether characteristic roots are real; what follows from them is left out of
+// ValidWhere.
 func DSolveExplicitString(ode, dependent, variable string, conditions []ODECondition) (*DSolveSolution, error) {
+	if !anyAssumptionInForce() {
+		return dsolveExplicitString(ode, dependent, variable, conditions)
+	}
+	var out *DSolveSolution
+	var err error
+	withoutAssumptions([]string{strings.TrimSpace(dependent), strings.TrimSpace(variable)}, func() {
+		given := make([]ODECondition, len(conditions))
+		for i, c := range conditions {
+			given[i] = ODECondition{c.Order, assumedValuesInText(c.Point), assumedValuesInText(c.Value)}
+		}
+		if out, err = dsolveExplicitString(assumedValuesInText(ode), dependent, variable, given); err != nil {
+			return
+		}
+		if out.ValidWhere, err = OpenConditions(out.ValidWhere); err != nil {
+			out = nil
+		}
+	})
+	return out, err
+}
+
+func dsolveExplicitString(ode, dependent, variable string, conditions []ODECondition) (*DSolveSolution, error) {
 	variable = normalizeStandaloneVariable(variable, "x")
 	residual, depName, err := dsolveResidual(ode, dependent, variable)
 	if err != nil {
@@ -846,6 +871,11 @@ func dsolveGenericBindings(variable string, texts ...string) map[string]complex1
 	point := map[string]complex128{}
 	for i, s := range sorted {
 		point[s] = generic[i%len(generic)] * complex(float64(1+i/len(generic)), 0)
+	}
+	for s, x := range assumptionSample() {
+		if names[s] {
+			point[s] = complex(x, 0)
+		}
 	}
 	return point
 }

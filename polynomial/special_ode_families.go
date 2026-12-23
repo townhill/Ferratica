@@ -243,8 +243,14 @@ func dsolveFormatSymbolicConstantCoefficient(ctx dsolveContext, al specialODEAlg
 	case al.Zero(t1):
 		// y'' + k y = 0 with k = a0/a2: cos(sqrt(k) x), sin(sqrt(k) x), valid for every complex k != 0.
 		k := al.S("(" + t0 + ")/(" + t2 + ")")
-		w := "sqrt(" + k + ")"
-		basis = []string{"cos(" + w + "*" + v + ")", "sin(" + w + "*" + v + ")"}
+		if assumedSign(k) == dfNeg {
+			// k < 0 under the assumptions: exp(+-sqrt(-k) x) are real.
+			w := specialODEWrapFactor(RewriteUnderAssumptions("sqrt(" + al.S("-("+k+")") + ")"))
+			basis = []string{"exp(" + w + "*" + v + ")", "exp(-" + w + "*" + v + ")"}
+		} else {
+			w := specialODEWrapFactor(RewriteUnderAssumptions("sqrt(" + k + ")"))
+			basis = []string{"cos(" + w + "*" + v + ")", "sin(" + w + "*" + v + ")"}
+		}
 		condition = "a2 != 0 and a0 != 0"
 	default:
 		disc := al.S("(" + t1 + ")^2-4*(" + t2 + ")*(" + t0 + ")")
@@ -254,8 +260,13 @@ func dsolveFormatSymbolicConstantCoefficient(ctx dsolveContext, al specialODEAlg
 			e := dsolveExpRootExpr(r, v)
 			basis = []string{e, v + "*" + e}
 			condition = "a2 != 0"
+		} else if assumedSign(disc) == dfNeg {
+			// Complex roots under the assumptions: exp(alpha x) cos(beta x), exp(alpha x) sin(beta x).
+			carrier := dsolveExpRootExpr(al.S("-("+t1+")/(2*("+t2+"))"), v)
+			beta := specialODEWrapFactor(RewriteUnderAssumptions("sqrt(" + al.S("-("+disc+")") + ")/(" + den + ")"))
+			basis = []string{carrier + "*cos(" + beta + "*" + v + ")", carrier + "*sin(" + beta + "*" + v + ")"}
 		} else {
-			root := "sqrt(" + disc + ")"
+			root := RewriteUnderAssumptions("sqrt(" + disc + ")")
 			r1 := "(" + specialODENegText(t1) + " + " + root + ")/(" + den + ")"
 			r2 := "(" + specialODENegText(t1) + " - " + root + ")/(" + den + ")"
 			basis = []string{dsolveExpRootExpr(r1, v), dsolveExpRootExpr(r2, v)}

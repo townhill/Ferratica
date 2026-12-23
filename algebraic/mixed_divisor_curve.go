@@ -9,20 +9,19 @@
 // computation over k:
 //
 //   - irreducibility of y^n − g over k(θ): Capelli (Lang, Algebra, Ch.VI §9 Thm 9.1, p.297). We
-//     certify it when some squarefree factor of g has multiplicity j with gcd(j, n) = 1, or
-//     gcd(deg g, n) = 1: then g is neither a p-th power for a prime p | n nor in −4·k(θ)^4.
+//     certify it geometrically when the gcd of n with all branch orders is one. For each
+//     prime p | n some order is not divisible by p, even after extending constants.
 //   - the integral basis of k[θ] in K: y^i/d_i with d_i = Π_j p_j^⌊ij/n⌋ for g = c·Π_j p_j^j
-//     (Trager §2.5, p.255; multiplicities j < n, otherwise we decline), and the same formula in
+//     (Trager §2.5, p.255, after extracting the n-th powers from g), and the same formula in
 //     the chart s = 1/θ, Y = y·s^c at infinity;
 //   - places: over a prime P ∤ g the power basis is integral (disc(y^n − g) = ±n^n g^(n−1)), so
 //     Kummer's theorem (Stichtenoth Thm 3.3.7, p.86) puts the places over P in bijection with the
 //     irreducible factors of F mod P, all unramified. Over P | g with P^m ∥ g and gcd(m, n) = 1
 //     there is one totally ramified place per irreducible factor of P, and
 //     n·v_p(y) = e·v_P(g) gives v_p(y) = m (Stichtenoth Prop 3.7.3, proof of (b) Case 1, p.123;
-//     that step uses no roots of unity);
-//   - the genus, Stichtenoth Cor 3.7.4 (p.123) over the algebraic closure of k, where it applies
-//     because the hypothesis gcd(v_Q(u), n) = 1 is our irreducibility certificate, carried back
-//     by Thm 3.6.3 (p.114: a constant-field extension preserves the genus).
+//     that step uses no roots of unity). The remaining fibres use W in mixed_divisor_partial.go;
+//   - the genus by Riemann-Hurwitz over the algebraic closure of k, with tame ramification
+//     indices n/gcd(n,m) (Stichtenoth Prop 3.7.3). Extending constants preserves the genus.
 //
 // A place is never handled by factoring over k: a divisor is a list of place GROUPS [P, φ], P
 // squarefree in k[θ] and φ a monic factor of F mod P, standing for the sum of all places over P
@@ -37,8 +36,8 @@
 // hypothesis of Lemma 1.15. We certify it, without factoring, by Cor 3.7.4 for n = 2 (−1 ∈ k is
 // a primitive square root of unity), or by exhibiting a place of degree one (Stichtenoth
 // Cor 1.1.16, p.7: the full constant field embeds in every residue field, so a residue field
-// equal to k forces it to be k). When neither certificate is available a negative verdict is
-// returned as undecided, never as "not principal".
+// equal to k forces it to be k). For higher radicals, the joint gcd of the multiplicities
+// after splitting over the algebraic closure proves geometric integrality.
 package algebraic
 
 import (
@@ -69,7 +68,14 @@ const (
 )
 
 // MixedRadicalCurve is y^n = g(θ) over k = Q(params): K = k(θ, y), θ transcendental over k.
+//
+// F extends the constants to k_E = E(params), E a number field (mixed_divisor_field.go); nil is
+// k itself. The radicand always has its coefficients in Q(params), so the squarefree
+// decomposition, the denominators d_i, the genus and the charts are those of the curve over k
+// (a squarefree polynomial stays squarefree over a separable extension); only the divisors and
+// the functions carry coefficients in k_E.
 type MixedRadicalCurve struct {
+	F              *mxField
 	thetaVar, yVar string
 	n              int
 	g              mxPoly
@@ -92,6 +98,17 @@ type MixedRadicalCurve struct {
 // coefficients are rational functions of the parameters. It returns an error wrapping
 // ErrMixedDivisorUnsupported for a radicand outside the certified scope.
 func NewMixedRadicalCurve(n int, radicand *polynomial.RationalFunc, thetaVar, yVar string) (*MixedRadicalCurve, error) {
+	return newMixedRadicalCurveOver(nil, n, radicand, thetaVar, yVar)
+}
+
+// newMixedRadicalCurveOver is NewMixedRadicalCurve with the constants extended to the number
+// field F (nil: no extension). The radicand must not mention the generator of F.
+func newMixedRadicalCurveOver(F *mxField, n int, radicand *polynomial.RationalFunc, thetaVar, yVar string) (*MixedRadicalCurve, error) {
+	if F != nil {
+		if z := F.zVar(); z == thetaVar || z == yVar || mxRFContainsVar(radicand, z) {
+			return nil, fmt.Errorf("%w: the constant-field generator %q clashes with the curve", ErrMixedDivisorInvalid, z)
+		}
+	}
 	if n < 2 {
 		return nil, fmt.Errorf("%w: radical index %d < 2", ErrMixedDivisorInvalid, n)
 	}
@@ -101,7 +118,7 @@ func NewMixedRadicalCurve(n int, radicand *polynomial.RationalFunc, thetaVar, yV
 	if mxRFContainsVar(radicand, yVar) {
 		return nil, fmt.Errorf("%w: the radicand mentions %q", ErrMixedDivisorInvalid, yVar)
 	}
-	g, err := mxPolyFromRF(radicand, thetaVar)
+	g, err := F.polyFromRF(radicand, thetaVar)
 	if err != nil {
 		return nil, fmt.Errorf("%w: radicand: %v", ErrMixedDivisorInvalid, err)
 	}
@@ -109,30 +126,25 @@ func NewMixedRadicalCurve(n int, radicand *polynomial.RationalFunc, thetaVar, yV
 	if delta < 1 {
 		return nil, fmt.Errorf("%w: the radicand is constant in %q", ErrMixedDivisorInvalid, thetaVar)
 	}
-	c := &MixedRadicalCurve{thetaVar: thetaVar, yVar: yVar, n: n, g: g, delta: delta}
-	_, c.sqf = mxSquarefreeDecomposition(g)
-	certified := gcdInt(delta, n) == 1
+	c := &MixedRadicalCurve{F: F, thetaVar: thetaVar, yVar: yVar, n: n, g: g, delta: delta}
+	_, c.sqf = c.F.squarefreeDecomposition(g)
+	common := n
 	for j, p := range c.sqf {
-		if mxDeg(p) < 1 {
-			continue
-		}
-		if j+1 >= n {
-			return nil, fmt.Errorf("%w: the radicand has a factor of multiplicity %d >= n = %d "+
-				"(Trager §2.5 integral basis needs a reduced radical)", ErrMixedDivisorUnsupported, j+1, n)
-		}
-		if gcdInt(j+1, n) == 1 {
-			certified = true
+		if mxDeg(p) > 0 {
+			common = gcdInt(common, j+1)
 		}
 	}
-	if !certified {
-		return nil, fmt.Errorf("%w: y^%d - g is not certified irreducible (no multiplicity and not "+
-			"deg g prime to n; Lang VI §9 Thm 9.1)", ErrMixedDivisorUnsupported, n)
+	if common != 1 {
+		return nil, fmt.Errorf("%w: y^%d - g is not geometrically integral (common order divisor %d)", ErrMixedDivisorUnsupported, n, common)
 	}
+	// Extracting y = u Π p_j^floor(j/n) gives the reduced radical.
+	// Transporting its basis back gives exactly floor(i*j/n) below,
+	// including the unramified fibres at positive multiples of n.
 	c.d = make([]mxPoly, n)
 	for i := 0; i < n; i++ {
 		di := mxOne()
 		for j, p := range c.sqf {
-			di = mxMul(di, mxPow(p, i*(j+1)/n))
+			di = c.F.mul(di, c.F.pow(p, i*(j+1)/n))
 		}
 		c.d[i] = di
 	}
@@ -192,7 +204,8 @@ func (c *MixedRadicalCurve) certifyConstantField() {
 				return
 			}
 		}
-		c.regularReason = "no certificate that k is the full constant field of K"
+		c.regular = true
+		c.regularReason = "the branch orders together with n have gcd one, so the radical remains irreducible after extending constants"
 	}
 }
 
@@ -248,7 +261,10 @@ func (c *MixedRadicalCurve) Extension() *AlgebraicExtension { return c.ext }
 //     Y = y/θ^c (written with the curve's y variable) dividing Y^n − lc(g); nil means every
 //     place at infinity.
 //
-// A Factor is allowed only where the places are unramified.
+// At a partially ramified fibre, write m for the multiplicity, h=gcd(n,m).
+// A Factor uses W=y^(n/h)/P^(m/h) and divides W^h−g/P^m modulo P.
+// At infinity the same convention uses P=1/θ and Y=y/θ^c. At a totally
+// ramified prime the only valid description is the whole fibre.
 type MixedPlaceGroup struct {
 	AtInfinity bool
 	Prime      *polynomial.RationalFunc
@@ -262,7 +278,8 @@ type mxGroup struct {
 	infinite bool
 	P        mxPoly
 	kind     mxPlaceKind
-	m        int     // multiplicity of P in the radicand (totally ramified groups)
+	m        int     // multiplicity of P in the radicand
+	unit     mxPoly  // normalized radicand at a partially ramified prime
 	phi      mxYPoly // unramified: the factor, coefficients reduced mod P; nil = full fiber
 	T        mxYPoly // unramified: (F mod P)/φ, so T is a unit exactly on the group's places
 	coeff    int
@@ -321,15 +338,15 @@ func (c *MixedRadicalCurve) resolveDivisor(groups []MixedPlaceGroup) (*mxDivisor
 			infinite = append(infinite, grp)
 			continue
 		}
-		P, err := mxPolyFromRF(grp.Prime, c.thetaVar)
+		P, err := c.F.polyFromRF(grp.Prime, c.thetaVar)
 		if err != nil {
 			return nil, fmt.Errorf("%w: prime: %v", ErrMixedDivisorInvalid, err)
 		}
 		if mxDeg(P) < 1 {
 			return nil, fmt.Errorf("%w: prime %v is constant in %q", ErrMixedDivisorInvalid, grp.Prime, c.thetaVar)
 		}
-		P = mxMonic(P)
-		if !mxCoprime(P, mxDerivative(P)) {
+		P = c.F.monic(P)
+		if !c.F.coprime(P, mxDerivative(P)) {
 			return nil, fmt.Errorf("%w: prime %v is not squarefree", ErrMixedDivisorInvalid, grp.Prime)
 		}
 		placed := false
@@ -346,7 +363,7 @@ func (c *MixedRadicalCurve) resolveDivisor(groups []MixedPlaceGroup) (*mxDivisor
 	}
 	for i := range finite {
 		for j := i + 1; j < len(finite); j++ {
-			if !mxCoprime(finite[i].P, finite[j].P) {
+			if !c.F.coprime(finite[i].P, finite[j].P) {
 				return nil, fmt.Errorf("%w: the primes %v and %v share a factor; merge or split them",
 					ErrMixedDivisorInvalid, mxToRF(finite[i].P, c.thetaVar), mxToRF(finite[j].P, c.thetaVar))
 			}
@@ -377,26 +394,25 @@ func (c *MixedRadicalCurve) resolveDivisor(groups []MixedPlaceGroup) (*mxDivisor
 }
 
 func (c *MixedRadicalCurve) resolveFinitePrime(P mxPoly, groups []MixedPlaceGroup) ([]*mxGroup, error) {
-	shared := mxGCD(P, c.g)
+	shared := c.F.gcd(P, c.g)
 	if mxDeg(shared) == 0 {
-		return c.resolveUnramified(false, P, mxMod(c.g, P), groups)
+		return c.resolveUnramified(false, P, c.F.mod(c.g, P), groups)
 	}
 	if !mxEqual(shared, P) {
 		return nil, fmt.Errorf("%w: prime %v meets the branch locus only partly; split it",
 			ErrMixedDivisorInvalid, mxToRF(P, c.thetaVar))
 	}
-	m := mxMultiplicity(P, c.g)
+	m := c.F.multiplicity(P, c.g)
 	rest := c.g
 	for i := 0; i < m; i++ {
-		rest, _ = mxExactDiv(rest, P)
+		rest, _ = c.F.exactDiv(rest, P)
 	}
-	if !mxCoprime(rest, P) {
+	if !c.F.coprime(rest, P) {
 		return nil, fmt.Errorf("%w: the factors of prime %v have different multiplicities in g; split it",
 			ErrMixedDivisorInvalid, mxToRF(P, c.thetaVar))
 	}
 	if gcdInt(m, c.n) != 1 {
-		return nil, fmt.Errorf("%w: places over %v are partially ramified (multiplicity %d, n = %d)",
-			ErrMixedDivisorUnsupported, mxToRF(P, c.thetaVar), m, c.n)
+		return c.resolvePartial(false, P, m, rest, groups)
 	}
 	return c.resolveRamified(false, P, m, groups)
 }
@@ -412,8 +428,7 @@ func (c *MixedRadicalCurve) resolveInfinity(groups []MixedPlaceGroup) ([]*mxGrou
 	case mxTotallyRamified:
 		return c.resolveRamified(true, s, c.mInf, groups)
 	default:
-		return nil, fmt.Errorf("%w: the places at infinity are partially ramified (gcd(%d, %d) > 1)",
-			ErrMixedDivisorUnsupported, c.delta, c.n)
+		return c.resolvePartial(true, s, c.mInf, c.ghat, groups)
 	}
 }
 
@@ -449,7 +464,7 @@ func (c *MixedRadicalCurve) resolveUnramified(inf bool, P, gRed mxPoly, groups [
 		if err != nil {
 			return nil, err
 		}
-		T, rem, err := mxYDivMonic(fbar, phi, P)
+		T, rem, err := c.F.yDivMonic(fbar, phi, P)
 		if err != nil {
 			return nil, fmt.Errorf("%w: %v", ErrMixedDivisorInvalid, err)
 		}
@@ -458,7 +473,7 @@ func (c *MixedRadicalCurve) resolveUnramified(inf bool, P, gRed mxPoly, groups [
 		}
 		out = append(out, &mxGroup{infinite: inf, P: P, kind: mxUnramified, phi: phi, T: T,
 			coeff: grp.Coeff, degree: mxDeg(P) * mxYDeg(phi)})
-		product = mxYMulPlain(product, phi, P)
+		product = c.F.yMulPlain(product, phi, P)
 	}
 	if fullFiber {
 		if len(groups) > 1 {
@@ -466,7 +481,7 @@ func (c *MixedRadicalCurve) resolveUnramified(inf bool, P, gRed mxPoly, groups [
 		}
 		return out, nil
 	}
-	psi, rem, err := mxYDivMonic(fbar, mxYTrimmed(product), P)
+	psi, rem, err := c.F.yDivMonic(fbar, mxYTrimmed(product), P)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrMixedDivisorInvalid, err)
 	}
@@ -506,14 +521,14 @@ func (c *MixedRadicalCurve) factorToYPoly(f *polynomial.PolyOverField, P mxPoly,
 		if mxRFContainsVar(coef, c.yVar) {
 			return fmt.Errorf("%w: factor coefficient %v mentions %q", ErrMixedDivisorInvalid, coef, c.yVar)
 		}
-		p, err := mxPolyFromRF(coef, c.thetaVar)
+		p, err := c.F.polyFromRF(coef, c.thetaVar)
 		if err != nil {
 			return fmt.Errorf("%w: factor coefficient: %v", ErrMixedDivisorInvalid, err)
 		}
 		if inf && mxDeg(p) > 0 {
 			return fmt.Errorf("%w: a factor at infinity must have coefficients in k", ErrMixedDivisorInvalid)
 		}
-		out[e] = mxMod(mxAdd(out[e], p), P)
+		out[e] = c.F.mod(mxAdd(out[e], p), P)
 		return nil
 	}
 	if err := add(0, f.Const); err != nil {
@@ -527,7 +542,7 @@ func (c *MixedRadicalCurve) factorToYPoly(f *polynomial.PolyOverField, P mxPoly,
 			return nil, err
 		}
 	}
-	if !mxIsZero(mxMod(mxSub(out[deg], mxOne()), P)) {
+	if !mxIsZero(c.F.mod(mxSub(out[deg], mxOne()), P)) {
 		return nil, fmt.Errorf("%w: factor %v is not monic in %q", ErrMixedDivisorInvalid, f, c.yVar)
 	}
 	return out, nil

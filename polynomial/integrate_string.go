@@ -133,8 +133,23 @@ func integrateStringWithParamsSentinel(expr string, variable string, params []st
 // integrateStringOutcome runs IntegrateExpr with the string APIs' options and normalizes the
 // formatted text. outcome.Formatted still carries the internal sentinel for every outcome without
 // an antiderivative.
+//
+// A function by cases is integrated case by case (integrateByCases), and so is one with max, min or
+// heaviside, which the engine cannot read.
 func integrateStringOutcome(expr string, variable string, params []string, mode AlgebraicLogDisplayMode, tracers ...Tracer) (*IntegrationOutcome, error) {
-	return integrateStringOutcomeOnWork(expr, variable, params, mode, nil, tracers...)
+	if parsed, ok := readCases(expr); ok {
+		return integrateByCases(parsed, variable, params, mode)
+	}
+	outcome, err := integrateStringOutcomeOnWork(expr, variable, params, mode, nil, tracers...)
+	if err != nil || outcome.Status != IntegrationStatusSuccess {
+		if cases, ok := stepsRoute(expr); ok {
+			if byCases, casesErr := integrateByCases(cases, variable, params, mode); casesErr == nil {
+				byCases.Expr = expr
+				return byCases, nil
+			}
+		}
+	}
+	return outcome, err
 }
 
 // integrateStringOutcomeOnWork is integrateStringOutcome with the request's route work given

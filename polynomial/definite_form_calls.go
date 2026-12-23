@@ -29,6 +29,7 @@ var dfCallNames = map[string]string{
 	"gamma": "Gamma", "digamma": "Digamma", "gammainc": "GammaInc", "polylog": "polylog", "dilog": "dilog", "li2": "dilog", "li_2": "dilog",
 	"ti_2": "Ti_2", "elliptic_e": "elliptic_e", "elliptic_f": "elliptic_f", "elliptic_pi": "elliptic_pi",
 	"hypergeometric1f1": "Hypergeometric1F1", "zeta": "zeta",
+	dfParityName: dfParityName,
 }
 
 // dfOddFunctions are the odd entire functions and odd inverse functions, zero at 0.
@@ -80,6 +81,9 @@ func (v *dfEnv) call(name string, args []*dfForm) *dfForm {
 		return dfAtomForm(newDfAtom(dfCall, name, nil, args...), dfOneRat)
 	}
 	name = canonical
+	if name == dfParityName && len(args) == 1 {
+		return v.power(dfIntForm(-1), args[0])
+	}
 	plain := func() *dfForm { return dfAtomForm(newDfAtom(dfCall, name, nil, args...), dfOneRat) }
 	if len(args) == 2 {
 		switch name {
@@ -149,6 +153,8 @@ func (v *dfEnv) call(name string, args []*dfForm) *dfForm {
 		}
 		return v.sub(dfOneForm, v.call("erf", args))
 	case "abs":
+		u = dfWithoutParity(u)
+		args = []*dfForm{u}
 		switch s := v.signSet(u); {
 		case v.isReal(u) && s&dfNeg == 0:
 			return u
@@ -160,6 +166,9 @@ func (v *dfEnv) call(name string, args []*dfForm) *dfForm {
 			return dfIntForm(int64(v.sign(u)))
 		}
 	case "floor":
+		if v.isIntegerForm(u) {
+			return u
+		}
 		if q, ok := u.rat(); ok {
 			return dfRatForm(new(big.Rat).SetInt(new(big.Int).Div(q.Num(), q.Denom())))
 		}
@@ -259,6 +268,13 @@ func (v *dfEnv) arcsinMultiple(u *dfForm) (*big.Rat, bool) {
 // trig evaluates a trigonometric function of u = r*pi + w. A multiple of pi/2 is taken out of the
 // argument, and w = 0 gives the value in radicals when 12*r is an integer.
 func (v *dfEnv) trig(name string, u *dfForm) *dfForm {
+	turn := int64(2) // the period in multiples of pi
+	if name == "tan" || name == "cot" {
+		turn = 1
+	}
+	if rest, parity, ok := v.takeWholeTurns(u, dfOneForm, turn); ok {
+		return v.mul2(parity, v.trig(name, rest))
+	}
 	r := new(big.Rat)
 	var rest []dfTerm
 	for _, t := range u.terms {
@@ -880,7 +896,11 @@ func (v *dfEnv) termAST(t dfTerm) ast.Expr {
 	for _, k := range order {
 		num = append(num, dfPowerAST(ast.NewNumberLiteral(new(big.Rat).SetInt(radicals[k])), exponents[k]))
 	}
-	factors, powers := v.joinPowers(t.f)
+	plain, sign := dfSplitParity(t.f)
+	if sign != nil {
+		num = append(num, ast.NewPower(ast.NewNumberLiteral(big.NewRat(-1, 1)), v.sumAST(sign)))
+	}
+	factors, powers := v.joinPowers(plain)
 	for _, p := range powers {
 		num = append(num, ast.NewPower(v.baseAST(p.a), v.toAST(p.e)))
 	}

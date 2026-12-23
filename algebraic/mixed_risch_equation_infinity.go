@@ -235,8 +235,8 @@ func (p *mixedRischProblem) solveIntegralEquation(E *polynomial.PolyOverField) *
 	if why != "" {
 		return &MixedRischOutcome{Declined: why}
 	}
-	if A > mixedRischMaxTopWeight {
-		return &MixedRischOutcome{Declined: fmt.Sprintf("the pole order bound %d of Z at infinity exceeds the work budget %d (a hang guard, not a verdict)", A, mixedRischMaxTopWeight)}
+	if A > mrMaxExceptionalOrder {
+		return &MixedRischOutcome{Declined: fmt.Sprintf("the expansion interval [-%d,%d] exceeds the finite degree range", A, A)}
 	}
 	gens, complete, why := cv.eliminate(F, G, A)
 	if why != "" {
@@ -518,9 +518,6 @@ func (c *mrCurve) eliminate(F, G mrElem, A int) (gens []mrGenerator, incomplete,
 			}
 			ng.X[term] = s.Y.Simplify()
 			next = append(next, ng)
-		}
-		if len(next) > mixedRischMaxGenerators {
-			return nil, "", fmt.Sprintf("more than %d free constants (a hang guard, not a verdict)", mixedRischMaxGenerators)
 		}
 		gens = next
 	}

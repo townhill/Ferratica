@@ -22,7 +22,7 @@ import (
 // METHOD (Ferratica-a0n0w and Ferratica-4a55h).
 //
 //  1. Setup (newMixedRischProblem): the tower is exactly x, θ, y; θ is a certified monomial over
-//     Q(x); y^n = a with a ∈ k[θ] and a squarefree layer of a of multiplicity prime to n, which
+//     Q(x); y^n = a with a ∈ k[θ] and branch orders jointly prime to n, which
 //     makes y^n − a irreducible over k̄(θ) and k the constant-field-preserving base
 //     (Stichtenoth Prop 3.7.3 / Cor 3.7.4, pp.122-123); f, g and a involve x, θ, y only.
 //  2. A local obstruction (localObstruction): Prop 3.3(ii) with Lemma 1.7 at an unramified
@@ -53,16 +53,13 @@ import (
 // SOUNDNESS. A Solution is returned only after exact substitution. A Proof is returned only when
 // every bound used is a proved bound and every equation over k returned its whole solution space
 // with the decided flag; each step that could not be made rigorous is recorded in gaps, and a
-// non-empty gaps turns "no solution found" into Declined. A budget is a hang guard and yields
-// Declined.
+// non-empty gaps turns "no solution found" into Declined.
 //
 // SCOPE (CLAUDE.md §7, Ferratica-a0n0w). Proofs are declined, never guessed, when:
-//   - When f has higher poles or the resultant cannot be formed, Prop 3.3(iii) needs the positive integers
-//     among the values τ_p(f), i.e. the roots of the residue polynomial (Prop 2.6), outside the simple-pole calculation. Totally ramified places where the exact order shows ν_p(f) > −r are
-//     handled (this covers f = c·y', the hyperexponential case).
+//   - The primitive norm or its rational roots could not be certified.
 //   - A residue factor, Puiseux coefficient or rational differential system bound
 //     cannot be certified, or a parametric equation did not return its full family.
-//   - the pole order of Z at infinity, or the number of free constants, exceeds the budget.
+//   - The required degree range cannot be represented by the polynomial solver.
 // In each case the complete version is Bronstein's algorithm with the oracles over every finite
 // algebraic extension of k (his Theorem 2 induction).
 
@@ -92,12 +89,6 @@ func (c *MixedRischCertificate) String() string {
 	return s
 }
 
-// Budgets: hang guards. Exceeding one is a decline, never a verdict.
-const (
-	mixedRischMaxTopWeight  = 48 // pole order of Z at infinity
-	mixedRischMaxGenerators = 10 // free constants kept in the family
-)
-
 func init() {
 	polynomial.RegisterMixedRadicalRischSolver(mixedRadicalRischHook)
 }
@@ -124,6 +115,9 @@ func mixedRadicalRischHook(f, g, minPoly *polynomial.PolyOverField, fieldVar str
 		v.Solution = out.Solution.Rep
 	case out.Proof != nil:
 		v.NoSolution = true
+		if !isRadicalMinimalPoly(ext) {
+			v.Step = "RischDE on a mixed algebraic curve (Bronstein 1990 Part 3)"
+		}
 		v.Theorem = out.Proof.Proposition
 		v.Statement = out.Proof.String()
 	default:
@@ -132,11 +126,15 @@ func mixedRadicalRischHook(f, g, minPoly *polynomial.PolyOverField, fieldVar str
 	return v
 }
 
-// SolveMixedRischEquation solves z' + f·z = g for z ∈ K = k(θ)[y]/(y^n − a). See the file comment
-// for the method, the soundness rules and the scope.
+// SolveMixedRischEquation solves z' + f·z = g in Q(x)(θ)[y]/(F). The radical
+// route uses the place calculations above. Other curves use restriction
+// of scalars and indicial bounds in mixed_risch_curve.go.
 func SolveMixedRischEquation(f, g *AlgebraicFunction, D *polynomial.DiffOperator, field *polynomial.DifferentialField) *MixedRischOutcome {
 	p, why := newMixedRischProblem(f, g, D, field)
 	if p == nil {
+		if out := solveMixedCurve(f, g, D, field); out != nil {
+			return out
+		}
 		return &MixedRischOutcome{Declined: why}
 	}
 	if p.cv.isZero(p.g) {
@@ -169,10 +167,10 @@ func (p *mixedRischProblem) gap(format string, args ...any) {
 	p.gaps = append(p.gaps, fmt.Sprintf(format, args...))
 }
 
-// mrMaxExceptionalOrder caps the exceptional orders (the integers n·μ of Props 3.4 and 3.5) that
-// are converted to machine integers. It is far above any order the recursion's weight budget can
-// reach, and small enough that the index arithmetic on the result cannot overflow.
-const mrMaxExceptionalOrder = 1 << 30
+// Both positive and negative orders are indexed in the expansion. The
+// full interval [-w,w] needs a finite width in the polynomial RDE degree
+// representation, where InfinityBound is reserved for an infinite bound.
+const mrMaxExceptionalOrder = (polynomial.InfinityBound - 2) / 2
 
 // exceptionalOrder converts the integer w, an exceptional order that a solution may have at a
 // special or infinite place, to an int. An order outside ±mrMaxExceptionalOrder is NOT dropped:
@@ -266,7 +264,7 @@ func newMixedRischProblem(f, g *AlgebraicFunction, D *polynomial.DiffOperator, f
 		p.gap("%s", base.proofBlock)
 	}
 	p.note("tower x, %s, %s with %s a monomial over Q(x)", base.theta, ext.ExtVar, base.theta)
-	p.note("y^%d − a irreducible over k̄(θ) and K regular over k (a squarefree layer of a of multiplicity prime to %d; Stichtenoth Cor 3.7.4)", base.n, base.n)
+	p.note("y^%d − a irreducible over k̄(θ) and K regular over k (branch orders jointly prime to %d, Capelli)", base.n, base.n)
 	return p, ""
 }
 
@@ -673,7 +671,7 @@ func (p *mixedRischProblem) normalExceptionExcluded() string {
 				return "a multiplicity in the denominator of f could not be read"
 			}
 			if mu > 0 && i*m <= n*(mu-1) {
-				return fmt.Sprintf("f may have order ≤ −r at a ramified normal place above %v; Prop 3.3(iii) needs the values τ_p(f), which are not computed (CLAUDE.md §7, Ferratica-a0n0w)", piece)
+				return fmt.Sprintf("f may have order ≤ −r at a ramified normal place above %v; Prop 3.3(iii) needs the values τ_p(f), whose norm calculation failed", piece)
 			}
 		}
 		if rest, ok = mrRemoveCommon(rest, piece); !ok {
@@ -681,7 +679,7 @@ func (p *mixedRischProblem) normalExceptionExcluded() string {
 		}
 	}
 	if rest.Degree() >= 1 {
-		return fmt.Sprintf("f has a pole at a normal place above %v that is not shown to have order > −r; Prop 3.3(iii) needs the values τ_p(f), which are not computed (CLAUDE.md §7, Ferratica-a0n0w)", rest)
+		return fmt.Sprintf("f has a pole at a normal place above %v that is not shown to have order > −r; Prop 3.3(iii) needs the values τ_p(f), whose norm calculation failed", rest)
 	}
 	return ""
 }
@@ -696,89 +694,239 @@ func mrIntGCD(a, b int) int {
 	return a
 }
 
-// At a normal place with β=−r a hidden pole of order m>0 requires
-// τ_p(f)=m (Prop 3.3(iii)). The roots of R are τ_p(f)/r (Prop 2.6).
-// Thus the largest ceiling of a positive rational root bounds the extra
-// exponent needed in E. This works also for a totally ramified fibre.
-// With squarefree T and T f integral, β can never be less than −r.
-func (p *mixedRischProblem) normalExceptionalDenominator() (*polynomial.PolyOverField, bool) {
-	cv := p.cv
-	T, ok := p.normalDenominator(p.f)
-	if !ok || T.Degree() < 1 || cv.x == mixedResultantZVar || cv.theta == mixedResultantZVar || p.base.ext.ExtVar == mixedResultantZVar {
+// mrPrimitivePencil writes a polynomial in z over k(θ) as primitive coefficients
+// in k[θ], up to a common factor in k(θ)*. Taking the numerator ONCE clears
+// all denominators together, including when they differ between coefficients.
+func mrPrimitivePencil(h *polynomial.RationalFunc, theta, x string) ([]mxPoly, bool) {
+	if mxRFZero(h) || rationalFuncDenominatorHasVar(h, mixedResultantZVar) {
 		return nil, false
 	}
-	in := &mixedResultantInput{t: cv.theta, y: p.base.ext.ExtVar, n: cv.n, F: p.base.ext.MinimalPoly, exponential: cv.isExp, D: cv.D}
+	coeff, err := mxFromPolyMV(h.Num, mixedResultantZVar)
+	if err != nil || len(coeff) == 0 {
+		return nil, false
+	}
+	a := make([]mxPoly, len(coeff))
+	var content mxPoly
+	for i, c := range coeff {
+		a[i], err = mxPolyFromRF(c, theta)
+		if err != nil {
+			return nil, false
+		}
+		if !mxIsZero(a[i]) {
+			content = mrThetaGCD(content, a[i], x)
+		}
+	}
+	if mxIsZero(content) {
+		return nil, false
+	}
+	for i := range a {
+		var ok bool
+		if a[i], ok = mxExactDiv(a[i], content); !ok {
+			return nil, false
+		}
+	}
+	return a, true
+}
+
+func mrAsPolynomial(a mxPoly, v string) *polynomial.PolyOverField {
+	b := polynomial.NewPolyOverFieldConst(mxAt(a, 0))
+	for i := 1; i < len(a); i++ {
+		if !mxRFZero(a[i]) {
+			b = b.Add(polynomial.NewPolyOverFieldMonomial(v, a[i], i))
+		}
+	}
+	return b
+}
+
+// mrPencilRoots finds the positive rational z for which a(θ,z) vanishes at a root of
+// T and returns the exact support gcd(T,a(θ,z)) for each. T is squarefree.
+func mrPencilRoots(a []mxPoly, T *polynomial.PolyOverField, theta, x string) (map[*big.Rat]mxPoly, bool) {
+	var h mxPoly
+	for i, c := range a {
+		h = mxAdd(h, mxMonomial(mxToRF(c, theta), i))
+	}
+	norm, ok := rationalFuncAsPolyInVar(mxToRF(h, mixedResultantZVar), theta)
+	if !ok {
+		return nil, false
+	}
+	leading, ok := mrPencilRootCandidates(norm, T, x)
+	if !ok {
+		return nil, false
+	}
+	support := map[*big.Rat]mxPoly{}
+	if leading.Degree() == 0 {
+		return support, true
+	}
+	roots, complete := rationalRootsCertified(leading, x, false)
+	t, err := mxFromPolyOverField(T, theta)
+	if !complete || err != nil {
+		return nil, false
+	}
+	for _, root := range roots {
+		if root.Sign() <= 0 {
+			continue
+		}
+		var v mxPoly
+		for i := len(a) - 1; i >= 0; i-- {
+			v = mxAdd(mxScale(v, polynomial.NewRationalConst(root)), a[i])
+		}
+		if piece := mrThetaGCD(t, v, x); mxDeg(piece) > 0 {
+			support[root] = piece
+		}
+	}
+	return support, true
+}
+
+// mrPencilRootSamples are the values of x at which mrPencilRootCandidates specializes.
+var mrPencilRootSamples = []*big.Rat{big.NewRat(3, 1), big.NewRat(-2, 1), big.NewRat(5, 1), big.NewRat(7, 3), big.NewRat(-11, 2)}
+
+// mrPencilRootCandidates returns a nonzero polynomial in z over Q whose roots include every
+// constant root of R(z) = res_θ(norm, T) in Q(x)[z], that is every z₀ in Q with R(z₀) = 0 in Q(x).
+//
+// It specializes x to a rational x₀ at which no coefficient denominator vanishes and neither
+// θ-degree drops. The Sylvester matrix then specializes entry by entry, so
+// R(z)(x₀) = res_θ(norm(x₀), T(x₀)) (Modern Computer Algebra, proof of Lemma 6.25), and R(z₀) = 0 in Q(x) gives
+// R(x₀)(z₀) = 0. The resultant is taken over Q[z] rather than Q(x)[z]. Over Q(x)[z] the PRS took
+// minutes on the cubic y³ − y − θ of TestMixedRischNonBinomial. A root that is not constant
+// becomes an extra candidate. That is harmless, because mrPencilRoots keeps z₀ only when
+// gcd(T, a(θ, z₀)) is nontrivial, and it computes that gcd exactly over Q(x). The leading
+// x-coefficient of R that this replaces gave a superset in the same way.
+//
+// ok=false, a decline, when every sample point is bad or the specialized resultant vanishes there.
+func mrPencilRootCandidates(norm, T *polynomial.PolyOverField, x string) (*polynomial.PolyOverField, bool) {
+	if norm == nil || T == nil || norm.Degree() < 0 || T.Degree() < 0 {
+		return nil, false
+	}
+	one := polynomial.NewPolyConst(big.NewRat(1, 1))
+	usable := func(p *polynomial.PolyOverField, x0 *big.Rat) bool {
+		for _, c := range coeffsFromPoly(p, p.Degree()+1) {
+			if c != nil && !c.IsZero() && !paisDenominatorNonzeroAt(c, x, x0, one) {
+				return false
+			}
+		}
+		return true
+	}
+	for _, x0 := range mrPencilRootSamples {
+		if !usable(norm, x0) || !usable(T, x0) {
+			continue
+		}
+		n0, err := paisEvalPolyOverFieldAtX(norm, x, x0)
+		if err != nil || n0.Degree() != norm.Degree() {
+			continue
+		}
+		t0, err := paisEvalPolyOverFieldAtX(T, x, x0)
+		if err != nil || t0.Degree() != T.Degree() {
+			continue
+		}
+		r, why := mixedResultantStep(n0, t0)
+		if why != "" || mxRFZero(r) || rationalFuncHasVar(r, x) {
+			continue
+		}
+		R, ok := rationalFuncAsPolyInVar(r, mixedResultantZVar)
+		if !ok || R.IsZero() {
+			continue
+		}
+		for _, c := range coeffsFromPoly(R, R.Degree()+1) {
+			if c != nil && !c.IsZero() && !polynomial.IsConstantRational(c) {
+				return nil, false
+			}
+		}
+		return R, true
+	}
+	return nil, false
+}
+
+// At a normal P | T = rad(den f), T/DT agrees with P/DP to first
+// order. Take the primitive part in z of Norm(T f − z DT) BEFORE
+// reduction modulo P (Def 2.3, Prop 2.6, Prop 3.3(iii)). Indeed over
+// a splitting field with an extended P-adic valuation, Gauss's lemma
+// lets us normalize each linear factor separately. Branches with
+// β < −r reduce to nonzero constants, β > −r gives a multiple of z,
+// and β = −r gives a multiple of z − τ_p(f)/r. Thus even a higher
+// pole on another sheet cannot erase a simple-pole exception.
+func (p *mixedRischProblem) normalExceptionalDenominator() (*polynomial.PolyOverField, bool) {
+	cv := p.cv
+	den, ok := p.normalDenominator(p.f)
+	if !ok || den.Degree() < 1 || cv.x == mixedResultantZVar || cv.theta == mixedResultantZVar || p.base.ext.ExtVar == mixedResultantZVar {
+		return nil, false
+	}
+	layers, ok := mrLayers(den)
+	if !ok {
+		return nil, false
+	}
+	one := polynomial.NewPolyOverFieldConst(polynomial.NewRationalOne())
+	T := one
+	for _, layer := range layers[1:] {
+		if layer != nil && layer.Degree() > 0 {
+			T = T.Mul(layer)
+		}
+	}
+	in := &mixedResultantInput{t: cv.theta, y: p.base.ext.ExtVar, D: cv.D, exponential: cv.isExp}
 	if in.setDenominator(T) != "" {
 		return nil, false
 	}
-	if p.fAF.Rep.Degree() == 0 {
-		t, err := polyOverFieldToRationalFuncExact(T)
-		if err != nil || t == nil {
-			return nil, false
-		}
-		a := p.f[0].Mul(t).Simplify()
-		if rationalFuncDenominatorHasVar(a, cv.theta) {
-			return nil, false
-		}
-		in.A = polynomial.NewPolyOverFieldConst(a)
-	} else if in.setNumerator(p.fAF) != "" {
+	t, err := polyOverFieldToRationalFuncExact(T)
+	if err != nil || t == nil {
 		return nil, false
 	}
-	R, _ := in.residuePolynomial()
-	if R == nil {
+	dt, err := polyOverFieldToRationalFuncExact(in.TPrime)
+	if err != nil || dt == nil {
 		return nil, false
 	}
-	// Take the highest x-degree coefficient of R (after clearing
-	// denominators). Every constant root survives this projection.
-	// Extra roots can only enlarge the denominator, never shrink it.
-	leading := polynomial.NewPolyOverFieldZero()
-	maxDeg := 0
-	for i, c := range coeffsFromPoly(R, R.Degree()+1) {
-		if mxRFZero(c) {
+	G := p.fAF.Scale(t).Rep.Sub(polynomial.NewPolyOverFieldConst(mxVarRF(mixedResultantZVar).Mul(dt)))
+	h, _ := mixedResultantStep(p.base.ext.MinimalPoly, G)
+	if h == nil || rationalFuncHasVar(h, in.y) {
+		return nil, false
+	}
+	a, ok := mrPrimitivePencil(h.Simplify(), cv.theta, cv.x)
+	if !ok || len(a) != cv.n+1 {
+		return nil, false
+	}
+	roots, ok := mrPencilRoots(a, T, cv.theta, cv.x)
+	if !ok {
+		return nil, false
+	}
+	rad, ok := mrLayers(p.base.radicand)
+	if !ok {
+		return nil, false
+	}
+	E := one
+	for root, piece := range roots {
+		if root.Sign() <= 0 || !root.Denom().IsInt64() || int64(cv.n)%root.Denom().Int64() != 0 {
 			continue
 		}
-		deg, lc, ok := thetaDegree(c, cv.x)
-		if !ok || !polynomial.IsConstantRational(lc) {
-			return nil, false
-		}
-		if leading.IsZero() || deg > maxDeg {
-			maxDeg = deg
-			leading = polynomial.NewPolyOverFieldZero()
-		}
-		if deg == maxDeg {
-			leading = leading.Add(polynomial.NewPolyOverFieldMonomial(mixedResultantZVar, lc, i))
-		}
-	}
-	if leading.IsZero() {
-		return nil, false
-	}
-	maxPole := 0
-	if leading.Degree() > 0 {
-		roots, complete := rationalRootsCertified(leading, cv.x, false)
-		if !complete {
-			return nil, false
-		}
-		for _, r := range roots {
-			if r.Sign() <= 0 {
+		// At a factor of multiplicity m in a, r=n/gcd(n,m).
+		// Only keep factors for which r·root is an integer.
+		if !root.IsInt() {
+			var ramified = mxOne()
+			for m, layer := range rad {
+				if m == 0 || layer == nil || layer.Degree() < 1 || int64(cv.n/mrIntGCD(cv.n, m))%root.Denom().Int64() != 0 {
+					continue
+				}
+				l, err := mxFromPolyOverField(layer, cv.theta)
+				if err != nil {
+					return nil, false
+				}
+				ramified = mxMul(ramified, l)
+			}
+			piece = mxGCD(piece, ramified)
+			if mxDeg(piece) < 1 {
 				continue
 			}
-			// All ramification indices divide n for a radical.
-			if !new(big.Rat).Mul(r, big.NewRat(int64(cv.n), 1)).IsInt() {
-				continue
-			}
-			m, rem := new(big.Int).QuoRem(r.Num(), r.Denom(), new(big.Int))
-			if rem.Sign() != 0 {
-				m.Add(m, big.NewInt(1))
-			}
-			v, ok := p.exceptionalOrder(new(big.Rat).SetInt(m), "at a normal place")
-			if !ok {
-				return nil, false
-			}
-			if v > maxPole {
-				maxPole = v
-			}
+		}
+		m, rem := new(big.Int).QuoRem(root.Num(), root.Denom(), new(big.Int))
+		if rem.Sign() != 0 {
+			m.Add(m, big.NewInt(1))
+		}
+		v, ok := p.exceptionalOrder(new(big.Rat).SetInt(m), "at a normal place")
+		if !ok {
+			return nil, false
+		}
+		E, ok = mrLCM(E, polynomial.PolyPow(mrAsPolynomial(piece, cv.theta), v))
+		if !ok {
+			return nil, false
 		}
 	}
-	p.note("Prop 3.3(iii): at normal poles of f over %v the positive rational roots of %v bound the exceptional denominator exponent by %d", T, leading, maxPole)
-	return polynomial.PolyPow(T, maxPole), true
+	p.note("Prop 3.3(iii): primitive norm at normal poles over %v gives exceptional denominator %v", T, E)
+	return E, true
 }

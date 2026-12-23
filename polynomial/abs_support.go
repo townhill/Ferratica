@@ -91,6 +91,44 @@ func rewriteAbsCallsAST(expr ast.Expr) ast.Expr {
 	}
 }
 
+// absRealSplitMaxNodes is the size above which a real argument of abs stays as it is instead of being
+// replaced by a longer form of itself. Both are exact. Shorter forms are kept so that the results that
+// show them do not change.
+const absRealSplitMaxNodes = 100
+
+// absRealSplitSize predicts the number of nodes of the real part that evalStandaloneComplexExpr gives
+// for a real argument, once its zero terms are dropped. It is a float64 because it can be astronomical.
+func absRealSplitSize(expr ast.Expr) float64 {
+	quotient := func(a, c float64) float64 { return a + 2*c + 8 } // (a*c)/(c^2 + 0^2)
+	switch e := expr.(type) {
+	case *ast.UnaryExpr:
+		return 1 + absRealSplitSize(e.Expr)
+	case *ast.BinaryExpr:
+		left := absRealSplitSize(e.Left)
+		switch e.Op {
+		case ast.BinaryDiv:
+			return quotient(left, absRealSplitSize(e.Right))
+		case ast.BinaryPow:
+			if r, ok := evalNumericRat(e.Right); ok && r != nil && r.IsInt() && r.Sign() > 0 {
+				n, _ := r.Float64()
+				return n*left + n - 1 // u*u*...*u
+			}
+		}
+		return 1 + left + absRealSplitSize(e.Right)
+	case *ast.CallExpr:
+		if len(e.Args) != 1 || e.Callee == nil {
+			return float64(astNodeCount(expr))
+		}
+		call := 1 + absRealSplitSize(e.Args[0])
+		switch strings.ToLower(strings.TrimSpace(e.Callee.Name)) {
+		case "tan", "tanh": // sin/cos and sinh/cosh
+			return quotient(call, call)
+		}
+		return call
+	}
+	return float64(astNodeCount(expr))
+}
+
 func simplifyAbsLikeASTArg(arg ast.Expr) ast.Expr {
 	if arg == nil {
 		return zeroExprAST()
@@ -103,6 +141,14 @@ func simplifyAbsLikeASTArg(arg ast.Expr) ast.Expr {
 	}
 	if rewritten, ok := rewriteAssumptionAbsArg(arg); ok {
 		return rewritten
+	}
+	// The split only rewrites an argument that is real, a quotient a/c as a*c/(c^2 + 0^2). The callers
+	// normalize more than once, and each pass squares the denominator again, until the copies of
+	// abs((2+k)*(-1+x)/(1+k)) used up the memory. So the size is predicted before anything is built.
+	if isProvablyRealValuedExpr(arg) && standaloneExprHasFreeSymbols(arg) {
+		if n := absRealSplitSize(arg); n > absRealSplitMaxNodes && n > float64(astNodeCount(arg)) {
+			return ast.NewCall("abs", cloneExprAST(arg))
+		}
 	}
 	cc, err := evalStandaloneComplexSymbolicExpr(arg)
 	if err != nil || cc == nil {

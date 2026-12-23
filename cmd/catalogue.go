@@ -69,6 +69,9 @@ func evaluateCatalogue(input string, out *algebraJSON) error {
 	out.Command = name
 	out.Arguments = args
 	trace := &catalogueTracer{out: out, variable: "x"}
+	if err := casesDeclinedByRepl(name, args); err != nil {
+		return err // unsupported, not an input error
+	}
 	switch name {
 	case "int":
 		return catalogueIntegral(input, out, trace)

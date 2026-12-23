@@ -368,8 +368,8 @@ func TestMixedExponentialResidueDivisorProofs(t *testing.T) {
 }
 
 // TestMixedExponentialResidueDivisorDeclines: outside its certified scope the stage says nothing.
-// A radicand with a repeated factor has singular fibres the place description does not cover, and
-// an integrand with a pole at a special place is not reduced. Neither may become a verdict.
+// At θ=−1 the first example has residues involving √(x−1),
+// outside the rational divisor stage. The second still has a special pole.
 func TestMixedExponentialResidueDivisorDeclines(t *testing.T) {
 	x, th := sfVar("x"), sfVar("theta")
 	one := polynomial.NewRationalOne()
