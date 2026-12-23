@@ -1,8 +1,11 @@
 package polynomial
 
 import (
+	"ferratica/ast"
 	"ferratica/parser"
+	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 )
@@ -149,7 +152,32 @@ func integrateStringOutcome(expr string, variable string, params []string, mode 
 			}
 		}
 	}
+	if err != nil {
+		err = stepIntegralError(expr, err)
+	}
 	return outcome, err
+}
+
+// ErrFunctionNotIntegrated marks an integrand with a function that the program evaluates and does not
+// integrate: floor, ceiling, round, trunc, frac or mod. It is no statement about the integral.
+var ErrFunctionNotIntegrated = errors.New("no antiderivative was found: the integrator has no rule for")
+
+func stepIntegralError(expr string, err error) error {
+	parsed, parseErr := parseStandaloneExpr(expr)
+	if parseErr != nil {
+		return err
+	}
+	name := ""
+	holdsCall(parsed, func(c *ast.CallExpr) bool {
+		if slices.Contains(limitJumpNames, stepFunctionName(c)) {
+			name = strings.ToLower(c.Callee.Name)
+		}
+		return name != ""
+	})
+	if name == "" {
+		return err
+	}
+	return fmt.Errorf("%w %s", ErrFunctionNotIntegrated, name)
 }
 
 // integrateStringOutcomeOnWork is integrateStringOutcome with the request's route work given

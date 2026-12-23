@@ -82,6 +82,8 @@ type NSolveResult struct {
 	// Residual is the largest |f| at the printed roots, f evaluated at 256 bits at the float64
 	// number printed.
 	Residual float64
+	// residuals has |f| at each root, where there may be several (Assume).
+	residuals map[NSolveRoot]float64
 }
 
 // NSolveOptions selects the problem: a starting value, an interval, or neither (every root of a
@@ -92,6 +94,15 @@ type NSolveOptions struct {
 	IntervalHi  string
 	HasStart    bool
 	HasInterval bool
+}
+
+// addRoot appends one of several roots.
+func (r *NSolveResult) addRoot(root NSolveRoot, residual float64) {
+	if r.residuals == nil {
+		r.residuals = map[NSolveRoot]float64{}
+	}
+	r.Roots, r.residuals[root] = append(r.Roots, root), residual
+	r.Residual = math.Max(r.Residual, residual)
 }
 
 // ErrNumericInput marks an input NSolveString or NIntegrateString cannot read; any other error
@@ -264,9 +275,19 @@ func NSolveString(equation, variable string, opts NSolveOptions) (*NSolveResult,
 		return nil, fmt.Errorf("%w: give a starting value or an interval, not both", ErrNumericInput)
 	}
 	if !opts.HasStart && !opts.HasInterval {
+		if cases, ok := stepsAsCases(parsed, solveStepNames...); ok || holdsCases(parsed) {
+			if !ok {
+				cases = parsed
+			}
+			return nsolveCasesRoots(cases, variable)
+		}
 		return nsolvePolynomialRoots(parsed, text, variable)
 	}
-	f, err := numericRealFunction(text, variable)
+	evaluate := numericRealFunction
+	if needsStepValues(parsed) {
+		evaluate = numericFunctionWithSteps
+	}
+	f, err := evaluate(text, variable)
 	if err != nil {
 		return nil, err
 	}
@@ -295,7 +316,7 @@ func NSolveString(equation, variable string, opts NSolveOptions) (*NSolveResult,
 	// and a central difference otherwise.
 	var df numericRealFunc
 	if dText, err := DiffExprString(text, variable); err == nil {
-		if compiled, err := numericRealFunction(dText, variable); err == nil {
+		if compiled, err := evaluate(dText, variable); err == nil {
 			df = compiled
 		}
 	}
@@ -626,8 +647,7 @@ func nsolvePolynomialRoots(parsed ast.Expr, text, variable string) (*NSolveResul
 		}
 		vr, _ := v.Re.Float64()
 		vi, _ := v.Im.Float64()
-		res.Residual = math.Max(res.Residual, math.Hypot(vr, vi))
-		res.Roots = append(res.Roots, NSolveRoot{Re: re, Im: im})
+		res.addRoot(NSolveRoot{Re: re, Im: im}, math.Hypot(vr, vi))
 	}
 	// Real roots first, by value; then the complex ones by real part, the lower half plane first.
 	for i := 1; i < len(res.Roots); i++ {

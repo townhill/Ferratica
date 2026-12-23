@@ -17,8 +17,10 @@ func registerLimitCommand() {
 		`The default is a two-sided limit at a finite point. Use --direction left (-) or
 right (+) to approach from one side. The points oo and -oo take no direction.
 An infinite limit prints as oo or -oo, and a limit that does not exist as undefined.
-Roots, logarithms and powers use principal complex values, so sqrt(x) tends to
-zero even from the left at zero, and sqrt(x^2+1)/x to -1 at -oo.
+Roots, logarithms and powers use principal complex values, so sqrt(x) and x*log(x)
+tend to zero even from the left at zero, and sqrt(x^2+1)/x to -1 at -oo.
+At a jump of floor, ceiling, round, trunc, frac or mod the two sides differ:
+floor(x) tends to 1 from the left at 2, and to 2 from the right.
 
 A limit that is not found is "unsupported", with the reason in "error". That is no statement
 about the limit. It includes a limit that was found only under a condition on a symbol, such as

@@ -104,6 +104,7 @@ func (v *dfEnv) orderPoints(points []*dfForm) []*dfForm {
 	for i, p := range points {
 		for _, q := range points[:i] {
 			if gap := v.sub(p, q); !gap.isZero() && v.sign(gap) == 0 {
+				v.facts.openOrder = gap
 				v.fail(fmt.Sprintf("the points %s and %s where the cases change could not be ordered", v.format(q), v.format(p)))
 			}
 		}
@@ -182,6 +183,7 @@ func (l *pwLine) linearComparison(one *pwComparison, gap *dfForm, text string, r
 			continue
 		}
 		if gap := v.sub(one.zero, side); !gap.isZero() && v.sign(gap) == 0 {
+			v.facts.openOrder = gap
 			v.fail(fmt.Sprintf("the bound %s could not be compared with %s, where the cases change", v.format(side), v.format(one.zero)))
 		}
 	}

@@ -348,8 +348,8 @@ func TestProgramErrors(t *testing.T) {
 		vars   []string
 		target any
 	}{
-		{"Ei(x)", []string{"x"}, &unsupported},
-		{"polylog(2, x)", []string{"x"}, &unsupported},
+		{"BesselJ(0, x)", []string{"x"}, &unsupported},
+		{"gamma(1/2, x)", []string{"x"}, &unsupported},
 		{"x + i", []string{"x"}, &unsupported},
 		{"sin(x, y)", []string{"x", "y"}, &unsupported},
 		{"x + q", []string{"x"}, &unbound},

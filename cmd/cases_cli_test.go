@@ -44,8 +44,36 @@ func TestCasesCommands(t *testing.T) {
 		{"5/2", []string{"defint", "piecewise(-x,x<0,x)", "x", "--", "-1", "2"}},
 		{"2", []string{"nintegrate", "heaviside(x)", "x", "--", "-1", "2"}},
 		{"2", []string{"nintegrate", "max(x,0)", "x", "--", "-1", "2"}},
+		{"0.5", []string{"nintegrate", "piecewise(1, x < y, 0)", "x", "0", "1", "y", "0", "1"}},
+		{"0.5", []string{"nintegrate", "heaviside(y-x)", "x", "0", "1", "y", "0", "1"}},
+		{"3.14159265359", []string{"nintegrate", "piecewise(1, x^2+y^2 < 1, 0)", "x", "--", "-1", "1", "y", "-1", "1"}},
 		{"delta(x)", []string{"diff", "heaviside(x)", "x"}},
 		{"2*delta(x)", []string{"diff", "sign(x)", "x"}},
+		{"0", []string{"diff", "floor(x)", "x"}},
+		{"0", []string{"limit", "floor(x)", "x", "1/2"}},
+		{"0", []string{"limit", "x*log(x)", "x", "0"}},
+		{"0", []string{"limit", "sqrt(x)*log(x)", "x", "0"}},
+		{"[-2, 2]", []string{"solve", "piecewise(-x, x < 0, x) = 2", "x"}},
+		{"[-2, 2]", []string{"solve", "abs(x) = 2", "x"}},
+		{"[-1, 2]", []string{"solve", "abs(x-1) + abs(x) = 3", "x"}},
+		{"[1, 3]", []string{"solve", "piecewise(0, x = 1, x-3) = 0", "x"}},
+		{"[-2, 2]", []string{"nsolve", "piecewise(-x, x < 0, x) - 2", "x"}},
+		{"2", []string{"sum", "piecewise(1, k < 3, 0)", "k", "1", "5"}},
+		{"(1/6)*pi^2 + 167/36", []string{"sum", "piecewise(k, k <= 3, 1/k^2)", "k", "1", "oo"}},
+		{"9", []string{"sum", "abs(k-3)", "k", "1", "6"}},
+		{"(1 - exp(-s))/s", []string{"laplace", "piecewise(1, t < 1, 0)", "t", "s"}},
+		{"(1 - exp(-s))/s^2", []string{"laplace", "piecewise(t, t < 1, 1)", "t", "s"}},
+		{"C1 + piecewise(t, t < 1, 1)", []string{"dsolve", "y' = piecewise(1, t < 1, 0)", "y", "t"}},
+		{"C1*exp(-t) + heaviside(t - 1)*(1 - exp(1 - t))", []string{"dsolve", "y' + y = heaviside(t-1)", "y", "t"}},
+		{"x^2", []string{"series", "piecewise(x^2, x < 1, 2)", "x", "0", "3"}},
+		{"[piecewise(y, x < 1, 0, x > 1), piecewise(x, x < 1, 1)]", []string{"gradient", "piecewise(x*y, x < 1, y)", "--vars", "x,y"}},
+		{"[[piecewise(0, x != 1), piecewise(1, x < 1, 0, x > 1)], [piecewise(1, x < 1, 0, x > 1), 0]]", []string{"hessian", "piecewise(x*y, x < 1, y)", "--vars", "x,y"}},
+		{"[[piecewise(y, x < 1, 0, x > 1), piecewise(x, x < 1, 1)], [1, 0]]", []string{"jacobian", "[piecewise(x*y, x < 1, y), x]", "--vars", "x,y"}},
+		{"1/2", []string{"multint", "piecewise(1, x < y, 0)", "x", "0", "1", "y", "0", "1"}},
+		{"piecewise(x^2+2*x+1, x < 1, x^2+x)", []string{"expand", "piecewise((x+1)^2, x < 1, x*(x+1))"}},
+		{"piecewise((x+1)*(x-1), x < 1, x*(x+1))", []string{"factor", "piecewise(x^2-1, x < 1, x^2+x)"}},
+		{"piecewise(1/(2*(x-1))-1/(2*(x+1)), x < 1, x)", []string{"apart", "piecewise(1/(x^2-1), x < 1, x)", "x"}},
+		{"piecewise(1, x < 1, sin(2*x))", []string{"trigsimp", "piecewise(sin(x)^2+cos(x)^2, x < 1, 2*sin(x)*cos(x))"}},
 		{"\\begin{cases} x & \\text{if } x > 0 \\\\ 0 & \\text{otherwise} \\end{cases}", []string{"latex", "piecewise(x,x>0,0)"}},
 	} {
 		args := append([]string{tc.args[0], "--output", "json"}, tc.args[1:]...)
@@ -57,6 +85,31 @@ func TestCasesCommands(t *testing.T) {
 	if both.Result != "undefined" {
 		t.Errorf("the two-sided limit at 0 is %q, want undefined", both.Result)
 	}
+}
+
+// TestStepsJSON: the two sides of a jump, the jumps left out of a derivative, and an integral that no
+// method takes.
+func TestStepsJSON(t *testing.T) {
+	for f, sides := range map[string][2]string{
+		"floor(x)": {"1", "2"}, "ceiling(x)": {"2", "3"}, "round(x+1/2)": {"2", "3"}, "trunc(x)": {"1", "2"},
+	} {
+		run := runAlgebraJSON(t, "limit", "--output", "json", f, "x", "2")
+		if run.obj.Status != "ok" || run.obj.Result != "undefined" || !strings.Contains(run.raw, `"left":"`+sides[0]+`","right":"`+sides[1]+`"`) {
+			t.Errorf("limit of %s at 2: %s", f, run.raw)
+		}
+		diff := runAlgebraJSON(t, "diff", "--output", "json", f, "x")
+		if diff.obj.Status != "ok" || diff.obj.Result != "0" || !strings.Contains(diff.raw, `"excluded":["`) || !strings.Contains(diff.raw, `"excluded_latex":["`) {
+			t.Errorf("derivative of %s: %s", f, diff.raw)
+		}
+		resetCommandFlags()
+		rootCmd.SetArgs([]string{"integrate", f, "x", "--output", "json"})
+		raw := captureStdoutRepl(t, func() { _ = rootCmd.Execute() })
+		if !strings.Contains(raw, `"status":"unsupported"`) {
+			t.Errorf("integral of %s: %s", f, raw)
+		}
+	}
+	rootCmd.SetArgs(nil)
+	resetCommandFlags()
 }
 
 func TestCasesDiffJSON(t *testing.T) {
@@ -114,15 +167,18 @@ func TestCasesDeclined(t *testing.T) {
 	registerCatalogue()
 	const f = "piecewise(x,x>0,0)"
 	for _, args := range [][]string{
-		{"solve", f + " = 1", "x"}, {"solve", "x = piecewise(1,a=2,3)", "x"}, {"series", f, "x", "0", "4"},
-		{"dsolve", "y' = " + f, "y", "x"}, {"laplace", f, "x", "s"}, {"expand", "(x+1)*" + f}, {"trigsimp", f},
-		{"factor", f}, {"gradient", f, "--vars", "x"}, {"det", "--matrix", "[[" + f + ",0],[0,1]]"},
-		{"multint", f, "x", "0", "1"}, {"call", "series(" + f + ",x,0,3)"},
+		{"ilaplace", f, "x", "t"}, {"critical", f, "--vars", "x"}, {"det", "--matrix", "[[" + f + ",0],[0,1]]"},
+		{"gradient", f, "--vars", "x", "--direction", "[1]"}, {"solve", f + "=y", "x=1", "--vars", "x,y"},
+		{"dsolve", "x'=" + f, "t", "--vars", "x"}, {"call", "series(" + f + ",x,0,3)"},
 	} {
 		run := runAlgebraJSON(t, append([]string{args[0], "--output", "json"}, args[1:]...)...)
 		if run.obj.Status != "unsupported" || !strings.Contains(run.obj.Error, "does not take functions by cases") || run.obj.Result != "" {
 			t.Errorf("%q: %s", args, run.raw)
 		}
+	}
+	// Where the cases meet there is no series.
+	if run := runAlgebraJSON(t, "series", "--output", "json", "piecewise(x^2, x < 1, 2)", "x", "1", "3"); run.obj.Status != "unsupported" || !strings.Contains(run.obj.Error, "the cases change at x = 1") {
+		t.Errorf("series at an edge: %s", run.raw)
 	}
 	// A comparison is not an expression of its own.
 	if run := runAlgebraJSON(t, "simplify", "--output", "json", "x>0"); run.obj.Status != "error" || !strings.Contains(run.obj.Error, "condition of piecewise") {
@@ -193,7 +249,7 @@ func TestCasesAssumeFlag(t *testing.T) {
 		{[]string{"limit", "piecewise(1,x<=a,2)", "x", "1", "--direction", "right"}, "a = 1", "ok", "2", ""},
 		{[]string{"defint", "piecewise(1,x<=a,2)", "x", "0", "3"}, "a = 1", "ok", "5", ""},
 		{[]string{"defint", "piecewise(1,x<a,2)", "x", "0", "3"}, "0 < a < 3", "ok", "6 - a", ""},
-		{[]string{"solve", "piecewise(1,x<a,x)=2", "x"}, "a > 0", "unsupported", "", ""},
+		{[]string{"solve", "piecewise(1,x<a,x)=2", "x"}, "a > 0", "ok", "[2 (a <= 2)]", ""},
 		{[]string{"simplify", "x"}, "piecewise(1,x>0,2) > 0", "error", "", ""},
 	} {
 		out := runAssuming(t, append(tc.args, "--assume", tc.assume)...)

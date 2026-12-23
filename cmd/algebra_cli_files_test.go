@@ -335,7 +335,7 @@ func TestAlgebraCLIDiffGeneralPower(t *testing.T) {
 			t.Errorf("diff %s: an unneeded division in %s", tc.expr, got.Result)
 		}
 	}
-	requireUnsupported(t, "diff", "floor(x)^x", "x") // a base with no derivative
+	requireUnsupported(t, "diff", "lambertw(x)^x", "x") // a base with no derivative
 	requireInputError(t, "diff", "x^", "x")
 	requireInputError(t, "diff", "x^y", "2*x")
 }
@@ -471,8 +471,8 @@ func TestAlgebraCLICompileValuesAndErrors(t *testing.T) {
 		t.Errorf("sqrt(x)^0 + 1^log(x) at -1 and 4: %s", run.raw)
 	}
 
-	// Declined: a function without a float64 evaluation, and the imaginary unit.
-	for _, expr := range []string{"Ei(x)", "x + i", "polylog(2, x)"} {
+	// Declined: a function that evalf has not either, and the imaginary unit.
+	for _, expr := range []string{"BesselJ(0, x)", "x + i", "gamma(1/2, x)"} {
 		requireUnsupported(t, "compile", expr, "--vars", "x", "--points", points)
 	}
 	// Input errors.

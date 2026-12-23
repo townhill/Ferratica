@@ -34,6 +34,9 @@ package polynomial
 // their sign ignored. Where the integrand is not smooth it is also at least a quarter of the change that
 // the last halving made (nintegrateHalvingPart). It is an estimate from samples and not a bound, as in one variable.
 //
+// JUMPS. The range of each variable is cut where the integrand jumps on the current line, and where the
+// integral over the inner variables is not smooth (nintegrate_edges.go).
+//
 // TOLERANCE. The outermost integral is accepted when its estimate is at most nintegrateTolerance times
 // the integral of |f|. Each integral inside another has a tolerance nintegrateInnerFactor times
 // smaller, and it may also stop at the absolute error that would be as small a part of the outer
@@ -42,7 +45,8 @@ package polynomial
 // DECLINED, never a number: a sample or a bound without a real value; an estimate that does not reach
 // the tolerance within nintegrateMultipleMaxEvaluations evaluations; a panel at which the estimate does
 // not decrease under halving (a singularity that is not integrable, or too slowly); samples that are
-// all 0.
+// all 0. An integrand with a jump has the smaller bound nintegrateEdgeWork, and the value is given with the
+// estimate that was reached when that is small enough.
 
 import (
 	"container/heap"
@@ -85,6 +89,15 @@ const (
 	// size: next to the smallest float64 numbers no relative accuracy is left. It is part of the error
 	// estimate, so an integral that is itself this small is declined.
 	nintegrateNegligible = 1e-290
+	// nintegrateEdgeWork bounds the work on an integrand with a jump, in evaluations in float64; one at
+	// 256 bits counts as nintegrateBigWork, or as nintegrateSpecialWork when the integrand has a function
+	// without an evaluation in float64 (gamma takes half a millisecond). When it is used up, the value is reported with its estimate if that
+	// is at most nintegrateRoughAccuracy of the integral of |f|. The integrand is bounded near a
+	// jump, so there the estimate is a measure of the error; a divergent integral does not get below it.
+	nintegrateEdgeWork      = 10000000
+	nintegrateBigWork       = 150
+	nintegrateSpecialWork   = 300
+	nintegrateRoughAccuracy = 1e-3
 )
 
 // Abscissae of the 21-point Kronrod rule on [-1, 1] (QUADPACK QK21): entries 1, 3, 5, 7 and 9 are those of
@@ -234,12 +247,17 @@ type nintegrateProblem struct {
 	// evaluations counts the evaluations of the integrand, those of the workers included.
 	evaluations    *atomic.Int64
 	maxEvaluations int
+	// edges finds the jumps of the integrand on a line, nil if it has none. work counts towards
+	// nintegrateEdgeWork then.
+	edges *nintegrateEdges
+	work  *atomic.Int64
 	// workers are copies of the problem, each with evaluators and a point of its own, that compute the
 	// samples of the outermost integral side by side. A copy has none.
 	workers []*nintegrateProblem
-	// outerErr and outerTolerance are the estimate and the tolerance of the outermost integral after
-	// its last halving, for the message when the evaluations run out.
-	outerErr, outerTolerance float64
+	// outer and outerTolerance are the outermost integral and its tolerance after its last halving, for
+	// when the evaluations run out.
+	outer          nintegrateSample
+	outerTolerance float64
 }
 
 // nintegrateSample is a value, the estimate of its error and the integral of |f| behind it.
@@ -271,13 +289,22 @@ func nintegrateRangesWithin(ctx context.Context, expr string, ranges []Integrati
 			if err != nil {
 				return nil, err
 			}
-			worker.evaluations = p.evaluations
+			worker.evaluations, worker.work = p.evaluations, p.work
 			p.workers = append(p.workers, worker)
 		}
 	}
+	return p.result(hasVariable)
+}
+
+// result computes the integral.
+func (p *nintegrateProblem) result(hasVariable bool) (*NIntegrateResult, error) {
 	total, err := p.integral(len(p.variables)-1, 0)
+	rough := false
 	if errors.Is(err, errNIntegrateEvaluations) {
-		return nil, p.outOfEvaluations()
+		if p.edges == nil || p.outerTolerance == 0 || p.outer.err > nintegrateRoughAccuracy*p.outer.abs {
+			return nil, p.outOfEvaluations()
+		}
+		total, rough, err = p.outer, true, nil
 	}
 	if err != nil {
 		return nil, err
@@ -287,16 +314,16 @@ func nintegrateRangesWithin(ctx context.Context, expr string, ranges []Integrati
 		return nil, fmt.Errorf("the integrand is 0 at each of the %d points sampled: it is 0, or the samples miss where it is not", evaluations)
 	}
 	method := NIntegrateMultipleMethod
-	if len(ranges) == 1 {
+	if len(p.variables) == 1 {
 		method = NIntegrateInfiniteMethod
 	}
-	return &NIntegrateResult{Value: total.value, ErrorEstimate: total.err, Evaluations: evaluations, Method: method}, nil
+	return &NIntegrateResult{Value: total.value, ErrorEstimate: total.err, Evaluations: evaluations, Method: method, Rough: rough}, nil
 }
 
 // newNIntegrateProblem reads the integrand and the ranges. hasVariable tells whether the integrand
 // contains one of the variables.
 func newNIntegrateProblem(ctx context.Context, expr string, ranges []IntegrationRange, tolerance float64) (p *nintegrateProblem, hasVariable bool, err error) {
-	p = &nintegrateProblem{ctx: ctx, point: map[string]*big.Float{}, evaluations: new(atomic.Int64), maxEvaluations: nintegrateMultipleMaxEvaluations}
+	p = &nintegrateProblem{ctx: ctx, point: map[string]*big.Float{}, evaluations: new(atomic.Int64), work: new(atomic.Int64), maxEvaluations: nintegrateMultipleMaxEvaluations}
 	if len(ranges) == 1 {
 		p.maxEvaluations = nintegrateMaxEvaluations
 	}
@@ -347,7 +374,8 @@ func newNIntegrateProblem(ctx context.Context, expr string, ranges []Integration
 			lower[strings.ToLower(name)] = true
 		}
 	}
-	if p.integrand.float == nil {
+	p.edges = newNIntegrateEdges(parsed, p.variables)
+	if p.integrand.float == nil && (p.edges != nil || !needsStepValues(parsed)) {
 		names := make([]string, len(ranges))
 		for i, v := range p.variables {
 			names[i] = v.name
@@ -477,6 +505,7 @@ func (m *nintegrateMap) at(d float64, upper bool) (x *big.Float, jacobian float6
 // nintegrateSpan is one panel: the samples at a distance between near and far from 0, or from 1 when
 // upper is set.
 type nintegrateSpan struct {
+	m         *nintegrateMap
 	near, far float64
 	upper     bool
 	nintegrateSample
@@ -503,10 +532,10 @@ func (h *nintegrateSpans) Pop() any {
 // halves returns the two halves of a panel. The first panel, (0, 1), splits into one panel at each end.
 func (s nintegrateSpan) halves() [2]nintegrateSpan {
 	if s.near == 0 && s.far == 1 {
-		return [2]nintegrateSpan{{far: 0.5}, {far: 0.5, upper: true}}
+		return [2]nintegrateSpan{{m: s.m, far: 0.5}, {m: s.m, far: 0.5, upper: true}}
 	}
 	mid := s.near + (s.far-s.near)/2
-	return [2]nintegrateSpan{{near: s.near, far: mid, upper: s.upper}, {near: mid, far: s.far, upper: s.upper}}
+	return [2]nintegrateSpan{{m: s.m, near: s.near, far: mid, upper: s.upper}, {m: s.m, near: mid, far: s.far, upper: s.upper}}
 }
 
 // integral is the integral over the variables 0 to k at the current values of the others. It is
@@ -516,10 +545,26 @@ func (p *nintegrateProblem) integral(k int, negligible float64) (nintegrateSampl
 		p.evaluations.Add(1)
 		if p.fast != nil {
 			if v := p.fast(p.rounded); v.usable(negligible) {
+				if p.edges != nil {
+					p.work.Add(1)
+				}
 				return nintegrateSample{value: v.v, err: v.err, abs: math.Abs(v.v)}, nil
 			}
 		}
+		if p.edges != nil {
+			switch {
+			case p.integrand.float != nil:
+				p.work.Add(1)
+			case p.fast != nil:
+				p.work.Add(nintegrateBigWork)
+			default:
+				p.work.Add(nintegrateSpecialWork)
+			}
+		}
 		_, v, err := p.integrand.at(p.point)
+		if err != nil {
+			v, err = p.besidePoint(err)
+		}
 		if err != nil {
 			return nintegrateSample{}, fmt.Errorf("the integrand has no real value%s: %v", p.where(0), err)
 		}
@@ -533,19 +578,23 @@ func (p *nintegrateProblem) integral(k int, negligible float64) (nintegrateSampl
 	}
 	outermost := k == len(p.variables)-1
 	tolerance := p.tolerances[k]
-	first := nintegrateSpan{far: 1}
-	if err := p.sampleSpan(k, m, &first, negligible/tolerance); err != nil {
-		return nintegrateSample{}, err
+	spans := &nintegrateSpans{}
+	for _, part := range p.edges.cut(k, m) {
+		first := nintegrateSpan{m: part, far: 1}
+		if err := p.sampleSpan(k, &first, negligible/tolerance); err != nil {
+			return nintegrateSample{}, err
+		}
+		first.stallErr = first.err
+		heap.Push(spans, first)
 	}
-	first.stallErr = first.err
-	spans := &nintegrateSpans{first}
 	for {
 		var total nintegrateSample
 		for _, s := range *spans {
 			total.value, total.err, total.abs = total.value+s.value, total.err+s.err, total.abs+s.abs
 		}
 		if outermost {
-			p.outerErr, p.outerTolerance = total.err, tolerance*total.abs
+			p.outer, p.outerTolerance = total, tolerance*total.abs
+			p.outer.value *= sign
 		}
 		if total.err <= math.Max(tolerance*total.abs, negligible) {
 			total.value *= sign
@@ -558,11 +607,11 @@ func (p *nintegrateProblem) integral(k int, negligible float64) (nintegrateSampl
 		}
 		narrow := worst.far-worst.near < nintegrateMinPanelUlps*(math.Nextafter(worst.far, math.Inf(1))-worst.far)
 		if stalled || narrow {
-			return nintegrateSample{}, p.notConverged(k, m, &worst, total.err, tolerance*total.abs)
+			return nintegrateSample{}, p.notConverged(k, &worst, total.err, tolerance*total.abs)
 		}
 		halves := worst.halves()
 		for i := range halves {
-			if err := p.sampleSpan(k, m, &halves[i], math.Max(total.abs, negligible/tolerance)); err != nil {
+			if err := p.sampleSpan(k, &halves[i], math.Max(total.abs, negligible/tolerance)); err != nil {
 				return nintegrateSample{}, err
 			}
 		}
@@ -601,21 +650,20 @@ func (p *nintegrateProblem) variableMap(k int) (m *nintegrateMap, sign float64, 
 	if reversed {
 		m.lo, m.hi, sign = m.hi, m.lo, -1
 	}
-	if m.lo != nil && m.hi != nil {
-		m.width = rsBFloat().Sub(m.hi, m.lo)
-		m.size, _ = m.width.Float64()
-	}
-	return m, sign, nil
+	return newNIntegrateMap(m.lo, m.hi), sign, nil
 }
 
 // sampleSpan applies the two rules to the integral over the k-th variable on one panel. scale is the
 // integral of |f| so far, or 0 for none: an inner integral may stop at the error that is its tolerance
 // times scale after it is multiplied by dx/du. The same holds for the float64 value of the integrand.
-func (p *nintegrateProblem) sampleSpan(k int, m *nintegrateMap, s *nintegrateSpan, scale float64) error {
+func (p *nintegrateProblem) sampleSpan(k int, s *nintegrateSpan, scale float64) error {
 	if err := p.ctx.Err(); err != nil {
 		return err
 	}
 	if k == 0 && p.evaluations.Load()+21 > int64(p.maxEvaluations) {
+		return errNIntegrateEvaluations
+	}
+	if p.edges != nil && p.work.Load() > nintegrateEdgeWork {
 		return errNIntegrateEvaluations
 	}
 	half := (s.far - s.near) / 2
@@ -629,7 +677,7 @@ func (p *nintegrateProblem) sampleSpan(k int, m *nintegrateMap, s *nintegrateSpa
 			// Only on the first panel, (0, 1): the distance from the nearer end is exact there.
 			d, upper = half*(1-node), true
 		}
-		samples[i], err = p.sample(k, m, d, upper, scale)
+		samples[i], err = p.sample(k, s.m, d, upper, scale)
 		return err
 	}
 	if err := p.eachSample(k, len(samples), sample); err != nil {
@@ -665,6 +713,9 @@ func (p *nintegrateProblem) sample(k int, m *nintegrateMap, d float64, upper boo
 	if p.fast != nil {
 		v, _ := x.Float64()
 		p.rounded[k] = boundedFloat{v, floatUnit * math.Abs(v)}
+	}
+	if p.edges != nil {
+		p.edges.point[k], _ = x.Float64()
 	}
 	negligible := nintegrateNegligible
 	if jacobian > 0 {
@@ -723,17 +774,21 @@ var errNIntegrateEvaluations = errors.New("out of evaluations")
 
 // outOfEvaluations declines the whole integral, whose outermost estimate is what matters.
 func (p *nintegrateProblem) outOfEvaluations() error {
+	evaluations := p.evaluations.Load()
+	if p.edges == nil {
+		evaluations = int64(p.maxEvaluations)
+	}
 	const cause = "(a singularity, or an integrand that oscillates too fast or has too many variables)"
 	if p.outerTolerance == 0 {
-		return fmt.Errorf("no error estimate was reached within %d evaluations of the integrand %s", p.maxEvaluations, cause)
+		return fmt.Errorf("no error estimate was reached within %d evaluations of the integrand %s", evaluations, cause)
 	}
 	return fmt.Errorf("the error estimate %.2g did not reach the tolerance %.2g within %d evaluations of the integrand %s",
-		p.outerErr, p.outerTolerance, p.maxEvaluations, cause)
+		p.outer.err, p.outerTolerance, evaluations, cause)
 }
 
 // notConverged declines the integral over the k-th variable, whose estimate is largest on s.
-func (p *nintegrateProblem) notConverged(k int, m *nintegrateMap, s *nintegrateSpan, err, tolerance float64) error {
-	name := p.variables[k].name
+func (p *nintegrateProblem) notConverged(k int, s *nintegrateSpan, err, tolerance float64) error {
+	name, m := p.variables[k].name, s.m
 	end := func(d float64) string {
 		if d == 0 {
 			end := m.lo

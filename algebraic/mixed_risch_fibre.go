@@ -28,6 +28,9 @@ type mrFibre struct {
 
 type mrPlace struct {
 	mod, idempotent mxPoly // P(b^r), CRT projector in k[b]/(b^n-a0)
+	// phi is the monic Q-irreducible factor of Z^l − c behind mod (b^geometricDegree = scale·ω,
+	// phi(ω) = 0); nil for the single place of l = 1, or when its coefficients are not rational.
+	phi hzPoly
 }
 
 func (cv *mrCurve) fibre(zero bool) (*mrFibre, bool) {
@@ -63,7 +66,7 @@ func (cv *mrCurve) fibre(zero bool) (*mrFibre, bool) {
 	}
 	f.geometricDegree, f.scale = cv.n/l, h
 	if l == 1 {
-		f.places = []mrPlace{{f.modulus, mxOne()}}
+		f.places = []mrPlace{{mod: f.modulus, idempotent: mxOne()}}
 		return f, true
 	}
 	p := polynomial.NewPolyOverFieldMonomial("z", polynomial.NewRationalOne(), l).Sub(polynomial.NewPolyOverFieldConst(c))
@@ -89,7 +92,11 @@ func (cv *mrCurve) fibre(zero bool) (*mrFibre, bool) {
 		if !ok {
 			return nil, false
 		}
-		f.places = append(f.places, mrPlace{mod, mxMul(co, inv)})
+		place := mrPlace{mod: mod, idempotent: mxMul(co, inv)}
+		if dense, ok := polyOverFieldDenseCoeffs(factor, factor.Degree()+1); ok {
+			place.phi = hzMonic(hzPoly(dense))
+		}
+		f.places = append(f.places, place)
 		product = mxMul(product, mod)
 	}
 	return f, mxEqual(product, f.modulus)

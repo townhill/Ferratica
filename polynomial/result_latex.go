@@ -211,8 +211,43 @@ func safeLaTeXName(name string) bool {
 }
 
 // ConditionLaTeX typesets a relation between two expressions, as "conditions" holds them:
-// "n != 0", "abs(r) < 1", "t > 0". It has exactly one relation sign, outside every parenthesis.
+// "n != 0", "abs(r) < 1", "t > 0". It has exactly one relation sign, outside every parenthesis. Several
+// relations may be joined by "and" or "or". "sqrt(a) integer" and "a real" say that a value is one.
 func ConditionLaTeX(text string) (string, bool) {
+	for _, joint := range []string{" or ", " and "} { // "and" binds more tightly
+		if left, right, ok := cutOutsideParentheses(text, joint); ok {
+			l, okLeft := ConditionLaTeX(left)
+			r, okRight := ConditionLaTeX(right)
+			return l + ` \text{` + joint + `} ` + r, okLeft && okRight
+		}
+	}
+	for word, set := range map[string]string{" integer": `\mathbb{Z}`, " real": `\mathbb{R}`} {
+		if e, ok := strings.CutSuffix(text, word); ok {
+			out, ok := ResultLaTeX(e)
+			return out + ` \in ` + set, ok
+		}
+	}
+	return relationLaTeX(text)
+}
+
+// cutOutsideParentheses is strings.Cut at the first sep that no parenthesis encloses.
+func cutOutsideParentheses(text, sep string) (before, after string, found bool) {
+	depth := 0
+	for i := 0; i < len(text); i++ {
+		switch text[i] {
+		case '(', '[', '{':
+			depth++
+		case ')', ']', '}':
+			depth--
+		}
+		if depth == 0 && strings.HasPrefix(text[i:], sep) {
+			return text[:i], text[i+len(sep):], true
+		}
+	}
+	return text, "", false
+}
+
+func relationLaTeX(text string) (string, bool) {
 	signs := []struct{ text, latex string }{
 		{"!=", `\neq`}, {"<=", `\le`}, {">=", `\ge`}, {"<", "<"}, {">", ">"}, {"=", "="},
 	}

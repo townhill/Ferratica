@@ -23,10 +23,18 @@ func LaplaceString(expr, timeVar, transformVar string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	if holdsCases(parsed) {
+		return laplaceByCases(parsed, timeVar, transformVar)
+	}
 	raw := parsed
 	parsed = normalizeStandaloneExpr(parsed, timeVar)
 	out, err := laplaceExprString(parsed, timeVar, transformVar)
 	if err != nil {
+		if e, ok := stepsAsCases(raw, "abs", "sign", "max", "min", "heaviside"); ok {
+			if byCases, casesErr := laplaceByCases(e, timeVar, transformVar); casesErr == nil {
+				return byCases, nil
+			}
+		}
 		return "", err
 	}
 	out = normalizeLaplaceRepeatedDenominatorDisplay(out, transformVar)
@@ -124,6 +132,13 @@ func laplaceExprString(expr ast.Expr, timeVar, transformVar string) (string, err
 	}
 	if out, ok, err := laplaceCanonicalRationalRule(expr, timeVar, transformVar); ok {
 		return out, err
+	}
+	if minus, ok := expr.(*ast.UnaryExpr); ok && minus.Op == ast.UnaryMinus {
+		out, err := laplaceExprString(minus.Expr, timeVar, transformVar)
+		if err != nil {
+			return "", err
+		}
+		return "-(" + out + ")", nil
 	}
 	return "", fmt.Errorf("laplace currently supports linear combinations of tables, shifts, t-multiplication, supported derivative/integral/convolution forms, and simple abstract calls")
 }

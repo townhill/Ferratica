@@ -96,6 +96,9 @@ type NIntegrateResult struct {
 	// Evaluations counts the evaluations of the integrand.
 	Evaluations int
 	Method      string
+	// Rough is set when the estimate did not reach the tolerance within the evaluations allowed: a
+	// multiple integral across a jump (nintegrateEdgeWork).
+	Rough bool
 }
 
 // nintegratePanel is one subinterval with its Kronrod value, error estimate and integral of |f|.

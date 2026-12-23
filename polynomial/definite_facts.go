@@ -51,6 +51,9 @@ type dfFacts struct {
 	// seen holds the sign sets found under the facts in list, by depth and form. It is dropped
 	// whenever list changes.
 	seen map[dfSeenSign]int
+	// openOrder is the last difference of two points of a line whose sign was needed and is not known
+	// (piecewise_line.go).
+	openOrder *dfForm
 }
 
 type dfSeenSign struct {

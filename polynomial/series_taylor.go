@@ -664,7 +664,26 @@ func (t *tsEngine) evalCall(n *ast.CallExpr, env map[string]*tsSeries) (*tsSerie
 // (variable - point)^order, without an order term. A regular expansion is computed by
 // power-series arithmetic; everything else (poles, an expansion at infinity, a coefficient whose
 // vanishing is undecided) goes to SeriesString.
+//
+// Of a function by cases it is the series of the case that applies around the point.
 func SeriesExprString(expr, variable, pointExpr, orderExpr string) (string, error) {
+	if e, ok := readCases(expr); ok {
+		return seriesByCases(e, variable, pointExpr, orderExpr)
+	}
+	out, err := seriesExprString(expr, variable, pointExpr, orderExpr)
+	if err != nil {
+		if parsed, parseErr := parseStandaloneExpr(expr); parseErr == nil {
+			if e, ok := stepsAsCases(parsed, "abs", "sign", "max", "min", "heaviside"); ok {
+				if byCases, casesErr := seriesByCases(e, variable, pointExpr, orderExpr); casesErr == nil {
+					return byCases, nil
+				}
+			}
+		}
+	}
+	return out, err
+}
+
+func seriesExprString(expr, variable, pointExpr, orderExpr string) (string, error) {
 	out, err := seriesPowerEngineString(expr, variable, pointExpr, orderExpr)
 	if errors.Is(err, errSeriesDeclined) {
 		return SeriesString(expr, variable, pointExpr, orderExpr)

@@ -81,6 +81,13 @@ func TestIntegrateJSONVerificationFields(t *testing.T) {
 		// principal multiple (algebraic/mixed_log_part_algebraic_test.go has the argument).
 		{"algebraic residues, mixed log part", "(1-2*log(x))*(4*x^2+2*log(x))/((log(x)^2-2*x^4)*sqrt(x^2+log(x)))", "antiderivative", true, false, "proved_elementary", "verified"},
 		{"algebraic residues, non-torsion", "sqrt(log(x)^3-2*log(x)+x^2*(log(x)+2))/(x^2*(log(x)^2-2))", "non_elementary", false, false, "proved_non_elementary", ""},
+		// Algebraic residues at the places over θ = ∞ and at the special places (±√2 over ∞ for
+		// the logarithm; ±√2 over θ = 0 and ±√3 over θ = ∞ for the exponential), and a genus-1
+		// control whose only residues, ∓1/√2, are over θ = ∞
+		// (algebraic/mixed_outer_places_test.go has the argument).
+		{"algebraic residues at infinity", "(log(x)-2)/(x*sqrt(2*log(x)^2+x))", "antiderivative", true, false, "proved_elementary", "verified"},
+		{"algebraic residues at special places", "2*(x-1)*(2*x-3*exp(x))/(x*sqrt(3*exp(2*x)+2*x^2))", "antiderivative", true, false, "proved_elementary", "verified"},
+		{"algebraic residues at infinity, non-torsion", "log(x)/(x*sqrt(2*log(x)^4+log(x)+x))", "non_elementary", false, false, "proved_non_elementary", ""},
 		{"undecided", "exp(sin(x))", "undecided", false, false, "unsupported", ""},
 	}
 	for _, tc := range cases {

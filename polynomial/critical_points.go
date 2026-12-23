@@ -329,19 +329,20 @@ func (f *vectorField) criticalPoint(at []string, known bool, hessian [][]*dcSum)
 	}
 	signs := make([]int, n+1)
 	signs[0] = 1
-	decided := true
+	var open []int // the positions of the signs that are not known
 	for k := 1; k <= n; k++ {
 		coefficients[k] = tidySystemText(ast.Format(sums[k].expr()))
 		if v, ok := systemValue(coefficients[k], nil); len(sums[k].symbols()) == 0 && (!ok || cmplx.IsNaN(v) || cmplx.IsInf(v)) {
 			return p, conditions, true, nil // as above
 		}
 		sign, ok := criticalSign(coefficients[k])
-		decided = decided && ok
-		signs[k] = sign
+		if signs[k] = sign; !ok {
+			open = append(open, k)
+		}
 	}
 	p.Determinant = coefficients[n]
-	if decided && inside {
-		p.Classification = criticalKind(signs)
+	if inside {
+		p.Classification = criticalKindOpen(signs, open)
 	}
 	return p, conditions, true, nil
 }
@@ -377,6 +378,25 @@ func (c *dcCollector) minor(m [][]*dcSum, rows, cols []int) *dcSum {
 		out.addScaled(c.mul(m[rows[0]][col], c.minor(m, rows[1:], rest)), sign)
 	}
 	return out
+}
+
+// criticalKindOpen is the kind that the signs give whatever those at the open positions are:
+// a negative determinant of two variables is a saddle for every trace.
+func criticalKindOpen(signs, open []int) string {
+	if len(open) == 0 {
+		return criticalKind(signs)
+	}
+	kind := ""
+	for sign := -1; sign <= 1; sign++ {
+		tried := slices.Clone(signs)
+		tried[open[0]] = sign
+		k := criticalKindOpen(tried, open[1:])
+		if k == CriticalUndecided || kind != "" && k != kind {
+			return CriticalUndecided
+		}
+		kind = k
+	}
+	return kind
 }
 
 // criticalKind reads the kind from the signs of 1, e1, ..., en.
@@ -421,6 +441,13 @@ func criticalSign(text string) (sign int, ok bool) {
 		return q.Sign(), true
 	}
 	if standaloneExprHasFreeSymbols(parsed) {
+		if anyAssumptionInForce() {
+			for sign, op := range map[int]string{1: ">", -1: "<", 0: "="} {
+				if holds, _ := assumptionsDecide(text + " " + op + " 0"); holds {
+					return sign, true
+				}
+			}
+		}
 		return 0, false
 	}
 	re, im, ok := solveConstantParts(text)
@@ -458,7 +485,22 @@ func criticalIsReal(text string) (bool, error) {
 	}
 	undecided := fmt.Errorf("not decided")
 	if standaloneExprHasFreeSymbols(parsed) {
-		return false, undecided
+		isReal, known := false, false
+		if anyAssumptionInForce() {
+			dfTry(func() {
+				v := newPwEnv() // the symbols are real, with what is assumed about them
+				u := v.fromAST(parsed)
+				if isReal = v.isReal(u); isReal {
+					known = true
+				} else if _, im, ok := v.parts(u); ok {
+					known = v.sign(im) != 0
+				}
+			})
+		}
+		if !known {
+			return false, undecided
+		}
+		return isReal, nil
 	}
 	if v, ok := systemValue(text, nil); ok && !cmplx.IsNaN(v) && !cmplx.IsInf(v) && math.Abs(imag(v)) > criticalSeparation {
 		return false, nil

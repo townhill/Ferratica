@@ -2,6 +2,7 @@ package polynomial
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math/big"
 	"slices"
@@ -33,7 +34,11 @@ func (ev *AnswerEvaluator) resolvesAt() bool {
 func needsStepValues(e ast.Expr) bool {
 	return holdsCall(e, func(c *ast.CallExpr) bool {
 		name := stepFunctionName(c)
-		return ast.IsPiecewiseCall(c) || name == "max" || name == "min" || name == "heaviside"
+		switch name {
+		case "max", "min", "heaviside", "round", "trunc", "frac", "mod":
+			return true
+		}
+		return ast.IsPiecewiseCall(c)
 	})
 }
 
@@ -97,7 +102,7 @@ func (ev *AnswerEvaluator) casesAt(point map[string]complex128, exact map[string
 	case failed != nil:
 		return nil, failed
 	case isPwUndefined(reduced):
-		return nil, fmt.Errorf("the function is undefined there: no case applies")
+		return nil, errors.New(noCaseApplies)
 	}
 	out := mapExprAST(reduced, func(n ast.Expr) ast.Expr {
 		c, ok := n.(*ast.CallExpr)

@@ -105,8 +105,25 @@ func sumIntegerLiteral(e ast.Expr) *int64 {
 
 // SumClosedFormString returns the closed form of the sum of term for k from lo to hi, both
 // inclusive; hi may be oo. An error means the sum is declined, never that it has no value.
+//
+// A summand by cases is added by sumByCases, and so is one with a step function that has no closed form.
 func SumClosedFormString(term, k, lo, hi string) (*SumReport, error) {
 	k = strings.TrimSpace(k)
+	if e, ok := readCases(term); ok {
+		return sumByCases(e, k, lo, hi)
+	}
+	report, err := sumClosedForm(term, k, lo, hi)
+	if err != nil {
+		if e, ok := stepSummand(term); ok {
+			if byCases, casesErr := sumByCases(e, k, lo, hi); casesErr == nil {
+				return byCases, nil
+			}
+		}
+	}
+	return report, err
+}
+
+func sumClosedForm(term, k, lo, hi string) (*SumReport, error) {
 	p := &sumProblem{k: k, termText: term, loText: strings.TrimSpace(lo), hiText: strings.TrimSpace(hi)}
 	if sumIsInfinity(lo) != 0 {
 		return nil, fmt.Errorf("an infinite lower limit is not supported")

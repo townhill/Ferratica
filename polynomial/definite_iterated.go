@@ -1,7 +1,9 @@
 package polynomial
 
 import (
+	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"ferratica/ast"
@@ -83,7 +85,7 @@ func iteratedIntegrate(expr string, ranges []IntegrationRange) (*IteratedIntegra
 			return nil, &IteratedIntegralError{r.Variable, err}
 		}
 		given := append(append([]dfFact(nil), facts[i]...), stated.facts.assumed...)
-		step, err := definiteIntegrateGiven(text, variable, r.Lower, r.Upper, given, NoOpTracer{})
+		step, err := integrateBranching(text, variable, r.Lower, r.Upper, given, ranges[i+1:], 0)
 		if err != nil {
 			return nil, &IteratedIntegralError{r.Variable, err}
 		}
@@ -143,6 +145,59 @@ func iteratedIntegrate(expr string, ranges []IntegrationRange) (*IteratedIntegra
 	report.Value = definiteEvaluableForm(value)
 	return report, nil
 }
+
+// integrateBranching is one step of an iterated integral. When the integrand has cases that change at a
+// point which lies between the bounds for some values of the later variables only, as in the integral of
+// piecewise(1, x < y, 0) over 0 < x < 1 for 0 < y < 2, the value is one by cases itself.
+func integrateBranching(expr, variable, lower, upper string, given []dfFact, later []IntegrationRange, depth int) (*DefiniteIntegralReport, error) {
+	step, err := definiteIntegrateGiven(expr, variable, lower, upper, given, NoOpTracer{})
+	var open *openOrderError
+	if err == nil && slices.ContainsFunc(step.needs, func(f dfFact) bool {
+		return f.signs != dfNeg|dfPos && slices.ContainsFunc(later, func(r IntegrationRange) bool { return f.u.hasSymbol(r.Variable) })
+	}) {
+		// The value holds on one side of a later variable only: abs(x - y) for x < y, say.
+		if parsed, parseErr := parseStandaloneExpr(expr); parseErr == nil {
+			if cases, ok := stepsAsCases(parsed, "abs", "sign"); ok {
+				if byCases, casesErr := integrateBranching(ast.Format(cases), variable, lower, upper, given, later, depth); casesErr == nil {
+					return byCases, nil
+				}
+			}
+		}
+	}
+	if err != nil && !errors.As(err, &open) {
+		if cases, ok := stepsRoute(expr); ok {
+			if _, casesErr := definiteByCases(cases, variable, lower, upper, given, NoOpTracer{}); errors.As(casesErr, &open) {
+				expr = ast.Format(cases)
+			}
+		}
+	}
+	if err == nil || depth >= iteratedMaxBranches || open == nil || open.gap == nil ||
+		!slices.ContainsFunc(later, func(r IntegrationRange) bool { return open.gap.hasSymbol(r.Variable) }) {
+		return step, err
+	}
+	var values [2]*DefiniteIntegralReport
+	for i, sign := range []int{dfNeg, dfPos} {
+		known := append(slices.Clone(given), dfFact{open.gap, sign})
+		one, branchErr := integrateBranching(expr, variable, lower, upper, known, later, depth+1)
+		if branchErr != nil || len(one.needs) > 0 || len(one.Conditions) > 0 || one.Convergence == DefiniteDivergent {
+			return nil, err
+		}
+		values[i] = one
+	}
+	v := newDfEnv()
+	out := &DefiniteIntegralReport{Method: DefiniteMethodCases, Convergence: values[0].Convergence}
+	if out.Convergence == "" {
+		out.Convergence = values[1].Convergence
+	}
+	out.Value = fmt.Sprintf("%s(%s, %s, %s)", ast.PiecewiseHead, values[0].Value, v.relation(open.gap, dfNeg), values[1].Value)
+	if text, casesErr := MapCasesString(out.Value, func(value string) (string, error) { return value, nil }); casesErr == nil {
+		out.Value = text
+	}
+	return out, nil
+}
+
+// iteratedMaxBranches bounds the cases of the value of one step.
+const iteratedMaxBranches = 3
 
 // definiteEvaluableForm folds the exact values in a constant that the float64 evaluator cannot
 // compute as it is written: arcsin(1) is pi/2, and that evaluator has no value at a branch point.

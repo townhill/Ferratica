@@ -133,7 +133,7 @@ func newAlgebraCommand(use, short, long string, minArgs, maxArgs int, op algebra
 	c := &cobra.Command{
 		Use:   use,
 		Short: short,
-		Long: short + ".\n\n" + long + `
+		Long: short + ".\n\n" + long + casesHelp[strings.Fields(use)[0]] + `
 
 --output json prints one JSON object: input, status ("ok", "unsupported" when the program
 declines the problem, "error" when it cannot read the input), result, elapsed_seconds, version,
@@ -334,7 +334,7 @@ func limitResultText(s string) string {
 }
 
 func init() {
-	newAlgebraCommand("expand [expression]", "Expand an expression into a flat sum of terms",
+	expandCmd := newAlgebraCommand("expand [expression]", "Expand an expression into a flat sum of terms",
 		`Products are distributed over sums and integer powers are multiplied out, in every symbol at
 once; "terms" is the number of terms of the sum. Each entry of a list or matrix, [a, b] or
 [[a, b], [c, d]], is expanded on its own, and "terms" is then the total.
@@ -344,14 +344,15 @@ once; "terms" is the number of terms of the sum. Each entry of a list or matrix,
 				return err
 			}
 			terms := 0
-			text, err := overListEntries(args[0], func(entry string) (string, error) {
+			text, err := overListEntries(args[0], overCases(func(entry string) (string, error) {
 				text, n, err := polynomial.ExpandFlatString(entry)
 				terms += n
 				return text, err
-			})
+			}))
 			out.Result, out.Terms = text, &terms
 			return err
 		})
+	acceptAssumptions(expandCmd, `The expression is rewritten under them first: abs(x) is x for x > 0.`, commandAssumptions{inputs: inputAt(0)})
 
 	factorCmd := newAlgebraCommand("factor [expression]", "Factor a polynomial or rational function over the rationals",
 		`The factors are irreducible over Q, in any number of symbols. "unit" is the constant factor
@@ -367,15 +368,15 @@ factored on its own; there is then no "unit" and no "factors".
 			if overQi, _ := cmd.Flags().GetBool("complex"); overQi {
 				factor = polynomial.FactorGaussianString
 			}
-			if _, isList := polynomial.ListEntriesString(args[0]); isList {
+			if _, isList := polynomial.ListEntriesString(args[0]); isList || polynomial.HoldsCasesString(args[0]) {
 				// One unit and one list of factors cannot describe several entries: only the text.
-				text, err := overListEntries(args[0], func(entry string) (string, error) {
+				text, err := overListEntries(args[0], overCases(func(entry string) (string, error) {
 					res, err := factor(entry)
 					if err != nil {
 						return "", err
 					}
 					return res.Text, nil
-				})
+				}))
 				out.Result = text
 				return err
 			}
@@ -385,6 +386,7 @@ factored on its own; there is then no "unit" and no "factors".
 			}
 			return fillFactors(out, res)
 		})
+	acceptAssumptions(factorCmd, `The expression is rewritten under them first: abs(x) is x for x > 0.`, commandAssumptions{inputs: inputAt(0)})
 	factorCmd.Flags().Bool("complex", false, "Factor over Q(i)")
 
 	simplifyCmd := newAlgebraCommand("simplify [expression]", "Simplify an expression",
@@ -426,9 +428,9 @@ simplified under them is returned as it is.`, commandAssumptions{})
 			if err := needExpr(args[0]); err != nil {
 				return err
 			}
-			out.Result, err = overListEntries(args[0], func(entry string) (string, error) {
+			out.Result, err = overListEntries(args[0], overCases(func(entry string) (string, error) {
 				return polynomial.TrigSimplifyString(entry, variable)
-			})
+			}))
 			return err
 		})
 
@@ -458,7 +460,7 @@ An expression without "=" is solved as expression = 0.
 			if err := needVar(args[1]); err != nil {
 				return err
 			}
-			sides := strings.Split(args[0], "=")
+			sides := polynomial.EquationSides(args[0])
 			if len(sides) > 2 {
 				return badInput("more than one = in %s", quoteBrief(args[0]))
 			}
@@ -474,6 +476,7 @@ An expression without "=" is solved as expression = 0.
 				for i, s := range res.Solutions {
 					res.Solutions[i] = rewriteResultAssuming(s, false)
 				}
+				res.Assume(args[1], out.Assumptions)
 			}
 			out.Solutions, out.Parameters = res.Solutions, res.Parameters
 			// An excluded member is printed beside its family: "2*n*pi (n != 0)"
@@ -494,25 +497,15 @@ An expression without "=" is solved as expression = 0.
 	solveCmd.Flags().String("vars", "", "The unknowns of a system, in order: x,y (every argument is then an equation)")
 
 	acceptAssumptions(solveCmd, `Those about the other symbols simplify the equations and the solutions, and conditions that follow
-from them are left out: x^2 = a^2 has the solutions a and -a. Those about an unknown are not used, so
-a solution that they exclude is still listed.`, commandAssumptions{
-		bound: func(args []string) []string {
-			if solveCmd.Flags().Changed("vars") {
-				vars, _ := solveCmd.Flags().GetString("vars")
-				return strings.Split(strings.ReplaceAll(strings.Trim(strings.TrimSpace(vars), "[]"), " ", ""), ",")
-			}
-			return argumentAt(1)(args)
-		},
-		inputs: func(args []string) []int {
-			if !solveCmd.Flags().Changed("vars") {
-				return []int{0}
-			}
-			all := make([]int, len(args))
-			for i := range all {
-				all[i] = i
-			}
-			return all
-		},
+from them are left out: x^2 = a^2 has the solutions a and -a. A solution that those about an unknown
+exclude is left out, and one for which this is not decided is listed with the condition that remains:
+  ferratica solve "x^2 = 4" x --assume "x > 0"             [2]
+  ferratica solve "x^2 = a" x --assume "x > 1"             [sqrt(a) (sqrt(a) > 1), ...]
+An order, and "x real", leave out the complex solutions. A family with a parameter keeps the members
+that satisfy the assumptions, and when there are at most 12 they are listed one by one:
+  ferratica solve "sin(x) = 0" x --assume "0 < x < 7"      [pi, 2*pi]`, commandAssumptions{
+		bound:  func(args []string) []string { return unknownsOf(solveCmd, args) },
+		inputs: func(args []string) []int { return equationsOf(solveCmd, args) },
 	})
 
 	laplaceCmd := newAlgebraCommand("laplace [expression] [t] [s]", "Laplace transform",
@@ -532,7 +525,13 @@ a solution that they exclude is still listed.`, commandAssumptions{
 		commandAssumptions{bound: argumentAt(1, 2), inputs: inputAt(0), results: true})
 
 	ilaplaceCmd := newAlgebraCommand("ilaplace [expression] [s] [t]", "Inverse Laplace transform",
-		`  ferratica ilaplace "1/(s^2+1)" s t`,
+		`  ferratica ilaplace "1/(s^2+1)" s t
+  ferratica ilaplace "1/((s+a)*(s+b))" s t
+  ferratica ilaplace "exp(-a*s)/s" s t --assume "a > 0"
+
+Other symbols may stand for any numbers. What the answer needs of them, such as a != b, is printed
+as a note and listed in the JSON field conditions. A factor exp(-a*s) is a delay for a > 0 only,
+and is declined when the sign of a is not known.`,
 		3, 3, func(cmd *cobra.Command, args []string, out *algebraJSON) (err error) {
 			if err := errors.Join(needExpr(args[0]), needVar(args[1], args[2])); err != nil {
 				return errAlgebraInput{err}
@@ -540,12 +539,17 @@ a solution that they exclude is still listed.`, commandAssumptions{
 			if err := transformVariablesInput(args[0], args[1], args[2], "transform", "time variable"); err != nil {
 				return err
 			}
-			res, err := polynomial.InverseLaplaceString(args[0], args[1], args[2])
-			out.Result = polynomial.TidyDisplayString(res)
+			res, err := polynomial.InverseLaplaceWithConditions(args[0], args[1], args[2])
+			out.Result = res.Result
+			if len(res.Conditions) > 0 {
+				out.Conditions = res.Conditions
+				out.Text = res.Result + definiteNote(res.Result, res.Conditions, "")
+			}
 			return err
 		})
 
-	acceptAssumptions(ilaplaceCmd, `Those about the symbols other than the two variables simplify the transform and the function.`,
+	acceptAssumptions(ilaplaceCmd, `Those about the symbols other than the two variables simplify the transform and the function,
+settle the sign of a delay and drop the conditions that they decide.`,
 		commandAssumptions{bound: argumentAt(1, 2), inputs: inputAt(0), results: true})
 
 	newAlgebraCommand("hilbert [expression] [t] [x]", "Hilbert transform of a rational function",
@@ -698,6 +702,9 @@ numerically at several points.`,
 			var res *polynomial.DSolveSolution
 			var err error
 			if known, _ := cmd.Flags().GetString("known"); strings.TrimSpace(known) != "" {
+				if err := refuseCases("dsolve --known", args); err != nil {
+					return err
+				}
 				res, err = polynomial.DSolveWithKnownSolutionString(args[0], dependent, variable, known, conditions)
 			} else {
 				res, err = polynomial.DSolveExplicitString(args[0], dependent, variable, conditions)
@@ -726,13 +733,13 @@ numerically at several points.`,
 			return nil
 		})
 	acceptAssumptions(dsolveCmd, `They decide whether characteristic roots are real: the solutions of y'' - a*y = 0 are exponential
-functions for a > 0 and sines and cosines for a < 0. Those about the function and its variable are
-not used, and a system (--vars) uses only the values that equations such as a = 2 give.`, commandAssumptions{})
+functions for a > 0 and sines and cosines for a < 0. For a system (--vars) they also drop the
+conditions that they decide. Those about the function and its variable are not used.`, commandAssumptions{})
 	dsolveCmd.Flags().StringArray("ic", nil, `Initial condition such as "y(0) = 1" or "y'(0) = 0" (repeatable)`)
 	dsolveCmd.Flags().String("vars", "", "The unknown functions of a system, in order: x,y (the arguments are then the equations and the variable)")
 	dsolveCmd.Flags().String("known", "", "One solution of the homogeneous linear equation, such as x: the equation is solved by reduction of order")
 
-	newAlgebraCommand("apart [expression] [x]", "Partial fraction decomposition",
+	apartCmd := newAlgebraCommand("apart [expression] [x]", "Partial fraction decomposition",
 		`Each entry of a list or matrix is decomposed on its own.
   ferratica apart "x/(x^2-1)" x`,
 		1, 2, func(cmd *cobra.Command, args []string, out *algebraJSON) error {
@@ -743,12 +750,13 @@ not used, and a system (--vars) uses only the values that equations such as a = 
 			if err := needExpr(args[0]); err != nil {
 				return err
 			}
-			out.Result, err = overListEntries(args[0], func(entry string) (string, error) {
+			out.Result, err = overListEntries(args[0], overCases(func(entry string) (string, error) {
 				res, err := polynomial.ApartString(entry, variable)
 				return polynomial.TidyDisplayString(res), err
-			})
+			}))
 			return err
 		})
+	acceptAssumptions(apartCmd, `The expression is rewritten under them first: abs(a) is a for a > 0.`, commandAssumptions{inputs: inputAt(0)})
 
 	registerLimitCommand()
 
@@ -816,7 +824,7 @@ in that variable over the field of the other symbols.
 			return nil
 		})
 
-	newAlgebraCommand(`subs [expression] ["a=value"]...`, "Substitute expressions for symbols",
+	subsCmd := newAlgebraCommand(`subs [expression] ["a=value"]...`, "Substitute expressions for symbols",
 		`All substitutions are made at once. Operations on numbers are then carried out, and what holds a
 symbol is left as it is written: x^2*y at x = 1, y = 2 is 2, and x*y at x = 1 is 1*y. An operation
 without a value (1/0) is left as well. Substitution reaches every entry of a list or matrix. The
@@ -846,6 +854,7 @@ A rule may name a file for its value (a=@path), or the whole rule may come from 
 			out.Result, err = polynomial.SubsArithmeticString(args[0], bindings)
 			return err
 		})
+	acceptAssumptions(subsCmd, `The result is simplified under them: sqrt(x^2) with x = a is a for a > 0.`, commandAssumptions{results: true})
 
 	newAlgebraCommand("factorint [n]", "Prime factorization of an integer",
 		`"factors" lists each prime with its multiplicity.
@@ -1040,17 +1049,34 @@ and compile the expression, once, and "eval_seconds" that of the calls alone. "r
 list of values, which text output prints.
 The arithmetic is IEEE double, operation by operation in the order the expression is written: the
 value of a plain double-precision evaluation of the tree, not the 256-bit value of evalf. The
-functions are those of evalf with a real float64 kernel:
-  `+strings.Join(f64eval.Functions(), ", ")+`
-and the constants pi and e. Each takes its principal value, as in evalf; a point where some value
-is not real on that branch (sqrt or log of a negative number, cbrt of a negative number, which is
-the principal z^(1/3), a negative number to a non-integer power, arcsin(2)) or not finite (a pole)
-gets null. max and min take any number of arguments, and a function by cases, piecewise(value,
+functions are all those of evalf, with its conventions, and round, trunc, frac and mod:
+  `+strings.Join(append(f64eval.Functions(), f64eval.FurtherNames()...), ", ")+`
+The constants are pi, e and EulerGamma. Each function takes its principal value, as in evalf; a point
+where some value is not real on that branch (sqrt or log of a negative number, cbrt of a negative
+number, which is the principal z^(1/3), a negative number to a non-integer power, arcsin(2),
+polylog(2,x) for x > 1, and Ei(x), Ci(x), Chi(x) and loggamma(x) for x < 0 and li(x) for
+0 < x < 1, whose definitions contain a logarithm) or not finite (a pole) gets null.
+The special functions agree with evalf to a relative error below 1e-12, usually 1e-15, except next to
+their zeros. Most calls take about a microsecond. The following have no float64 formula here and
+are evaluated by evalf's own evaluator, which takes 15 microseconds to 2 milliseconds a call:
+EllipticPi, zeta(s,x) for s <= 0, polylog(s,x) for a non-integer s, psi(n,x) for n <= -2, and
+HypergeometricPFQ with one more upper parameter than lower ones for |x| near or above 1.
+Hypergeometric2F1 and AppellF1 may need it next to their singular points, where a call takes up to
+0.1 seconds.
+Functions of several arguments: GammaInc(s,x), GAMMA(s,x) and Gamma(s,x) are the upper incomplete
+gamma function (gamma(s,x) is declined), Ei(n,x) is E_n(x), psi(n,x) and polygamma(n,x) the n-th
+derivative of digamma, zeta(s,x) the Hurwitz zeta function, polylog(n,x), EllipticF(phi,m),
+EllipticE(phi,m) and EllipticPi(n,phi,m) with the parameter m = k^2, Hypergeometric1F1(a,b,x),
+Hypergeometric2F1(a,b,c,x), HypergeometricPFQ([a,...],[b,...],x), AppellF1(a,b1,b2,a+1,x,y).
+round(x) is the nearest integer, and the even one for a half: round(5/2) is 2. trunc(x) goes
+towards 0, and frac(x) is x - trunc(x), with the sign of x. mod(x,m) is x - m*floor(x/m), with the
+sign of m, and null for m = 0.
+max and min take any number of arguments, and a function by cases, piecewise(value,
 condition, ..., otherwise), has the value of the first condition that holds; it is null where none
 does, and where a side of a condition that decides has no finite value. = and != compare float64
-values exactly. heaviside(0) is null. An expression with any other function, or with the imaginary unit i, is declined with
-status "unsupported". A symbol that is not in --vars, or a point with the wrong number of
-coordinates, is an error.`,
+values exactly. heaviside(0) is null. An expression with any other function, or with the imaginary
+unit i, is declined with status "unsupported". A symbol that is not in
+--vars, or a point with the wrong number of coordinates, is an error.`,
 		1, 1, func(cmd *cobra.Command, args []string, out *algebraJSON) error {
 			varsFlag, _ := cmd.Flags().GetString("vars")
 			vars := splitVarsFlag(varsFlag)
@@ -1074,7 +1100,7 @@ coordinates, is an error.`,
 			}
 
 			started := time.Now()
-			prog, err := f64eval.CompileString(args[0], vars)
+			prog, err := f64eval.CompileStringWith(args[0], vars, compileElsewhere)
 			compileSeconds := time.Since(started).Seconds()
 			var syntaxErr *f64eval.SyntaxError
 			var unboundErr *f64eval.UnboundError

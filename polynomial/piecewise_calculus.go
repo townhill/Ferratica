@@ -126,6 +126,15 @@ func agreeingLimits(below, above string) (string, error) {
 // case of the integrand holds, each part by one of the other methods.
 const DefiniteMethodCases DefiniteIntegralMethod = "cases"
 
+// openOrderError declines an integral because the points where the cases change were not found. gap is
+// set when the reason is that its sign is not known.
+type openOrderError struct {
+	why string
+	gap *dfForm
+}
+
+func (e *openOrderError) Error() string { return "definite integration declined: " + e.why }
+
 func definiteByCases(e ast.Expr, variable, lower, upper string, given []dfFact, tracer Tracer) (*DefiniteIntegralReport, error) {
 	v := newDfEnv()
 	v.facts.set(slices.Clone(given))
@@ -173,7 +182,7 @@ func definiteByCases(e ast.Expr, variable, lower, upper string, given []dfFact, 
 	}
 	line, why := cutLine(v, e, variable, r)
 	if line == nil {
-		return nil, fmt.Errorf("definite integration declined: %s", why)
+		return nil, &openOrderError{why: why, gap: v.facts.openOrder}
 	}
 	var parts []*DefiniteIntegralReport
 	tracer.PushSection("Cases")

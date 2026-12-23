@@ -80,8 +80,25 @@ var errSolveReducesToZero = fmt.Errorf("%w: the equation holds identically", Err
 var solveIntegerNames = []string{"n", "k", "m", "N", "K", "M"}
 
 // SolveEquationString solves "lhs = rhs" (or "expr", meaning expr = 0) for variable.
+//
+// An equation with functions by cases is solved case by case (piecewise_solve.go), and so is one with
+// abs, sign, max, min or heaviside that no other method takes.
 func SolveEquationString(equation, variable string) (*SolveResult, error) {
-	return solveEquationGuarded(equation, variable, nil)
+	if e, err := casesDifference(equation); err == nil {
+		return solveByCases(e, variable)
+	}
+	res, err := solveEquationGuarded(equation, variable, nil)
+	if err != nil {
+		bySteps, ok, stepsErr := solveWithSteps(equation, variable)
+		var region *solveRegionError
+		switch {
+		case ok && stepsErr == nil:
+			return bySteps, nil
+		case errors.As(stepsErr, &region):
+			return nil, stepsErr
+		}
+	}
+	return res, err
 }
 
 // solveEquationGuarded is SolveEquationString for an equation that holds only where the
@@ -267,6 +284,27 @@ func splitEquation(equation string) (lhs, rhs string, err error) {
 		return "", "", fmt.Errorf("an equation needs both sides: %q", equation)
 	}
 	return lhs, rhs, nil
+}
+
+// EquationSides splits an equation at each "=" outside parentheses. Inside them it belongs to a condition,
+// as in piecewise(0, x = 1, x) = 2, or to a sign such as <=.
+func EquationSides(equation string) []string {
+	var sides []string
+	depth, from := 0, 0
+	for i, r := range equation {
+		switch r {
+		case '(', '[', '{':
+			depth++
+		case ')', ']', '}':
+			depth--
+		case '=':
+			if depth <= 0 {
+				sides = append(sides, equation[from:i])
+				from = i + 1
+			}
+		}
+	}
+	return append(sides, equation[from:])
 }
 
 // verifyCandidate evaluates the equation at a candidate, at the given values of the parameter.

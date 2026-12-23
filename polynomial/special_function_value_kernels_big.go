@@ -904,6 +904,38 @@ func bigGammaUpper(s *big.Float, z bigC, prec uint) (bigC, bool) {
 	return bigCReal(gamma).sub(power.mul(sum)).withPrec(prec), true
 }
 
+// --- rounding ------------------------------------------------------------------------------------------
+
+// bigRoundingValue is round (to the even neighbour at a half), trunc (towards 0) or frac (x - trunc(x)) of
+// a real number, without rounding.
+func bigRoundingValue(name string, z bigC) (bigC, bool) {
+	if z.im.Sign() != 0 || z.re.IsInf() {
+		return bigC{}, false
+	}
+	whole, _ := z.re.Int(nil) // truncation toward zero
+	if name == "round" {
+		q, _ := z.re.Rat(nil)
+		whole = roundHalfEven(q)
+	}
+	value := new(big.Float).SetPrec(rsBigPrec).SetInt(whole)
+	if name == "frac" {
+		value.Sub(z.re, value)
+	}
+	return bigCReal(value), true
+}
+
+// bigMod is x - m*floor(x/m) for real x and m != 0, with the floor of the exact quotient.
+func bigMod(x, m bigC) (bigC, bool) {
+	if x.im.Sign() != 0 || m.im.Sign() != 0 || m.re.Sign() == 0 || x.re.IsInf() || m.re.IsInf() {
+		return bigC{}, false
+	}
+	p, _ := x.re.Rat(nil)
+	q, _ := m.re.Rat(nil)
+	quotient := new(big.Rat).Quo(p, q)
+	whole := new(big.Rat).SetInt(new(big.Int).Div(quotient.Num(), quotient.Denom()))
+	return bigCReal(new(big.Float).SetPrec(rsBigPrec).SetRat(p.Sub(p, whole.Mul(whole, q)))), true
+}
+
 // --- the evaluator's entry -----------------------------------------------------------------------------
 
 // evalValueKernel evaluates a call with a kernel of this file; handled=false when the call is not one of
@@ -933,6 +965,7 @@ func (env *rsBigEnv) evalValueKernel(n *ast.CallExpr) (out rsBigDual, handled, o
 		switch name {
 		case "ei", "si", "ci", "shi", "chi", "li", "erf", "erfc", "erfi", "fresnels", "fresnelc",
 			"lambertw", "lambert_w", "productlog", "gamma", "atan", "arctan", "floor", "ceil", "ceiling",
+			"round", "trunc", "frac",
 			"acot", "arccot", "asec", "arcsec", "acsc", "arccsc":
 		default:
 			return rsBigDual{}, false, false
@@ -955,6 +988,8 @@ func (env *rsBigEnv) evalValueKernel(n *ast.CallExpr) (out rsBigDual, handled, o
 				whole.Add(whole, big.NewInt(1))
 			}
 			return result(bigCReal(new(big.Float).SetPrec(rsBigPrec).SetInt(whole)), true)
+		case "round", "trunc", "frac":
+			return result(bigRoundingValue(name, z))
 		case "gamma":
 			// Gamma(z) at a real z. A complex z has no kernel here and is lifted.
 			if z.im.Sign() != 0 {
@@ -1016,6 +1051,14 @@ func (env *rsBigEnv) evalValueKernel(n *ast.CallExpr) (out rsBigDual, handled, o
 			return result(bigLambertW(z, rsBigPrec))
 		}
 	case 2:
+		if name == "mod" {
+			x, okX := constant(n.Args[0])
+			m, okM := constant(n.Args[1])
+			if !okX || !okM {
+				return rsBigDual{}, true, false
+			}
+			return result(bigMod(x, m))
+		}
 		if name != "gammainc" && !isUpperGammaSpelling(n.Callee.Name) {
 			return rsBigDual{}, false, false
 		}

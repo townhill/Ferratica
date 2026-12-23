@@ -16,8 +16,14 @@ coefficients, followed by the variable, and --vars names the unknown functions i
   y(t) = C1*t*exp(t) + C2*(-2*t*exp(t) + exp(t))
 "solutions" then holds one object with an expression for each function. The forcing terms may
 be sums of polynomials times exponentials, sines and cosines. A condition is on a function
-itself, --ic "x(0) = 1". Eigenvalues are found as for one equation; a repeated eigenvalue
-that is not a rational or Gaussian rational number is declined.`
+itself, --ic "x(0) = 1".
+The coefficients may hold symbols, which stand for real numbers:
+  ferratica dsolve "x' = a*y" "y' = -a*x" t --vars x,y
+  x(t) = C1*cos(a*t) + C2*sin(a*t)
+  y(t) = C2*cos(a*t) - C1*sin(a*t)
+What the solution needs of them is printed as a note and listed in the JSON field conditions. Where
+their signs decide between exponentials and oscillations, --assume settles it; otherwise the
+solution is for the condition shown. With symbols, all conditions --ic must be at one point.`
 
 // dsolveSystemOp is dsolve with --vars: a system of differential equations.
 func dsolveSystemOp(cmd *cobra.Command, args []string, out *algebraJSON) error {
@@ -33,8 +39,11 @@ func dsolveSystemOp(cmd *cobra.Command, args []string, out *algebraJSON) error {
 	if err := needVar(append(append([]string(nil), functions...), variable)...); err != nil {
 		return err
 	}
+	if err := refuseCases("dsolve --vars", equations); err != nil {
+		return err
+	}
 	for _, eq := range equations {
-		if strings.Count(eq, "=") > 1 {
+		if len(polynomial.EquationSides(eq)) > 2 {
 			return badInput("more than one = in %s", quoteBrief(eq))
 		}
 	}
@@ -56,12 +65,15 @@ func dsolveSystemOp(cmd *cobra.Command, args []string, out *algebraJSON) error {
 	}
 	one := 1
 	out.Variables, out.Constants, out.Family, out.Order = res.Functions, constants, res.Type, &one
+	if len(res.Conditions) > 0 {
+		out.Conditions = res.Conditions
+	}
 	out.Solutions = []orderedValues{{keys: res.Functions, values: res.Solutions}}
 	lines := make([]string, len(res.Solutions))
 	for i, s := range res.Solutions {
 		lines[i] = res.Functions[i] + "(" + variable + ") = " + s
 	}
 	out.Result = "[" + strings.Join(lines, ", ") + "]"
-	out.Text = strings.Join(lines, "\n")
+	out.Text = strings.Join(lines, "\n") + definiteNote(out.Result, res.Conditions, "")
 	return nil
 }

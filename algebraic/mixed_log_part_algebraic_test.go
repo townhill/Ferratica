@@ -173,6 +173,12 @@ func TestMixedAlgebraicResidueNonElementaryControls(t *testing.T) {
 		// square. m = θ² − 2, q = θ + 1: K = Q(c), c⁴ − 2c² − 1. q = 7. The exponential case's
 		// statement is Prop. 2.24.
 		{"exp: m = θ^2 - 2, q = θ + 1", "sqrt(exp(3*x)-2*exp(x)+x^2*(exp(x)+1))/(x*(exp(2*x)-2))", "exponential", "(E₄)", "2.24"},
+		// The same with q = θ + 2, the curve of the first control: K = Q(c), c⁴ − 4c² + 2, q = 7.
+		// Here g(0) = 2x² is NOT a square, so the two special places over θ = 0 carry ∓1/√2
+		// (mixed_outer_places.go). √2 = c² − 2 lies in K, but c is not in the Q-span of 1, √2 and
+		// its conjugate c³ − 3c, so ±c/4 is still Q-independent of the other residues. Until the
+		// outer places were handled this integrand was a pinned decline.
+		{"exp: m = θ^2 - 2, q = θ + 2, irrational special residue", "sqrt(exp(3*x)-2*exp(x)+x^2*(exp(x)+2))/(x*(exp(2*x)-2))", "exponential", "(E₄)", "2.24"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -392,7 +398,7 @@ func TestMixedTraceElementarySiblings(t *testing.T) {
 // integer vectors, and μ is carried along.
 func TestMixedTraceForms(t *testing.T) {
 	piece := func(count int, coords ...int64) mixedTracePiece {
-		p := mixedTracePiece{cut: &mixedPlaceCut{count: count}}
+		p := mixedTracePiece{cut: &mixedResidueCut{count: count}}
 		for i := 0; i < len(coords); i += 2 {
 			p.coords = append(p.coords, big.NewRat(coords[i], coords[i+1]))
 		}
@@ -487,8 +493,10 @@ func TestMixedPlaceCutPoly(t *testing.T) {
 // the SCOPE of mixed_log_part_algebraic.go.
 func TestMixedAlgebraicResidueDeclines(t *testing.T) {
 	cases := []struct{ name, expr string }{
-		// An irrational residue at a special place: at θ = exp(x) = 0, g(0) = 2x² is not a square.
-		{"irrational special residue", "sqrt(exp(3*x)-2*exp(x)+x^2*(exp(x)+2))/(x*(exp(2*x)-2))"},
+		// A symbolic parameter under the radical: the residues ±√a at the places over θ = ∞ are
+		// algebraic over Q(a), not algebraic numbers. (An irrational NUMBER at a special place
+		// was pinned here until mixed_outer_places.go; it is now the last control above.)
+		{"parameter in the residue at infinity", "(log(x)-2)/(x*sqrt(a*log(x)^2+x))"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

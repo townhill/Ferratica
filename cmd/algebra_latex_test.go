@@ -627,7 +627,7 @@ func TestAlgebraLaTeXJSONEscaping(t *testing.T) {
 func TestAlgebraLaTeXAbsent(t *testing.T) {
 	for _, args := range [][]string{
 		{"solve", "x^5-x+1=0", "x"},                // unsupported
-		{"diff", "floor(x)", "x"},                  // unsupported
+		{"diff", "lambertw(x)", "x"},               // unsupported
 		{"inverse", "--matrix", "[[1,2],[2,4]]"},   // unsupported: singular
 		{"diff", "x**", "x"},                       // error
 		{"limit", "sin(1/x)", "x", "0"},            // ok, undefined

@@ -25,10 +25,14 @@
 //   - Lang, Algebra, VI §5 Thm 5.1 (p.285): the trace is transitive, and the trace of α over k
 //     is minus the second coefficient of Irr(α, k, X). Used by mixedOrbitIndependent.
 //
-// THE CONSTRUCTION. Let P be a Q-irreducible factor of R of degree >= 2, c a root, E = Q(c), and
-// δ(c) = Σ r_p·p over the places with τ_p/r_p = c. δ(c) is defined over E(x): its places are found
-// by gcds in E(x)[θ] (mixedPlaceData.cut), and their number is checked against the multiplicity
-// of P in R. Two divisors of degree zero are built from it.
+// THE CONSTRUCTION. The residue values are the roots of R (finite normal places) together with
+// the algebraic values at the places over θ = ∞ and, for an exponential θ, at the special places
+// (mixed_outer_places.go). Let P be a Q-irreducible polynomial of degree >= 2 with a root c among
+// them, E = Q(c), and δ(c) = Σ r_p·p over the places with τ_p/r_p = c. δ(c) is defined over E(x):
+// its finite places are found by gcds in E(x)[θ] (mixedPlaceData.cut) and their number is checked
+// against the multiplicity of P in R; its other places are cut out of their fibre by a gcd in
+// E[W] (mixedOuterPlace.cut), and their weight is checked against the one the minimal polynomial
+// of the value predicts (mixedResidueFactor.outer). Two divisors of degree zero are built from it.
 //
 //	paired:    X(c)  = δ(c) − δ(−c)                  when −c is a residue of the same multiplicity
 //	anchored:  X'(c) = n_B·δ(c) − deg δ(c)·B          B = Σ of the places over θ = ∞, n_B = deg B
@@ -40,10 +44,13 @@
 // has τ_p(L') = τ_p(h) at every place whose τ_p/r_p is a root of P (and of P(−z) in the paired
 // case), with s = 2 when P is even (each pair ±c is then met twice), s = 1 for P(−z) ≠ ±P(z), and
 // s = n_B for the anchored divisor. Away from those places τ_p(L') = 0, except that the anchored
-// sum has τ_p = −deg δ(c)·Tr(c)/n_B at the places over ∞, a RATIONAL number. So h − L' has no
-// residue left on the orbit of c, and its remaining residues are those of h at the other places
-// plus rational ones at infinity. After every orbit, the remainder goes through the rational
-// procedure of mixed_log_part.go unchanged.
+// sum has τ_p = −deg δ(c)·Tr(c)/n_B at the places over ∞, a RATIONAL number. When δ(c) has places
+// over ∞ itself, they get n_B·r_p − deg δ(c) and the rest of that fibre −deg δ(c)
+// (mixedOrbitEngine.anchored); the conjugate sum then has τ_p = r_p·c − deg δ(c)·Tr(c)/n_B at
+// such a place, and h − L' keeps deg δ(c)·Tr(c)/n_B, rational again. So h − L' has no residue left on the orbit
+// of c, and its remaining residues are those of h at the other places plus rational ones at
+// infinity. After every orbit, the remainder goes through the rational procedure of
+// mixed_log_part.go unchanged, which recomputes every residue of the remainder itself.
 //
 // WHY THIS DECIDES.
 //
@@ -68,8 +75,11 @@
 //  1. The fast place assignment of mixed_log_part.go step 1: g squarefree. A count that does not
 //     match the multiplicity of P in R (split fibres with n > 2, repeated factors) declines;
 //     mixedNormalizedResidues has no number-field form yet.
-//  2. Every τ_p over θ = ∞, and in the exponential case at the special places over θ = 0, must
-//     be a rational number.
+//  2. An algebraic τ_p over θ = ∞, or at a special place of the exponential case, needs its
+//     fibre split into k-places with the value known as a polynomial in the fibre's constant ω
+//     with rational coefficients (mixedLogOuterPlaces, mixedExpProblem.specialValues). A fibre
+//     that was not split, a value with a symbolic parameter, and a curve that is not a radical
+//     one decline.
 //  3. A non-torsion X(c) whose c IS a Q-combination of the other residues is not a D_i. Then
 //     mixed_log_part_trace.go tests the divisors D_λ of the forms λ = μ ∘ Tr_{L/E}/[L:E], μ(1) = 0,
 //     which are defined over E; one without a principal multiple is a proof. When all of them
@@ -90,11 +100,14 @@ import (
 	"ferratica/polynomial"
 )
 
-// mixedResidueFactor is one monic Q-irreducible factor of R(z) (index = power of z) and its
-// multiplicity.
+// mixedResidueFactor is one monic Q-irreducible polynomial P (index = power of z) whose roots are
+// values of τ_p/r_p. mult is its multiplicity in R(z), which is Σ r_p·deg(p) over the finite normal
+// places with τ_p/r_p one given root of P; outer is the same sum over the places outside them
+// (mixed_outer_places.go). A factor of R alone has outer = 0, a value met only outside mult = 0.
 type mixedResidueFactor struct {
-	P    hzPoly
-	mult int
+	P     hzPoly
+	mult  int
+	outer int
 }
 
 // mixedResidueFactorization factors R/lc(R) ∈ Q[z] into irreducibles with the CERTIFIED
@@ -170,31 +183,6 @@ func mixedNegatedFactor(p hzPoly) hzPoly {
 	return hzMonic(out)
 }
 
-// mixedInfiniteResiduesRational reports whether every τ_p over θ = ∞ is a defined rational number
-// (ok), and whether one of them is nonzero.
-func mixedInfiniteResiduesRational(inf *MixedInfiniteResidueResult) (nonzero, ok bool) {
-	if inf == nil || inf.Reason != "" || len(inf.Places) == 0 {
-		return false, false
-	}
-	for _, p := range inf.Places {
-		if p.Status != InfiniteResidueDefined {
-			return false, false
-		}
-		tauRF, isConst := p.TauInConstants()
-		if !isConst {
-			return false, false
-		}
-		tau, isRat := mxRFRat(tauRF.Simplify())
-		if !isRat {
-			return false, false
-		}
-		if tau.Sign() != 0 {
-			nonzero = true
-		}
-	}
-	return nonzero, true
-}
-
 // mixedFreshRootVar names the variable of the conjugate sums: it must not occur in the tower, the
 // curve or the remainder.
 func mixedFreshRootVar(ext *AlgebraicExtension, field *polynomial.DifferentialField, h *AlgebraicFunction) string {
@@ -234,10 +222,13 @@ type mixedOrbitEngine struct {
 	D        *polynomial.DiffOperator
 	base     *MixedRadicalCurve // the curve over k: genus and the fibre at infinity
 	radicand *polynomial.RationalFunc
-	data     *mixedPlaceData
+	n        int
+	data     *mixedPlaceData   // nil when the remainder has no pole over a finite θ
+	outer    []mixedOuterPlace // the places outside the finite normal ones with an irrational τ_p
 	factors  []mixedResidueFactor
 	zVar     string
 	withOne  bool // a rational residue outside the finite normal places is nonzero
+	residues string
 	equation string
 	theorem  string
 	done     []bool
@@ -247,30 +238,38 @@ type mixedOrbitEngine struct {
 // mixedOrbitSetting says where the residues of the remainder outside the finite normal places
 // stand, and which statement of the paper a proof rests on.
 type mixedOrbitSetting struct {
-	// rationalElsewhere: some τ_p outside the finite normal places (over θ = ∞, and over θ = 0 for
-	// an exponential θ) is a nonzero rational number. All of them must be rational (scope item 2).
+	// outer lists the places outside the finite normal ones (over θ = ∞, and over θ = 0 for an
+	// exponential θ) whose τ_p is not a rational number, with that value.
+	outer []mixedOuterPlace
+	// rationalElsewhere: some τ_p outside the finite normal places is a nonzero rational number.
 	rationalElsewhere bool
-	equation          string // "(E₂)" or "(E₄)"
-	theorem           string
+	// definition names the definition of τ_p at the outer places, for a certificate.
+	definition string
+	equation   string // "(E₂)" or "(E₄)"
+	theorem    string
 }
 
 // mixedLogOrbitSetting is the setting of the logarithmic case, or ok=false when a τ_p over θ = ∞
-// is not a defined rational number.
+// is not defined or not an algebraic number with a certified place (mixedLogOuterPlaces).
 func mixedLogOrbitSetting(inf *MixedInfiniteResidueResult) (mixedOrbitSetting, bool) {
-	nonzero, ok := mixedInfiniteResiduesRational(inf)
+	outer, nonzero, ok := mixedLogOuterPlaces(inf)
 	return mixedOrbitSetting{
+		outer:             outer,
 		rationalElsewhere: nonzero,
+		definition:        "the values of Def 2.10 (p.140) at the places over θ = ∞",
 		equation:          "(E₂)",
 		theorem:           "Bronstein 1990, Props 2.6 and 2.13, pp.136 and 141–142 (Props 1.16–1.17, pp.129–130)",
 	}, ok
 }
 
-// mixedAlgebraicResidueLogs builds the conjugate sums for every irreducible factor of R of degree
-// >= 2 (file comment). ok=false is a decline. With ok=true either out.proof is set, or out.terms
-// remove every algebraic residue of h at the finite places.
+// mixedAlgebraicResidueLogs builds the conjugate sums for every irrational residue value of h: the
+// roots of the irreducible factors of R of degree >= 2, and the irrational values at the places of
+// setting.outer (file comment). ok=false is a decline. With ok=true either out.proof is set, or
+// out.terms remove every algebraic residue of h, at the finite places and outside them.
 //
 // R is the residue polynomial of h, a remainder with simple poles at the finite normal places; the
-// logarithmic and the exponential case both supply it through newMixedResultantInput.
+// logarithmic and the exponential case both supply it through newMixedResultantInput. A remainder
+// with no pole over a finite θ has no R: its residues are the ones of setting alone.
 func mixedAlgebraicResidueLogs(
 	h *AlgebraicFunction,
 	basis *IntegralBasis,
@@ -286,19 +285,32 @@ func mixedAlgebraicResidueLogs(
 		return nil, false
 	}
 	T, _ := mixedPoleDenominator(h, ext.BaseVar)
-	if T == nil || T.Degree() < 1 {
+	if T == nil {
 		return nil, false
 	}
-	in, _ := newMixedResultantInput(h, T, D, field)
-	if in == nil {
-		return nil, false // scope item 1
+	var data *mixedPlaceData
+	var finite []mixedResidueFactor
+	residues := "h has no pole over a finite θ"
+	if T.Degree() >= 1 {
+		in, _ := newMixedResultantInput(h, T, D, field)
+		if in == nil {
+			return nil, false // scope item 1
+		}
+		R, _ := in.residuePolynomial()
+		if R == nil || R.Degree() != in.n*in.T.Degree() {
+			return nil, false
+		}
+		var why string
+		if finite, why = mixedResidueFactorization(R); why != "" {
+			return nil, false
+		}
+		if data, why = newMixedPlaceData(in); why != "" {
+			return nil, false
+		}
+		residues = "the τ_p/r_p at the finite places are the roots of R(z)"
 	}
-	R, _ := in.residuePolynomial()
-	if R == nil || R.Degree() != in.n*in.T.Degree() {
-		return nil, false
-	}
-	factors, why := mixedResidueFactorization(R)
-	if why != "" {
+	factors, ok := mixedOuterFactors(finite, setting.outer)
+	if !ok {
 		return nil, false
 	}
 	algebraic := false
@@ -310,21 +322,24 @@ func mixedAlgebraicResidueLogs(
 	if !algebraic {
 		return nil, false // every residue is rational: mixed_log_part.go decides
 	}
-	data, why := newMixedPlaceData(in)
-	if why != "" {
-		return nil, false
+	if len(setting.outer) > 0 {
+		residues += "; " + setting.definition + " are algebraic numbers computed exactly, and the places that carry each of them are cut out of their fibre by a gcd over the field of that number"
 	}
 	radicand := ext.MinimalPoly.Const.Neg()
-	base, err := NewMixedRadicalCurve(in.n, radicand, ext.BaseVar, ext.ExtVar)
+	n := ext.MinimalPoly.Degree()
+	base, err := NewMixedRadicalCurve(n, radicand, ext.BaseVar, ext.ExtVar)
 	if err != nil {
 		return nil, false
 	}
 	e := &mixedOrbitEngine{
-		ext: ext, D: D, base: base, radicand: radicand, data: data, factors: factors,
+		ext: ext, D: D, base: base, radicand: radicand, n: n, data: data, outer: setting.outer, factors: factors,
 		zVar: mixedFreshRootVar(ext, field, h), withOne: setting.rationalElsewhere,
-		equation: setting.equation, theorem: setting.theorem,
+		residues: residues, equation: setting.equation, theorem: setting.theorem,
 		done: make([]bool, len(factors)),
 		out:  &mixedOrbitLogs{deriv: NewAlgebraicFunction(polynomial.NewPolyOverFieldZero(), ext)},
+	}
+	if (data != nil && data.n != n) || !e.outerPlacesFit() {
+		return nil, false
 	}
 	for j, fac := range factors {
 		if e.done[j] || hzDeg(fac.P) < 2 {
@@ -353,38 +368,45 @@ func (e *mixedOrbitEngine) orbit(j int) bool {
 	if err != nil {
 		return false
 	}
-	plus, ok := e.data.cut(F, F.gen())
-	if !ok || plus.count != fac.mult {
+	// The places found must account for the whole weight of c: its multiplicity in R at the
+	// finite places, and the weight of its minimal polynomial at the outer ones.
+	plus, ok := e.cutValue(F, F.gen())
+	if !ok || plus.finite.count != fac.mult || plus.count != fac.mult+fac.outer {
 		return false // scope item 1
 	}
-	// −c is a root of the monic factor P(−z)·(±1); its multiplicity in R is that factor's.
+	// −c is a root of the monic factor P(−z)·(±1), with that factor's weights.
 	negated := mixedNegatedFactor(fac.P)
-	partner, multNeg := -1, 0
+	partner := -1
 	for k := range e.factors {
 		if hzEq(e.factors[k].P, negated) {
-			partner, multNeg = k, e.factors[k].mult
+			partner = k
 			break
 		}
 	}
-	// With no such factor, −c is not a root of R and no place has τ_p/r_p = −c (Prop 2.6).
-	minus := &mixedPlaceCut{}
+	// With no such factor, −c is not a root of R, so no finite place has τ_p/r_p = −c (Prop 2.6),
+	// and it is not a value at an outer place, whose minimal polynomials are all in the list.
+	minus := &mixedResidueCut{finite: &mixedPlaceCut{}}
 	if partner >= 0 {
-		minus, ok = e.data.cut(F, F.gen().Neg())
-		if !ok || minus.count != multNeg {
+		neg := e.factors[partner]
+		minus, ok = e.cutValue(F, F.gen().Neg())
+		if !ok || minus.finite.count != neg.mult || minus.count != neg.mult+neg.outer {
 			return false
 		}
 	}
-	curve, err := newMixedRadicalCurveOver(F, e.data.n, e.radicand, e.ext.BaseVar, e.ext.ExtVar)
+	curve, err := newMixedRadicalCurveOver(F, e.n, e.radicand, e.ext.BaseVar, e.ext.ExtVar)
 	if err != nil {
 		return false
 	}
-	paired := multNeg == fac.mult
+	paired := minus.count == plus.count
 	root := fmt.Sprintf("a root %s of %s", e.zVar, P)
 	if e.base.genus == 0 || !paired {
 		// Anchored at infinity. On a curve of genus 0 with a place of degree one every divisor of
 		// degree zero is principal, and y − c·x is a simpler generator than a quotient.
-		nB := gcdInt(e.data.n, e.base.delta)
-		divisor := append(e.data.cutGroups(plus, nB), MixedPlaceGroup{AtInfinity: true, Coeff: -plus.count})
+		nB := gcdInt(e.n, e.base.delta)
+		divisor, ok := e.anchored(F, plus, nB)
+		if !ok {
+			return false
+		}
 		tor, err := curve.DecideTorsion(divisor)
 		if err != nil || tor == nil || tor.Status != MixedTorsionFinite {
 			// The anchored divisor proves nothing itself (scope item 4). The divisors of the
@@ -393,7 +415,7 @@ func (e *mixedOrbitEngine) orbit(j int) bool {
 		}
 		return e.accept(F, P, tor, nB, fmt.Sprintf("for %s, %d·δ(%s) − %d·(the places over ∞) has order %d", root, nB, e.zVar, plus.count, tor.Order))
 	}
-	divisor := append(e.data.cutGroups(plus, 1), e.data.cutGroups(minus, -1)...)
+	divisor := append(e.groups(plus, 1), e.groups(minus, -1)...)
 	tor, err := curve.DecideTorsion(divisor)
 	if err != nil || tor == nil {
 		return false
@@ -414,8 +436,8 @@ func (e *mixedOrbitEngine) orbit(j int) bool {
 		}
 		e.out.proof = &MixedLogCaseCertificate{
 			Step: "log part",
-			Reason: fmt.Sprintf("the τ_p/r_p at the finite places are the roots of R(z); %s, the places with τ_p/r_p = ±%s counted with r_p, is defined over Q(%s) and no positive multiple of it is principal: %s. %s is not a Q-combination of the other residues (exact linear algebra in Q(%s) on the root sums of the irreducible factors of R over Q(%s)), so it belongs to a Q-basis of V whose divisor D_i is that one, and %s has no solution",
-				described, e.zVar, e.zVar, tor.Reason, e.zVar, e.zVar, e.zVar, e.equation),
+			Reason: fmt.Sprintf("%s; %s, the places with τ_p/r_p = ±%s counted with r_p, is defined over Q(%s) and no positive multiple of it is principal: %s. %s is not a Q-combination of the other residues (exact linear algebra in Q(%s) on the root sums of the irreducible factors over Q(%s) of the minimal polynomials of the residues), so it belongs to a Q-basis of V whose divisor D_i is that one, and %s has no solution",
+				e.residues, described, e.zVar, e.zVar, tor.Reason, e.zVar, e.zVar, e.zVar, e.equation),
 			Theorem: e.theorem + "; Trager Ch.5 §5.2, p.276, and Ch.6 Thm 6.4, Cor 6.5 and §6.3, pp.283–284; Lang, Algebra, VI §5 Thm 5.1, p.285; Stichtenoth Thm 3.6.3, p.114",
 		}
 		return true
@@ -447,7 +469,7 @@ func (e *mixedOrbitEngine) accept(F *mxField, P *polynomial.PolyOverField, tor *
 	// The generator in canonical form: every coefficient a polynomial in z of degree < deg P over
 	// a denominator free of z (x and θ are parameters of the reduction).
 	rep := polynomial.NewPolyOverFieldZero()
-	for i, c := range coeffsFromPoly(tor.Generator.Rep, e.data.n) {
+	for i, c := range coeffsFromPoly(tor.Generator.Rep, e.n) {
 		if c == nil || c.IsZero() {
 			continue
 		}

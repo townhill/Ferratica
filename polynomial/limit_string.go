@@ -75,7 +75,8 @@ func LimitStringWithTrace(expr, variable, pointExpr, dir string, tracers ...Trac
 }
 
 // limitStringInternalWithOptions is the limit of one expression. A function by cases goes to
-// limitByCases, and so does one with max, min or heaviside when the engine has declined it.
+// limitByCases, and so does one with max, min or heaviside when the engine has declined it. What else
+// it declines is tried by limit_steps.go.
 func limitStringInternalWithOptions(expr, variable, pointExpr string, tracer Tracer, richTracer *RichConsoleTracer, opts limitEvalOptions, dirOpt ...string) (string, error) {
 	variable = normalizeStandaloneVariable(variable, "x")
 	pointExpr, err := boundWithoutCases(pointExpr)
@@ -88,11 +89,19 @@ func limitStringInternalWithOptions(expr, variable, pointExpr string, tracer Tra
 		if err == nil {
 			return result, nil
 		}
-		if cases, byCases = stepsRoute(expr); !byCases {
-			return "", err
-		}
 		dir, dirErr := parseLimitDirection(dirOpt...)
 		if dirErr != nil {
+			return "", err
+		}
+		if result, handled, jumpErr := limitOfJumps(expr, variable, pointExpr, dir, opts); handled {
+			return result, jumpErr
+		}
+		if cases, byCases = stepsRoute(expr); !byCases {
+			if !opts.disableComplexHeuristics {
+				if result, partsErr := limitOfRealParts(expr, variable, pointExpr, dir, opts); partsErr == nil {
+					return result, nil
+				}
+			}
 			return "", err
 		}
 		if result, casesErr := limitByCases(cases, variable, pointExpr, dir, opts); casesErr == nil {

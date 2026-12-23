@@ -78,8 +78,9 @@ JSON. --output json prints one JSON object on one line:
   input, variable   the integrand and the variable of integration
   status            "antiderivative", "non_elementary", "undecided" or "error"; "non_elementary" only
                     when semantics is proved_non_elementary or certified_abelian_integral. For a
-                    function by cases also "unsupported", with the reason in error: no
-                    antiderivative by cases was found, which is not a verdict
+                    function by cases, or one with floor, ceiling, round, trunc, frac or mod, also
+                    "unsupported", with the reason in error: no antiderivative was found, which is
+                    not a verdict
   answer, note      the two lines of the text output (note is "" when none is printed)
   answer_latex      the answer in LaTeX: the antiderivative alone, without "\int ... =" and without
                     $ delimiters; with status "antiderivative" only. It is written in the notation
@@ -223,7 +224,7 @@ Conventions of the evaluator, the ones the integrator's answers are written in:
 				return timedAnswer{text: text, note: note, outcome: outcome, err: err}
 			})
 			text := answer.text
-			if intErr := answer.err; errors.Is(intErr, polynomial.ErrCasesDeclined) {
+			if intErr := answer.err; integrationDeclined(intErr) {
 				out.Status, out.Error = "unsupported", intErr.Error()
 				out.ElapsedSeconds = time.Since(started).Seconds()
 				return printIntegrateJSON(out)
@@ -285,7 +286,7 @@ Conventions of the evaluator, the ones the integrator's answers are written in:
 		result, note, err := answerWithinTimeLimit(integrateTimeLimit(cmd), func() (string, string, error) {
 			return integrationAnswer(stepsRep, integrand, varName, mode, outputSyntax, traceFlag != "", tracer)
 		})
-		if errors.Is(err, polynomial.ErrCasesDeclined) {
+		if integrationDeclined(err) {
 			fmt.Println("unsupported: " + err.Error())
 			return nil
 		}
@@ -403,4 +404,9 @@ func init() {
 Those about the other symbols simplify the integrand, and the antiderivative is that of the integrand
 under them. Those about the variable are not used: an antiderivative of abs(x) is one for every x.`
 	rootCmd.AddCommand(integrateCmd)
+}
+
+// integrationDeclined reports an integrand that was read and that no method takes. It is no verdict.
+func integrationDeclined(err error) bool {
+	return errors.Is(err, polynomial.ErrCasesDeclined) || errors.Is(err, polynomial.ErrFunctionNotIntegrated)
 }

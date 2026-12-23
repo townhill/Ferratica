@@ -23,7 +23,8 @@ type numericJSON struct {
 	Iterations *int `json:"iterations,omitempty"`
 	// Residual is the largest |f| at the roots nsolve prints.
 	Residual json.RawMessage `json:"residual,omitempty"`
-	// Converged is true for every result nsolve prints: a method that did not converge is declined.
+	// Converged is true for every result nsolve prints: a method that did not converge is declined. It is
+	// false for a value of nintegrate whose error estimate did not reach the tolerance, and absent otherwise.
 	Converged *bool `json:"converged,omitempty"`
 	// Roots holds the roots of nsolve once more, each as {"re", "im"} in the form of evalf's values.
 	Roots []evalValueJSON `json:"roots,omitempty"`
@@ -136,6 +137,12 @@ proved enclosure of each root. The roots are rounded to float64, real roots firs
 			}
 			return runNSolve(cmd, args, out)
 		})
+	acceptAssumptions(c, `An equation such as a = 2 gives another symbol its value. A root that those about an unknown exclude
+is left out: x^2-4 has the root 2 under x > 0. A root that is the only one looked for (--start,
+--interval, --vars) and is excluded is declined.`, commandAssumptions{
+		bound:  func(args []string) []string { return unknownsOf(c, args) },
+		inputs: func(args []string) []int { return equationsOf(c, args) },
+	})
 	c.Flags().String("vars", "", "The unknowns of a system, in order: x,y (every argument is then an equation)")
 	c.Flags().String("start", "", "Starting value for Newton's iteration; with --vars, one for each unknown: x=-1,y=-0.25")
 	c.Flags().String("interval", "", "Interval a,b with a sign change, for bisection")
@@ -214,6 +221,13 @@ func nsolveSystemOp(cmd *cobra.Command, args []string, out *algebraJSON) error {
 		values[j] = float64Text(v)
 		shown[j] = res.Variables[j] + " = " + values[j]
 	}
+	exact := make([]string, len(res.Values)) // 1e-09 would read as 1*e - 9
+	for j, v := range res.Values {
+		exact[j] = new(big.Rat).SetFloat64(v).RatString()
+	}
+	if _, excluded := polynomial.PointUnderAssumptions(out.Assumptions, res.Variables, exact, nil, nil); excluded {
+		return fmt.Errorf("the solution found, %s, is excluded by the assumptions; another starting point may lead to one that is not", strings.Join(shown, ", "))
+	}
 	converged := true
 	out.Variables, out.Method = res.Variables, res.Method
 	out.Solutions = []orderedValues{{keys: res.Variables, values: values}}
@@ -226,7 +240,7 @@ func runNSolve(cmd *cobra.Command, args []string, out *algebraJSON) error {
 	if err := needVar(args[1]); err != nil {
 		return err
 	}
-	sides := strings.Split(args[0], "=")
+	sides := polynomial.EquationSides(args[0])
 	if len(sides) > 2 {
 		return badInput("more than one = in %s", quoteBrief(args[0]))
 	}
@@ -254,6 +268,12 @@ func runNSolve(cmd *cobra.Command, args []string, out *algebraJSON) error {
 	res, err := polynomial.NSolveString(args[0], args[1], opts)
 	if err != nil {
 		return numericOpError(err)
+	}
+	if len(out.Assumptions) > 0 && len(res.Roots) > 0 {
+		first := nsolveRootText(res.Roots[0])
+		if res.Assume(args[1], out.Assumptions); len(res.Roots) == 0 && (opts.HasStart || opts.HasInterval) {
+			return fmt.Errorf("the root found, %s, is excluded by the assumptions; another start or interval may lead to one that is not", first)
+		}
 	}
 	if math.IsNaN(res.Residual) || math.IsInf(res.Residual, 0) {
 		return fmt.Errorf("the residual at the root found is not finite")

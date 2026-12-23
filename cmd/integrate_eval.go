@@ -26,7 +26,7 @@ type integrateJSON struct {
 	// Status is "antiderivative", "non_elementary", "undecided", or "error". It is "non_elementary"
 	// exactly when Semantics is a proof, proved_non_elementary or certified_abelian_integral
 	// (outcomeStatus); an integral with no answer and no proof is "undecided". For a function by cases
-	// it may be "unsupported", with the reason in Error (polynomial.ErrCasesDeclined).
+	// it may be "unsupported", with the reason in Error (integrationDeclined).
 	Status string `json:"status"`
 	Answer string `json:"answer"`
 	// AnswerLaTeX is Answer typeset in LaTeX: the antiderivative alone, without `\int ... =` and without

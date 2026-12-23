@@ -35,8 +35,8 @@
 // one-divisor test proves is lost; it is kept because it needs no factor of degree ≥ 2.
 //
 // SCOPE (CLAUDE.md §7: declines, never decides). The residues at the places over θ = ∞ and at the
-// special places must be rational (then μ kills them). A place count that does not match the
-// multiplicity declines. When no D_λ is proved to have no principal multiple (each one has one,
+// special places enter δ_G like the finite ones (mixed_outer_places.go); a rational one is killed
+// by μ. A place count that does not match the multiplicity declines. When no D_λ is proved to have no principal multiple (each one has one,
 // or is undecided), nothing is concluded: the forms above need not separate V, and the matching
 // positive construction (the generators of the D_λ, summed over the conjugates of c) is not
 // implemented.
@@ -121,14 +121,17 @@ func (d *mixedPlaceData) cutPoly(F *mxField, G []*polynomial.RationalFunc) (*mix
 	return d.cutBy(F, H)
 }
 
-// mixedTracePiece is δ_G for one factor G of R over E, with the coordinates of s_G/deg G.
+// mixedTracePiece is δ_G for one factor G over E of the minimal polynomial of a residue, with the
+// coordinates of s_G/deg G. δ_G has the finite normal places and the outer ones
+// (mixed_outer_places.go).
 type mixedTracePiece struct {
-	cut    *mixedPlaceCut
+	cut    *mixedResidueCut
 	coords []*big.Rat
 }
 
-// tracePieces factors every irrational factor of R over E and cuts out δ_G for each factor G on
-// which some form with μ(1) = 0 is nonzero. false is a decline.
+// tracePieces factors the minimal polynomial of every irrational residue (the factors of R, and
+// those of the values at the outer places) over E and cuts out δ_G for each factor G on which some
+// form with μ(1) = 0 is nonzero. false is a decline.
 func (e *mixedOrbitEngine) tracePieces(F *mxField) ([]mixedTracePiece, bool) {
 	const w = mixedResultantZVar + "_w"
 	var pieces []mixedTracePiece
@@ -169,8 +172,8 @@ func (e *mixedOrbitEngine) tracePieces(F *mxField) ([]mixedTracePiece, bool) {
 			if vanishes {
 				continue // s_G is rational: every form with μ(1) = 0 kills it
 			}
-			cut, ok := e.data.cutPoly(F, coeffs)
-			if !ok || cut.count != fac.mult*m {
+			cut, ok := e.cutPoly(F, coeffs)
+			if !ok || cut.finite.count != fac.mult*m || cut.count != (fac.mult+fac.outer)*m {
 				return nil, false
 			}
 			pieces = append(pieces, mixedTracePiece{cut: cut, coords: v})
@@ -281,7 +284,7 @@ func (e *mixedOrbitEngine) traceDivisor(pieces []mixedTracePiece, coeffs []*big.
 		if !k.IsInt64() || int64(int32(k.Int64())) != k.Int64() {
 			return nil
 		}
-		divisor = append(divisor, e.data.cutGroups(p.cut, int(k.Int64()))...)
+		divisor = append(divisor, e.groups(p.cut, int(k.Int64()))...)
 		degree.Add(degree, new(big.Int).Mul(k, big.NewInt(int64(p.cut.count))))
 	}
 	if degree.Sign() != 0 {
@@ -313,8 +316,8 @@ func (e *mixedOrbitEngine) traceProof(F *mxField, curve *MixedRadicalCurve, root
 		}
 		e.out.proof = &MixedLogCaseCertificate{
 			Step: "log part",
-			Reason: fmt.Sprintf("the τ_p/r_p at the finite places are the roots of R(z); for %s, with E = Q(%s) and L the splitting field of R, λ = μ ∘ Tr_{L/E}/[L:E], μ the Q-linear form on E with μ(1) = 0 and %s, is a Q-linear form on the residues that vanishes on Q, and D_λ = Σ_p λ(τ_p)·p = Σ_G λ(s_G/deg G)·δ_G, over the irreducible factors G of R over E with root sum s_G and δ_G the places with τ_p/r_p a root of G counted with r_p, is defined over E and no positive multiple of it is principal: %s. If %s had a solution, D_λ = Σ_i (λ(r_i)/h_i)·D_i would be a Q-combination of divisors with principal multiples",
-				root, z, strings.Join(values, ", "), tor.Reason, e.equation),
+			Reason: fmt.Sprintf("%s; for %s, with E = Q(%s) and L the splitting field of the residues, λ = μ ∘ Tr_{L/E}/[L:E], μ the Q-linear form on E with μ(1) = 0 and %s, is a Q-linear form on the residues that vanishes on Q, and D_λ = Σ_p λ(τ_p)·p = Σ_G λ(s_G/deg G)·δ_G, over the irreducible factors G over E of the minimal polynomials of the residues, with root sum s_G and δ_G the places with τ_p/r_p a root of G counted with r_p, is defined over E and no positive multiple of it is principal: %s. If %s had a solution, D_λ = Σ_i (λ(r_i)/h_i)·D_i would be a Q-combination of divisors with principal multiples",
+				e.residues, root, z, strings.Join(values, ", "), tor.Reason, e.equation),
 			Theorem: e.theorem + "; Trager Ch.5 §5.2, p.276, and Ch.6 Thm 6.4, Cor 6.5 and §6.3, pp.283–284; Lang, Algebra, VI §5 Thm 5.1, p.285; Stichtenoth Thm 3.6.3, p.114",
 		}
 		return true

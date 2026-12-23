@@ -302,6 +302,9 @@ func diffHoldsList(e ast.Expr) bool {
 // max and min have no rule of their own: they are differentiated by cases once the rules have
 // declined them.
 func diffEntry(e ast.Expr, variables []string) (text string, excluded []string, err error) {
+	if diffHoldsSteps(e, variables) {
+		return diffWithSteps(e, variables)
+	}
 	if holdsCases(e) {
 		return diffByCases(e, variables)
 	}

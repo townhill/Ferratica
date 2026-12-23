@@ -160,11 +160,32 @@ func dsolveExplicitString(ode, dependent, variable string, conditions []ODECondi
 			}
 		}
 	}
+	if holdsCases(residual) {
+		return dsolveByCases(residual, depName, variable, conditions)
+	}
+	out, err := dsolveExplicitWhole(ode, dependent, variable, residual, depName, conditions)
+	if err != nil {
+		if _, steps := stepsAsCases(residual, "abs", "sign", "max", "min", "heaviside"); steps {
+			if byCases, casesErr := dsolveByCases(residual, depName, variable, conditions); casesErr == nil {
+				return byCases, nil
+			}
+		}
+	}
+	return out, err
+}
+
+func dsolveExplicitWhole(ode, dependent, variable string, residual ast.Expr, depName string, conditions []ODECondition) (*DSolveSolution, error) {
 	report, _, err := dsolveInternal(ode, dependent, variable, false)
 	if err != nil {
 		return nil, err
 	}
 	return dsolveExplicitFromFields(residual, depName, variable, dsolveReportFields(report), conditions)
+}
+
+// dsolveLinearFamily reports a class whose solutions are affine in their constants.
+func dsolveLinearFamily(class string) bool {
+	return class == "constant_coefficient_linear" || class == "first_order_linear" ||
+		class == "euler_cauchy_linear" || class == "reduction_of_order"
 }
 
 // dsolveExplicitFromFields turns the fields of a solver report into explicit solutions: it reads
@@ -179,8 +200,7 @@ func dsolveExplicitFromFields(residual ast.Expr, depName, variable string, field
 		out.ValidWhere = []string{where}
 	}
 	// The solutions of these families are affine in their constants.
-	linearFamily := out.Type == "constant_coefficient_linear" || out.Type == "first_order_linear" ||
-		out.Type == "euler_cauchy_linear" || out.Type == "reduction_of_order"
+	linearFamily := dsolveLinearFamily(out.Type)
 
 	general, err := dsolveExplicitBranches(fields, depName, variable)
 	if err != nil {

@@ -174,7 +174,7 @@ func TestLaplaceXxn1u_KnownFunctionsAreNotNamedTransforms(t *testing.T) {
 	}
 	// A function the system defines is computed or declined, alone or under another rule.
 	for _, expr := range []string{
-		"tan(t)", "arctan(t)", "gamma(t)", "log(t)", "sqrt(t)", "lambertw(t)", "ceil(t)", "sign(t)",
+		"tan(t)", "arctan(t)", "gamma(t)", "log(t)", "sqrt(t)", "lambertw(t)", "ceil(t)",
 		"erfc(t)", "Ei(t)", "abs(sin(t))", "floor(2*t)", "exp(-t)*tan(t)", "t*arctan(t)", "3*gamma(t)+t",
 		"cot(t)", "arcsinh(t)", "zeta(t)",
 	} {
@@ -184,6 +184,7 @@ func TestLaplaceXxn1u_KnownFunctionsAreNotNamedTransforms(t *testing.T) {
 		}
 	}
 	xxn1uRunRows(t, []xxn1uRow{
+		{"sign(t)", "1/s"},
 		{"abs(t)", "1/s^2"},
 		{"abs(2*t+1)", "(s+2)/s^2"},
 		{"abs(-t-3)", "(3*s+1)/s^2"},
@@ -202,11 +203,16 @@ func TestLaplaceXxn1u_KnownFunctionsAreNotNamedTransforms(t *testing.T) {
 }
 
 func TestLaplaceXxn1u_UndecidedShiftsAreDeclined(t *testing.T) {
-	// The sign of a symbolic shift is unknown, and a non-rational constant shift has no exact
-	// sign decision here: neither may be answered by the shift theorem for a >= 0.
+	// The sign of a symbolic shift is unknown, and it may not be answered by the shift theorem for
+	// a >= 0. The sign of a constant such as pi is decided exactly by the cases of heaviside
+	// (laplaceByCases).
+	xxn1uRunRows(t, []xxn1uRow{
+		{"heaviside(t-pi)", "exp(-pi*s)/s"},
+		{"sin(t)*heaviside(t-pi)", "-exp(-pi*s)/(s^2+1)"},
+		{"heaviside(t+sqrt(2))", "1/s"},
+	})
 	for _, expr := range []string{
-		"heaviside(t-a)", "dirac(t-a)", "t*heaviside(t-a)", "heaviside(t-pi)", "sin(t)*heaviside(t-pi)",
-		"heaviside(t+sqrt(2))", "sin(t+a)", "abs(t-a)",
+		"heaviside(t-a)", "dirac(t-a)", "t*heaviside(t-a)", "sin(t+a)", "abs(t-a)",
 	} {
 		got, err := LaplaceString(expr, "t", "s")
 		if err == nil {

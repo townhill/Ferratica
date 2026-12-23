@@ -10,14 +10,23 @@
 //
 // THE ARITHMETIC is IEEE double, operation by operation in the order the expression is written:
 // the value is that of a plain double-precision evaluation of the tree. sin and cos are correctly
-// rounded (crtrig.go says why); the other functions are Go's math package, guarded where it fails
-// on a representable value (realLog, realPow, realExp and the hyperbolic kernels). The functions are those of
-// the evaluator behind evalf (polynomial.AnswerEvaluator) that have a real float64 kernel in Go's
-// math package, with the same principal-branch conventions restricted to real values. A value
-// that is not real on the principal branch (sqrt or log of a negative number, cbrt of a negative
-// number, which is the principal z^(1/3), a negative number to a non-integer power, arcsin(2)) is
-// NaN, as is any later value computed from it, and a pole gives an infinity. The caller reports
-// a value that is not finite as missing.
+// rounded (crtrig.go says why); the other elementary functions, erf, erfc, gamma and loggamma are Go's
+// math package, guarded where it fails on a representable value (realLog, realPow, realExp and the
+// hyperbolic kernels). A value that is not real on the principal branch (sqrt or log of a negative number,
+// cbrt of a negative number, which is the principal z^(1/3), a negative number to a non-integer power,
+// arcsin(2)) is NaN, as is any later value computed from it, and a pole gives an infinity or NaN. The
+// caller reports a value that is not finite as missing.
+//
+// THE FUNCTIONS are all those of the evaluator behind evalf (polynomial.AnswerEvaluator), under every name
+// it reads, with its conventions and its principal branches restricted to real values, and round, trunc,
+// frac and mod. The special functions of one argument are in special.go, those of several in
+// special_multi.go and special_hyper.go, and their measured accuracy in accuracy.go. evalf's Ei(x), Ci(x),
+// Chi(x) and ln Gamma(x) contain ln x, and so have an imaginary part for x < 0, as li(x) = Ei(ln x) has for
+// x < 1: they are NaN there, not the real part. round takes a half to the even integer, trunc goes towards 0, frac(x) is
+// x - trunc(x), and mod(x, m) is x - m floor(x/m), with the sign of m.
+//
+// THE FALLBACK. A few functions and arguments have no kernel here. Their calls go to the evaluator that the
+// caller gives to CompileStringWith (type Elsewhere); accuracy.go lists them and says what they cost.
 //
 // CASES. A function by cases, piecewise(value, condition, ..., otherwise), has the value of the
 // first condition that holds, whatever the other values are. A condition is 1, 0, or NaN when it has
@@ -29,6 +38,7 @@ package f64eval
 import (
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 	"strings"
 
@@ -48,8 +58,8 @@ func (e *UnboundError) Error() string {
 	return fmt.Sprintf("the symbol %s is not among the variables", e.Name)
 }
 
-// UnsupportedError is an expression that has no float64 evaluation: a function without a real
-// float64 kernel, the imaginary unit, a list.
+// UnsupportedError is an expression that has no float64 evaluation: a function that evalf does not
+// evaluate, the imaginary unit, a list.
 type UnsupportedError struct{ msg string }
 
 func (e *UnsupportedError) Error() string { return e.msg }
@@ -65,7 +75,8 @@ const (
 	opDiv
 	opPow
 	opNeg
-	opCall // replace the top by funcs[arg](top)
+	opCall  // replace the top by funcs[arg](top)
+	opCallN // replace the arguments of calls[arg], the last on top, by its value
 	opMax
 	opMin
 	// The truth of a comparison or a connective: 1, 0, or NaN for none.
@@ -89,21 +100,39 @@ type instr struct {
 type Program struct {
 	code  []instr
 	funcs []func(float64) float64
+	calls []*callN
 	nvars int
 	stack []float64
 }
 
 // Functions lists, sorted, the lower-case names of the functions a Program evaluates. A name
-// is matched without regard to case, as evalf matches it.
+// is matched without regard to case, as evalf matches it. The names of FurtherNames are left out.
 func Functions() []string {
-	out := make([]string, 0, len(realFunctions)+2)
+	out := make([]string, 0, len(realFunctions)+len(multiFunctions)+len(listFunctions)+2)
 	out = append(out, "max", "min") // of any number of arguments
 	for name := range realFunctions {
 		out = append(out, name)
 	}
+	for name := range multiFunctions {
+		if _, unary := realFunctions[name]; !unary {
+			out = append(out, name)
+		}
+	}
+	for name := range listFunctions {
+		out = append(out, name)
+	}
+	out = slices.DeleteFunc(out, func(name string) bool { return slices.Contains(furtherNames, name) })
 	sort.Strings(out)
 	return out
 }
+
+// furtherNames are evaluated, but are not in Functions: diff takes the names it does not read as undefined
+// functions from Functions, and omega(t), above all, is one there. omega(n, k) is the root of unity
+// exp(2 pi i k/n) in answers of the integrator.
+var furtherNames = []string{"lambert_w", "omega", "polylogarithm"}
+
+// FurtherNames lists the names a Program evaluates that Functions leaves out.
+func FurtherNames() []string { return slices.Clone(furtherNames) }
 
 // realFunctions are the real float64 kernels. Each is the principal branch of the function evalf
 // evaluates under the same name, restricted to the real arguments where that value is real, and
@@ -158,9 +187,41 @@ var realFunctions = map[string]func(float64) float64{
 		}
 		return math.Cbrt(x)
 	},
-	"abs":  math.Abs,
-	"erf":  math.Erf,
-	"erfc": math.Erfc,
+	// arccot(x) = arctan(1/x), arcsec(x) = arccos(1/x), arccsc(x) = arcsin(1/x), as evalf defines them.
+	"acot":   reciprocal(math.Atan),
+	"arccot": reciprocal(math.Atan),
+	"asec":   reciprocal(math.Acos),
+	"arcsec": reciprocal(math.Acos),
+	"acsc":   reciprocal(math.Asin),
+	"arccsc": reciprocal(math.Asin),
+	// The special functions (special.go). Those with a logarithm in their definition, Ei, li, Ci, Chi and
+	// loggamma, are evalf's principal branches, which are not real for x < 0 (for x < 1, li).
+	"erf":         math.Erf,
+	"erfc":        math.Erfc,
+	"erfi":        realErfi,
+	"fresnels":    realFresnelS,
+	"fresnelc":    realFresnelC,
+	"ei":          realEi,
+	"li":          realLi,
+	"si":          realSi,
+	"ci":          realCi,
+	"shi":         realShi,
+	"chi":         realChi,
+	"gamma":       realGamma,
+	"lngamma":     realLogGamma,
+	"loggamma":    realLogGamma,
+	"digamma":     realDigamma,
+	"psi":         realDigamma,
+	"factorial":   realFactorial,
+	"li2":         realDilog,
+	"li_2":        realDilog,
+	"dilog":       realDilog,
+	"dilogarithm": realDilog,
+	"lambertw":    realLambertW,
+	"lambert_w":   realLambertW,
+	"productlog":  realLambertW,
+	"abs":         math.Abs,
+	"modulus":     math.Abs,
 	// The functions with a step.
 	"sign":      sign,
 	"sgn":       sign,
@@ -168,6 +229,9 @@ var realFunctions = map[string]func(float64) float64{
 	"ceil":      math.Ceil,
 	"ceiling":   math.Ceil,
 	"heaviside": heaviside,
+	"round":     math.RoundToEven, // a half goes to the even integer
+	"trunc":     math.Trunc,
+	"frac":      realFrac,
 }
 
 func sign(x float64) float64 {
@@ -373,7 +437,13 @@ func hyperbolicAcsch(x float64) float64 {
 }
 
 // CompileString parses expr and compiles it with vars, in that order, as the arguments.
+// A function without a kernel for some arguments is NaN there; CompileStringWith has their value too.
 func CompileString(expr string, vars []string) (*Program, error) {
+	return CompileStringWith(expr, vars, nil)
+}
+
+// CompileStringWith is CompileString, with elsewhere for the calls that have no kernel here.
+func CompileStringWith(expr string, vars []string, elsewhere Elsewhere) (*Program, error) {
 	if strings.TrimSpace(expr) == "" {
 		return nil, &SyntaxError{"empty expression"}
 	}
@@ -385,15 +455,19 @@ func CompileString(expr string, vars []string) (*Program, error) {
 		}
 		return nil, &SyntaxError{"parse error: " + strings.Join(msgs, "; ")}
 	}
-	return Compile(parsed, vars)
+	return CompileWith(parsed, vars, elsewhere)
 }
 
 // Compile compiles a parsed expression with vars, in that order, as the arguments.
-func Compile(e ast.Expr, vars []string) (*Program, error) {
+func Compile(e ast.Expr, vars []string) (*Program, error) { return CompileWith(e, vars, nil) }
+
+// CompileWith is Compile, with elsewhere for the calls that have no kernel here.
+func CompileWith(e ast.Expr, vars []string, elsewhere Elsewhere) (*Program, error) {
 	c := &compiler{
-		p:       &Program{nvars: len(vars)},
-		vars:    make(map[string]int32, len(vars)),
-		funcIdx: map[string]int32{},
+		elsewhere: elsewhere,
+		p:         &Program{nvars: len(vars)},
+		vars:      make(map[string]int32, len(vars)),
+		funcIdx:   map[string]int32{},
 	}
 	for i, v := range vars {
 		if _, dup := c.vars[v]; dup {
@@ -409,11 +483,12 @@ func Compile(e ast.Expr, vars []string) (*Program, error) {
 }
 
 type compiler struct {
-	p        *Program
-	vars     map[string]int32
-	funcIdx  map[string]int32
-	depth    int // stack depth after the code emitted so far
-	maxDepth int
+	p         *Program
+	elsewhere Elsewhere
+	vars      map[string]int32
+	funcIdx   map[string]int32
+	depth     int // stack depth after the code emitted so far
+	maxDepth  int
 }
 
 func (c *compiler) push(in instr) {
@@ -507,6 +582,8 @@ func (c *compiler) compile(e ast.Expr) error {
 			c.push(instr{op: opConst, k: math.Pi})
 		case "e":
 			c.push(instr{op: opConst, k: math.E})
+		case "eulergamma":
+			c.push(instr{op: opConst, k: eulerGamma})
 		default:
 			return &UnboundError{Name: n.Name}
 		}
@@ -563,6 +640,11 @@ func (c *compiler) compile(e ast.Expr) error {
 			return c.chain(op, n.Args)
 		}
 		fn, ok := realFunctions[name]
+		if !ok || len(n.Args) != 1 {
+			if known, err := c.multiCall(n); known {
+				return err
+			}
+		}
 		if !ok {
 			return &UnsupportedError{fmt.Sprintf("the function %s has no float64 evaluation", n.Callee.Name)}
 		}
@@ -718,6 +800,10 @@ func (p *Program) Eval(args []float64) float64 {
 			st[sp-1] = -st[sp-1]
 		case opCall:
 			st[sp-1] = p.funcs[in.arg](st[sp-1])
+		case opCallN:
+			call := p.calls[in.arg]
+			sp -= call.arity - 1
+			st[sp-1] = call.value(st[sp-1 : sp-1+call.arity])
 		case opSelect:
 			sp -= 2
 			st[sp-1] = selectCase(st[sp-1], st[sp], st[sp+1])

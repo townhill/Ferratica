@@ -726,7 +726,7 @@ Without `--vars`, `solve` takes one equation and one unknown and prints what it 
 
 ### Assumptions
 
-`--assume` says something about the symbols, and may be repeated. The flag is accepted by `simplify`, `trigsimp`, `integrate`, `defint`, `multint`, `limit`, `sum`, `series`, `solve`, `dsolve`, `diff`, `laplace` and `ilaplace`.
+`--assume` says something about the symbols, and may be repeated. The flag is accepted by `simplify`, `trigsimp`, `integrate`, `defint`, `multint`, `limit`, `sum`, `series`, `solve`, `nsolve`, `dsolve`, `diff`, `gradient`, `hessian`, `jacobian`, `critical`, `nintegrate`, `laplace`, `ilaplace`, `expand`, `factor`, `apart` and `subs`.
 
 ```console
 $ ./ferratica simplify "sqrt(a^2*b^4)" --assume "a < 0" --assume "b > 0"
@@ -735,6 +735,8 @@ $ ./ferratica defint "sin(n*x)^2" x 0 pi --assume "n integer" --assume "n != 0"
 (1/2)*pi
 $ ./ferratica limit "exp(-a*x)" x oo --assume "a > 0"
 0
+$ ./ferratica solve "x^2 = 4" x --assume "x > 0"
+[2]
 ```
 
 | Write | Meaning |
@@ -743,6 +745,7 @@ $ ./ferratica limit "exp(-a*x)" x oo --assume "a > 0"
 | `x positive`, `negative`, `nonnegative`, `nonpositive`, `nonzero`, `unit_interval` | The sign, in words; `unit_interval` is `-1 <= x <= 1` |
 | `x > 0`, `a > 2*b`, `m != n` | Two expressions compared with `<`, `<=`, `>`, `>=` or `!=` |
 | `0 < x < 1` | A chain of comparisons |
+| `x > 0 and n integer` | Both; `or` and `not` are errors |
 | `x = y + 1` | An equation. A symbol that it determines is replaced by its value |
 
 Without an assumption, a symbol in `simplify` is any complex number. A comparison with `<`, `<=`, `>` or `>=` makes its symbols real; `!=` and `=` do not. An assumption about a constant such as `pi`, a word that is not in the table, and assumptions that are found to contradict each other are errors.
@@ -752,10 +755,12 @@ An answer holds at every point that the assumptions allow, and an expression tha
 - `simplify` and `trigsimp` use the assumptions for `abs`, `sgn`, roots, logarithms, powers and multiples of `pi`.
 - `defint` and `multint` use them for the signs of the other symbols and for integers, and `sum` for its conditions. A condition that follows from the assumptions is not repeated.
 - `limit` uses them for the signs that decide the limit.
-- `dsolve` uses them to choose between exponentials and `sin` and `cos`; with `--vars` only the values of equations are used.
-- `integrate`, `series`, `solve`, `diff`, `laplace` and `ilaplace` simplify the input or the result under them.
+- `dsolve` uses them to choose between exponentials and `sin` and `cos`, also for a system (`--vars`).
+- `integrate`, `series`, `solve`, `diff`, `gradient`, `hessian`, `jacobian`, `laplace`, `ilaplace`, `expand`, `factor`, `apart` and `subs` simplify the input or the result under them.
+- `solve`, `nsolve` and `critical` leave out the solutions that an assumption about an unknown excludes: `x^2 = 4` with `x > 0` has the solution `2`. A solution for which this is not decided is listed with the condition that remains.
+- `critical` uses them for the signs that classify a point, and `nintegrate` and `nsolve` for the values that equations such as `a = 2` give.
 
-The variable of an integral, a sum, a limit, a series or a transform is bound in the problem, so an assumption about it is not used there. `solve` does not use an assumption about its unknown either: `x^2 = 4` with `x > 0` still has two solutions. `diff` does use what is assumed about its variable: the derivative of `abs(x)` is `1` for `x > 0`.
+The variable of an integral, a sum, a limit, a series or a transform is bound in the problem, so an assumption about it is not used there. `diff` does use what is assumed about its variable: the derivative of `abs(x)` is `1` for `x > 0`.
 
 With `--output json`, `assumptions` lists the assumptions as they were read, such as `["a > 0", "n integer"]`. It is absent when there are none.
 

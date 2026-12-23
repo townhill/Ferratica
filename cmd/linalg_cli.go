@@ -363,8 +363,11 @@ func systemArgs(cmd *cobra.Command, args []string) ([]string, error) {
 	if err := needVar(vars...); err != nil {
 		return nil, err
 	}
+	if err := refuseCases(cmd.Name()+" --vars", args); err != nil {
+		return nil, err
+	}
 	for _, eq := range args {
-		sides := strings.Split(eq, "=")
+		sides := polynomial.EquationSides(eq)
 		if len(sides) > 2 {
 			return nil, badInput("more than one = in %s", quoteBrief(eq))
 		}
@@ -382,6 +385,51 @@ func systemArgs(cmd *cobra.Command, args []string) ([]string, error) {
 }
 
 // solveSystemOp is solve with --vars.
+// assumeSystem leaves out the solutions that the assumptions about the unknowns exclude, and adds what
+// they leave open to the conditions.
+func assumeSystem(res *polynomial.SystemSolution, assumptions []string) {
+	if res.Solutions == nil && res.Particular != nil {
+		// particular + c1*basis1 + ...: the conditions are on the constants.
+		values := slices.Clone(res.Particular)
+		for i, v := range res.Basis {
+			for j := range values {
+				values[j] += " + " + res.Constants[i] + "*(" + v[j] + ")"
+			}
+		}
+		open, excluded := polynomial.PointUnderAssumptions(assumptions, res.Variables, values, nil, nil)
+		if !excluded {
+			res.Conditions = append(res.Conditions, open...)
+			return
+		}
+		res.Solutions, res.Particular, res.Basis, res.Constants = [][]string{}, nil, nil, nil
+		return
+	}
+	solutions, free, conditions := [][]string{}, [][]string{}, make([][]string, 0, len(res.Solutions))
+	conditional := false
+	for i, s := range res.Solutions {
+		var own []string
+		if res.SolutionConditions != nil {
+			own = res.SolutionConditions[i]
+		}
+		open, excluded := polynomial.PointUnderAssumptions(assumptions, res.Variables, s, own, res.Parameters)
+		if excluded {
+			continue
+		}
+		conditional = conditional || len(open) > 0
+		solutions, conditions = append(solutions, s), append(conditions, append([]string{}, open...))
+		if res.Free != nil {
+			free = append(free, res.Free[i])
+		}
+	}
+	res.Solutions = solutions
+	if res.Free != nil {
+		res.Free = free
+	}
+	if res.SolutionConditions = nil; conditional {
+		res.SolutionConditions = conditions
+	}
+}
+
 func solveSystemOp(cmd *cobra.Command, args []string, out *algebraJSON) error {
 	vars, err := systemArgs(cmd, args)
 	if err != nil {
@@ -390,6 +438,9 @@ func solveSystemOp(cmd *cobra.Command, args []string, out *algebraJSON) error {
 	res, err := polynomial.SolveSystemStrings(args, vars)
 	if err != nil {
 		return exactErr(err)
+	}
+	if len(out.Assumptions) > 0 {
+		assumeSystem(res, out.Assumptions)
 	}
 	object := func(values []string) orderedValues { return orderedValues{keys: res.Variables, values: values} }
 	// line writes one solution: "x = 1/y, y free (y != 0)".

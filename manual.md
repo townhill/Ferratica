@@ -15,6 +15,7 @@
   - [6.3 Polynomial Roots: `all_roots`](#63-polynomial-roots-all_roots)
   - [6.4 Numeric Roots from the Command Line: `nsolve`](#64-numeric-roots-from-the-command-line-nsolve)
   - [6.5 Numeric Integration from the Command Line: `nintegrate`](#65-numeric-integration-from-the-command-line-nintegrate)
+  - [6.6 Values at Many Points: `compile`](#66-values-at-many-points-compile)
 - [7. Symbolic Integration](#7-symbolic-integration)
   - [Definite integrals from the command line: `defint`](#definite-integrals-from-the-command-line-defint)
   - [Iterated integrals from the command line: `multint`](#iterated-integrals-from-the-command-line-multint)
@@ -122,6 +123,20 @@ $ ferratica dsolve "x' = -y" "y' = x" t --vars x,y --ic "x(0) = 1" --ic "y(0) = 
 x(t) = cos(t)
 y(t) = sin(t)
 ```
+
+The coefficients, the forcing terms and the conditions may hold other symbols, which stand for real numbers. What the solution needs of them is printed as a note and is the JSON field `conditions`, a list of strings that is absent when nothing is needed. When it depends on the symbols whether the solutions are exponential or oscillate, `--assume` decides it; otherwise the answer is written for one case and the condition says which:
+
+```console
+$ ferratica dsolve "x' = a*y" "y' = -a*x" t --vars x,y
+x(t) = C1*cos(a*t) + C2*sin(a*t)
+y(t) = C2*cos(a*t) - C1*sin(a*t)
+$ ferratica dsolve "x' = a*y" "y' = b*x" t --vars x,y
+x(t) = C1*cosh(sqrt(a*b)*t) + C2*a*sinh(sqrt(a*b)*t)/sqrt(a*b)
+y(t) = C1*b*sinh(sqrt(a*b)*t)/sqrt(a*b) + C2*cosh(sqrt(a*b)*t)
+Note: this holds for a*b > 0.
+```
+
+With symbols, the eigenvalues are found when the characteristic polynomial has factors of degree 1 and 2 only, and all conditions `--ic` must be at one point. Other systems are declined with the reason.
 
 ---
 
@@ -496,6 +511,17 @@ $ ferratica nintegrate "x*y*exp(-x^2-y^2)" x 0 oo y 0 oo
 
 The innermost variable comes first, as for `multint`, and a bound may use the variables after its own.
 
+An integrand that jumps (a function by cases, `heaviside`, `sign`, `floor` and the like) is cut on each line where it jumps there, and a single point without a value is left out:
+
+```text
+$ ferratica nintegrate "piecewise(1, x^2+y^2 < 1, 0)" x -- -1 1 y -1 1
+3.14159265359
+$ ferratica nintegrate "heaviside(y-x)" x 0 1 y 0 1
+0.5
+```
+
+The work on such an integrand is bounded. When the tolerance is not reached, the value is given with the `error_estimate` that was reached and `"converged": false`, if the estimate is at most 1/1000 of the integral of |f|. Otherwise the integral is declined. `converged` is absent when the tolerance is reached.
+
 Each integral is taken over (0, 1) after a change of variable, which carries an infinite range to a finite one and makes a square root at a finite bound smooth. The panels are halved as above, with the 21-point Kronrod and the 10-point Gauss rule. Each sample of an integral is the integral over the variables before it, and its error estimate is added to that of the panel, so `error_estimate` covers the inner integrals. The integrand is evaluated in float64 where a bound on the rounding error shows that this is as good, and in 256-bit arithmetic elsewhere.
 
 | Variables | Tolerance, relative to the integral of \|f\| | Most evaluations |
@@ -517,6 +543,26 @@ Declined as well: an estimate that stops decreasing (the integral diverges, or h
 | `method` | `adaptive-gauss-kronrod-7-15`: one variable, finite bounds. `transformed-adaptive-gauss-kronrod-10-21`: one variable, an infinite bound. `iterated-adaptive-gauss-kronrod-10-21`: several variables. |
 | `error_estimate` | The estimate of the absolute error of `value`, two digits, rounded up. It includes the inner integrals. |
 | `evaluations` | The number of evaluations of the integrand. |
+
+### 6.6 Values at Many Points: `compile`
+
+```console
+$ cat points.json
+[[0.5],[2],[-1]]
+$ ferratica compile "Si(x)" --vars x --points points.json
+[0.49310741804306668, 1.6054129768026948, -0.94608307036718298]
+$ ferratica compile "polylog(2,x)" --vars x --points points.json
+[0.58224052646501245, null, -0.82246703342411331]
+$ ferratica compile "round(5*x/2)" --vars x --points points.json
+[1, 5, -2]
+```
+
+`compile` reads an expression once and evaluates it in float64 at every point of the file, for drawing a graph. It has every function of `evalf`, the special functions included, under every name `evalf` reads and with its conventions (`EllipticF(phi, m)` has the parameter `m = k^2`), and also `round`, `trunc`, `frac` and `mod`. `compile --help` lists the names.
+
+*   **`null`.** A point where a value is not finite, or not real on the principal branch, has `null`: `polylog(2,x)` for `x > 1`, and also `Ei(x)`, `Ci(x)`, `Chi(x)` and `loggamma(x)` for `x < 0` and `li(x)` for `0 < x < 1`, which contain the logarithm of a negative number there.
+*   **Accuracy.** The special functions agree with `evalf` to a relative error below 1e-12, and most to 1e-15, except next to their zeros, where the error is small beside the values around it.
+*   **Speed.** Most calls take about a microsecond: 10,000 points of `Si(x)*cos(y)` take about 10 ms. `EllipticPi`, `polylog(s,x)` for a non-integer `s`, `zeta(s,x)` for `s <= 0`, `psi(n,x)` for `n <= -2` and some hypergeometric values next to a singular point are evaluated by `evalf`'s own evaluator, in 15 microseconds to 2 milliseconds, and up to 0.1 s for `Hypergeometric2F1` and `AppellF1`.
+*   **Rounding.** `round` takes a half to the even integer (`round(5/2)` is 2), `trunc` goes towards 0, `frac(x)` is `x - trunc(x)`, and `mod(x,m)` is `x - m*floor(x/m)`, with the sign of `m`, and `null` for `m = 0`.
 
 ---
 
@@ -848,7 +894,7 @@ In JSON, `matrix` holds the entries as rows of strings and `result_latex` is a `
 
 Without `--vars` the three names are the commands of the shell, as before: `gradient "x*y" "[x,y]"` gives `arguments` and `value`, and no LaTeX.
 
-A derivative of more than 200 steps, or with more than 4000 terms, is `unsupported`, and so is a function of the program that has no derivative rule, such as `floor`.
+A derivative of more than 200 steps, or with more than 4000 terms, is `unsupported`, and so is a function of the program that has no derivative rule, such as `lambertw`.
 
 ### Critical points from the command line: `critical`
 
@@ -923,15 +969,48 @@ piecewise(-1/2*x^2, x <= 0, 1/2*x^2)
 |---|---|
 | `simplify`, `subs` | Decide each condition between numbers and exact constants (`pi > 3`), drop the cases that cannot apply and keep the others. The result is `undefined` where no case applies, or where a side of the condition that decides has no value or is not real. A comparison that cannot be decided stays. |
 | `compile`, `evalf` | The value at each point. Where no case applies, `compile` has `null` and `evalf` an error. |
-| `nintegrate` | Adds the integrals over the parts on which one case holds. |
+| `nintegrate` | Adds the integrals over the parts on which one case holds. In several variables each line is cut where the case changes on it. |
 | `diff` | Differentiates case by case. A point where two cases meet is included only when the derivative exists there. The points left out are listed in the JSON field `excluded`, as conditions such as `"x = 3"`, with `excluded_latex`. With conditions whose break points are not found (`sin(x) > 0`), or whose order depends on a parameter, the printed conditions are strict instead, and there is no `excluded`. |
 | `limit` | Takes the case that holds on the side the limit comes from. The two-sided limit exists when both sides agree. |
 | `defint` | Sums over the cases; `method` is `cases`. Declined when the bounds cannot be compared with the break points, and when the function is undefined on part of the interval. |
 | `integrate` | An antiderivative by cases, continuous where the integrand is, or `unsupported`. |
 
-Every other command, `solve`, `series`, `dsolve` and `laplace` among them, is `unsupported` for a function by cases.
+| `solve`, `nsolve` | Solve the equation of each case and keep the solutions at which the case applies. The conditions order real numbers, so the solutions are the real ones. What a condition leaves open is in `conditions` (`abs(x) = a` has `-a` for `a > 0` and `a` for `a >= 0`). A case that is `0 = 0` on an interval, and one that cannot be solved, decline the equation. `nsolve` without `--start` and `--interval` takes the roots of each polynomial case; a jump over 0 is no root. |
+| `sum` | Adds up to 5000 terms one by one between integer limits. For an upper limit `oo` or a symbol, adds the terms up to the last change of case and sums the rest in closed form; `conditions` then says from which upper limit on it holds. |
+| `laplace` | The transform of each case on its interval of `t > 0`. A value that may be discontinuous beyond its own case is declined. |
+| `dsolve` | A linear equation whose terms without `y` have cases. The solution and its derivatives below the order are continuous where the cases meet. |
+| `series` | The series of the case that applies around the point; declined where the cases meet. |
+| `gradient`, `hessian`, `jacobian` | As `diff`, with the points left out in `excluded`. |
+| `multint` | One integral after another, as `defint`. The value of an inner one may have cases in an outer variable. |
+| `expand`, `factor`, `apart`, `trigsimp` | The operation on each value. `factor` then has no `unit` and `factors`. |
+
+`solve`, `sum`, `laplace`, `dsolve` and `series` also write `abs`, `sign`, `max`, `min` and `heaviside` by cases when no other method applies.
+
+```console
+$ ferratica solve "abs(x-1) + abs(x) = 3" x
+[-1, 2]
+$ ferratica sum "piecewise(k, k <= 3, 1/k^2)" k 1 oo
+(1/6)*pi^2 + 167/36
+$ ferratica dsolve "y' = piecewise(1, t < 1, 0)" y t
+y(t) = C1 + piecewise(t, t < 1, 1)
+```
+
+Every other command is `unsupported` for a function by cases, and so are systems (`solve`, `nsolve` and `dsolve` with `--vars`), `dsolve --known`, `gradient --direction` and `critical`.
 
 `--assume` decides conditions on the symbols, in the commands that take the flag. `diff` differentiates without the assumptions and then drops the cases, and the points of `excluded`, that they rule out. An assumption cannot itself hold a function by cases.
+
+`--assume "x > 0 and y > 0"` states both; `or` and `not` between assumptions are errors.
+
+**Assumptions about an unknown** of `solve`, `nsolve` or `critical` select from the solutions. One that they certainly exclude is left out. One for which this is not decided stays, with the condition that remains. An order such as `x > 0`, and `x real`, leave out complex solutions. A family with an integer parameter keeps the members that satisfy the assumptions, and at most 12 of them are listed one by one. For `critical` the remaining conditions of a point are its own field `conditions`. `nsolve` with `--start`, `--interval` or `--vars` looks for one root, and declines when that one is excluded.
+
+```console
+$ ferratica solve "x^2 = 4" x --assume "x > 0"
+[2]
+$ ferratica solve "sin(x) = 1/2" x --assume "x > 0"
+[2*n*pi + 1/6*pi (n >= 0), 2*n*pi + 5/6*pi (n >= 0)]
+$ ferratica solve "sin(x) = 0" x --assume "0 < x < 7"
+[pi, 2*pi]
+```
 
 ```console
 $ ferratica simplify "piecewise(1, a>0, 2)" --assume "a > 1"
@@ -940,7 +1019,7 @@ $ ferratica defint "piecewise(1, x<a, 2)" x 0 3 --assume "0 < a < 3"
 6 - a
 ```
 
-**Functions with a step.** `abs`, `sign`, `max`, `min`, `floor`, `ceiling` and `heaviside` have their values at numbers and exact constants: `simplify "floor(-pi)"` is `-4`. `max`, `min` and `heaviside` are differentiated and integrated by cases where that is needed; the derivative of `heaviside(x)` is `delta(x)`. `heaviside(0)` is left as it is, and has no numeric value, because its value is a convention.
+**Functions with a step.** `abs`, `sign`, `max`, `min`, `floor`, `ceiling`, `round`, `trunc`, `frac`, `mod` and `heaviside` have their values at numbers and exact constants: `simplify "floor(-pi)"` is `-4`. `round` goes to the nearest integer, and at a half to the even one (`round(5/2)` is `2`); `trunc` goes towards 0; `frac(x)` is `x - trunc(x)`; and `mod(x, m)` is `x - m*floor(x/m)`, which has the sign of `m` and no value for `m = 0`. The derivative of `floor`, `ceiling`, `round` and `trunc` is 0 between their jumps, and `excluded` names the equation of the jumps (`floor(x) = x`, where `x` is an integer). Their limits are taken from each side: `limit "floor(x)" x 2` is `undefined`, with `left` 1 and `right` 2. `integrate` has no rule for them and answers `unsupported`. `max`, `min` and `heaviside` are differentiated and integrated by cases where that is needed; the derivative of `heaviside(x)` is `delta(x)`. `heaviside(0)` is left as it is, and has no numeric value, because its value is a convention.
 
 ---
 
@@ -1472,6 +1551,18 @@ Other commands: `perm_order`, `perm_sign`, `group_generated`, `conjugacy_class`,
 > inverse_laplace(1/(s+2), s, t)
 exp(-2*t)
 ```
+
+**Symbols in the inverse transform.** From the shell, `ilaplace` also inverts rational functions of `s` whose coefficients hold other symbols, times exponentials `exp(-a*s)`, when the denominator has factors of degree 1 and 2 in `s`. What the answer needs of the symbols is printed as a note and is the JSON field `conditions`, which is absent when nothing is needed:
+
+```console
+$ ferratica ilaplace "1/((s+a)*(s+b))" s t
+(exp(-b*t) - exp(-a*t))/(a - b)
+Note: this holds for a != b.
+$ ferratica ilaplace "exp(-a*s)/s" s t --assume "a > 0"
+heaviside(t - a)
+```
+
+A factor `exp(-a*s)` is a delay only when `a` is not negative. When its sign is not known, the transform is declined and the reason names the assumption to add.
 
 The variables may be left out. `laplace(f)` reads `f` as a function of `t` and answers in `s`; `inverse_laplace(F)` reads `F` as a function of `s` and answers in `t`. Every other name in the input is a parameter. When the input uses the name of the answer's variable as a parameter, the answer is in the first of `s1`, `s2`, … (for `inverse_laplace`: `t1`, `t2`, …) that the input leaves unused:
 

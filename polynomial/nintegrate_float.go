@@ -13,7 +13,8 @@ package polynomial
 // error estimate.
 //
 // SCOPE. The arithmetic operations, powers, and sqrt, exp, log, sin, cos, tan, arctan, sinh, cosh and
-// tanh of real arguments. compileBoundedFloat returns nil for an expression with anything else.
+// tanh of real arguments, and the functions by cases and with a step of nintegrate_edges.go.
+// compileBoundedFloat returns nil for an expression with anything else.
 //
 // The kernels are those of Go's math package, whose errors are below one unit in the last place; the
 // bounds here allow four.
@@ -184,6 +185,9 @@ func compileBoundedFloat(e ast.Expr, variables []string) boundedFloatFunc {
 			return func(p []boundedFloat) boundedFloat { return boundedNeg(a(p)) }
 		}
 	case *ast.CallExpr:
+		if step := compileBoundedStep(n, variables); step != nil {
+			return step
+		}
 		if n.Callee == nil || len(n.Args) != 1 {
 			return nil
 		}

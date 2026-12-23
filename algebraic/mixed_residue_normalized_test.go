@@ -96,14 +96,22 @@ func TestMixedExponentialMovingSpecialValue(t *testing.T) {
 		}
 	}
 	// y²=θ+2 has two constant conjugates with different η'
-	// coefficients. A rational divisor would give a false negative.
+	// coefficients, ∓1/√2 at the special places over θ = 0. A rational divisor would give a
+	// false negative. The stage declined here until the algebraic values at special places were
+	// handled (mixed_outer_places.go); it now returns the conjugate sum over z² − 1/2, and the
+	// integral, (1/√2)·log((y − √2)/(y + √2)), is verified exactly. It must never return a proof.
 	s := newMRTestSetting(t, false, 2, func(_, th *polynomial.RationalFunc) *polynomial.RationalFunc { return th.Add(mrRat(2, 1)) })
 	f := s.inv(s.y())
 	p, why := newMixedExpProblem(f, s.D, s.field)
 	if p == nil {
 		t.Fatal(why)
 	}
-	if out, ok := p.residueDivisorStage(f, mirBasis(s.ext)); ok {
-		t.Fatalf("lost the irrational conjugate coefficients: %+v", out)
+	stage, ok := p.residueDivisorStage(f, mirBasis(s.ext))
+	if !ok || stage == nil || stage.Proof != nil || stage.Result == nil || !stage.Result.IsElementary {
+		t.Fatalf("lost the irrational conjugate coefficients: %+v", stage)
+	}
+	full, ok := mixedExponentialGeneralCase(f, mirBasis(s.ext), s.D, s.field, nil)
+	if !ok || full == nil || !full.IsElementary || !full.VerifiedExactly {
+		t.Fatalf("1/sqrt(θ+2): %+v", full)
 	}
 }

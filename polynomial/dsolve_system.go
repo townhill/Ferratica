@@ -47,6 +47,7 @@ package polynomial
 // checked numerically, like the solutions of the scalar solver.
 
 import (
+	"errors"
 	"fmt"
 	"math"
 	"math/big"
@@ -67,6 +68,8 @@ type DSolveSystemSolution struct {
 	Functions []string // the unknown functions, as given
 	Solutions []string // one expression per function, in the same order
 	Constants []string // the arbitrary constants left in Solutions
+	// Conditions are the relations between the symbols of the equations under which Solutions hold.
+	Conditions []string
 }
 
 type dsRatMatrix [][]*big.Rat
@@ -688,11 +691,62 @@ func dsolveSystemCheck(residuals []ast.Expr, names []string, variable string, so
 	return nil
 }
 
+// dsSystemCondition is the condition names[function](point) = value.
+type dsSystemCondition struct {
+	function     int
+	point, value string
+}
+
+// dsolveSystemConditionCheck evaluates the solutions at the points of the conditions.
+func dsolveSystemConditionCheck(conditions []dsSystemCondition, names []string, variable string, solutions []string) error {
+	for _, c := range conditions {
+		at, err := SubsExprString(solutions[c.function], map[string]string{variable: "(" + c.point + ")"})
+		if err != nil {
+			return err
+		}
+		difference := "(" + at + ") - (" + c.value + ")"
+		point := dsolveGenericBindings(variable, difference)
+		got, ok := dsolveNumericValue(difference, variable, point)
+		want, okWant := dsolveNumericValue(c.value, variable, point)
+		if !ok || !okWant || cmplx.Abs(got) > 1e-9*(1+cmplx.Abs(want)) {
+			return fmt.Errorf("no solution of the system satisfies %s(%s) = %s", names[c.function], c.point, c.value)
+		}
+	}
+	return nil
+}
+
+// dsSystemBeyondRational is the reason why the arithmetic with rational numbers of this file does
+// not reach a system: symbols among the coefficients or in the forcing terms, or a repeated
+// irrational eigenvalue. Such a system is tried again with symbols (dsolve_system_symbolic.go).
+type dsSystemBeyondRational struct{ error }
+
+// dsSystemEquations is a system as it was read.
+type dsSystemEquations struct {
+	names               []string // the unknown functions
+	residuals           []ast.Expr
+	flat                []ast.Expr // the residuals with symbols for the functions and derivatives
+	values, derivatives []string   // those symbols
+}
+
 // DSolveLinearSystemString solves a first-order linear system with constant coefficients for
 // the functions (of variable) named in functions. Each condition is "x(t0) = value" for one of
-// the functions.
+// the functions. Coefficients may hold symbols; the answer then states what it needs of them in
+// Conditions.
 func DSolveLinearSystemString(equations, functions []string, variable string, conditions []string) (*DSolveSystemSolution, error) {
 	variable = normalizeStandaloneVariable(variable, "x")
+	system, err := dsolveSystemRead(equations, functions, variable)
+	if err != nil {
+		return nil, err
+	}
+	res, err := dsolveRationalSystem(system, variable, conditions)
+	var beyond dsSystemBeyondRational
+	if errors.As(err, &beyond) {
+		return dsolveSymbolicSystem(system, variable, conditions, beyond.error)
+	}
+	return res, err
+}
+
+func dsolveSystemRead(equations, functions []string, variable string) (*dsSystemEquations, error) {
 	n := len(functions)
 	if n == 0 {
 		return nil, fmt.Errorf("no unknown function was named")
@@ -740,32 +794,45 @@ func DSolveLinearSystemString(equations, functions []string, variable string, co
 		values[j] = dsolveFreshSymbol(all, fmt.Sprintf("dsv%d", j))
 		derivatives[j] = dsolveFreshSymbol(all, fmt.Sprintf("dsd%d", j))
 	}
-	zero, one := &ast.NumberLiteral{Value: new(big.Rat)}, &ast.NumberLiteral{Value: big.NewRat(1, 1)}
-	m, nn := make(dsRatMatrix, n), make(dsRatMatrix, n)
-	free := make([]ast.Expr, n)
+	flat := make([]ast.Expr, n)
 	for i, residual := range residuals {
-		flat, err := dsolveSystemAtoms(residual, names, variable, values, derivatives)
-		if err != nil {
+		var err error
+		if flat[i], err = dsolveSystemAtoms(residual, names, variable, values, derivatives); err != nil {
 			return nil, fmt.Errorf("equation %d: %v", i+1, err)
 		}
-		at := func(chosen string) ast.Expr {
-			e := cloneExprAST(flat)
-			for _, s := range append(append([]string(nil), values...), derivatives...) {
-				if s == chosen {
-					e = substituteSymbolAST(e, s, one)
-				} else {
-					e = substituteSymbolAST(e, s, zero)
-				}
-			}
-			return e
+	}
+	return &dsSystemEquations{names, residuals, flat, values, derivatives}, nil
+}
+
+// at is equation i with the symbol chosen set to 1 and the other functions and derivatives to 0.
+func (s *dsSystemEquations) at(i int, chosen string) ast.Expr {
+	e := cloneExprAST(s.flat[i])
+	for _, name := range append(append([]string(nil), s.values...), s.derivatives...) {
+		value := new(big.Rat)
+		if name == chosen {
+			value.SetInt64(1)
 		}
+		e = substituteSymbolAST(e, name, &ast.NumberLiteral{Value: value})
+	}
+	return e
+}
+
+// dsolveRationalSystem solves a system whose coefficients are rational numbers.
+func dsolveRationalSystem(system *dsSystemEquations, variable string, conditions []string) (*DSolveSystemSolution, error) {
+	names, residuals, values, derivatives := system.names, system.residuals, system.values, system.derivatives
+	n := len(names)
+	m, nn := make(dsRatMatrix, n), make(dsRatMatrix, n)
+	free := make([]ast.Expr, n)
+	for i, flat := range system.flat {
+		var err error
+		at := func(chosen string) ast.Expr { return system.at(i, chosen) }
 		free[i] = dsolveFoldConstants(at(""))
 		linear := ast.Expr(cloneExprAST(free[i]))
 		coefficient := func(symbol string) (*big.Rat, error) {
 			diff := &ast.BinaryExpr{Op: ast.BinarySub, Left: at(symbol), Right: cloneExprAST(free[i])}
 			r, ok := dsolveParseRat(simplifyStandaloneFormattedExpr(diff, variable))
 			if !ok {
-				return nil, fmt.Errorf("equation %d is not linear with constant rational coefficients in the unknown functions and their derivatives", i+1)
+				return nil, dsSystemBeyondRational{fmt.Errorf("equation %d is not linear with constant rational coefficients in the unknown functions and their derivatives", i+1)}
 			}
 			linear = &ast.BinaryExpr{Op: ast.BinaryAdd, Left: linear,
 				Right: &ast.BinaryExpr{Op: ast.BinaryMul, Left: &ast.NumberLiteral{Value: r}, Right: &ast.Symbol{Name: symbol}}}
@@ -798,7 +865,7 @@ func DSolveLinearSystemString(equations, functions []string, variable string, co
 	p, adj := dsSystemCharacteristic(a)
 	roots, err := dsolveCCRoots(p)
 	if err != nil {
-		return nil, err
+		return nil, dsSystemBeyondRational{err}
 	}
 	simple := true
 	for _, r := range roots {
@@ -811,7 +878,7 @@ func DSolveLinearSystemString(equations, functions []string, variable string, co
 		columns, err = dsolveSystemExponentialColumns(a, p, roots, variable)
 	}
 	if err != nil {
-		return nil, err
+		return nil, dsSystemBeyondRational{err}
 	}
 	if len(columns) != n {
 		return nil, fmt.Errorf("found %d of the %d solutions of the homogeneous system", len(columns), n)
@@ -830,7 +897,7 @@ func DSolveLinearSystemString(equations, functions []string, variable string, co
 			}
 			g, ok := dsExpPolyFromAST(free[j], variable)
 			if !ok {
-				return nil, fmt.Errorf("the forcing term %s of equation %d is not a sum of polynomials times exponentials, sines and cosines with rational rates: other forcing terms are not solved for systems", simplifyStandaloneFormattedExpr(&ast.UnaryExpr{Op: ast.UnaryMinus, Expr: free[j]}, variable), j+1)
+				return nil, dsSystemBeyondRational{fmt.Errorf("the forcing term %s of equation %d is not a sum of polynomials times exponentials, sines and cosines with rational rates: other forcing terms are not solved for systems", simplifyStandaloneFormattedExpr(&ast.UnaryExpr{Op: ast.UnaryMinus, Expr: free[j]}, variable), j+1)}
 			}
 			forcing[i] = forcing[i].add(g.scale(dsGQRat(new(big.Rat).Neg(inverse[i][j]))))
 		}
@@ -876,11 +943,7 @@ func DSolveLinearSystemString(equations, functions []string, variable string, co
 	// The conditions: one linear equation on the constants each (Coddington-Levinson (4.3)
 	// says a full set at one point has exactly one solution).
 	rows := make([][]dsEntry, 0, len(conditions))
-	type applied struct {
-		function     int
-		point, value string
-	}
-	var parsedConditions []applied
+	var parsedConditions []dsSystemCondition
 	for _, raw := range conditions {
 		found := false
 		for j, name := range names {
@@ -896,7 +959,7 @@ func DSolveLinearSystemString(equations, functions []string, variable string, co
 				return nil, err
 			}
 			rows = append(rows, row)
-			parsedConditions = append(parsedConditions, applied{j, c.Point, c.Value})
+			parsedConditions = append(parsedConditions, dsSystemCondition{j, c.Point, c.Value})
 			found = true
 			break
 		}
@@ -929,18 +992,8 @@ func DSolveLinearSystemString(equations, functions []string, variable string, co
 	if err := dsolveSystemCheck(residuals, names, variable, solutions); err != nil {
 		return nil, err
 	}
-	for _, c := range parsedConditions {
-		at, err := SubsExprString(solutions[c.function], map[string]string{variable: "(" + c.point + ")"})
-		if err != nil {
-			return nil, err
-		}
-		difference := "(" + at + ") - (" + c.value + ")"
-		point := dsolveGenericBindings(variable, difference)
-		got, ok := dsolveNumericValue(difference, variable, point)
-		want, okWant := dsolveNumericValue(c.value, variable, point)
-		if !ok || !okWant || cmplx.Abs(got) > 1e-9*(1+cmplx.Abs(want)) {
-			return nil, fmt.Errorf("no solution of the system satisfies %s(%s) = %s", names[c.function], c.point, c.value)
-		}
+	if err := dsolveSystemConditionCheck(parsedConditions, names, variable, solutions); err != nil {
+		return nil, err
 	}
 	out.Solutions = solutions
 	out.Constants = out.Constants[:0]

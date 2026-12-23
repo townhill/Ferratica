@@ -32,6 +32,9 @@ type criticalPointJSON struct {
 	// Determinant is that of the Hessian at the point, absent where a second derivative has no value.
 	Determinant      string `json:"determinant,omitempty"`
 	DeterminantLaTeX string `json:"determinant_latex,omitempty"`
+	// Conditions is what the assumptions about the variables (--assume) leave open at the point.
+	Conditions      []string `json:"conditions,omitempty"`
+	ConditionsLaTeX []string `json:"conditions_latex,omitempty"`
 }
 
 // attachPointLaTeX fills the _latex fields of the critical points, each kind for all of them or none.
@@ -50,6 +53,7 @@ func attachPointLaTeX(points []criticalPointJSON) {
 		}
 	}
 	for i := range points {
+		points[i].ConditionsLaTeX, _ = latexStrings(points[i].Conditions, polynomial.ConditionLaTeX)
 		if okAt {
 			points[i].PointLaTeX = &orderedValues{keys: points[i].Point.keys, values: at[i]}
 		}
@@ -108,6 +112,12 @@ func functionVars(cmd *cobra.Command) ([]string, error) {
 		seen[v] = true
 	}
 	return vars, needVar(vars...)
+}
+
+// fieldVariables are the names in --vars, as they stand there.
+func fieldVariables(c *cobra.Command) []string {
+	flag, _ := c.Flags().GetString("vars")
+	return splitVarsFlag(flag)
 }
 
 // newFieldCommand registers a command on a function of the variables of --vars. repl names the REPL
@@ -169,7 +179,9 @@ A function by cases is differentiated case by case. A point where two cases meet
 the derivative when the function is differentiable there; otherwise it is left out, and "excluded"
 names it (["x = 3"]). max and min are differentiated by their cases:
   ferratica diff "piecewise(x^2, x < 0, 1-x)" x
-Declined ("unsupported"): a function of the program that has no derivative rule (floor), a name that
+floor, ceiling, round, trunc, frac and mod are constant, or straight, between their jumps, and
+"excluded" says where these may lie: diff "floor(x)" x is 0, with ["floor(x) = x"], the integers.
+Declined ("unsupported"): a function of the program that has no derivative rule (lambertw), a name that
 is both a symbol and a function, as in x(x+1), which reads as the function x at x+1, and a
 derivative of more than 200 steps or 4000 terms.`,
 		2, -1, func(cmd *cobra.Command, args []string, out *algebraJSON) error {
@@ -203,12 +215,15 @@ real, and "conditions" says when it is not zero:
 Without --vars this is the REPL command: gradient "x*y" "[x,y]".`,
 		func(cmd *cobra.Command, expr string, vars []string, out *algebraJSON) error {
 			if !cmd.Flags().Changed("direction") {
-				row, err := polynomial.GradientStrings(expr, vars)
+				d, err := polynomial.GradientByCases(expr, vars)
 				if err != nil {
 					return err
 				}
-				out.Matrix, out.Result = [][]string{row}, vectorText(row)
+				out.Matrix, out.Result, out.Excluded = d.Rows, vectorText(d.Rows[0]), d.Excluded
 				return nil
+			}
+			if err := refuseCases("gradient --direction", []string{expr}); err != nil {
+				return err
 			}
 			flag, _ := cmd.Flags().GetString("direction")
 			direction, err := exprArgText(cmd, flag)
@@ -223,38 +238,46 @@ Without --vars this is the REPL command: gradient "x*y" "[x,y]".`,
 			setConditions(out, res.Conditions)
 			return nil
 		})
+	acceptAssumptions(gradientCmd, `The derivatives are taken without them and then simplified under them: that of abs(x) is 1 for x > 0.`,
+		commandAssumptions{results: true})
 	gradientCmd.Flags().String("direction", "", `Give the derivative along this vector: "[3,4]"`)
 
-	newFieldCommand("hessian [expression] --vars x,y", "hessian", "Hessian matrix of a function",
+	hessianCmd := newFieldCommand("hessian [expression] --vars x,y", "hessian", "Hessian matrix of a function",
 		`"matrix" holds the second derivatives, a row and a column for each variable of --vars, and
 "result" is the same matrix as text. Like terms are collected as diff collects them, and each mixed
 derivative is computed once, so the matrix is symmetric:
   ferratica hessian "sin(sqrt(x^2+y^2+1))" --vars x,y
 Without --vars this is the REPL command: hessian "x^2*y" "[x,y]".`,
 		func(_ *cobra.Command, expr string, vars []string, out *algebraJSON) error {
-			rows, err := polynomial.HessianStrings(expr, vars)
+			d, err := polynomial.HessianByCases(expr, vars)
 			if err != nil {
 				return err
 			}
-			setMatrixResult(out, rows)
+			setMatrixResult(out, d.Rows)
+			out.Excluded = d.Excluded
 			return nil
 		})
+	acceptAssumptions(hessianCmd, `The derivatives are taken without them and then simplified under them: that of abs(x) is 1 for x > 0.`,
+		commandAssumptions{results: true})
 
-	newFieldCommand(`jacobian "[f, g]" --vars x,y`, "jacobian", "Jacobian matrix of a list of functions",
+	jacobianCmd := newFieldCommand(`jacobian "[f, g]" --vars x,y`, "jacobian", "Jacobian matrix of a list of functions",
 		`"matrix" has a row for each function of the list and a column for each variable of --vars, and
 "result" is the same matrix as text:
   ferratica jacobian "[x*y, x^2+y]" --vars x,y
 Without --vars this is the REPL command: jacobian "[x*y,x]" "[x,y]".`,
 		func(_ *cobra.Command, expr string, vars []string, out *algebraJSON) error {
-			rows, err := polynomial.JacobianStrings(expr, vars)
+			d, err := polynomial.JacobianByCases(expr, vars)
 			if err != nil {
 				return err
 			}
-			setMatrixResult(out, rows)
+			setMatrixResult(out, d.Rows)
+			out.Excluded = d.Excluded
 			return nil
 		})
+	acceptAssumptions(jacobianCmd, `The derivatives are taken without them and then simplified under them: that of abs(x) is 1 for x > 0.`,
+		commandAssumptions{results: true})
 
-	newFieldCommand("critical [expression] --vars x,y", "", "Critical points of a function, classified",
+	criticalCmd := newFieldCommand("critical [expression] --vars x,y", "", "Critical points of a function, classified",
 		`Solves gradient = 0 as solve --vars does and keeps the real points at which the function has a real
 value. "points" lists, for each, "point" (the variables with their values), "value" (of the function),
 "classification" and "determinant" (of the Hessian matrix there):
@@ -276,22 +299,38 @@ one, such as sqrt(x^2+y^2) at the origin.`,
 			if err != nil {
 				return err
 			}
-			list, rows, lines := make([]criticalPointJSON, len(points)), make([][]string, len(points)), make([]string, len(points))
-			for i, p := range points {
-				list[i] = criticalPointJSON{Point: orderedValues{keys: vars, values: p.Coordinates}, Value: p.Value,
-					Classification: p.Classification, Determinant: p.Determinant}
-				rows[i] = p.Coordinates
+			list, rows, lines := []criticalPointJSON{}, [][]string{}, []string{}
+			for _, p := range points {
+				open, excluded := polynomial.PointUnderAssumptions(out.Assumptions, vars, p.Coordinates, nil, nil)
+				if excluded {
+					continue
+				}
+				list = append(list, criticalPointJSON{Point: orderedValues{keys: vars, values: p.Coordinates}, Value: p.Value,
+					Classification: p.Classification, Determinant: p.Determinant, Conditions: open})
+				rows = append(rows, p.Coordinates)
 				at := make([]string, len(vars))
 				for j, v := range vars {
 					at[j] = v + " = " + p.Coordinates[j]
 				}
-				lines[i] = strings.Join(at, ", ") + ": " + strings.ReplaceAll(p.Classification, "_", " ") + ", value " + p.Value
+				line := strings.Join(at, ", ") + ": " + strings.ReplaceAll(p.Classification, "_", " ") + ", value " + p.Value
+				if len(open) > 0 {
+					line += " (" + strings.Join(open, ", ") + ")"
+				}
+				lines = append(lines, line)
 			}
 			out.Points, out.Result, out.Text = list, matrixText(rows), strings.Join(lines, "\n")
-			if len(points) == 0 {
+			if len(list) == 0 {
 				out.Text = "no critical point"
+			}
+			if conditions, err = polynomial.OpenConditions(conditions); err != nil {
+				return err
 			}
 			setConditions(out, conditions)
 			return nil
 		})
+	acceptAssumptions(criticalCmd, `Those about the other symbols decide signs, and conditions that follow from them are left out. A point
+that those about the variables exclude is left out, and "conditions" of a point says what they leave open.`, commandAssumptions{
+		bound:  func([]string) []string { return fieldVariables(criticalCmd) },
+		inputs: inputAt(0),
+	})
 }

@@ -788,9 +788,12 @@ func alwaysTrueOrFalse(c ast.Expr) bool {
 
 // ---- the functions with a step ----
 
-// foldStepValues replaces abs, sign, max, min, floor, ceiling and heaviside of numbers and exact
-// constants by their values. heaviside(0) is left as it is: its value is a convention that this
-// program does not fix.
+// foldStepValues replaces abs, sign, max, min, floor, ceiling, round, trunc, frac, mod and heaviside of
+// numbers and exact constants by their values. heaviside(0) is left as it is: its value is a convention
+// that this program does not fix, and mod(x, 0) has none.
+//
+// round goes to the even neighbour at a half, trunc towards 0, frac(x) is x - trunc(x), and mod(x, m)
+// is x - m*floor(x/m), which has the sign of m.
 func foldStepValues(e ast.Expr) ast.Expr {
 	if !holdsCall(e, func(c *ast.CallExpr) bool { return stepFunctionName(c) != "" }) {
 		return e
@@ -815,12 +818,16 @@ func stepFunctionName(c *ast.CallExpr) string {
 	switch name {
 	case "max", "min":
 		return name
+	case "mod":
+		if len(c.Args) == 2 {
+			return name
+		}
 	}
 	if len(c.Args) != 1 {
 		return ""
 	}
 	switch name {
-	case "abs", "sign", "floor", "ceiling", "heaviside":
+	case "abs", "sign", "floor", "ceiling", "heaviside", "round", "trunc", "frac":
 		return name
 	case "modulus":
 		return "abs"
@@ -848,7 +855,7 @@ func (v *dfEnv) stepValue(c *ast.CallExpr) (value ast.Expr, ok bool) {
 		}
 		u := args[0]
 		sign, known := 0, u.isZero()
-		if !known && name != "max" && name != "min" {
+		if !known && name != "max" && name != "min" && name != "mod" {
 			sign = v.sign(u)
 			known = sign != 0
 		}
@@ -879,6 +886,35 @@ func (v *dfEnv) stepValue(c *ast.CallExpr) (value ast.Expr, ok bool) {
 				n.Neg(n)
 			}
 			value = ast.NewNumberLiteral(new(big.Rat).SetInt(n))
+		case "round":
+			if n, ok := v.roundOf(u); ok {
+				value = ast.NewNumberLiteral(new(big.Rat).SetInt(n))
+			}
+		case "trunc", "frac":
+			if !known {
+				return
+			}
+			n, ok := v.floorOf(v.absOfSign(u, sign))
+			if !ok {
+				return
+			}
+			if sign < 0 {
+				n.Neg(n)
+			}
+			whole := new(big.Rat).SetInt(n)
+			if name == "trunc" {
+				value = ast.NewNumberLiteral(whole)
+			} else {
+				value = v.constantAST(v.sub(u, dfRatForm(whole)))
+			}
+		case "mod":
+			m := args[1]
+			if m.isZero() || !m.isConstant() || v.sign(m) == 0 {
+				return
+			}
+			if n, ok := v.floorOf(v.mul(u, v.inv(m))); ok {
+				value = v.constantAST(v.sub(u, v.mul(m, dfRatForm(new(big.Rat).SetInt(n)))))
+			}
 		case "max", "min":
 			best := 0
 			for i := 1; i < len(args); i++ {
@@ -906,6 +942,30 @@ func (v *dfEnv) floorOf(u *dfForm) (*big.Int, bool) {
 		return new(big.Int).Div(q.Num(), q.Denom()), true
 	}
 	return v.floorOfConstant(u)
+}
+
+func (v *dfEnv) absOfSign(u *dfForm, sign int) *dfForm {
+	if sign < 0 {
+		return v.neg(u)
+	}
+	return u
+}
+
+// roundOf is the integer nearest to a real constant, the even one of two at the same distance.
+func (v *dfEnv) roundOf(u *dfForm) (*big.Int, bool) {
+	if q, ok := u.rat(); ok {
+		return roundHalfEven(q), true
+	}
+	return v.floorOf(v.add(u, dfRatForm(big.NewRat(1, 2)))) // an irrational number is not halfway
+}
+
+func roundHalfEven(q *big.Rat) *big.Int {
+	up := new(big.Rat).Add(q, big.NewRat(1, 2))
+	n := new(big.Int).Div(up.Num(), up.Denom())
+	if up.IsInt() && n.Bit(0) == 1 {
+		n.Sub(n, big.NewInt(1))
+	}
+	return n
 }
 
 // stepsAsCases writes the calls of the functions named by cases: max, min, heaviside, and abs and sign

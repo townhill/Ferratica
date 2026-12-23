@@ -59,8 +59,15 @@ interval should be made a bound: integrate the two parts and add them.
 A function by cases, piecewise(value, condition, ..., otherwise), is integrated in one variable over
 each part of the interval on which one case holds, and the parts are added; "error_estimate" and
 "evaluations" are the sums, and "method" names the methods of the parts, joined by " + ". So are max,
-min and heaviside. When the points where the case changes are not found exactly, and in several
-variables, the halving closes in on them. Declined: an interval on part of which no case applies.
+min and heaviside. When the points where the case changes are not found exactly, the halving closes in
+on them. Declined: an interval on part of which no case applies.
+In several variables the range of each variable is cut where the integrand jumps on that line, which may
+depend on the variables further out:
+  ferratica nintegrate "piecewise(1, x^2+y^2 < 1, 0)" x -- -1 1 y -1 1
+A point without a value, such as x = y in heaviside(y-x), is left out. For these integrands the
+work is bounded: when the tolerance is not reached, the value is given with the "error_estimate" that was
+reached and "converged" is false, if the estimate is at most 1/1000 of the integral of |f|, and the
+integral is declined otherwise.
 
 Infinite bounds and several variables. Each integral is taken over (0, 1) after a change of
 variable, which carries an infinite range to a finite one and makes a square root at a finite bound
@@ -80,6 +87,23 @@ unless given; 0 means no limit). In one variable between finite bounds there is 
 unless --time-limit is given.`,
 		4, -1, runNIntegrate)
 	c.Aliases = []string{"nint"}
+	acceptAssumptions(c, `An equation such as a = 2 gives a symbol its value. Those about the variables of integration are
+not used.`, commandAssumptions{
+		bound: func(args []string) []string {
+			var variables []string
+			for i := 1; i < len(args); i += 3 {
+				variables = append(variables, args[i])
+			}
+			return variables
+		},
+		inputs: func(args []string) []int {
+			positions := []int{0}
+			for i := 1; i+2 < len(args); i += 3 {
+				positions = append(positions, i+1, i+2)
+			}
+			return positions
+		},
+	})
 	c.Flags().Duration("time-limit", defaultIntegrateTimeLimit, "Stop the computation after this long and decline the integral (0: no limit; one variable between finite bounds has none unless the flag is given)")
 }
 
@@ -123,6 +147,9 @@ func runNIntegrate(cmd *cobra.Command, args []string, out *algebraJSON) error {
 	out.numericJSON = &numericJSON{
 		ErrorEstimate: json.RawMessage(errorEstimateText(res.ErrorEstimate)),
 		Evaluations:   &res.Evaluations,
+	}
+	if res.Rough {
+		out.Converged = new(bool)
 	}
 	return nil
 }

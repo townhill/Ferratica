@@ -127,7 +127,17 @@ func OpenConditions(conditions []string) ([]string, error) {
 // and rewrites the others: x = a is x = 1 for a = 1.
 func PointsUnderAssumptions(points []string) []string {
 	var out []string
+points:
 	for _, p := range points {
+		if strings.Contains(p, " and ") { // it fails when one part does
+			for _, part := range strings.Split(p, " and ") {
+				if _, fails := assumptionsDecide(part); fails {
+					continue points
+				}
+			}
+			out = append(out, p)
+			continue
+		}
 		if _, excluded := assumptionsDecide(p); excluded {
 			continue
 		}

@@ -75,10 +75,97 @@ next:
 	return sides, ops
 }
 
-// AssumeStatement records one assumption in the syntax of assume and --assume, and returns it as it was
+// assumptionWordAt is the word and, or, not that stands at statement[i], also written &&, ||, in lower case.
+func assumptionWordAt(statement string, i int) (word string, length int) {
+	isName := func(j int) bool {
+		if j < 0 || j >= len(statement) {
+			return false
+		}
+		c := statement[j]
+		return c == '_' || c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= 0x80
+	}
+	for written, word := range map[string]string{"and": "and", "or": "or", "not": "not"} {
+		end := i + len(written)
+		if end <= len(statement) && strings.EqualFold(statement[i:end], written) && !isName(i-1) && !isName(end) {
+			return word, len(written)
+		}
+	}
+	for written, word := range map[string]string{"&&": "and", "∧": "and", "||": "or", "∨": "or", "¬": "not"} {
+		if strings.HasPrefix(statement[i:], written) {
+			return word, len(written)
+		}
+	}
+	return "", 0
+}
+
+// splitAssumptions splits a statement at the word and. or and not, which would need every rule that uses
+// an assumption to follow several cases, are errors.
+func splitAssumptions(statement string) ([]string, error) {
+	parts, depth := []string{""}, 0
+	for i := 0; i < len(statement); {
+		switch statement[i] {
+		case '(', '[', '{':
+			depth++
+		case ')', ']', '}':
+			depth--
+		}
+		word, length := assumptionWordAt(statement, i)
+		switch {
+		case word == "or":
+			return nil, fmt.Errorf(`"or" between assumptions is not supported: every assumption has to hold; run the command once for each`)
+		case word == "not":
+			return nil, fmt.Errorf(`"not" in an assumption is not supported: write the opposite comparison, such as x <= 0 for not x > 0`)
+		case word == "and" && depth == 0:
+			parts = append(parts, "")
+			i += length
+			continue
+		case word == "and":
+			return nil, fmt.Errorf(`"and" inside brackets cannot be read: write x > 0 and y > 0`)
+		}
+		parts[len(parts)-1] += statement[i : i+1]
+		i++
+	}
+	if len(parts) == 1 {
+		return []string{statement}, nil
+	}
+	for i, part := range parts {
+		if parts[i] = strings.TrimSpace(part); parts[i] == "" {
+			return nil, fmt.Errorf(`an assumption is missing beside "and" in %q`, strings.TrimSpace(statement))
+		}
+	}
+	return parts, nil
+}
+
+// AssumeStatements records assumptions joined by and, and returns each as it was read. Either all are
+// recorded or, with an error, none.
+func AssumeStatements(statement string) (read []string, err error) {
+	parts, err := splitAssumptions(statement)
+	if err != nil {
+		return nil, err
+	}
+	before := assumptionsSnapshot()
+	for _, part := range parts {
+		text, err := assumeOne(part)
+		if err != nil {
+			before.restore()
+			return nil, err
+		}
+		read = append(read, text)
+	}
+	return read, nil
+}
+
+// AssumeStatement is AssumeStatements with what was read as one text.
+func AssumeStatement(statement string) (string, error) {
+	read, err := AssumeStatements(statement)
+	return strings.Join(read, " and "), err
+}
+
+// assumeOne records one assumption in the syntax of assume and --assume, and returns it as it was
 // read: a word about a symbol (x real, n integer), or a comparison of two or more expressions. Either
 // all of it is recorded or, with an error, nothing.
-func AssumeStatement(statement string) (read string, err error) {
+func assumeOne(statement string) (read string, err error) {
+	statement = withoutOuterBrackets(statement)
 	before := assumptionsSnapshot()
 	defer func() {
 		if err != nil {
@@ -116,6 +203,29 @@ func AssumeStatement(statement string) (read string, err error) {
 		read += " " + op + " " + assumptionText(exprs[i+1])
 	}
 	return read, deriveAssumptions(read)
+}
+
+// withoutOuterBrackets is the comparison in (x > 0).
+func withoutOuterBrackets(statement string) string {
+	for {
+		s := strings.TrimSpace(statement)
+		if len(s) < 2 || s[0] != '(' || s[len(s)-1] != ')' || !strings.ContainsAny(s, "<>=≤≥≠") {
+			return statement
+		}
+		depth := 0
+		for i := range len(s) - 1 {
+			switch s[i] {
+			case '(':
+				depth++
+			case ')':
+				depth--
+			}
+			if depth == 0 {
+				return statement // the first bracket closes before the end
+			}
+		}
+		statement = s[1 : len(s)-1]
+	}
 }
 
 // assumeComparison records left op right. A comparison of a symbol with 0 is a word about the symbol.
@@ -284,10 +394,16 @@ func assumptionsSnapshot() assumptionState {
 	return out
 }
 
+// restore puts a copy of the state back, so that it can be restored again after further assumptions.
 func (s assumptionState) restore() {
 	assumptionRegistry.Lock()
 	defer assumptionRegistry.Unlock()
-	assumptionRegistry.bySymbol, assumptionRegistry.relations = s.bySymbol, s.relations
+	assumptionRegistry.bySymbol = make(map[string]*SymbolAssumptions, len(s.bySymbol))
+	for name, a := range s.bySymbol {
+		clone := *a
+		assumptionRegistry.bySymbol[name] = &clone
+	}
+	assumptionRegistry.relations = append([]*assumedRelation(nil), s.relations...)
 }
 
 // deriveAssumptions checks that the assumptions, the last of which was stated, do not contradict each

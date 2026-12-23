@@ -54,9 +54,12 @@ import (
 // retain every constant-field coordinate and check that the forced
 // valuations are rational before assembling one rational divisor.
 //
-// ALGEBRAIC RESIDUES at the normal places are peeled off first by algebraicResidueStage
-// (mixed_log_part_algebraic.go): one divisor per Q-irreducible factor of the residue polynomial,
-// over the number field of one root. The τ_p at the special places must be rational.
+// ALGEBRAIC RESIDUES, at the normal places and at the special ones, are peeled off first by
+// algebraicResidueStage (mixed_log_part_algebraic.go): one divisor per Q-irreducible minimal
+// polynomial of a residue, over the number field of one root. At a special place whose residue
+// field Q(ω)(x) is a proper constant extension, the value is Σ_j V_j·ω^j with V_j ∈ k, and τ_p is a
+// polynomial in ω: specialValues takes the η' coefficient of every coordinate
+// (mixed_outer_places.go says which normalization of τ that is, and why Prop 2.24 holds for it).
 //
 // THE LOG PART. With every τ_p rational, D = H·Σ τ_p·p. Σ deg(p)·τ_p = 0 (Prop 2.23) is checked as a
 // guard on the place assignment.
@@ -73,6 +76,11 @@ type mixedExpSpecialPlace struct {
 	eps    int    // +1 over θ = 0, −1 over θ = ∞
 	value  mxPoly // normalized geometric trace in the constant power basis
 	where  string
+	// The residue field: W^power = scale·ω in the fibre coordinate W = y^ram/θ^(ord/g), with phi
+	// the minimal polynomial of the constant ω over Q (nil for a fibre with one place).
+	phi   hzPoly
+	power int
+	scale *polynomial.RationalFunc
 }
 
 // specialPlaces evaluates in the normalized residue coordinates. The integral
@@ -120,7 +128,10 @@ func (p *mixedExpProblem) specialPlaces(comps []*polynomial.RationalFunc) ([]mix
 				j := i / f.geometricDegree
 				trace = mxAdd(trace, mxMonomial(mxAt(v, i).Mul(powRationalFunc(f.scale, j)), j))
 			}
-			out = append(out, mixedExpSpecialPlace{group: group, ram: f.r, degree: mxDeg(place.mod) / f.r, eps: -f.sign, value: trace, where: where})
+			out = append(out, mixedExpSpecialPlace{
+				group: group, ram: f.r, degree: mxDeg(place.mod) / f.r, eps: -f.sign, value: trace, where: where,
+				phi: place.phi, power: f.geometricDegree / f.r, scale: f.scale,
+			})
 		}
 	}
 	return out, ""
@@ -219,6 +230,58 @@ func (p *mixedExpProblem) forcedCoefficient(pl, ref mixedExpSpecialPlace) (*big.
 	return p.logDerivativeCoefficient(mxAt(pl.value, 0).Sub(mxAt(ref.value, 0)).Simplify())
 }
 
+// specialValues returns, for every special place, the polynomial v ∈ Q[W] with τ̃_p/r_p = v(ω) at
+// the place and v(ω') at its conjugates (mixed_outer_places.go): with the value Σ_j V_j·ω^j,
+//
+//	v = ε·( [η'](V_0 − V̄_0) + Σ_{j≥1} [η'](V_j)·W^j ),
+//
+// V̄_0 the constant coordinate at the reference place places[0] and [η'] the coefficient of
+// logDerivativeCoefficient. Every coordinate has one when (E₄) has a solution: the V_j, j ≥ 1, and
+// V_0 − V̄_0 are combinations, with constant weights summing to zero, of the differences
+// v_p(f) − v_p̄(f) over the conjugates (invert the Vandermonde matrix of the ω'), each of which is
+// c·η' plus logarithmic derivatives (Def 2.21, Prop 2.22). So a coordinate PROVED to have none
+// proves that (E₄) has no solution; at is then the place. A degree-0 v is the rational τ_p/r_p of
+// forcedCoefficient.
+func (p *mixedExpProblem) specialValues(places []mixedExpSpecialPlace) (values []hzPoly, at int, status mixedExpCoefficientStatus) {
+	values = make([]hzPoly, len(places))
+	for i, pl := range places {
+		eps := big.NewRat(int64(pl.eps), 1)
+		v := make(hzPoly, max(len(pl.value), 1))
+		// The higher coordinates first, then the constant one: the order of forcedCoefficient.
+		for k := range v {
+			j := (k + 1) % len(v)
+			coord := mxAt(pl.value, j)
+			if j == 0 {
+				coord = coord.Sub(mxAt(places[0].value, 0)).Simplify()
+			}
+			c, status := p.logDerivativeCoefficient(coord)
+			if status != mixedExpCoefficientDefined {
+				return nil, i, status
+			}
+			v[j] = new(big.Rat).Mul(c, eps)
+		}
+		values[i] = hzTrim(v)
+	}
+	return values, -1, mixedExpCoefficientDefined
+}
+
+// outerPlace is the special place pl with the irrational value v (specialValues), for the orbit
+// engine. ok=false when the residue field of the place is not on record.
+func (pl mixedExpSpecialPlace) outerPlace(v hzPoly) (mixedOuterPlace, bool) {
+	if hzDeg(pl.phi) < 2 || hzDeg(v) >= hzDeg(pl.phi) || pl.power < 1 || pl.scale == nil {
+		return mixedOuterPlace{}, false
+	}
+	return mixedOuterPlace{
+		atInfinity: pl.group.AtInfinity,
+		prime:      pl.group.Prime,
+		ram:        pl.ram,
+		power:      pl.power,
+		scale:      pl.scale,
+		phi:        pl.phi,
+		value:      v,
+	}, true
+}
+
 // mixedExpLogPartOutcome is the outcome of the residue-divisor stage.
 type mixedExpLogPartOutcome struct {
 	// Result is the elementary integral of the reduced integrand: log terms of the divisor step and
@@ -278,15 +341,22 @@ func (p *mixedExpProblem) residueDivisorStageOf(fr *AlgebraicFunction, basis *In
 	// Equation (E₄) implies all conjugate differences have the
 	// indicated decomposition. Test their coordinates, including
 	// those at the reference place.
-	for _, pl := range places {
-		c, status := p.forcedCoefficient(pl, places[0])
-		switch status {
-		case mixedExpCoefficientUndefined:
-			return prove("special residue", fmt.Sprintf("the conjugate values over %s and %s require a coefficient that is not c·η' plus logarithmic derivatives, so (E₄) has no solution", pl.where, places[0].where), "Bronstein 1990, Lemma 2.20 and Def 2.21 (p.153), Prop 2.22 (p.154)")
-		case mixedExpCoefficientDeclined:
-			return nil, false
+	values, at, status := p.specialValues(places)
+	switch status {
+	case mixedExpCoefficientUndefined:
+		return p.proveSpecialUndefined(prove, places, at)
+	case mixedExpCoefficientDeclined:
+		return nil, false
+	}
+	for i, pl := range places {
+		if hzDeg(values[i]) >= 1 {
+			// An irrational τ_p at a special place: the orbits of algebraic residues.
+			if !algebraicResidues {
+				return nil, false
+			}
+			return p.algebraicResidueStage(fr, basis, places, prove)
 		}
-		tau := new(big.Rat).Mul(c, big.NewRat(int64(pl.eps*pl.ram), 1))
+		tau := new(big.Rat).Mul(hzCoef(values[i], 0), big.NewRat(int64(pl.ram), 1))
 		if tau.Sign() != 0 {
 			groups = append(groups, mixedResidueGroup{group: pl.group, tau: tau, degree: pl.degree})
 		}
@@ -388,13 +458,24 @@ func (p *mixedExpProblem) residueDivisorStageOf(fr *AlgebraicFunction, basis *In
 	return &mixedExpLogPartOutcome{Result: out}, true
 }
 
-// algebraicResidueStage is the stage for a reduced integrand with an algebraic residue at a normal
-// place: the conjugate sums of mixed_log_part_algebraic.go, then the rational stage on the rest
-// (Ferratica-klnpt).
+// proveSpecialUndefined is the proof for a special place whose value has a coordinate that is not
+// c·η' plus logarithmic derivatives (specialValues).
+func (p *mixedExpProblem) proveSpecialUndefined(
+	prove func(step, reason, theorem string) (*mixedExpLogPartOutcome, bool),
+	places []mixedExpSpecialPlace,
+	at int,
+) (*mixedExpLogPartOutcome, bool) {
+	return prove("special residue", fmt.Sprintf("the conjugate values over %s and %s require a coefficient that is not c·η' plus logarithmic derivatives, so (E₄) has no solution", places[at].where, places[0].where), "Bronstein 1990, Lemma 2.20 and Def 2.21 (p.153), Prop 2.22 (p.154)")
+}
+
+// algebraicResidueStage is the stage for a reduced integrand with an algebraic residue, at a normal
+// place or at a special one: the conjugate sums of mixed_log_part_algebraic.go, then the rational
+// stage on the rest (Ferratica-klnpt).
 //
 // A logarithmic derivative is integral at the special places and has simple poles at the normal
 // ones (Lemma 2.20, p.153), so the rest is again reduced. The τ_p at the special places are
-// rational whenever they are defined: forcedCoefficient solves for them over Q(x).
+// polynomials in the constant ω of the place's residue field (specialValues); the irrational ones
+// go to the orbit engine with their places (mixed_outer_places.go).
 func (p *mixedExpProblem) algebraicResidueStage(
 	fr *AlgebraicFunction,
 	basis *IntegralBasis,
@@ -402,20 +483,27 @@ func (p *mixedExpProblem) algebraicResidueStage(
 	prove func(step, reason, theorem string) (*mixedExpLogPartOutcome, bool),
 ) (*mixedExpLogPartOutcome, bool) {
 	setting := mixedOrbitSetting{
-		equation: "(E₄)",
-		theorem:  "Bronstein 1990, Props 2.6 and 2.24, pp.136 and 154–155 (Props 1.16–1.17, pp.129–130)",
+		definition: "the values of Def 2.21 (p.153) at the special places, each taken against the constant coordinate of the value at " + places[0].where,
+		equation:   "(E₄)",
+		theorem:    "Bronstein 1990, Props 2.6 and 2.24, pp.136 and 154–155 (Props 1.16–1.17, pp.129–130)",
 	}
-	for _, pl := range places {
-		c, status := p.forcedCoefficient(pl, places[0])
-		switch status {
-		case mixedExpCoefficientUndefined:
-			return prove("special residue", fmt.Sprintf("the conjugate values over %s and %s require a coefficient that is not c·η' plus logarithmic derivatives, so (E₄) has no solution", pl.where, places[0].where), "Bronstein 1990, Lemma 2.20 and Def 2.21 (p.153), Prop 2.22 (p.154)")
-		case mixedExpCoefficientDeclined:
+	values, at, status := p.specialValues(places)
+	switch status {
+	case mixedExpCoefficientUndefined:
+		return p.proveSpecialUndefined(prove, places, at)
+	case mixedExpCoefficientDeclined:
+		return nil, false
+	}
+	for i, pl := range places {
+		if hzDeg(values[i]) < 1 {
+			setting.rationalElsewhere = setting.rationalElsewhere || !hzIsZero(values[i])
+			continue
+		}
+		outer, ok := pl.outerPlace(values[i])
+		if !ok {
 			return nil, false
 		}
-		if c.Sign() != 0 {
-			setting.rationalElsewhere = true
-		}
+		setting.outer = append(setting.outer, outer)
 	}
 	logs, ok := mixedAlgebraicResidueLogs(fr, basis, p.D, p.field, setting)
 	if !ok {

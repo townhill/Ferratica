@@ -18,8 +18,9 @@ const assumeFlagUsage = `Assumption such as "x > 0", "n integer" or "0 < x < 1" 
 const assumeSyntaxHelp = `--assume states an assumption about the symbols, and may be repeated. It is a symbol and a word,
 "n integer" (real, integer, positive, negative, nonnegative, nonpositive, nonzero, unit_interval), or
 expressions compared with <, <=, >, >=, = or !=, also in a chain: "x > 0", "a > 2*b", "0 < x < 1",
-"x = y + 1". A comparison of order makes its symbols real. Assumptions that are found to contradict
-each other, and words that are not known, are errors. JSON lists the assumptions, as they were read,
+"x = y + 1". "x > 0 and y > 0" states both; or and not are errors. A comparison of order makes its
+symbols real. Assumptions that are found to contradict each other, and words that are not known, are
+errors. JSON lists the assumptions, as they were read,
 in "assumptions".`
 
 // commandAssumptions is what a command does with its assumptions.
@@ -57,6 +58,27 @@ func argumentAt(positions ...int) func([]string) []string {
 	}
 }
 
+// unknownsOf are the unknowns of solve and nsolve: those of --vars, or the second argument.
+func unknownsOf(c *cobra.Command, args []string) []string {
+	if c.Flags().Changed("vars") {
+		vars, _ := c.Flags().GetString("vars")
+		return strings.Split(strings.ReplaceAll(strings.Trim(strings.TrimSpace(vars), "[]"), " ", ""), ",")
+	}
+	return argumentAt(1)(args)
+}
+
+// equationsOf are the positions of the equations of solve and nsolve.
+func equationsOf(c *cobra.Command, args []string) []int {
+	if !c.Flags().Changed("vars") {
+		return []int{0}
+	}
+	all := make([]int, len(args))
+	for i := range all {
+		all[i] = i
+	}
+	return all
+}
+
 func inputAt(positions ...int) func([]string) []int { return func([]string) []int { return positions } }
 
 // readAssumptions records the assumptions of --assume and returns them as they were read. The caller
@@ -68,11 +90,11 @@ func readAssumptions(cmd *cobra.Command) ([]string, error) {
 	}
 	var read []string
 	for _, a := range stated {
-		text, err := polynomial.AssumeStatement(a)
+		texts, err := polynomial.AssumeStatements(a)
 		if err != nil {
 			return nil, badInput("--assume %q: %v", a, err)
 		}
-		read = append(read, text)
+		read = append(read, texts...)
 	}
 	return read, nil
 }
