@@ -336,7 +336,8 @@ func (fb *FieldBuilder) rationalFuncAST(r *RationalFunc) (ast.Expr, bool) {
 }
 
 // existingRadicalRoot looks for base^(p/q) among the radicals already in the tower, for the request
-// whose radicand is basePow = base^p. Outside branch-safe mode it is tryExpressRootViaExistingSimpleRadical.
+// whose radicand is basePow = base^p. Outside branch-safe mode it is tryExpressRootViaExistingSimpleRadical,
+// then, for a base that involves an algebraic generator, reuseNestedRadicalOfSameBase.
 // In branch-safe mode it reuses a generator only when the request and the generator are principal
 // powers of the SAME base (reuseRadicalOfSameBase), or when base and every radical's base are
 // provably positive, where each root is the unique positive real one and the radicand relations
@@ -344,7 +345,12 @@ func (fb *FieldBuilder) rationalFuncAST(r *RationalFunc) (ast.Expr, bool) {
 // used is refused.
 func (fb *FieldBuilder) existingRadicalRoot(base, basePow *RationalFunc, p, q int) (*RationalFunc, bool, error) {
 	if !fb.branchSafeRadicals {
-		res, ok := fb.tryExpressRootViaExistingSimpleRadical(basePow, q)
+		if res, ok := fb.tryExpressRootViaExistingSimpleRadical(basePow, q); ok {
+			return res, true, nil
+		}
+		// A nested base: the search above stops at a radicand that involves an algebraic generator,
+		// which left a^(1/3) and a^(2/3) as two dependent generators (builder_nested_radical_power.go).
+		res, ok := fb.reuseNestedRadicalOfSameBase(base, p, q)
 		return res, ok, nil
 	}
 	if res, ok := fb.reuseRadicalOfSameBase(base, p, q); ok {

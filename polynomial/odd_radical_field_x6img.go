@@ -14,11 +14,23 @@ func radicalValuationsProveIrreducible(rad simpleRadical) bool {
 	if rad.degree < 3 || rad.radicand == nil || rad.radicand.IsZero() {
 		return false
 	}
-	g := rad.radicand.Simplify()
+	return valuationsCoprimeToIndex(rad.radicand, rad.degree)
+}
+
+// valuationsCoprimeToIndex reports whether, for every prime p dividing n >= 2, some discrete
+// valuation v of the purely transcendental field has p not dividing v(g0): the valuations at the
+// factors of the squarefree layers of g0, one variable at a time over the field of the others (see
+// radicalValuationsProveIrreducible). false means no such witness was found, not that there is none.
+// nested_radical_field_certificate.go applies it to a norm (Ferratica-6nbz4).
+func valuationsCoprimeToIndex(g0 *RationalFunc, n int) bool {
+	if n < 2 || g0 == nil || g0.IsZero() {
+		return false
+	}
+	g := g0.Simplify()
 	if g == nil || g.IsZero() || g.Den.IsZero() {
 		return false
 	}
-	remaining := rad.degree
+	remaining := n
 	seen := map[string]bool{}
 	for _, v := range append(collectPolyVariables(g.Num), collectPolyVariables(g.Den)...) {
 		if seen[v] {

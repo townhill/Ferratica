@@ -157,6 +157,13 @@ type DifferentialField struct {
 	// faithful asks the integrator to follow the book's algorithms and skip the core's own
 	// shortcuts (spec §4.1, Ferratica-l49qj); see isFaithful. Carried like steps.
 	faithful bool
+
+	// radicalReading records whether the builder read the radicals of the request's input exactly
+	// on principal branches, decided on first use (nested_tower_branch_reading.go,
+	// Ferratica-6nbz4). nil means nothing is recorded, which the nested-tower stage treats
+	// as "not proved exact". Carried like routeWork; never part of a memo key, because it says how
+	// the field came to be and not what it is.
+	radicalReading *radicalReadingCheck
 }
 
 // isFaithful reports whether the integrator must follow the book's algorithms and skip its own
@@ -304,6 +311,7 @@ func (df *DifferentialField) GetSubField() *DifferentialField {
 		routeWork:                            df.routeWork, // same request
 		steps:                                df.steps,     // same derivation run
 		faithful:                             df.faithful,
+		radicalReading:                       df.radicalReading, // the same generators, read the same way
 	}
 
 	// Copy the base derivative

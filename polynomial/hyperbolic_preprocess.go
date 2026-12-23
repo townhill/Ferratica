@@ -257,6 +257,7 @@ func cloneDifferentialField(f *DifferentialField) *DifferentialField {
 	newField.routeWork = f.routeWork           // same request (Ferratica-vas6)
 	newField.steps = f.steps                   // same derivation run (Ferratica-6ebwt)
 	newField.faithful = f.faithful             // same derivation run (Ferratica-l49qj)
+	newField.radicalReading = f.radicalReading // same reading of the input (Ferratica-6nbz4)
 	newField.FreeParameters = f.FreeParameters // same declared parameters (Ferratica-jxnaf)
 	if f.ConstField != nil {
 		newField.ConstField = f.ConstField

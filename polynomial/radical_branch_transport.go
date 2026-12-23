@@ -916,6 +916,12 @@ func builderSquareRootsKummerIndependentWith(field *DifferentialField, variable 
 			}
 		}
 	}
+	// A radicand that involves an earlier radical (sqrt(1+sqrt(x+exp(x)))): the tower is certified a
+	// field one step at a time by a norm criterion (nested_radical_field_certificate.go, Lang VI §9
+	// Thm 9.1; Ferratica-6nbz4). A tower without one keeps the test below unchanged.
+	if fieldHasNestedRadicand(field, eliminated) {
+		return nestedRadicalTowerIsField(field, allowed, eliminated)
+	}
 	var radicands []*RationalFunc
 	higherDegree := 0
 	for _, ext := range field.Extensions {

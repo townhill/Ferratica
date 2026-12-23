@@ -123,6 +123,10 @@ func mixedExponentialMonomial(ext *AlgebraicExtension, D *polynomial.DiffOperato
 // construction, which supplies a verified logarithm, and the resultant criterion at the normal
 // places (Prop 2.9), which can prove that no elementary integral exists. Both concern f itself.
 // Then the general driver (mixedExponentialGeneralCase) runs.
+//
+// On a curve that is not a radical the criterion is not applied to f here: the residues are read
+// once, from the reduced remainder, by the step that also builds the log part from them
+// (mixedExponentialGeneralCurve, Ferratica-6nbz4).
 func mixedExponentialCaseOutcome(f *AlgebraicFunction, basis *IntegralBasis, D *polynomial.DiffOperator,
 	field *polynomial.DifferentialField, tracer polynomial.Tracer) (*IntegrationResult, bool) {
 	if f == nil || f.Rep == nil || basis == nil || !mixedExponentialMonomial(f.Extension, D, field) {
@@ -138,20 +142,38 @@ func mixedExponentialCaseOutcome(f *AlgebraicFunction, basis *IntegralBasis, D *
 	if res, ok := mixedNormalFibreLog(f, basis, D, field); ok {
 		return res, true
 	}
-	if T, _ := mixedPoleDenominator(f, f.Extension.BaseVar); T != nil && T.Degree() > 0 {
-		if cert, _ := certifyMixedResultantCriterion(f, T, D, field); cert != nil {
-			zero := NewAlgebraicFunction(polynomial.NewPolyOverFieldZero(), f.Extension)
-			// This proof is about f directly. There is no extracted part or second-kind decomposition.
-			res := buildNonElementaryResultWithReason(zero, f, nil, nil, D,
-				"certified non-elementary (Bronstein 1990 Prop 2.9, exponential mixed resultant criterion): "+cert.Description)
-			res.Certificate.MixedResultantCriterion = cert
-			if tracer != nil {
-				tracer.AddStep("Exponential mixed resultant criterion", cert.Proof, cert.Description)
-			}
-			return res, true
-		}
+	if !isRadicalMinimalPoly(f.Extension) {
+		return mixedExponentialGeneralCurve(f, basis, D, field, tracer)
+	}
+	if res, ok := mixedExponentialIntegrandCriterion(f, D, field, tracer); ok {
+		return res, true
 	}
 	return mixedExponentialGeneralCase(f, basis, D, field, tracer)
+}
+
+// mixedExponentialIntegrandCriterion applies the resultant criterion of Prop 2.9 (Bronstein 1990,
+// p.138) to f as it stands. ok = false means that the criterion does not apply or proves nothing.
+func mixedExponentialIntegrandCriterion(f *AlgebraicFunction, D *polynomial.DiffOperator,
+	field *polynomial.DifferentialField, tracer polynomial.Tracer) (*IntegrationResult, bool) {
+	T, _ := mixedPoleDenominator(f, f.Extension.BaseVar)
+	if T == nil || T.Degree() < 1 {
+		return nil, false
+	}
+	cert, _ := certifyMixedResultantCriterion(f, T, D, field)
+	if cert == nil {
+		return nil, false
+	}
+	zero := NewAlgebraicFunction(polynomial.NewPolyOverFieldZero(), f.Extension)
+	// This proof is about f directly. There is no extracted part or second-kind decomposition.
+	res := buildNonElementaryResultWithReason(zero, f, nil, nil, D, mixedResultantExpReasonPrefix+cert.Description)
+	if res == nil || res.Certificate == nil {
+		return nil, false
+	}
+	res.Certificate.MixedResultantCriterion = cert
+	if tracer != nil {
+		tracer.AddStep("Exponential mixed resultant criterion", cert.Proof, cert.Description)
+	}
+	return res, true
 }
 
 // mixedExponentialGeneralCase is the driver of the exponential case (Bronstein 1990, pp.148–155;
@@ -168,23 +190,13 @@ func mixedExponentialCaseOutcome(f *AlgebraicFunction, basis *IntegralBasis, D *
 // from a step that proves it, and an elementary answer only after exact differentiation against f.
 //
 // On other curves over Q(x), mixed_curve_reduction.go solves the coupled
-// (S_exp) in local coordinates. The log part still requires a verified
-// divisor construction or a separate obstruction.
+// (S_exp) in local coordinates, and the residues of the reduced remainder
+// give the log part or the Prop 2.9 verdict (mixedExponentialCurveDriver).
 func mixedExponentialGeneralCase(f *AlgebraicFunction, basis *IntegralBasis, D *polynomial.DiffOperator,
 	field *polynomial.DifferentialField, tracer polynomial.Tracer) (*IntegrationResult, bool) {
 	if f != nil && f.Extension != nil && !isRadicalMinimalPoly(f.Extension) {
-		cv, ok := mrCurveBase(f.Extension, D, field)
-		if !ok || !cv.isExp || !cv.validCoefficients(f.Rep, f.Extension.ExtVar) {
-			return nil, false
-		}
-		out, b := cv.reduceCurveLaurent(f, field)
-		if out == nil {
-			return nil, false
-		}
-		if out.Proof != nil {
-			return mixedExponentialNonElementary(NewAlgebraicFunction(nil, f.Extension), f, b, D, out.Proof, tracer)
-		}
-		return mixedCurveRemainder(f, out.V, out.Rest, b, D, field, false)
+		res, ok, _ := mixedExponentialCurveDriver(f, D, field, tracer)
+		return res, ok
 	}
 	prob, _ := newMixedExpProblem(f, D, field)
 	if prob == nil {

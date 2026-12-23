@@ -88,6 +88,17 @@ func TestIntegrateJSONVerificationFields(t *testing.T) {
 		{"algebraic residues at infinity", "(log(x)-2)/(x*sqrt(2*log(x)^2+x))", "antiderivative", true, false, "proved_elementary", "verified"},
 		{"algebraic residues at special places", "2*(x-1)*(2*x-3*exp(x))/(x*sqrt(3*exp(2*x)+2*x^2))", "antiderivative", true, false, "proved_elementary", "verified"},
 		{"algebraic residues at infinity, non-torsion", "log(x)/(x*sqrt(2*log(x)^4+log(x)+x))", "non_elementary", false, false, "proved_non_elementary", ""},
+		// Nested radicals above a logarithm or an exponential (Ferratica-6nbz4). The tower
+		// Q(x)(θ)(y2)(y3), y2² = x + θ, y3² = x + y2, is re-presented as ONE curve of degree 4 over
+		// the monomial θ and decided by the mixed case (polynomial/nested_tower_hook.go). The first
+		// two integrands are d/dx log((y3 - x)/(y3 + x)) written as one fraction; the next two have
+		// a pole at θ = 1 whose residues are not constants (Bronstein 1990, Prop. 2.9); the last has
+		// a tower that is not a field, since x² + log(x) + 2x·sqrt(log(x)) = (x + sqrt(log(x)))².
+		{"nested radical over a logarithm", "(x*(1+(1+1/x)/(2*sqrt(x+log(x))))-2*(x+sqrt(x+log(x))))/(sqrt(x+sqrt(x+log(x)))*(x+sqrt(x+log(x))-x^2))", "antiderivative", true, false, "proved_elementary", "verified"},
+		{"nested radical over an exponential", "(x*(1+(1+exp(x))/(2*sqrt(x+exp(x))))-2*(x+sqrt(x+exp(x))))/(sqrt(x+sqrt(x+exp(x)))*(x+sqrt(x+exp(x))-x^2))", "antiderivative", true, false, "proved_elementary", "verified"},
+		{"nested radical over a logarithm, non-elementary", "1/((log(x)-1)*sqrt(x+sqrt(x+log(x))))", "non_elementary", false, false, "proved_non_elementary", ""},
+		{"nested radical over an exponential, non-elementary", "1/((exp(x)-1)*sqrt(x+sqrt(x+exp(x))))", "non_elementary", false, false, "proved_non_elementary", ""},
+		{"nested radical tower that is not a field", "sqrt(x^2+log(x)+2*x*sqrt(log(x)))/x", "antiderivative", true, false, "proved_elementary", "verified"},
 		{"undecided", "exp(sin(x))", "undecided", false, false, "unsupported", ""},
 	}
 	for _, tc := range cases {

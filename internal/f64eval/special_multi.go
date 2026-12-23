@@ -1,6 +1,9 @@
 package f64eval
 
-import "math"
+import (
+	"math"
+	"math/big"
+)
 
 // The special functions of several arguments. Each kernel gets its arguments, all finite, and elsewhere,
 // the same call evaluated by evalf's evaluator (elsewhere.go), for the arguments the kernel
@@ -60,26 +63,54 @@ func smallGamma(d, x float64) float64 {
 	return head - math.Exp(d*l)*sum
 }
 
-// powExp is x^s e^(-x) for x > 0, without the overflow or underflow of one factor alone.
-func powExp(x, s float64) float64 {
+// powExpTimes is f x^s e^(-x) for x > 0, without the overflow or underflow of a part of the product: the
+// product goes from f to the value in equal steps x^(s/n) e^(-x/n), with n a power of 2 for which both
+// factors of a step are far inside the range of float64.
+func powExpTimes(x, s, f float64) float64 {
 	p, e := math.Pow(x, s), math.Exp(-x)
-	if p != 0 && !math.IsInf(p, 1) && e > 1e-290 {
-		return p * e
+	if v := p * e; p != 0 && !math.IsInf(p, 1) && e > 1e-290 && v > 1e-290 && !math.IsInf(v, 1) {
+		return v * f
 	}
-	h := math.Pow(x, s/4) * math.Exp(-x/4)
-	return h * h * h * h
+	l := s * math.Log(x)
+	switch size := l - x + math.Log(math.Abs(f)); {
+	case size > 720:
+		return math.Copysign(math.Inf(1), f)
+	case size < -760 || f == 0:
+		return 0
+	}
+	n := 2.0
+	for ; math.Abs(l)/n > 600 || x/n > 600; n *= 2 {
+		if n > 4096 {
+			return math.NaN() // the exponent alone has lost the value
+		}
+	}
+	h := math.Pow(x, s/n) * math.Exp(-x/n)
+	for ; n > 0; n-- {
+		f *= h
+	}
+	return f
 }
 
 // upperGamma is Gamma(s, x) for x > 0:
 //   - x >= 3/2 and x >= s + 1: x^s e^(-x) times the continued fraction (8.9.2);
 //   - s > 1/2 otherwise: Gamma(s) - gamma(s, x), with the series (8.7.3) of positive terms, where
-//     gamma(s, x) is below about 2/3 of Gamma(s);
+//     gamma(s, x) is below about 2/3 of Gamma(s). Where Gamma(s) is above the range of float64, the
+//     recurrence (8.8.2) upwards from a smaller s, whose terms are positive; from s = 175 on the value is
+//     above the range too;
 //   - s <= 1/2 and x < 3/2: smallGamma at the d in [-1/2, 1/2] with s - d an integer, then the recurrence
 //     Gamma(s, x) = (Gamma(s+1, x) - x^s e^(-x))/s downwards (8.8.2).
 func upperGamma(s, x float64) float64 {
 	switch {
 	case x >= 1.5 && x >= s+1:
-		return powExp(x, s) * expIntegralCF(1-s, x)
+		return powExpTimes(x, s, expIntegralCF(1-s, x))
+	case s >= 175:
+		return math.Inf(1)
+	case s > 171:
+		value := upperGamma(s-5, x)
+		for t := s - 5; t < s-0.5; t++ {
+			value = t*value + powExpTimes(x, t, 1)
+		}
+		return value
 	case s > 0.5:
 		sum, term := 1/s, 1/s
 		for k := 1.0; k < 20000; k++ {
@@ -89,7 +120,7 @@ func upperGamma(s, x float64) float64 {
 				break
 			}
 		}
-		return realGamma(s) - powExp(x, s)*sum
+		return realGamma(s) - powExpTimes(x, s, sum)
 	}
 	d := s - math.RoundToEven(s) // s = 1/2 is its own d
 	value := smallGamma(d, x)
@@ -100,20 +131,63 @@ func upperGamma(s, x float64) float64 {
 	return value
 }
 
-// gammaPolynomial is Gamma(n, z) for an integer n >= 1 and any real z: e^(-z) times
+// gammaPolynomialMax is the largest n of gammaPolynomial.
+const gammaPolynomialMax = 2000
+
+// gammaPolynomial is z^(-m) Gamma(n, z) for an integer n >= 1, z < 0 and m = 0 or n: e^(-z) times
 // p_n = (n-1)! sum_(k<n) z^k/k! (8.4.8), by p_(k+1) = k p_k + z^k in double-double, since the terms
-// alternate for z < 0.
-func gammaPolynomial(n int, z float64) float64 {
-	p, power := dd{1, 0}, dd{1, 0}
-	for k := 1; k < n; k++ {
+// alternate. Where they overflow, or cancel beyond double-double, gammaPolynomialBig has the
+// value.
+func gammaPolynomial(n int, z, m float64) float64 {
+	p, power, absolute := dd{1, 0}, dd{1, 0}, 1.0
+	for k := 1; k < n && absolute < 1e290; k++ {
 		power = ddMulD(power, z)
 		p = ddAdd(ddMulD(p, float64(k)), power)
+		absolute = float64(k)*absolute + math.Abs(power.hi)
 	}
-	if v := p.value(); finite(v) {
-		return expOver(-z, v, 1)
+	if v := p.value(); absolute < 1e290 && absolute*float64(n)*0x1p-100 <= 1e-16*math.Abs(v) {
+		if m == 0 {
+			return expOver(-z, v, 1)
+		}
+		if w := math.Pow(z, -m); w != 0 && math.Abs(w) > 1e-290 && !math.IsInf(w, 0) {
+			if out := expOver(-z, v, 1) * w; finite(out) {
+				return out
+			}
+		}
 	}
-	return math.NaN()
+	return gammaPolynomialBig(n, z, m)
 }
+
+// gammaPolynomialBig is gammaPolynomial in big.Float, whose exponents do not overflow. The terms of
+// p_n are at most e^|z| (n-1)! together and the value at least e^(-|z|) (n-1)! away from its zeros, so
+// that 3|z| bits and 128 more leave the full precision there.
+func gammaPolynomialBig(n int, z, m float64) float64 {
+	if z < -800 {
+		return math.NaN() // above the range: the value is about e^|z| z^(n-m)/(|z| + n)
+	}
+	prec := uint(3*math.Abs(z)) + 128
+	number := func(v float64) *big.Float { return new(big.Float).SetPrec(prec).SetFloat64(v) }
+	p, power, at, t := number(1), number(1), number(z), number(0)
+	for k := 1; k < n; k++ {
+		power.Mul(power, at)
+		p.Add(p.Mul(p, t.SetInt64(int64(k))), power)
+	}
+	if m != 0 {
+		p.Quo(p, power.Mul(power, at))
+	}
+	mantissa := new(big.Float)
+	exponent := p.MantExp(mantissa)
+	v, _ := mantissa.Float64()
+	// e^(-z) 2^exponent, with -z = q ln 2 + r.
+	q := math.Round(-z / math.Ln2)
+	r := math.FMA(-q, math.Ln2, -z) - q*ln2Low
+	return math.Ldexp(v*math.Exp(r), exponent+int(q))
+}
+
+// ln2Low is ln 2 minus its float64.
+const ln2Low = math.Ln2 - float64Ln2
+
+const float64Ln2 = 0x1.62e42fefa39efp-1
 
 // incompleteGamma is the upper incomplete gamma function Gamma(s, z). For z < 0 it is real for a
 // positive integer s only.
@@ -126,19 +200,20 @@ func incompleteGamma(a []float64, _ evaluator) float64 {
 		}
 		return math.Inf(1)
 	case z < 0:
-		if s >= 1 && s <= 170 && isInteger(s) {
-			return gammaPolynomial(int(s), z)
+		if s >= 1 && s <= gammaPolynomialMax && isInteger(s) {
+			return gammaPolynomial(int(s), z, 0)
 		}
 		return math.NaN()
 	case s < -1000:
-		return powExp(z, s) * expIntegralCF(1-s, z)
+		return powExpTimes(z, s, expIntegralCF(1-s, z))
 	}
 	return upperGamma(s, z)
 }
 
 // expIntegral is E_p(z) = z^(p-1) Gamma(1-p, z) (8.19.1). For z > 0:
 //   - z >= 3/2 and p + z >= 2: the continued fraction;
-//   - p <= 1/2 otherwise: (8.19.1), where Gamma(1-p, z) is not small;
+//   - p <= 1/2 otherwise: (8.19.1), where Gamma(1-p, z) is not small, or expIntegralDown where one of its
+//     factors is out of range;
 //   - p > 60 and z < 3/2: sum (-z)^k/(k! (p-1-k)), without the term Gamma(1-p) z^(p-1) of (8.19.10) and
 //     the terms beyond k = 40, which are both below 1e-40;
 //   - else the recurrence p E_(p+1) = e^(-z) - z E_p upwards (8.19.12) from 1/2 < p <= 3/2.
@@ -151,14 +226,19 @@ func expIntegral(a []float64, _ evaluator) float64 {
 		}
 		return math.Inf(1)
 	case z < 0:
-		if p <= 0 && p >= -169 && isInteger(p) {
-			return gammaPolynomial(int(1-p), z) * math.Pow(z, p-1)
+		if p <= 0 && p > -gammaPolynomialMax && isInteger(p) {
+			return gammaPolynomial(int(1-p), z, 1-p)
 		}
 		return math.NaN()
 	case z >= 1.5 && p+z >= 2:
-		return math.Exp(-z) * expIntegralCF(p, z)
+		return expOver(-z, expIntegralCF(p, z), 1)
 	case p <= 0.5:
-		return math.Pow(z, p-1) * upperGamma(1-p, z)
+		if w := math.Pow(z, p-1); w > 1e-290 && !math.IsInf(w, 1) {
+			if g := upperGamma(1-p, z); !math.IsInf(g, 1) {
+				return w * g
+			}
+		}
+		return expIntegralDown(p, z)
 	case p > 60:
 		sum, power := 0.0, 1.0
 		for k := 0.0; k <= 40; k++ {
@@ -176,6 +256,37 @@ func expIntegral(a []float64, _ evaluator) float64 {
 		value = (e - z*value) / q
 	}
 	return value
+}
+
+// expIntegralDown is E_p(z) for p <= 1/2 and z > 0 by the recurrence (8.19.12) downwards,
+// e^z E_q = (1 - q e^z E_(q+1))/z, from 1/2 < q <= 3/2. Every term is positive. The quantities are kept
+// divided by a power of 2, since e^z E_q can be above the range where E_q is not.
+func expIntegralDown(p, z float64) float64 {
+	if p < -1e5 {
+		return math.NaN()
+	}
+	const scale, bits = 0x1p-600, 600
+	steps := math.Ceil(0.5 - p)
+	if p+steps <= 0.5 {
+		steps++
+	}
+	q := p + steps
+	value := 0.0
+	if z >= 1.5 && q+z >= 2 {
+		value = expIntegralCF(q, z)
+	} else {
+		value = math.Exp(z) * expIntegral([]float64{q, z}, nil)
+	}
+	one, removed := 1.0, 0
+	for ; steps > 0; steps-- {
+		value = (one - (p+steps-1)*value) / z
+		if value > 0x1p600 {
+			value, one, removed = value*scale, one*scale, removed+bits
+		}
+	}
+	turns := math.Round(-z / math.Ln2)
+	rest := math.FMA(-turns, math.Ln2, -z) - turns*ln2Low
+	return math.Ldexp(value*math.Exp(rest), removed+int(turns))
 }
 
 // hurwitzZeta is zeta(s, x). For s > 0 and x > 0 it is hurwitzPositive. For an integer s >= 2 and
@@ -198,7 +309,8 @@ func hurwitzZeta(a []float64, elsewhere evaluator) float64 {
 	}
 	b := &tables().bernFact
 	r := x - math.Floor(x)
-	rest := hurwitzPositive(s, 1-r, b) - hurwitzPositive(s, 1-x, b)
+	// ceil(x) - x is exact, which 1 - r is not: it counts beside the poles, on their left.
+	rest := hurwitzPositive(s, math.Ceil(x)-x, b) - hurwitzPositive(s, 1-x, b)
 	if math.Mod(s, 2) != 0 {
 		rest = -rest
 	}
@@ -219,7 +331,13 @@ func polygamma(a []float64, elsewhere evaluator) float64 {
 	case n < 0 || n > 150:
 		return elsewhere(a)
 	}
-	value := hurwitzZeta([]float64{n + 1, x}, elsewhere) * tables().factorials[int(n)]
+	t := tables()
+	value := 0.0
+	if x > 0 && math.Pow(x, -n-1) < 1e-290 {
+		value = hurwitzTiny(n+1, x, t.factorials[int(n)], &t.bernFact)
+	} else {
+		value = hurwitzZeta([]float64{n + 1, x}, elsewhere) * t.factorials[int(n)]
+	}
 	if math.Mod(n, 2) == 0 {
 		return -value
 	}

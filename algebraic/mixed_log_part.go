@@ -280,6 +280,11 @@ type mixedPlaceData struct {
 }
 
 func newMixedPlaceData(in *mixedResultantInput) (*mixedPlaceData, string) {
+	if in.g == nil {
+		// The fast place assignment below reads the places off the radicand. A general curve
+		// (Ferratica-6nbz4) has none: its log part is mixed_general_log_part.go.
+		return nil, "the curve is not a radical y^n − g"
+	}
 	d := &mixedPlaceData{t: in.t, y: in.y, n: in.n}
 	var err error
 	if d.T, err = mxFromPolyOverField(in.T, in.t); err != nil {

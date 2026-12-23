@@ -1406,6 +1406,31 @@ func integrateStringAfterCore(expr string, variable string, params []string, all
 		tracer.PopSection()
 		return "", fmt.Errorf("conversion error: %w", err)
 	}
+	// The nested-tower stage acts only on a reading that a branch-safe build of expr, as this
+	// function received it and before its rewrites, reproduces exactly
+	// (nested_tower_branch_reading.go, Ferratica-6nbz4). The second build runs on first use.
+	readingAST, readingParams, readingTanPoly := parsed, append([]string(nil), effectiveParams...), isTanPoly
+	builder.Field.radicalReading = newRadicalReadingCheck(builder, rf, func() (*FieldBuilder, *RationalFunc, error) {
+		typed, parseErrs := parser.Parse(expr)
+		if len(parseErrs) > 0 || typed == nil {
+			return nil, nil, fmt.Errorf("the input did not parse a second time")
+		}
+		exact := NewFieldBuilder(variable)
+		if len(readingParams) > 0 {
+			exact = NewFieldBuilderWithParams(variable, readingParams)
+		}
+		exact.UseTanDirectExtension = readingTanPoly
+		exact.UseWeierstrassForTan = tanMixedWithOtherTrig(readingAST)
+		if exprHasNumericRadicalCoefficient(readingAST, variable) {
+			exact.SetPromoteNumericRadicalsToConstantField(true)
+		}
+		if exprHasParametricRadicalCoefficient(readingAST, variable) {
+			exact.SetPromoteParametricRadicalsToConstantField(true)
+		}
+		exact.SetBranchSafeRadicals(true)
+		exactRF, buildErr := exact.BuildNormalized(typed)
+		return exact, exactRF, buildErr
+	})
 	// CAS pre-simplification pipeline for integrand representation.
 	// Keep repeated-factor normalization off here as a guardrail for large inputs.
 	preSimplifyOpts := DefaultCASSimplifyOptions()

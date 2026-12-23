@@ -466,7 +466,10 @@ func checkSolution(assumptions []string, values map[string]ast.Expr, own, parame
 	}
 	ranges := map[string]*parameterRange{}
 	var open []string
-	for rounds := 0; len(pending) > 0 && rounds < 100; rounds++ {
+	// A reduction puts requirements about simpler sides in the place of one. When their number is used up,
+	// the requirements that are left are decided as they are, and stay as conditions if they are not.
+	const maxReductions = 100
+	for reductions := 0; len(pending) > 0; {
 		r := pending[0]
 		pending = pending[1:]
 		holds, fails, more := decideRequirement(r)
@@ -475,7 +478,8 @@ func checkSolution(assumptions []string, values map[string]ast.Expr, own, parame
 			return solutionCheck{excluded: true}
 		case holds:
 			continue
-		case more != nil:
+		case more != nil && reductions < maxReductions:
+			reductions++
 			pending = append(pending, more...)
 			continue
 		}

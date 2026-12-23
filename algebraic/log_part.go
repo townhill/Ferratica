@@ -388,7 +388,14 @@ func integrateLogPartCore(f *AlgebraicFunction, basis *IntegralBasis, D *polynom
 	// the guard below because that guard is bypassed for such a base (D(θ) ≠ 1), and before
 	// factoring because declineParametricRationalRoot would only decline the same non-constant
 	// residues later. The R(z) above is only the screen: a decline here changes nothing.
-	if !usedDerivDenom && mixedResultantCriterionInScope(basis.Extension, field) && residueRatiosLookNonConstant(Rz, D) {
+	//
+	// RADICAL CURVES ONLY at this call site (Ferratica-6nbz4). The certificate itself now
+	// covers a general monic F, but here f is whatever the caller's reduction left, and nothing at
+	// this point re-checks that it differs from the integrand by an exact derivative. On a general
+	// curve the verdict is drawn in one place, mixedGeneralCurveResultantVerdict
+	// (mixed_general_curve_outcome.go), which re-checks f = g' + h exactly first. Declining here is
+	// not a verdict.
+	if !usedDerivDenom && isRadicalMinimalPoly(basis.Extension) && mixedResultantCriterionInScope(basis.Extension, field) && residueRatiosLookNonConstant(Rz, D) {
 		cert, why := certifyMixedResultantCriterion(f, denomPoly, D, field)
 		if cert != nil {
 			tracer.AddStep("Mixed resultant criterion",

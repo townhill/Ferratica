@@ -325,8 +325,27 @@ func (cv *mrCurve) reduceCurveLaurent(f *AlgebraicFunction, field *polynomial.Di
 // Above a log, solve (E₃) on the residual after subtracting the
 // logarithmic part. Above an exponential, Prop 2.24 requires the
 // remaining reduced term to belong to Q(x). A failed construction
-// of the logarithmic part is inconclusive in either case.
+// of the logarithmic part is inconclusive in either case: the one
+// negative verdict issued here is the resultant criterion of Prop 2.9.
 func mixedCurveRemainder(f, g, h *AlgebraicFunction, b *IntegralBasis, D *polynomial.DiffOperator, field *polynomial.DifferentialField, log bool) (*IntegrationResult, bool) {
+	return mixedCurveRemainderOf(newMixedCurveResidues(h, D, field), f, g, h, b, D, field, log, nil)
+}
+
+// mixedCurveRemainderOf is mixedCurveRemainder with the residue data of h (nil when h has no pole
+// over a finite θ or is outside the scope of newMixedCurveResidues), which a caller that needs to
+// know whether a residue was read computes itself. The data is computed once and serves every
+// step below (Ferratica-6nbz4).
+//
+// ORDER. Three exact routes can complete f = g' + h: (1) h has no log part from the curve, and
+// the algebraic part solves it; (2) the residues of h give the log part or the Prop 2.9 verdict
+// (mixedGeneralCurveResidueRoute); (3) the Trager-style log part. Route (1) cannot succeed when
+// h has a nonzero residue at a normal place: it writes h as v' plus logarithmic derivatives of
+// elements of k, and neither has a residue there. So with such a residue in hand route (2) runs
+// first; route (1) still runs after it, because the order is a matter of cost and no route is
+// dropped. On F = y^4 − 2x·y^2 + x^2 − x − log(x)^3 route (1) took 16 s to find no solution for
+// an h that route (2) completes in 3 s.
+func mixedCurveRemainderOf(res *mixedCurveResidues, f, g, h *AlgebraicFunction, b *IntegralBasis, D *polynomial.DiffOperator,
+	field *polynomial.DifferentialField, log bool, tracer polynomial.Tracer) (*IntegrationResult, bool) {
 	finish := func(rest *AlgebraicFunction, terms []LogTerm) (*IntegrationResult, bool) {
 		if log {
 			alg := SolveLogarithmicGlobalAlgebraicPart(rest, D, field)
@@ -360,8 +379,23 @@ func mixedCurveRemainder(f, g, h *AlgebraicFunction, b *IntegralBasis, D *polyno
 		}
 		return verifyMixedCaseResult(f, res, b, D, field)
 	}
-	if ans, ok := finish(h, nil); ok {
+	residuesFirst := res.nonzeroResidue()
+	if !residuesFirst {
+		if ans, ok := finish(h, nil); ok {
+			return ans, true
+		}
+	}
+	// The residues decide the rest (mixed_general_curve_outcome.go): the divisor construction of
+	// Prop 2.13 (Bronstein 1990, pp.141-142; mixed_general_log_part.go) proposes the log part,
+	// which counts only through an exact check against f, and Prop 2.9 (p.138) proves ∫f
+	// non-elementary when a residue is not a constant; f = g' + h is re-checked there.
+	if ans, ok := mixedGeneralCurveResidueRoute(res, f, g, h, b, D, field, log, tracer, finish); ok {
 		return ans, true
+	}
+	if residuesFirst {
+		if ans, ok := finish(h, nil); ok {
+			return ans, true
+		}
 	}
 	terms, err := IntegrateLogPart(h, b, D, field, nil)
 	if err != nil || len(terms) == 0 {

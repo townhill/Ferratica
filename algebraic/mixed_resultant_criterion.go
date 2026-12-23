@@ -1,7 +1,6 @@
 package algebraic
 
 import (
-	"errors"
 	"fmt"
 	"math/big"
 	"sort"
@@ -38,8 +37,12 @@ import (
 // whose node scaling was wrong until residueNormNumeratorsOverCommonDenominator, and a wrongly
 // scaled node turns a constant ratio into a non-constant one: the old R(z) of the elementary
 // (1 − 2·log x)/(log x·sqrt(x² + log x)) had non-constant ratios. A proof must not rest on that
-// computation, so the two resultants of Prop 2.6 are formed directly with z as a symbol. The log
-// part's R(z) only decides whether the check is worth running (see the call site).
+// computation, so the two resultants of Prop 2.6 are formed here with z as a symbol and without
+// interpolation. Where an exact identity of resultants applies, each is evaluated through it
+// (residueNormByTraces, residuePolynomialFromReducedNorm; Ferratica-6nbz4), and by a
+// remainder sequence otherwise; TestMixedResiduePolynomialFromReducedNorm checks the two routes
+// against each other. The log part's R(z) only decides whether the check is worth running (see
+// the call site).
 //
 // Two deviations from the printed formula, both exact: prim_z is not taken, and the content it
 // would remove is a factor c(θ) of res_y(A − z·T', F) whose resultant with T is a NONZERO
@@ -54,6 +57,8 @@ import (
 //     Then y is integral over k[θ], {1, …, y^{n−1}} is an integral basis, and F is irreducible
 //     over k(θ): at a prime P | g, v_P(g) = 1 is prime to n, so every place over P has
 //     ramification index n;
+//   - or (Ferratica-6nbz4) any other F ∈ k[θ][y] that is monic in y of degree n ≥ 2 and
+//     CERTIFIED irreducible over k(θ) (mixed_general_curve.go); see GENERAL CURVES below;
 //   - T ∈ k[θ] is squarefree in θ. In the logarithmic case this implies normality by Lemma
 //     1.5(i). In the exponential case we check gcd(T, D(T)) = 1 as well. A = f·T must lie in
 //     k[θ][y] (the denominators of its power-basis coefficients are free of θ);
@@ -63,6 +68,35 @@ import (
 // The constants of K are algebraic over the constants of k, so "constant" needs no
 // algebraically closed constant field: a root of R that is algebraic over Q has D = 0, and so
 // does every symmetric function of such roots.
+//
+// GENERAL CURVES (Ferratica-6nbz4). Nothing above needs F to be a binomial. Read off the
+// rendered pages 136-138:
+//
+//   - Prop 2.6 (p.136) assumes only that y is integral over k[θ] and writes f = G/(H·D) with
+//     G ∈ k[θ, y] and H, D ∈ k[θ]. Here A = f·T ∈ k[θ][y] is checked, so G = A, H = 1 and D = T
+//     for ANY y that is integral over k[θ]: a monic F ∈ k[θ][y] makes y integral.
+//   - Its proof (p.137) factors R(z) = c·Π_i Π_j (G(α_i, β_ij) − z·H(α_i)·D'(α_i)) over the roots
+//     α_i of D and the zeros β_ij of F(α_i, y), "not necessarily distinct", and identifies each
+//     root with the value of g/D' at a place p_ij over α_i, which is τ_p(f)/r_p by Prop 2.5
+//     (p.135). It uses that g = G/H is integral over k̄[θ] and that D is squarefree, so
+//     D'(α_i) ≠ 0. It does NOT use that {1, …, y^{n−1}} is an integral basis, nor that the fibre
+//     over α_i is unramified: the zeros of F(α_i, y), counted with multiplicity, are the constant
+//     terms of the n Puiseux expansions of y at θ = α_i, and a place of ramification index r
+//     owns r of them. So the multiplicity of a root c of R is Σ r_p·deg(p) over the places with
+//     τ_p/r_p = c, on any such curve.
+//   - Props 2.8 and 2.9 (p.138) are statements about places and are quoted unchanged. The paper's
+//     own first example of the criterion (pp.138-139) is on the non-binomial curve
+//     y^4 − 2θy^2 + θ^2 − θ; mixed_general_curve_test.go reproduces its R(z).
+//
+// What the curve must supply is that K = k(θ)[y]/(F) is a FIELD: on a product of fields R(z) is
+// the product of the residue polynomials of the components, and a non-constant residue on one
+// component says nothing about another. Hence the certified irreducibility, and a decline
+// without it. The paper's standing assumption that k is algebraically closed in K (p.130) is not
+// needed for Prop 2.9: with k' the algebraic closure of k in K, θ is still a monomial over k'
+// (if θ' = b' with b ∈ k', the trace gives θ' = (Tr(b)/[k':k])' in k; if n·θ'/θ = b'/b, the norm
+// gives the same over k), K is a function field over k', and the places, the τ_p and R(z) are
+// the same objects. Lemmas 1.5-1.8 (pp.122-123) are stated for any finite algebraic extension of
+// k(θ).
 
 // mixedResultantCriterionProof is the proof text the certificate carries.
 const mixedResultantCriterionProof = "Bronstein 1990 (JSC 9): Prop 2.6 (p.136) makes the roots of " +
@@ -77,6 +111,11 @@ const exponentialMixedResultantCriterionProof = "Bronstein 1990 (JSC 9): gcd(T, 
 	"Props 2.8 and 2.9 (p.138) force R/lc(R) to have constant coefficients for an elementary integral. " +
 	"A nonzero derivative of a coefficient proves non-elementarity."
 
+// generalCurveResultantCriterionProof is appended on a curve that is not a radical.
+const generalCurveResultantCriterionProof = " The curve is not a radical: F is monic in y over k[θ], so y is " +
+	"integral over k[θ], and F is certified irreducible over k(θ), so k(θ)[y]/(F) is a field. The proof of " +
+	"Prop 2.6 (p.137) uses nothing else about the curve."
+
 // mixedResultantZVar names the resultant variable; it is checked to be free in the inputs.
 const mixedResultantZVar = "__mrc_z"
 
@@ -88,6 +127,11 @@ type MixedResultantCriterionCertificate struct {
 	ExtVar   string
 	Degree   int
 	Radicand string
+	// DefiningPolynomial is F for a curve that is not a radical (Radicand is then empty), monic
+	// in y of degree Degree over k[θ], and Irreducibility names the certificate that F is
+	// irreducible over k(θ). Both are empty for a radical, whose certificate is unchanged.
+	DefiningPolynomial string
+	Irreducibility     string
 	// PoleDenominator is T, squarefree in θ; f = A/T with A ∈ k[θ][y].
 	PoleDenominator string
 	// LowerVars are the generators of k that occur, sorted.
@@ -157,13 +201,17 @@ type mixedResultantInput struct {
 	t, y        string
 	n           int
 	exponential bool
-	g           *polynomial.PolyOverField // radicand, a polynomial in t over k
-	F           *polynomial.PolyOverField // y^n − g
+	g           *polynomial.PolyOverField // radicand, a polynomial in t over k; nil on a general curve
+	F           *polynomial.PolyOverField // y^n − g, or the general monic F ∈ k[t][y]
+	irreducible string                    // general curve: the irreducibility certificate of F
 	T           *polynomial.PolyOverField
 	TPrime      *polynomial.PolyOverField // D(T), the full derivative
 	A           *polynomial.PolyOverField // f·T, a polynomial in y over k[t]
 	D           *polynomial.DiffOperator
 	lowerVars   []string
+	// disc is the discriminant of F in y, computed on first use (discriminant).
+	disc    mxPoly
+	discSet bool
 }
 
 func newMixedResultantInput(f *AlgebraicFunction, T *polynomial.PolyOverField,
@@ -187,7 +235,14 @@ func newMixedResultantInput(f *AlgebraicFunction, T *polynomial.PolyOverField,
 	if !exponential && rationalFuncHasVar(dt, in.t) {
 		return nil, "D(θ) is not a nonzero element of k"
 	}
-	if why := in.setRadical(ext.MinimalPoly); why != "" {
+	// A radical keeps its own scope test, unchanged: a binomial that fails it is not retried as a
+	// general curve.
+	general := !isRadicalMinimalPoly(ext)
+	setCurve := in.setRadical
+	if general {
+		setCurve = in.setGeneralCurve
+	}
+	if why := setCurve(ext.MinimalPoly); why != "" {
 		return nil, why
 	}
 	if why := in.setDenominator(T); why != "" {
@@ -199,7 +254,29 @@ func newMixedResultantInput(f *AlgebraicFunction, T *polynomial.PolyOverField,
 	if why := in.setLowerField(dt, field); why != "" {
 		return nil, why
 	}
+	if general {
+		// After setLowerField: the specialization certificate assigns every generator of k.
+		in.irreducible = mixedCurveIrreducibilityCertificate(in.F, in.t, in.y, in.lowerVars, ext, D, field)
+		if in.irreducible == "" {
+			return nil, "the minimal polynomial is not certified irreducible over k(θ)"
+		}
+	}
 	return in, ""
+}
+
+// setGeneralCurve checks that F is monic in y of degree ≥ 2 with coefficients in k[θ], so that y
+// is integral over k[θ]. Irreducibility is certified by the caller once k is known.
+func (in *mixedResultantInput) setGeneralCurve(F *polynomial.PolyOverField) string {
+	if F.Var != in.y || F.Degree() < 2 || !F.LeadingCoeff().Simplify().IsOne() {
+		return "the minimal polynomial is not monic of degree ≥ 2 in y"
+	}
+	for _, c := range polyOverFieldCoefficients(F) {
+		if _, ok := rationalFuncAsPolyInVar(c, in.t, in.y); !ok {
+			return "a coefficient of the minimal polynomial is not a polynomial in θ over k"
+		}
+	}
+	in.n, in.F = F.Degree(), F
+	return ""
 }
 
 // setRadical checks F = y^n − g with g ∈ k[θ] squarefree of θ-degree ≥ 1.
@@ -291,6 +368,10 @@ func (in *mixedResultantInput) setLowerField(dt *polynomial.RationalFunc, field 
 	for _, p := range []*polynomial.PolyOverField{in.g, in.T, in.TPrime, in.A} {
 		inputs = append(inputs, polyOverFieldCoefficients(p)...)
 	}
+	if in.g == nil {
+		// A general curve: the coefficients of F stand in for the radicand.
+		inputs = append(inputs, polyOverFieldCoefficients(in.F)...)
+	}
 	vars, closed := splitFibreLowerFieldVars(inputs, in.t, in.y, in.D)
 	if !closed {
 		return "the derivation of the lower field leaves the field"
@@ -349,65 +430,6 @@ func mixedResultantLowerVarKnown(v string, D *polynomial.DiffOperator, field *po
 	return ""
 }
 
-// residuePolynomial computes R(z) = res_θ(res_y(F, A − z·T'), T) as a polynomial in z over k.
-func (in *mixedResultantInput) residuePolynomial() (*polynomial.PolyOverField, string) {
-	z := polynomial.NewRationalFunc(polynomial.NewPolyVar(mixedResultantZVar), polynomial.NewPolyConst(big.NewRat(1, 1)))
-	tPrime, err := polyOverFieldToRationalFuncExact(in.TPrime)
-	if err != nil || tPrime == nil {
-		return nil, "T' could not be read as a rational function"
-	}
-	G := in.A.Add(polynomial.NewPolyOverFieldConst(z.Mul(tPrime).Neg()))
-	normPoly, why := mixedResultantStep(in.F, G)
-	if normPoly == nil {
-		return nil, "res_y: " + why
-	}
-	norm := normPoly.Simplify()
-	if rationalFuncHasVar(norm, in.y) || rationalFuncDenominatorHasVar(norm, in.t) || rationalFuncDenominatorHasVar(norm, mixedResultantZVar) {
-		return nil, "res_y(F, A − z·T') is not a polynomial in θ and z over k"
-	}
-	normT, ok := rationalFuncAsPolyInVar(norm, in.t, in.y)
-	if !ok {
-		return nil, "res_y(F, A − z·T') could not be read as a polynomial in θ"
-	}
-	rPoly, why := mixedResultantStep(normT, in.T)
-	if rPoly == nil {
-		return nil, "res_θ: " + why
-	}
-	r := rPoly.Simplify()
-	if rationalFuncHasVar(r, in.t) || rationalFuncHasVar(r, in.y) || rationalFuncDenominatorHasVar(r, mixedResultantZVar) {
-		return nil, "res_θ did not eliminate θ"
-	}
-	R, ok := rationalFuncAsPolyInVar(r, mixedResultantZVar, in.t)
-	if !ok {
-		return nil, "R could not be read as a polynomial in z"
-	}
-	// The leading z-coefficient is res_θ((−T')^n, T) up to a unit of k, nonzero because T is
-	// normal: any other degree means the computation is not the one the theorem describes.
-	if R.IsZero() || R.Degree() != in.n*in.T.Degree() {
-		return nil, fmt.Sprintf("R has z-degree %d, expected n·deg T = %d", R.Degree(), in.n*in.T.Degree())
-	}
-	return R, ""
-}
-
-// mixedResultantStep returns the resultant of a and b in their common main variable as a
-// rational function, continuing with exact unbounded PRS if the metered computation declines.
-func mixedResultantStep(a, b *polynomial.PolyOverField) (*polynomial.RationalFunc, string) {
-	res, err := polynomial.ResultantWithFieldBudgets(a, b, nil, maxParametricResidueResultantBits, maxParametricResidueResultantWork)
-	if errors.Is(err, polynomial.ErrCoefficientWorkBudget) {
-		res, err = polynomial.Resultant(a, b)
-	}
-	if err != nil {
-		return nil, err.Error()
-	}
-	if res == nil || res.Degree() != 0 {
-		return nil, "the resultant did not eliminate the main variable"
-	}
-	if res.Const == nil {
-		return polynomial.NewRationalZero(), ""
-	}
-	return res.Const, ""
-}
-
 // witness returns the certificate for the first coefficient of R/lc(R), by z-degree, whose
 // derivative is nonzero.
 func (in *mixedResultantInput) witness(R *polynomial.PolyOverField) (*MixedResultantCriterionCertificate, string) {
@@ -450,7 +472,7 @@ func (in *mixedResultantInput) certificate(R *polynomial.PolyOverField, i int, q
 		BaseVar:         in.t,
 		ExtVar:          in.y,
 		Degree:          in.n,
-		Radicand:        compactAlgebraicTraceFormula(in.g.String()),
+		Radicand:        in.radicandText(),
 		PoleDenominator: compactAlgebraicTraceFormula(in.T.String()),
 		LowerVars:       append([]string(nil), in.lowerVars...),
 		Resultant:       compactAlgebraicTraceFormula(strings.ReplaceAll(R.String(), mixedResultantZVar, "z")),
@@ -464,10 +486,25 @@ func (in *mixedResultantInput) certificate(R *polynomial.PolyOverField, i int, q
 		kind = "exponential"
 		c.Proof = exponentialMixedResultantCriterionProof
 	}
-	c.Description = fmt.Sprintf("on %s^%d = %s over k(%s) with %s %s, R(z) = res_%s(res_%s(A − z·T', F), T) for T = %s has "+
+	curve := fmt.Sprintf("%s^%d = %s", in.y, in.n, c.Radicand)
+	if in.g == nil {
+		c.DefiningPolynomial = compactAlgebraicTraceFormula(in.F.String())
+		c.Irreducibility = in.irreducible
+		c.Proof += generalCurveResultantCriterionProof
+		curve = fmt.Sprintf("the curve %s = 0, of degree %d in %s and irreducible", c.DefiningPolynomial, in.n, in.y)
+	}
+	c.Description = fmt.Sprintf("on %s over k(%s) with %s %s, R(z) = res_%s(res_%s(A − z·T', F), T) for T = %s has "+
 		"the coefficient %s of z^%d in R/lc(R), and its derivative %s is nonzero (Bronstein 1990 Prop 2.9)",
-		in.y, in.n, c.Radicand, in.t, in.t, kind, in.t, in.y, c.PoleDenominator, c.Coefficient, i, c.Derivative)
+		curve, in.t, in.t, kind, in.t, in.y, c.PoleDenominator, c.Coefficient, i, c.Derivative)
 	return c
+}
+
+// radicandText is the radicand of a radical curve, and empty on a general curve.
+func (in *mixedResultantInput) radicandText() string {
+	if in.g == nil {
+		return ""
+	}
+	return compactAlgebraicTraceFormula(in.g.String())
 }
 
 // polyOverFieldCoefficients lists the coefficients of p, the constant term included.

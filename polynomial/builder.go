@@ -107,6 +107,14 @@ type FieldBuilder struct {
 	branchSafeRadicals bool
 	radicalForms       map[string]radicalForm
 
+	// radicalOrigins records, in EVERY mode, the principal power base^(num/den) that the request
+	// which adjoined a radical generator denoted (buildRationalPower). The radicand alone does not
+	// say it: z^3 = a^2 is adjoined for a^(2/3) and for the literal (a^2)^(1/3), which differ by a
+	// cube root of unity where K(2*ln a) != 0. Only reuseNestedRadicalOfSameBase reads it
+	// (builder_nested_radical_power.go, Ferratica-6nbz4). It is kept apart from
+	// radicalForms, which the sign arithmetic of branch-safe mode reads.
+	radicalOrigins map[string]radicalForm
+
 	// baseVarHyperbolicPlaceholders counts the hyperbolic calls of the base variable that
 	// buildSymbolicHyperbolic returned as an indeterminate with derivative 0 (sinh(k*x)). Such an
 	// indeterminate is not a constant, so a caller that reads the built element as a rational
@@ -4515,6 +4523,7 @@ func (fb *FieldBuilder) buildRationalPower(baseRat *RationalFunc, baseExpr ast.E
 		ArgStr:   displayExpr,
 	}
 	fb.recordRadicalForm(newVar, baseRat, p, q)
+	fb.recordRadicalOrigin(newVar, baseRat, p, q)
 
 	return NewRationalFunc(NewPolyVar(newVar), polyOne), nil
 }

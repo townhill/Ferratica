@@ -3477,7 +3477,15 @@ func integrateAlgebraicWrapper(fNum, fDen *PolyOverField, ext *Extension, field 
 	// verdicts for composita come from the Trager App. A.1 routes above: the single-term descent
 	// with a certified reason, including the zero-residue certificate of
 	// quadratic_zero_residue_certificate.go. Give this result a reason only with a proof.
-	if _, _, tooLarge := compositumRadicalModelTooLarge(field); tooLarge {
+	if numRadicals, model, tooLarge := compositumRadicalModelTooLarge(field); tooLarge {
+		// A nested tower over a log or exp monomial (Ferratica-6nbz4). The guard is calibrated
+		// for the generic integrator on the compositum curve; the tower stage below runs a different
+		// algorithm (the mixed case on ONE curve over the monomial), so a tower of small degree goes to
+		// it first. Only a decided result returns; otherwise the guard declines as before, and the
+		// trace says whether the stage ran (nested_tower_hook.go, decideNestedTowerAheadOfHangGuard).
+		if res, ok := decideNestedTowerAheadOfHangGuard(fNum, fDen, ext, field, numRadicals, model, tracer); ok {
+			return res, nil
+		}
 		// Decline by returning a reasonless NON-ELEMENTARY result (not a Go error): an error here
 		// propagates out of the exact core as an empty string and lets slower routes run into the
 		// hang this guard exists for, whereas IsElementary=false with no NonElementaryReason is
@@ -3497,17 +3505,35 @@ func integrateAlgebraicWrapper(fNum, fDen *PolyOverField, ext *Extension, field 
 	// Determine the correct base variable for the algebraic extension.
 	// For mixed field towers like Q(x)(t)(y) where y² = f(t), the base variable
 	// is the topmost transcendental variable (t), not the original variable (x).
-	prevVar := lastNonConstantVar(field, ext.Var)
-	baseVar := getMinimalPolyCoefficientVar(ext.MinimalPoly, field, prevVar)
-	if baseVar == "" || baseVar == ext.Var {
-		baseVar = prevVar
-	}
+	baseVar := algebraicWrapperBaseVar(ext, field)
 
 	// Over a constant field containing sqrt(-1), present the integrand in lowest terms over
 	// K = Q(i)(params) before any algebraic route sees it (integrate_imaginary_constant_cancel.go,
 	// Ferratica-klwpd).
 	if nNum, nDen, did := NormalizeIntegrandOverImaginaryUnit(fNum, fDen, ext.Var, baseVar, field, tracer); did {
 		fNum, fDen = nNum, nDen
+	}
+
+	// A nested radical tower over a log or exp monomial (Ferratica-6nbz4). When the base
+	// variable just chosen is itself ALGEBRAIC (sqrt(x+sqrt(x+log(x))): the curve y3^2 = x + y2 over
+	// K(y2)), neither Trager nor the mixed case applies to the top curve alone. The whole algebraic
+	// part is re-presented as one curve k(theta)[Y]/(F) over the monomial theta and the mixed case runs
+	// on it FIRST (nested_tower_hook.go). Only a decided result returns here: an antiderivative
+	// verified exactly on the curve, or a proved non-elementary verdict, transported back to the
+	// tower's own generators. Everything else falls through to the code below, unchanged.
+	//
+	// A tower that the compositum hang guard above stops (its degrees multiply to more than
+	// maxCompositumExtensionDegree: a cube root over a square root, three nested square roots) does
+	// not reach this point. The guard branch itself runs the same stage first for a tower of degree at
+	// most nestedTowerMaxDegreeAheadOfHangGuard and declines the rest, saying so in the trace.
+	// The simple-radical fast path below needs D(baseVar) = 1, which a radical generator y^n = g
+	// does not have (D(y) = D(g)*y/(n*g)), so it does not run over an algebraic base variable and
+	// its result is not given the tower-ring certificate.
+	towerRep := nestedTowerForIntegrand(fNum, fDen, field, baseVar, tracer)
+	if towerRep != nil {
+		if res, ok := decideNestedTowerInWrapper(towerRep, fNum, fDen, ext, baseVar, field, tracer); ok {
+			return res, nil
+		}
 	}
 
 	// Prefer the simple-radical algorithm for genuine quadratic radicals y^2 = f.
@@ -3559,6 +3585,24 @@ func integrateAlgebraicWrapper(fNum, fDen *PolyOverField, ext *Extension, field 
 	if err != nil {
 		return nil, err
 	}
+
+	// A mixed-case obstruction over indeterminate constants can disappear at
+	// their actual values (52pib). Check the caller's field even on a memo hit.
+	// This covers the resultant criterion and both mixed drivers, including
+	// their Risch equations. An elementary identity needs no such restriction.
+	if result != nil && !result.IsElementary && result.NonElementaryReason != "" {
+		if base := field.GetExtension(baseVar); base != nil && (base.Type == ExtensionLog || base.Type == ExtensionExp) {
+			if why := mixedProofBlockedByConstants(field, fNum, fDen); why != "" {
+				tracer.AddStep("Mixed case", "Withholding the non-elementarity proof because "+why+".", "")
+				return &IntegrationResult{IsElementary: false}, nil
+			}
+		}
+	}
+
+	// On a nested tower the core's own answer is checked exactly in the tower ring, on every
+	// component (nested_tower_ring_check.go, Ferratica-6nbz4). The check can only add the
+	// certificate; a result it does not prove is returned exactly as before.
+	certifyLegacyResultInTowerRing(towerRep, result, fNum, fDen, tracer)
 
 	// Apply Rioboo simplification to convert complex logs to real form
 	if result != nil && result.IsElementary && len(result.LogParts) > 0 {

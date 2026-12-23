@@ -2,7 +2,7 @@ package polynomial
 
 // arctan, arctanh, arccot and arccoth on the unit circle (follow-up to Ferratica-bmhw9).
 //
-// math/cmplx.Atan returns NaN when a = 1 - x^2 - y^2 is exactly 0 in floating point, and cmplx.Atanh
+// math/cmplx.Atan can return NaN when a = 1 - x^2 - y^2 is exactly 0 in floating point, and cmplx.Atanh
 // (-i atan(i u)) inherits it. That is every point of the unit circle whose rounding happens to give a == 0,
 // such as 1/(-0.6 - 0.8i) = -0.5999999999999999 + 0.8i, although the functions are analytic there (their only
 // singularities on the circle are +-i for arctan and +-1 for arctanh). cmplxAtan and cmplxAtanh
@@ -62,18 +62,27 @@ func unitCircleFinite(z complex128) bool {
 	return !cmplx.IsNaN(z) && !cmplx.IsInf(z)
 }
 
+// Select the original regression inputs independently of the installed math/cmplx
+// (Ferratica-8h1lf). Round each square before subtraction. A fused
+// multiply-subtract can retain a nonzero residual at every one of these points.
+// For atanh the argument to atan is i*z, so the two coordinates swap roles.
+func unitCircleAtanZeroDenominator(z complex128) bool {
+	x, y := real(z), imag(z)
+	return 1-float64(x*x) == float64(y*y)
+}
+
 // TestCmplxAtanFiniteOnUnitCircle: at every unit-circle point the helpers are finite and equal the explicit
-// logarithms, arctan has real part +-pi/4, and the point set really contains the defect (points where
-// math/cmplx returns NaN), including the two reciprocals that TestInverseOffCutUnchangedBmhw9 met.
+// logarithms, arctan has real part +-pi/4, and the point set contains the historical regression inputs,
+// including the two reciprocals that TestInverseOffCutUnchangedBmhw9 met.
 func TestCmplxAtanFiniteOnUnitCircle(t *testing.T) {
 	pts := unitCirclePoints()
-	nanAtan, nanAtanh := 0, 0
+	zeroAtan, zeroAtanh := 0, 0
 	for _, z := range pts {
-		if cmplx.IsNaN(cmplx.Atan(z)) {
-			nanAtan++
+		if unitCircleAtanZeroDenominator(z) {
+			zeroAtan++
 		}
-		if cmplx.IsNaN(cmplx.Atanh(z)) {
-			nanAtanh++
+		if unitCircleAtanZeroDenominator(1i * z) {
+			zeroAtanh++
 		}
 		got := cmplxAtan(z)
 		if want := unitCircleAtanLog(z); !unitCircleFinite(got) || !bmhw9Close(got, want, 1e-14) {
@@ -92,14 +101,13 @@ func TestCmplxAtanFiniteOnUnitCircle(t *testing.T) {
 			t.Errorf("Im cmplxAtanh(%v) = %v, want %v on the unit circle", z, imag(got), want)
 		}
 	}
-	if nanAtan < 10 || nanAtanh < 10 {
-		t.Errorf("the point set no longer exercises the defect: math/cmplx is NaN at %d (Atan) and %d (Atanh) of %d points",
-			nanAtan, nanAtanh, len(pts))
+	if zeroAtan < 10 || zeroAtanh < 10 {
+		t.Errorf("only %d atan and %d atanh regression inputs among %d points", zeroAtan, zeroAtanh, len(pts))
 	}
 	for _, u := range []complex128{-0.6 - 0.8i, -0.6 + 0.8i} {
 		z := 1 / u // at run time: the constant 1/(-0.6-0.8i) is folded exactly, to -0.6+0.8i
-		if !cmplx.IsNaN(cmplx.Atan(z)) {
-			t.Errorf("math/cmplx.Atan(%v) is no longer NaN: the premise of this test changed", z)
+		if !unitCircleAtanZeroDenominator(z) {
+			t.Errorf("the rounded atan denominator at %v should be zero", z)
 		}
 	}
 }
@@ -340,7 +348,7 @@ func TestBigInverseFiniteOnUnitCircle(t *testing.T) {
 func TestHighPrecisionVerifierOnUnitCircle(t *testing.T) {
 	var pts []complex128
 	for _, z := range unitCirclePoints() {
-		if cmplx.IsNaN(cmplx.Atan(z)) || cmplx.IsNaN(cmplx.Atanh(z)) {
+		if unitCircleAtanZeroDenominator(z) || unitCircleAtanZeroDenominator(1i*z) {
 			pts = append(pts, z)
 		}
 		if len(pts) == 8 {

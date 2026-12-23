@@ -398,17 +398,20 @@ func TestVerifyByDifferentiationSkipsOnlyTheExactNonElementarySentinel(t *testin
 // match a recomputation.
 //
 // Three more rows joined it with Ferratica-zajtn. Their exact check is a zero in the sign-blind
-// field, which proves the identity only up to a root of unity, and the branch-safe certificate cannot
-// decide their towers yet (a radicand holding a lower radical; x^(-1/3) beside the Whittaker rewrite's
-// exp generators): the principal-branch audit keeps them as a sample until Ferratica-si7ut
-// extends the certificate.
+// field, which proves the identity only up to a root of unity, and the branch-safe certificate could
+// not decide their towers (a radicand holding a lower radical; x^(-1/3) beside the Whittaker rewrite's
+// exp generators): the principal-branch audit kept them as a sample.
+//
+// Two of the three left again with Ferratica-6nbz4: "Chebyshev rational exponent" and "nested
+// radical" have a radicand holding a lower radical (2 + 2*x*sqrt(x), 1 + sqrt(x)), and the branch-safe
+// certificate now proves such a tower a field by a norm (nested_radical_field_certificate.go, Lang VI
+// §9 Thm 9.1), so real differentiation DECIDES them exactly. "Slater WhittakerW" stays a sample until
+// Ferratica-si7ut covers its tower.
 var numericOnlyRows = map[string]bool{
-	"shifted sin ratio":           true,
-	"Slater Tricomi U":            true,
-	"Slater WhittakerM":           true,
-	"Chebyshev rational exponent": true,
-	"Slater WhittakerW":           true,
-	"nested radical":              true,
+	"shifted sin ratio": true,
+	"Slater Tricomi U":  true,
+	"Slater WhittakerM": true,
+	"Slater WhittakerW": true,
 }
 
 func TestRouteRecomputationHooksNeverCertify(t *testing.T) {

@@ -150,6 +150,14 @@ type algebraicCoreMemo struct {
 	// would take slots from callAlgebraicIntegrator, whose inputs past the cap then run Trager's
 	// algorithm on every visit. Two tables also keep the two call sites from sharing an entry.
 	adapter map[string]algebraicCoreOutcome
+	// tower holds the outcomes of the mixed-case call on a re-presented nested tower
+	// (nested_tower_hook.go, Ferratica-6nbz4), under a cap of its own for the same reason:
+	// its entries must not take slots from callAlgebraicIntegrator. A nil result is an entry too:
+	// "the curve call did not decide this integrand".
+	tower map[string]algebraicCoreOutcome
+	// towerDeclines counts the curve calls of the nested-tower stage that ended undecided, in this
+	// request and in the inner requests sharing the memo (nestedTowerMaxDeclinedCurveCalls).
+	towerDeclines int
 	// numerators lists, under a context key (an exact key with the numerator left out), the
 	// numerators of the core-table entries with that context, for the constant-multiple lookup
 	// (Ferratica-o56w9). Bounded by the core table's cap.
@@ -163,12 +171,13 @@ type memoNumerator struct {
 	num *PolyOverField
 }
 
-// memoTable is one of the memo's two tables.
+// memoTable is one of the memo's tables.
 type memoTable int
 
 const (
 	coreTable memoTable = iota
 	adapterTable
+	towerTable
 )
 
 // table returns the selected table, creating it on first use. The caller holds m.mu.
@@ -178,6 +187,12 @@ func (m *algebraicCoreMemo) table(which memoTable) map[string]algebraicCoreOutco
 			m.adapter = make(map[string]algebraicCoreOutcome)
 		}
 		return m.adapter
+	}
+	if which == towerTable {
+		if m.tower == nil {
+			m.tower = make(map[string]algebraicCoreOutcome)
+		}
+		return m.tower
 	}
 	if m.entries == nil {
 		m.entries = make(map[string]algebraicCoreOutcome)
@@ -212,8 +227,39 @@ func (w *integrationRouteWork) radicalAdapterOnce(key string, run func() (*Integ
 	return w.memoOnce(adapterTable, key, run)
 }
 
-// memoOnce is the implementation of algebraicCoreOnce and radicalAdapterOnce over one table. Each
-// table holds at most algebraicCoreMemoMaxEntries entries; runs and hits are counted together.
+// nestedTowerOnce is algebraicCoreOnce for the table of the nested-tower curve call
+// (nested_tower_hook.go, Ferratica-6nbz4).
+func (w *integrationRouteWork) nestedTowerOnce(key string, run func() (*IntegrationResult, []recordedTraceEvent, error)) (res *IntegrationResult, trace []recordedTraceEvent, hit bool, err error) {
+	return w.memoOnce(towerTable, key, run)
+}
+
+// nestedTowerDeclines returns how many curve calls of the nested-tower stage have ended undecided in
+// this request and its inner requests. A nil receiver has none.
+func (w *integrationRouteWork) nestedTowerDeclines() int {
+	if w == nil {
+		return 0
+	}
+	m := w.coreMemo()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.towerDeclines
+}
+
+// noteNestedTowerDecline counts one undecided curve call.
+func (w *integrationRouteWork) noteNestedTowerDecline() {
+	if w == nil {
+		return
+	}
+	m := w.coreMemo()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.towerDeclines++
+}
+
+// memoOnce is the implementation of algebraicCoreOnce, radicalAdapterOnce and nestedTowerOnce over
+// one table. Each table holds at most algebraicCoreMemoMaxEntries entries; runs and hits of the core
+// and adapter tables are counted together, and the tower table's are not counted (algebraicCoreTraffic
+// reports the registered algebraic integrator's traffic).
 func (w *integrationRouteWork) memoOnce(which memoTable, key string, run func() (*IntegrationResult, []recordedTraceEvent, error)) (res *IntegrationResult, trace []recordedTraceEvent, hit bool, err error) {
 	if w == nil || key == "" {
 		res, trace, err = run()
@@ -222,7 +268,9 @@ func (w *integrationRouteWork) memoOnce(which memoTable, key string, run func() 
 	m := w.coreMemo()
 	m.mu.Lock()
 	if out, found := m.table(which)[key]; found {
-		m.stat.hits++
+		if which != towerTable { // the traffic counters are those of the registered algebraic integrator
+			m.stat.hits++
+		}
 		m.mu.Unlock()
 		// out.result is the pristine copy and is never handed out: copy outside the lock.
 		cp, _ := cloneIntegrationResultDeep(out.result)
@@ -235,7 +283,9 @@ func (w *integrationRouteWork) memoOnce(which memoTable, key string, run func() 
 	pristine, ok := cloneIntegrationResultDeep(res)
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.stat.runs++
+	if which != towerTable {
+		m.stat.runs++
+	}
 	if !ok {
 		return res, trace, false, err
 	}
@@ -792,13 +842,15 @@ func sigWriteAlgebraicNumber(b *strings.Builder, a *AlgebraicNumber) {
 	fmt.Fprintf(b, ",@%d)", a.RootIndex)
 }
 
-// sigWriteDifferentialField renders every field of DifferentialField: the base variable, the
+// sigWriteDifferentialField renders the inputs to the algebraic call: the base variable, the
 // canonical-arithmetic flag as stored (not as UseCanonicalConstantArithmetic derives it, because
 // other code reads the raw flag), the constant field (every algebraic constant with its defining
 // data and root index, in order, plus CombinedMinPoly and ConstVar), and the whole tower (every
 // generator with its type, operand, derivative and minimal polynomial, in order). The field's own
 // derivation is not repeated: callers render it separately (it is the integrator's D argument).
 // A nil ConstField and an empty ConstantFieldSpec are rendered differently on purpose.
+// radicalReading belongs to the caller. nestedTowerForWrapper checks it even on a plan hit,
+// before looking up a curve result. The algebraic call itself never reads it.
 func sigWriteDifferentialField(b *strings.Builder, f *DifferentialField) {
 	if f == nil {
 		b.WriteByte('~')

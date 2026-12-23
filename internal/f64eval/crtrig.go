@@ -46,7 +46,9 @@ func fastTwoSum(a, b float64) (s, e float64) {
 }
 
 func twoProd(a, b float64) (p, e float64) {
-	p = a * b
+	// Round p before any inlined caller subtracts it (notably ddDivD).
+	// Otherwise a fused multiply-subtract can include the residual again.
+	p = float64(a * b)
 	e = math.FMA(a, b, -p)
 	return p, e
 }

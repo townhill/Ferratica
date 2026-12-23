@@ -15,6 +15,21 @@ import (
 
 func sameFloat(a, b float64) bool { return a == b || math.IsNaN(a) && math.IsNaN(b) }
 
+// A fused subtraction of the quotient times the divisor can count the
+// product's rounding error twice. Check both words against exact rationals.
+func TestDDDivDProductResidual(t *testing.T) {
+	for _, pair := range [][2]int64{{1, 3}, {-1, 7}, {5, -11}, {37, 19}, {9, 8}} {
+		a, b := pair[0], pair[1]
+		q := big.NewRat(a, b)
+		hi, _ := q.Float64()
+		lo, _ := q.Sub(q, new(big.Rat).SetFloat64(hi)).Float64()
+		got := ddDivD(dd{hi: float64(a)}, float64(b))
+		if got.hi != hi || got.lo != lo {
+			t.Errorf("%d/%d = (%g, %g), want (%g, %g)", a, b, got.hi, got.lo, hi, lo)
+		}
+	}
+}
+
 func relativeError(got, want float64) float64 {
 	if sameFloat(got, want) {
 		return 0
@@ -126,6 +141,61 @@ func TestExpIntegralAgainstBig(t *testing.T) {
 	t.Logf("largest relative error %.1e", worst)
 }
 
+// TestIncompleteGammaAgainstBig: Gamma(n, x) and E_(1-n)(x) for integers n >= 1 and both signs of x, where
+// x^n, e^(-x), Gamma(n) and their products leave the range of float64 and the value does not, against
+// (8.4.8) in big.Float: a value in the range is never lost, and one above it is not finite.
+func TestIncompleteGammaAgainstBig(t *testing.T) {
+	const prec = 8000
+	number := func(v float64) *big.Float { return new(big.Float).SetPrec(prec).SetFloat64(v) }
+	// e^x is (e^(x 2^-60))^(2^60), whose rounding costs 60 bits.
+	exp := func(x float64) *big.Float {
+		sum, term, at := number(1), number(1), number(math.Ldexp(x, -60))
+		for k := 1.0; k < 120; k++ {
+			sum.Add(sum, term.Quo(term.Mul(term, at), number(k)))
+		}
+		for range 60 {
+			sum.Mul(sum, sum)
+		}
+		return sum
+	}
+	reference := func(n int, x float64) (gamma, e float64) {
+		p, power, at := number(1), number(1), number(x)
+		for k := 1; k < n; k++ {
+			power.Mul(power, at)
+			p.Add(p.Mul(p, number(float64(k))), power)
+		}
+		p.Mul(p, exp(-x))
+		gamma, _ = p.Float64()
+		e, _ = p.Quo(p, power.Mul(power, at)).Float64()
+		return gamma, e
+	}
+	rng := rand.New(rand.NewSource(9))
+	check := func(name string, n int, x, got, want float64) {
+		switch {
+		case math.IsInf(want, 0):
+			if finite(got) {
+				t.Errorf("%s, n = %d, x = %v: %v is above the range", name, n, x, got)
+			}
+		case math.Abs(want) < 1e-307:
+			if !(math.Abs(got) < 1e-306) {
+				t.Errorf("%s, n = %d, x = %v: %v, want %v", name, n, x, got, want)
+			}
+		case !(relativeError(got, want) <= 5e-14):
+			t.Errorf("%s, n = %d, x = %v: %v, want %v", name, n, x, got, want)
+		}
+	}
+	orders := []int{1, 2, 3, 5, 20, 60, 100, 150, 170, 171, 172, 173, 200, 300, 700, 1500}
+	for range 300 {
+		n, x := orders[rng.Intn(len(orders))], 0.1*math.Exp(rng.Float64()*math.Log(7400))
+		if rng.Intn(2) == 0 {
+			x = -x
+		}
+		gamma, e := reference(n, x)
+		check("Gamma(n,x)", n, x, incompleteGamma([]float64{float64(n), x}, nil), gamma)
+		check("E_(1-n)(x)", n, x, expIntegral([]float64{float64(1 - n), x}, nil), e)
+	}
+}
+
 // TestSpecialValues: exact values, limits, and arguments where the value is not real or infinite.
 func TestSpecialValues(t *testing.T) {
 	nan, inf := math.NaN(), math.Inf(1)
@@ -144,6 +214,13 @@ func TestSpecialValues(t *testing.T) {
 		{"lambert_w(x)", math.E, 1}, {"lambert_w(x)", 0, 0}, {"lambert_w(x)", -0.4, nan}, {"lambert_w(x)", -0.36787944117144228, -1},
 		{"GammaInc(2,x)", 0, 1}, {"GammaInc(3,x)", -1, math.E}, {"GammaInc(1/2,x)", -1, nan}, {"GammaInc(-1,x)", -1, nan},
 		{"GammaInc(1,x)", 30, math.Exp(-30)}, {"Ei(3,x)", 0, 0.5}, {"Ei(1,x)", -1, nan}, {"Ei(0,x)", 2, math.Exp(-2) / 2},
+		// Out of the range on the way only.
+		{"GammaInc(172,x)", 200, 2.479851730704797888e307}, {"GammaInc(343/2,x)", 171, 4.789935437444389e307},
+		{"GammaInc(1000,x)", 10000, 0}, {"psi(150,x)", 1000, -4.1017783919253752648e-190}, {"zeta(2,x)", 1e300, 1e-300},
+		{"zeta(101/100,x)", 1e308, 0.0831763771102665}, {"zeta(3/2,x)", 1e300, 2e-150},
+		{"Hypergeometric1F1(50,3,x)", -745, -3.31345778180081902890e-253},
+		// Left of a pole, where 1 - (x - floor(x)) would lose digits.
+		{"zeta(3,x)", -0.0009765625, -1073741822.7947662851549}, {"psi(1,x)", -0.0009765625, 1048577.6472849346563},
 		{"psi(1,x)", 1, math.Pi * math.Pi / 6}, {"psi(1,x)", -0.5, math.Pi*math.Pi/2 + 4}, {"zeta(2,x)", -1, nan},
 		{"zeta(4,x)", 0.5, math.Pow(math.Pi, 4) / 6}, {"zeta(5/2,x)", -0.5, nan},
 		{"EllipticF(x,0)", 7.5, 7.5}, {"EllipticE(x,0)", -7.5, -7.5}, {"EllipticF(x,2)", 1, nan}, {"EllipticF(x,1)", 2, nan},

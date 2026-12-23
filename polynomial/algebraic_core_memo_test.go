@@ -606,7 +606,7 @@ func TestCloneIntegrationResultDeep_EveryFieldIsHandled(t *testing.T) {
 		{reflect.TypeOf(PolyOverField{}), []string{"Var", "Head", "Const"}},
 		{reflect.TypeOf(TermOverField{}), []string{"Coeff", "Exp", "Next"}},
 		// The key writers must also see every field of the field and its parts.
-		{reflect.TypeOf(DifferentialField{}), []string{"BaseVar", "Extensions", "DerivOp", "ConstField", "FreeParameters", "CanonicalConstantArithmetic", "AdjoinDependentPrimitivesForZeroTest", "TopLevelRequest", "routeWork", "steps", "faithful"}},
+		{reflect.TypeOf(DifferentialField{}), []string{"BaseVar", "Extensions", "DerivOp", "ConstField", "FreeParameters", "CanonicalConstantArithmetic", "AdjoinDependentPrimitivesForZeroTest", "TopLevelRequest", "routeWork", "steps", "faithful", "radicalReading"}},
 		{reflect.TypeOf(Extension{}), []string{"Var", "Type", "Operand", "Deriv", "MinimalPoly", "OpenDerivative"}},
 		{reflect.TypeOf(ConstantFieldSpec{}), []string{"AlgebraicConstants", "CombinedMinPoly", "ConstVar"}},
 		{reflect.TypeOf(DiffOperator{}), []string{"VarDeriv", "ConstantVars"}},

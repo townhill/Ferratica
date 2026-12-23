@@ -26,7 +26,9 @@ package f64eval
 // The larger entries are the sensitivity of the function to its argument, or evalf's own float64: the last bit
 // of x near a pole of psi(n, x) and zeta(s, x) or near pi/2 for EllipticF(x, 1), and that of x^2 in
 // 1F1(1/2, 3/2, x^2). E_n(x) is within 2.4e-15 of its continued fraction in 300 bits for -20 < n < 110
-// (TestExpIntegralAgainstBig).
+// (TestExpIntegralAgainstBig). Gamma(n, x) and E_(1-n)(x) are within 8.3e-15 of (8.4.8) in big.Float for
+// integers 1 <= n <= 1500 and 0.1 < |x| < 740, where x^n, e^(-x) and Gamma(n) are out of the range of
+// float64 by themselves (TestIncompleteGammaAgainstBig): a value is lost only when it is out of the range itself.
 //
 // SPEED. A call takes 0.1 to 1 microseconds for the functions of one argument, GammaInc, Ei(n, x), psi and
 // EllipticF, and 1 to 5 for EllipticE, 1F1 and 2F1, up to about 100 for 2F1 and AppellF1 with an argument

@@ -57,6 +57,11 @@ type integrationRouteWork struct {
 	// limits and budgets (shareAlgebraicCoreMemo, Ferratica-i6r87).
 	core *algebraicCoreMemo
 
+	// nestedTowers memoizes the re-presentation of a nested radical tower as one curve, or its decline,
+	// per field (nested_tower_hook.go, Ferratica-6nbz4). It is not shared with inner requests:
+	// a representation holds the curve's field, which carries this request's context.
+	nestedTowers map[string]nestedTowerPlan
+
 	// squareFactor memoizes the reduced integrals of the square-factor route posed while by-parts steps
 	// are in progress (square_factor_reduced_memo.go, Ferratica-8rv3v).
 	squareFactor *squareFactorMemo

@@ -1,7 +1,9 @@
 package polynomial
 
 import (
+	"fmt"
 	"math"
+	"math/big"
 	"strings"
 	"testing"
 
@@ -69,6 +71,34 @@ func TestSolveUnderAssumptionsAboutTheUnknown(t *testing.T) {
 	}
 }
 
+// Every assumption counts, however many there are.
+func TestSolveUnderManyAssumptions(t *testing.T) {
+	bounds := make([]string, 120)
+	for i := range bounds {
+		bounds[i] = fmt.Sprintf("x < %d", 1000-i)
+	}
+	many := strings.Join(bounds, " and ")
+	for _, tc := range []struct{ equation, last, want string }{
+		{"x^2 = 4", "x < 0", "-2"},
+		{"x^2 = 4", "x < -5", ""},
+		{"x^2 = 4", "x < a", "-2 [a > -2]; 2 [a > 2]"},
+		{"x^4 = 1", "x > 0", "1"},
+		{"sin(x) = 0", "0 < x < 7", "pi; 2*pi"},
+	} {
+		res := solveAssuming(t, tc.equation, "x", many+" and "+tc.last)
+		var got []string
+		for i, s := range res.Solutions {
+			if res.Conditions[i] != "" {
+				s += " [" + res.Conditions[i] + "]"
+			}
+			got = append(got, s)
+		}
+		if text := strings.Join(got, "; "); text != tc.want {
+			t.Errorf("%s with %s last: %s, want %s", tc.equation, tc.last, text, tc.want)
+		}
+	}
+}
+
 // Of every member of every family, and for several values of the other symbols, the assumption holds at the
 // number exactly when the solution is listed and its conditions hold.
 func TestSolveUnderAssumptionsAgainstNumbers(t *testing.T) {
@@ -78,6 +108,7 @@ func TestSolveUnderAssumptionsAgainstNumbers(t *testing.T) {
 		{"tan(x^2) = 1", "x > 1"}, {"sin(-2*x+1) = 1/4", "x > 3"}, {"x^2 = a", "x > 1"}, {"x^2 = a^2", "x > 2"},
 		{"exp(x) = a", "x > 1"}, {"abs(x-1) = a", "x > 1/2"}, {"x^2-3*a*x+2*a^2 = 0", "x < 2"},
 	} {
+		number := func(x float64) ast.Expr { return ast.NewNumberLiteral(new(big.Rat).SetFloat64(x)) }
 		all := solveAssuming(t, tc.equation, "x")
 		some := solveAssuming(t, tc.equation, "x", tc.assume)
 		for _, a := range []float64{-2.3, 0.4, 1.7, 3.9} {
@@ -85,7 +116,7 @@ func TestSolveUnderAssumptionsAgainstNumbers(t *testing.T) {
 				out := map[int64]bool{}
 				for i, s := range res.Solutions {
 					for n := -40; n <= 40; n++ {
-						at := map[string]ast.Expr{"a": rootAsExact(a, nil), "n": rootAsExact(float64(n), nil)}
+						at := map[string]ast.Expr{"a": number(a), "n": number(float64(n))}
 						value := func(text string) (float64, error) {
 							e, err := parseStandaloneExpr(text)
 							if err != nil {

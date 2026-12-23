@@ -7,7 +7,7 @@ import "math"
 
 // expOver is e^x s/d, without the overflow of e^x alone.
 func expOver(x, s, d float64) float64 {
-	if x < 700 {
+	if math.Abs(x) < 700 {
 		return math.Exp(x) * s / d
 	}
 	w := math.Exp(0.5 * x)
@@ -351,6 +351,9 @@ func realDigamma(x float64) float64 {
 // A = a + N, sum_(n<N) (a+n)^(-s) + A^(1-s)/(s-1) + A^(-s)/2 + sum B_2k/(2k)! (s)_(2k-1) A^(1-s-2k),
 // which is (25.11.28) for zeta(s, A). N is taken so that A >= 12 + s/2.
 func hurwitzPositive(s, a float64, bernFact *[bernoulliMax + 1]float64) float64 {
+	if math.Pow(a, -s) < 1e-290 {
+		return hurwitzTiny(s, a, 1, bernFact)
+	}
 	sum := 0.0
 	for limit := 12 + 0.5*s; a < limit; a++ {
 		term := math.Pow(a, -s)
@@ -372,6 +375,40 @@ func hurwitzPositive(s, a float64, bernFact *[bernoulliMax + 1]float64) float64 
 		factor *= (m - 1) * m / (a * a)
 	}
 	return sum + tail
+}
+
+// hurwitzTiny is factor zeta(s, a) where a^(-s) is near or below the least float64: the sum of
+// hurwitzPositive divided by a^(1-s), of which every term is at most 1, except the first term of the tail,
+// which is about 1/(s-1), and then the product by a^(1-s), in steps where that is out of range itself.
+func hurwitzTiny(s, a, factor float64, bernFact *[bernoulliMax + 1]float64) float64 {
+	first, sum := a, 0.0
+	scaled := func() float64 {
+		if power := 1 / math.Pow(first, s-1); power >= 0x1p-1022 {
+			return factor * power * sum
+		}
+		step := math.Pow(first, (1-s)/4)
+		return factor * step * step * sum * step * step
+	}
+	for limit := 12 + 0.5*s; a < limit; a++ {
+		term := math.Pow(first/a, s) / first
+		sum += term
+		if term < 1e-18*sum && a*term < 1e-18*sum*(s-1) {
+			return scaled()
+		}
+	}
+	power := math.Pow(first/a, s)
+	sum += a/first*power/(s-1) + 0.5*power/first
+	next := s * power / a / first
+	for k := 1; k <= bernoulliMax; k++ {
+		term := bernFact[k] * next
+		sum += term
+		if math.Abs(term) < 1e-18*math.Abs(sum) {
+			break
+		}
+		m := s + float64(2*k)
+		next *= (m - 1) * m / a / a
+	}
+	return scaled()
 }
 
 // realPolylog is Li_n(x) for an integer n.

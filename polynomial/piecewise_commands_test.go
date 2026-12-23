@@ -148,6 +148,108 @@ func TestCasesNSolveKeepsToTheCase(t *testing.T) {
 	}
 }
 
+// Roots closer than the tolerance that finds their exact values keep their own case, and the residual is
+// that of the case the root is in.
+func TestCasesNSolveCloseRoots(t *testing.T) {
+	const second = "(1+1/10000000000000)" // 1 + 1e-13
+	for _, tc := range []struct {
+		f    string
+		want []float64
+	}{
+		{"piecewise((x-1)*(x-" + second + "), x<=1, 1)", []float64{1}},
+		{"piecewise((x-1)*(x-" + second + "), x<1, 1)", nil},
+		{"piecewise((x-1)*(x-" + second + "), x>1, 1)", []float64{1 + 1e-13}},
+		{"piecewise((x-1)*(x-" + second + "), x>0, 1)", []float64{1, 1 + 1e-13}},
+		{"piecewise((x^2-2)*(x^2+1)*(x-3), x^2<=2, 1)", []float64{-math.Sqrt2, math.Sqrt2}}, // two roots are complex
+		{"piecewise((x-1)*(x-(1+1/10^20)), x<=1, 1)", []float64{1}},                         // both round to 1
+		{"piecewise((x-1)*(x-(1+1/10^20)), x>1, 1)", []float64{1}},
+		{"piecewise((x-1)*(x-(1+1/10^20)), x<1, 1)", nil},
+		{"piecewise((x^2-2)*(x-1414213562373095/1000000000000000), x^2<2, 1)", []float64{1.414213562373095}},
+		{"piecewise((x^2-2)*(x-1414213562373095/1000000000000000), x^2>=2, 1)", []float64{-math.Sqrt2, math.Sqrt2}},
+		{"piecewise((x-1)^2, x<=1, 1)", []float64{1}},
+		{"piecewise((x^5-x-1)*(x-1), x<=1, 1)", []float64{1}}, // no exact solutions, and 1 is a root itself
+		{"piecewise((x^5-x-1)*(x-1), x<1, 1)", nil},
+	} {
+		got, err := NSolveString(tc.f, "x", NSolveOptions{})
+		if tc.want == nil {
+			if err == nil {
+				t.Errorf("%s: %+v, want no root", tc.f, got.Roots)
+			}
+			continue
+		}
+		if err != nil || len(got.Roots) != len(tc.want) || got.Residual > 1e-14 {
+			t.Errorf("%s: %+v, %v, want %v", tc.f, got, err, tc.want)
+			continue
+		}
+		for i, root := range got.Roots {
+			if math.Abs(root.Re-tc.want[i]) > 5e-16 {
+				t.Errorf("%s: %v, want %v", tc.f, root.Re, tc.want[i])
+			}
+		}
+	}
+	// A condition that holds up to the root itself is not decided.
+	if got, err := NSolveString("piecewise(x^5-x-1, x^5-x-1<=0, 1)", "x", NSolveOptions{}); err == nil {
+		t.Errorf("a condition was decided by rounding: %+v", got)
+	}
+}
+
+// Conditions at a root without an exact form, 1.16730397826141868..., however close to it they change.
+func TestCasesNSolveConditionOverRoot(t *testing.T) {
+	for _, tc := range []struct {
+		condition string
+		holds     bool
+	}{
+		{"(x-1.1673039782614)*(x-1.1673039782615)>0", false}, // true on both sides at 1e-12
+		{"(x-1.1673039782614)*(x-1.1673039782615)<0", true},
+		{"x<11673039782614187/10000000000000000", true},
+		{"x>11673039782614187/10000000000000000", false},
+		{"x!=11673039782614187/10000000000000000", true},
+		{"0<x<1 or x>8/7", true},
+		{"exp(x)<5 and sin(x)>1/2", true},
+		{"max(x,2)<5 and sign(x)=1 and abs(-x)<6/5", true},
+		{"floor(x)=1 and ceiling(x)=2 and round(x)=1 and trunc(-x)=-1", true},
+		{"round(-3*x)=-4 and floor(-x)=-2 and ceiling(-x)=-1", true},
+		{"floor(6*x)=6", false},
+	} {
+		got, err := NSolveString("piecewise(x^5-x-1, "+tc.condition+", 1)", "x", NSolveOptions{})
+		if tc.holds && (err != nil || len(got.Roots) != 1 || math.Abs(got.Roots[0].Re-1.1673039782614187) > 5e-16 || got.Residual > 1e-14) {
+			t.Errorf("%s: %+v, %v", tc.condition, got, err)
+		}
+		if !tc.holds && (err == nil || !strings.Contains(err.Error(), "no case has a real root")) {
+			t.Errorf("%s: %+v, %v, want no root", tc.condition, got, err)
+		}
+		// As the condition of a case before, it takes the root away.
+		_, err = NSolveString("piecewise(7, "+tc.condition+", x^5-x-1)", "x", NSolveOptions{})
+		if (err == nil) == tc.holds {
+			t.Errorf("after a case with %s: %v", tc.condition, err)
+		}
+	}
+}
+
+// A root next to two solutions, or two roots next to one, have no exact place.
+func TestRootsAsExactDeclines(t *testing.T) {
+	close := &SolveResult{Solutions: []string{"1", "1+1/10^13"}}
+	for _, tc := range []struct {
+		roots []float64
+		exact *SolveResult
+		ok    bool
+	}{
+		{[]float64{1, 1 + 1e-13}, close, true},
+		{[]float64{1}, close, false},
+		{[]float64{1, 1 + 1e-13}, &SolveResult{Solutions: []string{"1"}}, false},
+		{[]float64{1, 3}, &SolveResult{Solutions: []string{"1"}}, true},
+		{[]float64{1, 3}, nil, true},
+	} {
+		var roots []NSolveRoot
+		for _, x := range tc.roots {
+			roots = append(roots, NSolveRoot{Re: x})
+		}
+		if places, ok := rootsAsExact(roots, tc.exact); ok != tc.ok {
+			t.Errorf("%v next to %v: %v, %v", tc.roots, tc.exact, places, ok)
+		}
+	}
+}
+
 func TestCasesSum(t *testing.T) {
 	for _, tc := range []struct{ term, lo, hi, want, conditions string }{
 		{"piecewise(1, k < 3, 0)", "1", "5", "2", ""},

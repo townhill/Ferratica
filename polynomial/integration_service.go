@@ -3595,6 +3595,27 @@ func integrateExprExactCore(expr, variable string, opts *IntegrateOptions, trace
 		tracer.PopSection()
 		return nil, fmt.Errorf("conversion error: %w", err)
 	}
+	// The nested-tower stage acts only on a reading that a branch-safe build of the input, as this
+	// function received it and BEFORE the rewrites above, reproduces exactly
+	// (nested_tower_branch_reading.go, Ferratica-6nbz4). The second build runs on first use,
+	// and only a tower with an algebraic generator above a logarithm or an exponential gets a check.
+	readingAST, readingParams := parsed, append([]string(nil), params...)
+	builder.Field.radicalReading = newRadicalReadingCheck(builder, rf, func() (*FieldBuilder, *RationalFunc, error) {
+		typed, parseErrs := parser.Parse(expr)
+		if len(parseErrs) > 0 || typed == nil {
+			return nil, nil, fmt.Errorf("the input did not parse a second time")
+		}
+		exact := newIntegrationServiceBuilder(readingAST, variable, readingParams)
+		if exprHasNumericRadicalCoefficient(readingAST, variable) {
+			exact.SetPromoteNumericRadicalsToConstantField(true)
+		}
+		exact.SetBranchSafeRadicals(true)
+		exactRF, buildErr := exact.BuildNormalized(typed)
+		if buildErr == nil {
+			buildErr = exact.rootOfOnlyGeneratorError()
+		}
+		return exact, exactRF, buildErr
+	})
 	if !emittedNormalizationTrace {
 		normalizedRF := strings.TrimSpace(rf.String())
 		if parsedAfterRewrites != "" && normalizedRF != "" && normalizedRF != parsedAfterRewrites {
@@ -3665,7 +3686,16 @@ func integrateExprExactCore(expr, variable string, opts *IntegrateOptions, trace
 			// The algebraic core differentiated this very result in the function field and
 			// compared it with the integrand it was given, which is fNum/fDen here (no
 			// WorkingNum rewrite).
-			verification = newVerified("verified exactly by the algebraic core: exact differentiation in the algebraic function field (genus-0 completion over parameters or numeric constants, Trager Ch.5 trace descent; y-degree split, Trager App. A.1)")
+			//
+			// A nested radical tower over a log or exp monomial (Ferratica-6nbz4) sets the
+			// flag in two ways, and the message covers both. (1) The mixed case verified the result
+			// on the curve k(theta)[Y]/(F) that re-presents the tower; the certificate is carried to
+			// fNum/fDen by the isomorphism identities Y = sum c_i*y_i, y_i = p_i(Y), which were
+			// verified exactly in both directions and commute with the derivation
+			// (nested_tower_representation.go, nested_tower_transport.go). (2) The core's own result
+			// on the top curve was differentiated and compared with fNum/fDen in the tower ring
+			// itself (nested_tower_ring_check.go), on every component when the tower is not a field.
+			verification = newVerified("verified exactly by the algebraic core: exact differentiation in the algebraic function field (genus-0 completion over parameters or numeric constants, Trager Ch.5 trace descent; y-degree split, Trager App. A.1; nested radical tower over a log or exp monomial as one curve, Bronstein 1990, or in the tower ring itself)")
 			appendServiceVerificationTrace(tracer, verification)
 		} else if skip, reason := shouldSkipStringResultVerification(result, verifyField); skip {
 			verification = newSkipped(reason)

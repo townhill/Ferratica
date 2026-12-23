@@ -158,6 +158,35 @@ func hyperexpPolynomialProofFor(fNum, fDen *PolyOverField, field *DifferentialFi
 	return cert.String()
 }
 
+// mixedProofBlockedByConstants says why a non-elementary verdict proved on the curve may not be
+// passed on for the integrand fNum/fDen of the calling field, or "" when it may.
+//
+// The mixed case treats every constant symbol as an indeterminate. A builder constant is a symbol for
+// a locally constant expression such as log(x^2) - 2*log(x), which is 2*pi*i times an unwinding number
+// (Corless-Jeffrey 1996, eq. 5, p.29) and is 0 for Re x > 0. There
+//
+//	D(x*sqrt(x*sqrt(x+log(x)))) + (log(x^2) - 2*log(x))*sqrt(x*sqrt(x+log(x)))
+//
+// is an exact derivative, while the proof with the symbol as an indeterminate says that no elementary
+// integral exists (Ferratica-6nbz4 and -52pib). The rule is the one
+// every generic proof follows (residue_criterion_verdict.go, point 2): no builder constant in the
+// integrand, in the derivation or in a minimal polynomial, or exactly one whose values are
+// transcendental. An elementary answer needs no such rule: its exact identity holds for every value
+// of the symbol.
+func mixedProofBlockedByConstants(field *DifferentialField, fNum, fDen *PolyOverField) string {
+	if field == nil || field.DerivOp == nil || field.FreeParameters == nil {
+		return "nothing is recorded about the constants of the tower"
+	}
+	inIntegrand, inDerivation, ok := residueCriterionBuilderConstants(fNum, fDen, field.DerivOp, field)
+	if !ok {
+		return "the integrand or the derivation has a symbol that is neither a generator, a declared parameter nor a registered constant"
+	}
+	if !genericProofCoversBuilderConstants(inIntegrand, inDerivation, field) {
+		return "the proof treats every constant symbol as an indeterminate, and the tower carries builder constants (locally constant expressions such as log(x^2) - 2*log(x)) at whose values it need not hold"
+	}
+	return ""
+}
+
 // genericProofCoversBuilderConstants reports whether a proof that treats every constant symbol as an
 // indeterminate holds at the actual values of the builder's constants (point 2 of the comment at
 // the top of this file): none occurs in the integrand, in the derivation or in the defining
