@@ -1,6 +1,7 @@
 package polynomial
 
 import (
+	"errors"
 	"fmt"
 	"math/big"
 	"math/cmplx"
@@ -47,9 +48,14 @@ type ODECondition struct {
 var dsolveConstantName = regexp.MustCompile(`^C[0-9]+$`)
 
 // CheckODEString reports whether ode reads as an equation in dependent(variable); y' and y”
-// are accepted for the derivatives, as in the REPL.
+// are accepted for the derivatives, as in the REPL, with or without the argument: y'(t). An equation
+// with the function at another argument, y(t - 1), does read; the solver declines it.
 func CheckODEString(ode, dependent, variable string) error {
 	_, _, err := dsolveResidual(ode, dependent, variable)
+	var elsewhere dsolveElsewhereError
+	if errors.As(err, &elsewhere) {
+		return nil
+	}
 	return err
 }
 
@@ -62,7 +68,7 @@ func dsolveResidual(ode, dependent, variable string) (ast.Expr, string, error) {
 	if strings.TrimSpace(ode) == "" {
 		return nil, "", fmt.Errorf("empty equation")
 	}
-	residual, err := parseODEEquationToResidualAST(dsolvePreprocessPrimeNotation(ode, depName, variable), variable)
+	residual, err := dsolveReadEquation(ode, []string{depName}, variable)
 	return residual, depName, err
 }
 

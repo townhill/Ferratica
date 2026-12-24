@@ -63,11 +63,31 @@ func TestScanner_ImaginarySuffixNeedsIdentifierBoundary(t *testing.T) {
 		{"2 inf", []string{"NUMBER:2", "IDENT:inf"}},
 		{"2 i", []string{"NUMBER:2", "IDENT:i"}},
 		{"2*i", []string{"NUMBER:2", "STAR:*", "IDENT:i"}},
-		// A bare i is an identifier, and there is no scientific notation: "1e5"
-		// is the number 1 followed by the identifier e5.
 		{"i", []string{"IDENT:i"}},
-		{"1e5", []string{"NUMBER:1", "IDENT:e5"}},
+		// Digits, e and digits without a space between them are one number.
+		{"1e5", []string{"NUMBER:1e5"}},
+		{"1e-7", []string{"NUMBER:1e-7"}},
+		{"2.5e+3", []string{"NUMBER:2.5e+3"}},
+		{".5e2", []string{"NUMBER:.5e2"}},
+		{"x-1e-7+1", []string{"IDENT:x", "MINUS:-", "NUMBER:1e-7", "PLUS:+", "NUMBER:1"}},
+		{"1e-7-2", []string{"NUMBER:1e-7", "MINUS:-", "NUMBER:2"}},
+		{"1e5x", []string{"NUMBER:1e5", "IDENT:x"}},
+		{"2e3i", []string{"IMAG:2e3i"}},
+		{"2e3in", []string{"NUMBER:2e3", "IDENT:in"}},
+		// Otherwise the e is a name.
 		{"1e", []string{"NUMBER:1", "IDENT:e"}},
+		{"2e x", []string{"NUMBER:2", "IDENT:e", "IDENT:x"}},
+		{"2ex", []string{"NUMBER:2", "IDENT:ex"}},
+		{"2e-x", []string{"NUMBER:2", "IDENT:e", "MINUS:-", "IDENT:x"}},
+		{"2e - 7", []string{"NUMBER:2", "IDENT:e", "MINUS:-", "NUMBER:7"}},
+		{"2e- 7", []string{"NUMBER:2", "IDENT:e", "MINUS:-", "NUMBER:7"}},
+		{"2 e-7", []string{"NUMBER:2", "IDENT:e", "MINUS:-", "NUMBER:7"}},
+		{"2*e-7", []string{"NUMBER:2", "STAR:*", "IDENT:e", "MINUS:-", "NUMBER:7"}},
+		{"2*e1", []string{"NUMBER:2", "STAR:*", "IDENT:e1"}},
+		{"2e1_a", []string{"NUMBER:2", "IDENT:e1_a"}},
+		{"2E5", []string{"NUMBER:2", "IDENT:E5"}},
+		{"xe5", []string{"IDENT:xe5"}},
+		{"x2e5", []string{"IDENT:x2e5"}},
 	}
 	for _, tc := range cases {
 		got := scanAll(tc.src)

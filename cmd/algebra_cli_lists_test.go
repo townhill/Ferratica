@@ -72,7 +72,7 @@ func TestEvalfAtTheEndOfTheRealDomain(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	values := evalAnswerAt("arcsin(x)", "x", read)
+	values := evalAnswerAt("arcsin(x)", "x", read, evalValueDigits)
 	if len(values) != 2 || values[0].Error != "" || !strings.HasPrefix(values[0].Re, "1.5707963267948966192313") || values[0].Im != "0.0" {
 		t.Fatalf("arcsin(1): %+v", values)
 	}

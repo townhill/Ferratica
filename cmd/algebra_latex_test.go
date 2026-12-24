@@ -185,6 +185,7 @@ func TestAlgebraLaTeXEverySubcommand(t *testing.T) {
 		"compile":    "a list of float64 values",
 		"nsolve":     "decimal numbers",
 		"nintegrate": "a decimal number",
+		"ndsolve":    "decimal numbers",
 		"evalf":      "decimal numbers, in an object of its own",
 		"integrate":  "has answer_latex",
 		"repl":       "interactive",
@@ -194,7 +195,12 @@ func TestAlgebraLaTeXEverySubcommand(t *testing.T) {
 	}
 	registerCatalogue()
 	covered := map[string]bool{}
-	for _, tc := range latexSubcommandCases {
+	cases := append(latexSubcommandCases[:len(latexSubcommandCases):len(latexSubcommandCases)], struct {
+		args []string
+		want string
+	}{[]string{"fit", "a+b*x", "--vars", "x", "--parameters", "a,b", "--exact", "--data", writeTempText(t, "points.json", "[[0,1],[1,3],[2,4]]")},
+		`\frac{7}{6} + \frac{3}{2} \cdot x`})
+	for _, tc := range cases {
 		covered[tc.args[0]] = true
 		obj, _ := latexObject(t, tc.args...)
 		if obj["status"] != "ok" {
@@ -216,7 +222,7 @@ func TestAlgebraLaTeXEverySubcommand(t *testing.T) {
 			t.Errorf("%s is in both lists", name)
 		case latexCommands[name]:
 			if !covered[name] {
-				t.Errorf("%s gets LaTeX and has no case in latexSubcommandCases", name)
+				t.Errorf("%s gets LaTeX and has no case here", name)
 			}
 		case without[name] == "":
 			t.Errorf("the subcommand %s is neither in latexCommands nor listed here as one without LaTeX", name)

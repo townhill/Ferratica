@@ -19,8 +19,10 @@ The algebra operations are also subcommands, one problem per process: expand,
 factor, simplify, solve, dsolve, laplace, ilaplace, ztrans, iztrans, hilbert,
 apart, limit, series, gcd, resultant, factorint, groebner and others listed
 below. Each takes --output json and then prints one JSON object;
-'ferratica evalf' evaluates any result, and 'ferratica compile'
-evaluates an expression in float64 at many points.
+'ferratica evalf' evaluates any result, 'ferratica compile'
+evaluates an expression in float64 at many points, and 'ferratica fit'
+fits the parameters of a model to points. nsolve, nintegrate and ndsolve solve
+equations, integrals and differential equations numerically.
 
 Use call 'name(arg, ...)' --output json for any standalone REPL operation.
 Use call --list for the full catalogue, or repl --output json for one call per line.

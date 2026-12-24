@@ -361,6 +361,23 @@ func TestStripIntegralPrefix(t *testing.T) {
 	}
 }
 
+// floatPoints are points whose coordinates are float64 numbers.
+func floatPoints(t *testing.T, points []map[string]complex128) []evalPoint {
+	t.Helper()
+	out := make([]evalPoint, len(points))
+	for i, point := range points {
+		out[i].at = map[string]polynomial.Coordinate{}
+		for name, z := range point {
+			c, err := polynomial.FloatCoordinate(z)
+			if err != nil {
+				t.Fatal(err)
+			}
+			out[i].at[name] = c
+		}
+	}
+	return out
+}
+
 // TestReadEvalPointsForms: a coordinate is [re, im], a bare number, or either as strings.
 func TestReadEvalPointsForms(t *testing.T) {
 	path := writeEvalPoints(t, `[{"x":[0.5,-0.25],"a":1.7},{"x":"0.5","a":["1.7","0"]}]`)
@@ -368,9 +385,20 @@ func TestReadEvalPointsForms(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(points) != 2 || points[0]["x"] != complex(0.5, -0.25) || points[0]["a"] != 1.7 ||
-		points[1]["x"] != 0.5 || points[1]["a"] != 1.7 {
-		t.Fatalf("unexpected points %v", points)
+	if len(points) != 2 {
+		t.Fatalf("%d points", len(points))
+	}
+	// 1.7 is the float64 next to it, and "1.7" is 17/10.
+	for expr, want := range map[string][2][2]string{
+		"x":       {{"5.000000000000000000000000e-01", "-2.500000000000000000000000e-01"}, {"5.000000000000000000000000e-01", "0.0"}},
+		"a":       {{"1.699999999999999955591079e+00", "0.0"}, {"1.700000000000000000000000e+00", "0.0"}},
+		"10*a-17": {{"-4.440892098500626161694527e-16", "0.0"}, {"0.0", "0.0"}},
+	} {
+		for i, v := range evalAnswerAt(expr, "x", points, evalValueDigits) {
+			if v.Re != want[i][0] || v.Im != want[i][1] {
+				t.Errorf("%s at point %d: %+v, want %v", expr, i, v, want[i])
+			}
+		}
 	}
 	for _, bad := range []string{`{"x":1}`, `[{"x":[1,2,3]}]`, `[{"x":"one"}]`, `[`} {
 		if _, err := readEvalPoints(writeEvalPoints(t, bad)); err == nil {

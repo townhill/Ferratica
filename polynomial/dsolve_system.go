@@ -771,11 +771,11 @@ func dsolveSystemRead(equations, functions []string, variable string) (*dsSystem
 	residuals := make([]ast.Expr, n)
 	all := variable + " " + strings.Join(names, " ")
 	for i, eq := range equations {
-		prepared := eq
-		for _, name := range names {
-			prepared = dsolvePreprocessPrimeNotation(prepared, name, variable)
+		residual, err := dsolveReadEquation(eq, names, variable)
+		var elsewhere dsolveElsewhereError
+		if errors.As(err, &elsewhere) {
+			return nil, fmt.Errorf("equation %d: %w", i+1, err)
 		}
-		residual, err := parseODEEquationToResidualAST(prepared, variable)
 		if err != nil {
 			return nil, fmt.Errorf("cannot read equation %d: %v", i+1, err)
 		}

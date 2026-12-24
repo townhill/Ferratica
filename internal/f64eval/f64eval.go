@@ -100,9 +100,11 @@ type instr struct {
 type Program struct {
 	code  []instr
 	funcs []func(float64) float64
-	calls []*callN
-	nvars int
-	stack []float64
+	// funcErrors holds the relative error of each of funcs at an exact argument (rounding.go).
+	funcErrors []float64
+	calls      []*callN
+	nvars      int
+	stack      []float64
 }
 
 // Functions lists, sorted, the lower-case names of the functions a Program evaluates. A name
@@ -658,6 +660,11 @@ func (c *compiler) compile(e ast.Expr) error {
 		if !seen {
 			idx = int32(len(c.p.funcs))
 			c.p.funcs = append(c.p.funcs, fn)
+			kernelError := specialKernelError
+			if elementaryKernels[name] {
+				kernelError = elementaryKernelError
+			}
+			c.p.funcErrors = append(c.p.funcErrors, kernelError)
 			c.funcIdx[name] = idx
 		}
 		c.unary(opCall, idx)

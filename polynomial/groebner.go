@@ -11,6 +11,16 @@ import (
 //
 // Reference: pdf/done/Modern Computer Algebra.md L16768-L16779.
 func GroebnerBasisBuchberger(input []*PolyMV, order MonomialOrder) ([]*PolyMV, error) {
+	return groebnerBasisBuchbergerMetered(input, order, nil)
+}
+
+// groebnerBasisBuchbergerMetered is GroebnerBasisBuchberger with its work charged to meter
+// (Ferratica-vwik0). Algorithm 21.33 terminates by the ascending chain condition only: the
+// basis can have doubly exponentially many elements of doubly exponential degree (MCA, after
+// Theorem 21.38 and Section 21.7), so no property of the input bounds the run. Every S-polynomial
+// and every division step is charged before it is formed, and the meter's deadline is polled at the
+// same points. An overrun returns the budget error and no basis; a nil meter changes nothing.
+func groebnerBasisBuchbergerMetered(input []*PolyMV, order MonomialOrder, meter *fieldWorkMeter) ([]*PolyMV, error) {
 	if len(input) == 0 {
 		return nil, nil
 	}
@@ -34,6 +44,9 @@ func GroebnerBasisBuchberger(input []*PolyMV, order MonomialOrder) ([]*PolyMV, e
 	cache := make(map[string]map[string]int)
 
 	for {
+		if err := meter.chargePolyMVs(G...); err != nil {
+			return nil, err
+		}
 		ordered, err := sortPolyMVsByLeadingTerm(G, normalizedOrder, cache)
 		if err != nil {
 			return nil, err
@@ -42,6 +55,9 @@ func GroebnerBasisBuchberger(input []*PolyMV, order MonomialOrder) ([]*PolyMV, e
 		var S []*PolyMV
 		for i := 0; i < len(ordered)-1; i++ {
 			for j := i + 1; j < len(ordered); j++ {
+				if err := meter.chargePolyMVs(ordered[i], ordered[j]); err != nil {
+					return nil, err
+				}
 				s, err := polyMVSPolynomial(ordered[i], ordered[j], normalizedOrder, cache)
 				if err != nil {
 					return nil, err
@@ -50,7 +66,7 @@ func GroebnerBasisBuchberger(input []*PolyMV, order MonomialOrder) ([]*PolyMV, e
 					continue
 				}
 
-				_, r, err := PolyMVDivisionWithRemainder(s, ordered, normalizedOrder)
+				_, r, err := polyMVDivisionWithRemainderMetered(s, ordered, normalizedOrder, meter)
 				if err != nil {
 					return nil, err
 				}
@@ -78,7 +94,13 @@ func GroebnerBasisBuchberger(input []*PolyMV, order MonomialOrder) ([]*PolyMV, e
 //
 // Reference: pdf/done/Modern Computer Algebra.md L16802-L16823.
 func ReducedGroebnerBasis(input []*PolyMV, order MonomialOrder) ([]*PolyMV, error) {
-	G, err := GroebnerBasisBuchberger(input, order)
+	return reducedGroebnerBasisMetered(input, order, nil)
+}
+
+// reducedGroebnerBasisMetered is ReducedGroebnerBasis with the work of Buchberger's algorithm and of
+// the final inter-reduction charged to meter (groebnerBasisBuchbergerMetered).
+func reducedGroebnerBasisMetered(input []*PolyMV, order MonomialOrder, meter *fieldWorkMeter) ([]*PolyMV, error) {
+	G, err := groebnerBasisBuchbergerMetered(input, order, meter)
 	if err != nil {
 		return nil, err
 	}
@@ -123,7 +145,7 @@ func ReducedGroebnerBasis(input []*PolyMV, order MonomialOrder) ([]*PolyMV, erro
 		divisors = append(divisors, H...)
 		divisors = append(divisors, ordered[i+1:]...)
 
-		_, r, err := PolyMVDivisionWithRemainder(ordered[i], divisors, normalizedOrder)
+		_, r, err := polyMVDivisionWithRemainderMetered(ordered[i], divisors, normalizedOrder, meter)
 		if err != nil {
 			return nil, err
 		}

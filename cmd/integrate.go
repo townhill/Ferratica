@@ -113,14 +113,13 @@ of each value. max, min and heaviside are integrated by their cases:
 Numeric values. --eval-points FILE evaluates the antiderivative at the points of a JSON file; with
 --output json the values are the object's "values":
   ferratica integrate -- "1/(a+b*cos(x)^5)" x --eval-points points.json --output json
-The file is a list of points. A point binds the variable and every parameter to a number, written
-as a [re, im] pair or as a bare real number:
-  [{"x": [0.21, 0.0], "a": 1.7, "b": 0.6}, {"x": [0.57, 0.125], "a": 1.7, "b": 0.6}]
-Each value is {"re": "...", "im": "..."} with 25 significant digits, or {"error": "..."} for a
-point where the answer has no value (a pole, an unbound symbol); the other points keep theirs.
-The values are computed in 256-bit complex arithmetic; the roots of a sum over roots are isolated
-once per set of parameter values. The elliptic integrals, polylog, HypergeometricPFQ and the gamma
-function of a complex argument are in general evaluated in float64 arithmetic (about 15 digits).
+The file is a list of points. A point binds the variable and every parameter to a number: a bare
+real number, a string with an exact number ("1/3", "0.1", "sqrt(2)"), or a pair [re, im] of those:
+  [{"x": [0.21, 0.0], "a": 1.7, "b": 0.6}, {"x": [0.57, 0.125], "a": "17/10", "b": 0.6}]
+Each value is {"re": "...", "im": "...", "digits": 25} with 25 significant digits, of which the
+first "digits" are certain, or {"error": "..."} for a point where the answer has no value (a pole,
+an unbound symbol); the other points keep theirs. 'evalf' prints more digits (--digits), and its help
+says more about "digits". The roots of a sum over roots are isolated once per set of parameter values.
 
 Conventions of the evaluator, the ones the integrator's answers are written in:
   sqrt, log, powers   principal branch, -pi < arg z <= pi (the value on a cut is the one from above)
@@ -206,7 +205,7 @@ Conventions of the evaluator, the ones the integrator's answers are written in:
 		if jsonOutput && (traceFlag != "" || stepsFlag) {
 			return fmt.Errorf("--output json cannot be combined with --trace or --steps")
 		}
-		var evalPoints []map[string]complex128
+		var evalPoints []evalPoint
 		if evalPointsFlag != "" {
 			if evalPoints, err = readEvalPoints(evalPointsFlag); err != nil {
 				return err
@@ -249,9 +248,9 @@ Conventions of the evaluator, the ones the integrator's answers are written in:
 			}
 			out.reportOutcome(answer.outcome)
 			if evalPointsFlag != "" {
-				out.Values = evalAnswerAt(text, varName, evalPoints)
+				out.Values = evalAnswerAt(text, varName, evalPoints, evalValueDigits)
 				if out.Values == nil {
-					out.Values = []evalValueJSON{}
+					out.Values = []evalAnswerJSON{}
 				}
 			}
 			out.ElapsedSeconds = time.Since(started).Seconds()
@@ -310,7 +309,7 @@ Conventions of the evaluator, the ones the integrator's answers are written in:
 		// prints the whole equation.
 		fmt.Printf("%s\n%s", result, noteText)
 		if evalPointsFlag != "" {
-			for i, v := range evalAnswerAt(result, varName, evalPoints) {
+			for i, v := range evalAnswerAt(result, varName, evalPoints, evalValueDigits) {
 				if v.Error != "" {
 					fmt.Printf("value %d: error: %s\n", i, v.Error)
 					continue

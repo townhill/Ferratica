@@ -104,6 +104,14 @@ func expMapQuotient(dividend, divisor map[string]int) map[string]int {
 //
 // Reference: pdf/done/Modern Computer Algebra.md L16441-L16459.
 func PolyMVDivisionWithRemainder(f *PolyMV, divisors []*PolyMV, order MonomialOrder) (quotients []*PolyMV, remainder *PolyMV, _ error) {
+	return polyMVDivisionWithRemainderMetered(f, divisors, order, nil)
+}
+
+// polyMVDivisionWithRemainderMetered is PolyMVDivisionWithRemainder with its work charged to meter
+// (Ferratica-vwik0): the conversion of the divisors, and before each step of Algorithm 21.11
+// the scan for the leading term plus the update p - term*f_i it is about to compute. An overrun
+// returns the budget error and no remainder. A nil meter changes nothing.
+func polyMVDivisionWithRemainderMetered(f *PolyMV, divisors []*PolyMV, order MonomialOrder, meter *fieldWorkMeter) (quotients []*PolyMV, remainder *PolyMV, _ error) {
 	// Allow f == 0 as a convenience (Algorithm 21.11 states nonzero input).
 	if f == nil || f.IsZero() {
 		qs := make([]*PolyMV, len(divisors))
@@ -114,6 +122,7 @@ func PolyMVDivisionWithRemainder(f *PolyMV, divisors []*PolyMV, order MonomialOr
 	}
 
 	divDense := make([]densePoly, len(divisors))
+	divWork := make([]int, len(divisors))
 	allDense := make([]densePoly, 0, 1+len(divisors))
 
 	fDense := polyMVToDense(f)
@@ -136,6 +145,12 @@ func PolyMVDivisionWithRemainder(f *PolyMV, divisors []*PolyMV, order MonomialOr
 		}
 		divDense[i] = dd
 		allDense = append(allDense, dd)
+		if meter != nil {
+			divWork[i] = densePolyWorkWeight(dd)
+			if err := meter.charge(len(dd)); err != nil {
+				return nil, nil, err
+			}
+		}
 	}
 
 	observedVars := densePolysVarsUnion(allDense)
@@ -162,6 +177,9 @@ func PolyMVDivisionWithRemainder(f *PolyMV, divisors []*PolyMV, order MonomialOr
 	q := make([]densePoly, len(divDense))
 
 	for len(p) != 0 {
+		if err := meter.charge(len(p) + len(divLT)); err != nil {
+			return nil, nil, err
+		}
 		ltP, err := densePolyLeadingTerm(p, normalizedOrder, cache)
 		if err != nil {
 			return nil, nil, err
@@ -180,6 +198,11 @@ func PolyMVDivisionWithRemainder(f *PolyMV, divisors []*PolyMV, order MonomialOr
 			expQuo := expMapQuotient(ltP.exp, divLT[found].exp)
 			keyQuo := encodeMonomial(expQuo)
 			scale := new(big.Rat).Quo(ltP.coeff, divLT[found].coeff)
+			if meter != nil {
+				if err := meter.chargeWeights(divWork[found], ratWorkWeight(scale)); err != nil {
+					return nil, nil, err
+				}
+			}
 
 			q[found] = densePolyAddCoefficient(q[found], keyQuo, scale)
 

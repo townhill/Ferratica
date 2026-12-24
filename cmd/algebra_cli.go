@@ -27,8 +27,8 @@ import (
 // algebraJSON is the object every algebra subcommand prints with --output json.
 type algebraJSON struct {
 	Integration *integrateJSON `json:"integration,omitempty"`
-	// Steps is the text of the steps of an integral for call, and a list with one entry per
-	// variable for multint (multint_cli.go).
+	// Steps is the text of the steps of an integral for call, a list with one entry per
+	// variable for multint (multint_cli.go), and the number of steps for ndsolve (ndsolve_cli.go).
 	Steps     any      `json:"steps,omitempty"`
 	Command   string   `json:"command,omitempty"`
 	Arguments []string `json:"arguments,omitempty"`
@@ -92,15 +92,19 @@ type algebraJSON struct {
 	Method         string `json:"method,omitempty"`
 	// The fields of nsolve and nintegrate (nsolve_cli.go). Their method is Method, above.
 	*numericJSON
+	*fitJSON // fit_cli.go; its parameters are Parameters, and its iterations those of numericJSON
+	// The fields of ndsolve (ndsolve_cli.go). Its steps, order, method and error estimate, by component,
+	// are in the fields above, and its values, a list for each component, in Values.
+	*ndsolveJSON
 	// Convergence is that of sum with an infinite upper limit (sum_cli.go) and of an improper integral
 	// (defint.go).
 	Convergence string `json:"convergence,omitempty"`
 	// Values, CompileSeconds and EvalSeconds are those of compile.
-	Values         []json.RawMessage `json:"values,omitempty"`
-	CompileSeconds *float64          `json:"compile_seconds,omitempty"`
-	EvalSeconds    *float64          `json:"eval_seconds,omitempty"`
-	ElapsedSeconds float64           `json:"elapsed_seconds"`
-	Version        string            `json:"version"`
+	Values         any      `json:"values,omitempty"`
+	CompileSeconds *float64 `json:"compile_seconds,omitempty"`
+	EvalSeconds    *float64 `json:"eval_seconds,omitempty"`
+	ElapsedSeconds float64  `json:"elapsed_seconds"`
+	Version        string   `json:"version"`
 	// Text, when set, is what text output prints for status "ok" in place of Result; it is not in
 	// the JSON object.
 	Text string `json:"-"`
@@ -634,7 +638,9 @@ exactly against the series of the transform in 1/z before it is printed.
 
 	dsolveCmd := newAlgebraCommand(`dsolve ["equation"] [y] [t]`, "Solve an ordinary differential equation, or a linear system with --vars",
 		`Solves the equation for the function y of t. Derivatives are written y', y'' (or
-diff(y(t), t) and diff(y(t), t, 2)); an expression without "=" is solved as expression = 0.
+y'(t), y''(t), or diff(y(t), t), diff(y(t), t, 2)), and y may be written y(t); an expression without
+"=" is solved as expression = 0. An equation with y at another argument, y(t - 1) or y(0), is
+declined; a product needs the *, as in y'*(t + 1).
 Text output prints the solution as an equation, y(t) = ..., one line for each branch:
   ferratica dsolve "y' = t" y t
   y(t) = C1 + (1/2)*t^2
@@ -1048,8 +1054,9 @@ the same float64, or null where the value is not finite. "compile_seconds" is th
 and compile the expression, once, and "eval_seconds" that of the calls alone. "result" is the
 list of values, which text output prints.
 The arithmetic is IEEE double, operation by operation in the order the expression is written: the
-value of a plain double-precision evaluation of the tree, not the 256-bit value of evalf. The
-functions are all those of evalf, with its conventions, and round, trunc, frac and mod:
+value of a plain double-precision evaluation of the tree, not the certain digits of evalf. The
+functions are those of evalf, with its conventions, other than binomial, atan2, zeta(s) and the
+Bessel functions, and round, trunc, frac and mod:
   `+strings.Join(append(f64eval.Functions(), f64eval.FurtherNames()...), ", ")+`
 The constants are pi, e and EulerGamma. Each function takes its principal value, as in evalf; a point
 where some value is not real on that branch (sqrt or log of a negative number, cbrt of a negative
@@ -1120,14 +1127,17 @@ unit i, is declined with status "unsupported". A symbol that is not in
 			}
 			evalSeconds := time.Since(started).Seconds()
 
-			out.Values = make([]json.RawMessage, len(values))
+			list := make([]json.RawMessage, len(values))
 			texts := make([]string, len(values))
 			for i, v := range values {
 				texts[i] = "null"
 				if !math.IsNaN(v) && !math.IsInf(v, 0) {
 					texts[i] = strconv.FormatFloat(v, 'g', 17, 64)
 				}
-				out.Values[i] = json.RawMessage(texts[i])
+				list[i] = json.RawMessage(texts[i])
+			}
+			if len(list) > 0 {
+				out.Values = list
 			}
 			out.Result = "[" + strings.Join(texts, ", ") + "]"
 			out.CompileSeconds, out.EvalSeconds = &compileSeconds, &evalSeconds

@@ -103,7 +103,7 @@ func jcaurPolynomials() []*PolyMV {
 func TestClearedDerivationMatchesDerivClearedPolyMVJcaur(t *testing.T) {
 	for _, tc := range jcaurFields() {
 		t.Run(tc.name, func(t *testing.T) {
-			derivation := newClearedDerivation(tc.field, tc.clearDen)
+			derivation := newClearedDerivation(tc.field, tc.clearDen, nil)
 			declined, compared := 0, 0
 			for _, p := range jcaurPolynomials() {
 				want, wantOK := derivClearedPolyMV(tc.field, tc.clearDen, p)
@@ -138,7 +138,7 @@ func TestClearedDerivationMatchesDerivClearedPolyMVJcaur(t *testing.T) {
 // equality above is a real check. Doubling clearDen doubles every nonzero image.
 func TestClearedDerivationIsNotVacuousJcaur(t *testing.T) {
 	tc := jcaurFields()[2]
-	tampered := newClearedDerivation(tc.field, tc.clearDen.Mul(jcaurRat(2, 1)))
+	tampered := newClearedDerivation(tc.field, tc.clearDen.Mul(jcaurRat(2, 1)), nil)
 	p := polyMVPow(NewPolyVar("y"), 3).Mul(NewPolyVar("t")).Add(NewPolyVar("x"))
 	want, ok := derivClearedPolyMV(tc.field, tc.clearDen, p)
 	got, gotOK := tampered.apply(p)
@@ -226,7 +226,7 @@ func TestPolyMVMatrixDeterminantMemoizedMatchesLeibnizJcaur(t *testing.T) {
 				}
 			}
 			want := jcaurPermutationDeterminant(matrix)
-			got := polyMVMatrixDeterminant(matrix)
+			got := polyMVMatrixDeterminant(matrix, nil)
 			if got == nil || !got.Sub(want).IsZero() {
 				t.Fatalf("n=%d salt=%d: got %v, want %v", n, salt, got, want)
 			}
@@ -242,7 +242,7 @@ func TestPolyMVMatrixDeterminantMemoizedMatchesLeibnizJcaur(t *testing.T) {
 	// The sign convention on its own: swapping two rows negates.
 	m := [][]*PolyMV{{x, polyOne, y}, {a, x, polyOne}, {y, a, x.Add(y)}}
 	swapped := [][]*PolyMV{m[1], m[0], m[2]}
-	d, ds := polyMVMatrixDeterminant(m), polyMVMatrixDeterminant(swapped)
+	d, ds := polyMVMatrixDeterminant(m, nil), polyMVMatrixDeterminant(swapped, nil)
 	if d.IsZero() || !d.Add(ds).IsZero() {
 		t.Fatalf("row swap: det %s, swapped %s", d, ds)
 	}

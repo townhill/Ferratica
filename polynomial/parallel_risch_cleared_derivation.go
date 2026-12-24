@@ -26,10 +26,13 @@ type clearedDerivation struct {
 	clearDen *PolyMV
 	// images caches D̄(v); a nil entry records that D̄(v) is not a polynomial.
 	images map[string]*PolyMV
+	// meter is charged with every product before it is formed (Ferratica-vwik0); nil means
+	// unmetered. Once it has tripped apply reports false, which then means "abandoned".
+	meter *fieldWorkMeter
 }
 
-func newClearedDerivation(field *DifferentialField, clearDen *PolyMV) *clearedDerivation {
-	return &clearedDerivation{field: field, clearDen: clearDen, images: map[string]*PolyMV{}}
+func newClearedDerivation(field *DifferentialField, clearDen *PolyMV, meter *fieldWorkMeter) *clearedDerivation {
+	return &clearedDerivation{field: field, clearDen: clearDen, images: map[string]*PolyMV{}, meter: meter}
 }
 
 // generatorImage returns D̄(v) for a generator with a nonzero derivative, and false when it is
@@ -48,13 +51,16 @@ func (d *clearedDerivation) generatorImage(v string) (*PolyMV, bool) {
 }
 
 // apply returns D̄(p), with the contract of derivClearedPolyMV: false when the result is not a
-// polynomial.
+// polynomial, and false as well when the meter has tripped (d.meter.err() tells the two apart).
 func (d *clearedDerivation) apply(p *PolyMV) (*PolyMV, bool) {
 	if d == nil || d.field == nil || d.field.DerivOp == nil || d.clearDen == nil || d.clearDen.IsZero() {
 		return nil, false
 	}
 	if out, ok := d.applyPolynomial(p); ok {
 		return out, true
+	}
+	if d.meter.err() != nil {
+		return nil, false
 	}
 	return derivClearedPolyMV(d.field, d.clearDen, p)
 }
@@ -68,6 +74,9 @@ func (d *clearedDerivation) apply(p *PolyMV) (*PolyMV, bool) {
 func (d *clearedDerivation) applyPolynomial(p *PolyMV) (*PolyMV, bool) {
 	if p == nil || p.IsZero() || p.Var == "" {
 		return polyZero, true
+	}
+	if d.meter.chargePolyMVs(p) != nil {
+		return nil, false
 	}
 	varDeriv := d.field.DerivOp.VarDeriv[p.Var]
 	differentiates := varDeriv != nil && !varDeriv.IsZero()
@@ -91,7 +100,7 @@ func (d *clearedDerivation) applyPolynomial(p *PolyMV) (*PolyMV, bool) {
 		return coefficientPart, true
 	}
 	image, ok := d.generatorImage(p.Var)
-	if !ok {
+	if !ok || d.meter.chargePolyMVProduct(partial, image) != nil {
 		return nil, false
 	}
 	return coefficientPart.Add(partial.Mul(image)), true
@@ -110,8 +119,9 @@ const polyMVMatrixDeterminantMaxMemoSize = 62
 // A matrix of size n has 2^n - 1 such minors, against the n! products of the plain expansion.
 // The minors that are reused most are those of the first rows; the extactic matrix has its
 // smallest entries there (row k holds k-th derivatives). The value is the same determinant: the
-// expansion is exact ring arithmetic.
-func polyMVMatrixDeterminantMemoized(matrix [][]*PolyMV) *PolyMV {
+// expansion is exact ring arithmetic. Every product is charged to meter before it is formed
+// (Ferratica-vwik0); once the meter has tripped the result is nil, never a partial sum.
+func polyMVMatrixDeterminantMemoized(matrix [][]*PolyMV, meter *fieldWorkMeter) *PolyMV {
 	n := len(matrix)
 	memo := map[uint64]*PolyMV{}
 	var minor func(row int, cols uint64) *PolyMV
@@ -135,6 +145,9 @@ func polyMVMatrixDeterminantMemoized(matrix [][]*PolyMV) *PolyMV {
 			term := entry
 			if row > 0 {
 				sub := minor(row-1, cols&^bit)
+				if sub == nil || meter.chargePolyMVProduct(entry, sub) != nil {
+					return nil
+				}
 				if sub.IsZero() {
 					continue
 				}

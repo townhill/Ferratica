@@ -17,7 +17,7 @@ func TestFindSpecialsMV_FindsLinearSpecialInNonlinearTower(t *testing.T) {
 		Deriv: field.DerivOp.VarDeriv[tVar],
 	})
 
-	specials := findSpecialsMV(field, polyOne)
+	specials := findSpecialsMV(field, polyOne, nil)
 	found := false
 	for _, p := range specials {
 		if p != nil && p.String() == tPoly.String() {
@@ -46,7 +46,7 @@ func TestFindSpecialsMV_FindsOnePlusUSquaredInHypertangentLikeTower(t *testing.T
 	})
 
 	// clearDen = 2 so D̄ u = 1+u^2 and (1+u^2) should be special.
-	specials := findSpecialsMV(field, two)
+	specials := findSpecialsMV(field, two, nil)
 	found := false
 	for _, p := range specials {
 		if p != nil && p.String() == u2Plus1.String() {
@@ -73,7 +73,7 @@ func TestFindSpecialsMV_FactorsClearedGeneratorDerivatives(t *testing.T) {
 		Deriv: dt,
 	})
 
-	specials := findSpecialsMV(field, polyOne)
+	specials := findSpecialsMV(field, polyOne, nil)
 	foundLinear := false
 	foundQuadratic := false
 	for _, p := range specials {
@@ -105,7 +105,7 @@ func TestFindSpecialsMV_LinearDarbouxSolverFindsAlgebraicEigenforms(t *testing.T
 		&Extension{Var: vVar, Type: ExtensionPrimitive, Deriv: field.DerivOp.VarDeriv[vVar]},
 	)
 
-	specials := findSpecialsMV(field, polyOne)
+	specials := findSpecialsMV(field, polyOne, nil)
 	if !field.HasAlgebraicConstants() {
 		t.Fatalf("expected linear Darboux solver to adjoin an algebraic eigenvalue constant")
 	}
@@ -137,7 +137,7 @@ func TestFindSpecialsMV_QuadraticDarbouxSolverFindsInvariant(t *testing.T) {
 	)
 
 	want := polyMVPow(u, 2).Add(polyMVPow(v, 2)).PrimitivePart()
-	specials := findSpecialsMV(field, polyOne)
+	specials := findSpecialsMV(field, polyOne, nil)
 	for _, p := range specials {
 		if p != nil && (p.Sub(want).IsZero() || p.Add(want).IsZero()) {
 			return
@@ -165,7 +165,7 @@ func TestFindSpecialsMV_ExtacticFindsNonlinearQuadraticDarbouxCurve(t *testing.T
 	if wantNorm.Sign() < 0 {
 		wantNorm = wantNorm.Neg()
 	}
-	specials := findSpecialsMV(field, polyOne)
+	specials := findSpecialsMV(field, polyOne, nil)
 	for _, p := range specials {
 		if p == nil {
 			continue
@@ -199,7 +199,7 @@ func TestFindSpecialsMV_GlobalFiniteSubspaceFindsThreeVariableEigenform(t *testi
 	)
 
 	want := u.Add(v).Add(w).PrimitivePart()
-	specials := findSpecialsMV(field, polyOne)
+	specials := findSpecialsMV(field, polyOne, nil)
 	for _, p := range specials {
 		if p != nil && (p.Sub(want).IsZero() || p.Add(want).IsZero()) {
 			return
@@ -230,7 +230,7 @@ func TestFindSpecialsMV_SharedPositiveDegreeCofactorFindsThreeVariableLinearForm
 	)
 
 	want := u.Add(v).Add(w).PrimitivePart()
-	specials := findSpecialsMV(field, polyOne)
+	specials := findSpecialsMV(field, polyOne, nil)
 	for _, p := range specials {
 		if p != nil && (p.Sub(want).IsZero() || p.Add(want).IsZero()) {
 			return
@@ -261,7 +261,7 @@ func TestFindSpecialsMV_SharedPositiveDegreeCofactorFindsThreeVariableQuadraticF
 	)
 
 	want := polyMVPow(u, 2).Add(polyMVPow(v, 2)).Add(polyMVPow(w, 2)).PrimitivePart()
-	specials := findSpecialsMV(field, polyOne)
+	specials := findSpecialsMV(field, polyOne, nil)
 	for _, p := range specials {
 		if p != nil && (p.Sub(want).IsZero() || p.Add(want).IsZero()) {
 			return
@@ -289,7 +289,7 @@ func TestFindSpecialsMV_GroebnerFindsNonhomogeneousThreeVariableDarbouxFactor(t 
 	)
 
 	want := p.PrimitivePart()
-	specials := findSpecialsMV(field, polyOne)
+	specials := findSpecialsMV(field, polyOne, nil)
 	for _, got := range specials {
 		if got != nil && (got.Sub(want).IsZero() || got.Add(want).IsZero()) {
 			return
@@ -322,7 +322,7 @@ func TestFindSpecialsMV_GroebnerFindsAlgebraicConstantCoefficient(t *testing.T) 
 	)
 
 	want := p.PrimitivePart()
-	specials := findSpecialsMV(field, polyOne)
+	specials := findSpecialsMV(field, polyOne, nil)
 	for _, got := range specials {
 		if got != nil && (got.Sub(want).IsZero() || got.Add(want).IsZero()) {
 			return

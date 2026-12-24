@@ -54,13 +54,14 @@ type algebraLaTeX struct {
 }
 
 // latexCommands names the subcommands whose results are exact mathematics in the input syntax.
-// The numeric commands (nsolve, nintegrate, compile) print decimal numbers, which are their own
+// fit has LaTeX with --exact only: its other results hold decimal numbers. The numeric commands
+// (nsolve, nintegrate, ndsolve, compile) print decimal numbers, which are their own
 // notation, and call prints what the REPL prints, which is not always an expression: none of
 // them gets LaTeX.
 var latexCommands = func() map[string]bool {
 	names := map[string]bool{}
 	for _, n := range strings.Fields(`apart charpoly critical defint det diff diophantine discriminant dsolve eigenvalues
-		eigenvectors expand factor factorint gcd gradient groebner hessian hilbert ilaplace inverse iztrans jacobian
+		eigenvectors expand factor factorint fit gcd gradient groebner hessian hilbert ilaplace inverse iztrans jacobian
 		laplace limit linsolve
 		multint nullspace resultant rref series simplify solve subs sum trigsimp ztrans`) {
 		names[n] = true

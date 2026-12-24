@@ -156,7 +156,7 @@ func TestCasesCompileAndEvalf(t *testing.T) {
 			t.Errorf("compile %s: %s, want %s", expr, got, want)
 		}
 	}
-	values := evalAnswerAt(bookCasesCLI, "x", []map[string]complex128{{"x": -1}, {"x": 0}, {"x": 4}})
+	values := evalAnswerAt(bookCasesCLI, "x", floatPoints(t, []map[string]complex128{{"x": -1}, {"x": 0}, {"x": 4}}), evalValueDigits)
 	if values[0].Error != "" || values[1].Error == "" || values[1].Re != "" || !strings.HasPrefix(values[2].Re, "-3.0") {
 		t.Errorf("evalf: %+v", values)
 	}

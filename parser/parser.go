@@ -3,6 +3,7 @@ package parser
 import (
 	"fmt"
 	"math/big"
+	"strconv"
 	"strings"
 
 	"ferratica/ast"
@@ -87,6 +88,17 @@ func (p *Parser) parseExpr(precedence int) ast.Expr {
 	}
 
 	for p.peek.Type != lexer.EOF && !p.peekConnective() {
+		// n! binds like a call: -3! is -(3!), 2^3! is 2^(3!) and 2x! is 2*(x!).
+		if p.peek.Type == lexer.Bang {
+			p.nextToken()
+			if p.peek.Type == lexer.Bang {
+				p.addError(p.peek.Span, "n!! is read neither as a double factorial nor as (n!)!: write the one that is meant")
+				return nil
+			}
+			left = ast.NewCall("factorial", left)
+			continue
+		}
+
 		if sym, ok := left.(*ast.Symbol); ok && p.peek.Type == lexer.LParen && precedence < precCall {
 			p.nextToken()
 			call := p.parseCallExpression(sym)
@@ -167,13 +179,29 @@ func (p *Parser) parseNumberLiteral() ast.Expr {
 		lit = "0" + lit
 	}
 
-	rat := new(big.Rat)
-	if _, ok := rat.SetString(lit); !ok {
-		p.addError(p.cur.Span, fmt.Sprintf("invalid number literal %q", p.cur.Lexeme))
+	rat, ok := p.exactDecimal(lit)
+	if !ok {
 		return nil
 	}
-
 	return ast.NewNumberLiteral(rat)
+}
+
+// maxExponent bounds the exponent of a number such as 1e-7: it is kept as an exact fraction, with all its digits.
+const maxExponent = 1000000
+
+// exactDecimal reads a decimal number exactly, and records the error when it is none.
+func (p *Parser) exactDecimal(lit string) (*big.Rat, bool) {
+	if _, exponent, ok := strings.Cut(lit, "e"); ok {
+		if n, err := strconv.Atoi(exponent); err != nil || n > maxExponent || n < -maxExponent {
+			p.addError(p.cur.Span, fmt.Sprintf("the exponent of %s is beyond %d", p.cur.Lexeme, maxExponent))
+			return nil, false
+		}
+	}
+	rat, ok := new(big.Rat).SetString(lit)
+	if !ok {
+		p.addError(p.cur.Span, fmt.Sprintf("invalid number literal %q", p.cur.Lexeme))
+	}
+	return rat, ok
 }
 
 // parseImagLiteral builds the AST for a number followed by the imaginary unit.
@@ -200,9 +228,8 @@ func (p *Parser) parseImagLiteral() ast.Expr {
 	if strings.HasPrefix(lex, ".") {
 		lex = "0" + lex
 	}
-	rat := new(big.Rat)
-	if _, ok := rat.SetString(lex); !ok {
-		p.addError(p.cur.Span, fmt.Sprintf("invalid imaginary literal %q", p.cur.Lexeme))
+	rat, ok := p.exactDecimal(lex)
+	if !ok {
 		return nil
 	}
 	if imag, exact := exactComplexFloat(rat); exact {

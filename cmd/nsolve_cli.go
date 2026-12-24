@@ -97,8 +97,8 @@ text. "method" names the algorithm, "iterations" counts its steps, "residual" is
 method that did not establish a root is declined with status "unsupported" and the reason,
 never answered with a number.
 
-Arithmetic. The function is evaluated in the 256-bit complex arithmetic of evalf, with evalf's
-functions and principal branches, and each value is rounded to float64; the iteration itself
+Arithmetic. The function is evaluated in 256-bit complex arithmetic, with the functions of 'compile'
+and the principal branches of evalf, and each value is rounded to float64; the iteration itself
 runs on float64 numbers, and a root is printed with the digits of a float64 and no more.
 A point where the value is not real is treated as outside the domain.
 
@@ -154,8 +154,7 @@ Systems. With --vars the arguments are all equations, as many as there are unkno
 gives every unknown a starting value:
   ferratica nsolve "x^2+4*x*y+y^2 = 4" "5*x^2-4*x*y+2*y^2 = 8" --vars x,y --start "x=-1,y=-0.25"
   x = -1.3926212476455828, y = -0.3481553119113957
-A starting value is an expression with a real value, or a number such as 1e-9. (In an equation
-1e-9 means 1*e - 9: write 10^-9 there.)
+A starting value is an expression with a real value, such as pi/2 or 1e-9.
 ONE solution is found, the one Newton's method reaches from this starting point. Other solutions
 may exist, real or complex: the result says nothing about them. Other starting points may lead
 to other solutions, and solve --vars lists all of them where it can.
@@ -177,6 +176,34 @@ equations and unknowns. --interval is for one equation only.`
 // exponentNumber matches a decimal number with an exponent.
 var exponentNumber = regexp.MustCompile(`^\s*[+-]?(\d+\.?\d*|\.\d+)[eE][+-]?\d+\s*$`)
 
+// namedStartValues reads a --start with names, "x=1,y=2", as an expression for each. takes says in an error
+// what the flag takes.
+func namedStartValues(raw, takes string) (map[string]string, error) {
+	start := map[string]string{}
+	for _, part := range splitTopLevelComma(raw) {
+		name, value, ok := strings.Cut(part, "=")
+		if name = strings.TrimSpace(name); !ok || needVar(name) != nil {
+			return nil, badInput("--start takes %s, as \"x=1,y=2\", got %q", takes, raw)
+		}
+		if err := needExpr(value); err != nil {
+			return nil, badInput("--start: %s: %v", name, err)
+		}
+		if _, twice := start[name]; twice {
+			return nil, badInput("--start gives %s two values", name)
+		}
+		// A starting value in this form is the float64 nearest to it; 1E-9, which an expression reads as 1*E-9, is one too.
+		if exponentNumber.MatchString(value) {
+			v, err := strconv.ParseFloat(strings.TrimSpace(value), 64)
+			if err != nil {
+				return nil, badInput("--start: %s: %v", name, err)
+			}
+			value = new(big.Rat).SetFloat64(v).RatString()
+		}
+		start[name] = value
+	}
+	return start, nil
+}
+
 // nsolveSystemOp is nsolve with --vars.
 func nsolveSystemOp(cmd *cobra.Command, args []string, out *algebraJSON) error {
 	vars, err := systemArgs(cmd, args) // linalg_cli.go
@@ -190,27 +217,9 @@ func nsolveSystemOp(cmd *cobra.Command, args []string, out *algebraJSON) error {
 		return badInput("a system needs a starting point: --start \"x=1,y=2\" with a value for every unknown")
 	}
 	raw, _ := cmd.Flags().GetString("start")
-	start := map[string]string{}
-	for _, part := range splitTopLevelComma(raw) {
-		name, value, ok := strings.Cut(part, "=")
-		if name = strings.TrimSpace(name); !ok || needVar(name) != nil {
-			return badInput("--start takes a value for every unknown, as \"x=1,y=2\", got %q", raw)
-		}
-		if err := needExpr(value); err != nil {
-			return badInput("--start: %s: %v", name, err)
-		}
-		if _, twice := start[name]; twice {
-			return badInput("--start gives %s two values", name)
-		}
-		// In an expression 1e-9 is 1*e - 9. As a starting value it can only be meant as a number.
-		if exponentNumber.MatchString(value) {
-			v, err := strconv.ParseFloat(strings.TrimSpace(value), 64)
-			if err != nil {
-				return badInput("--start: %s: %v", name, err)
-			}
-			value = new(big.Rat).SetFloat64(v).RatString()
-		}
-		start[name] = value
+	start, err := namedStartValues(raw, "a value for every unknown")
+	if err != nil {
+		return err
 	}
 	res, err := polynomial.NSolveSystemStrings(args, vars, start)
 	if err != nil {
@@ -221,7 +230,7 @@ func nsolveSystemOp(cmd *cobra.Command, args []string, out *algebraJSON) error {
 		values[j] = float64Text(v)
 		shown[j] = res.Variables[j] + " = " + values[j]
 	}
-	exact := make([]string, len(res.Values)) // 1e-09 would read as 1*e - 9
+	exact := make([]string, len(res.Values)) // the float64 itself, not its shortest decimal form
 	for j, v := range res.Values {
 		exact[j] = new(big.Rat).SetFloat64(v).RatString()
 	}

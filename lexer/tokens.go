@@ -34,6 +34,10 @@ const (
 	GreaterEqual
 	Equal
 	NotEqual
+
+	// Bang is the sign of the factorial, after its argument. It comes after the comparison signs, which
+	// IsComparison takes for a range.
+	Bang
 )
 
 var typeNames = map[Type]string{
@@ -59,6 +63,7 @@ var typeNames = map[Type]string{
 	GreaterEqual: ">=",
 	Equal:        "=",
 	NotEqual:     "!=",
+	Bang:         "!",
 }
 
 // String returns a stable debug name for the token type.

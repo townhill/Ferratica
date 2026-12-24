@@ -25,7 +25,7 @@ func formatFloatForParser(f *big.Float) string {
 	if f == nil {
 		return "0"
 	}
-	// Parser accepts decimal numbers without exponent notation.
+	// All the digits, without an exponent.
 	s := f.Text('f', -1)
 	if strings.Contains(s, ".") {
 		s = strings.TrimRight(s, "0")

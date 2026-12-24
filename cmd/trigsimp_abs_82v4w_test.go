@@ -24,7 +24,7 @@ func points82v4w() []map[string]complex128 {
 
 func values82v4w(t *testing.T, expr string) []complex128 {
 	t.Helper()
-	vals := evalAnswerAt(expr, "x", points82v4w())
+	vals := evalAnswerAt(expr, "x", floatPoints(t, points82v4w()), evalValueDigits)
 	out := make([]complex128, len(vals))
 	for i, v := range vals {
 		if v.Error != "" {

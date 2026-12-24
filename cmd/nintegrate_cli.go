@@ -42,8 +42,8 @@ error, and a feature narrower than the spacing of the samples that every sample 
 seen. The value is printed with the digits the estimate supports, and never more than a
 float64 carries.
 
-Arithmetic: float64. The integrand is evaluated in the 256-bit complex arithmetic of evalf,
-with evalf's functions (special functions included) and principal branches, and each value is
+Arithmetic: float64. The integrand is evaluated in 256-bit complex arithmetic, with the functions
+of 'compile' (special functions included) and evalf's principal branches, and each value is
 rounded to float64; the sums are float64 sums.
 
 The rule does not evaluate the integrand at the ends of a panel, so a bound where the integrand

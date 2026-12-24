@@ -693,7 +693,7 @@ func TestIsSimpleSquarefreeCh10Field_AiryRiccatiNoSpecialExample(t *testing.T) {
 	if !isSimpleSquarefreeCh10Field(field, h) {
 		t.Fatalf("expected Ch.10 simple-field recognizer to accept the Airy-Riccati no-special source class")
 	}
-	if specials := findSpecialsMV(field, h); len(specials) != 0 {
+	if specials := findSpecialsMV(field, h, nil); len(specials) != 0 {
 		t.Fatalf("expected no detected low-degree specials for Airy-Riccati source class, got %v", specials)
 	}
 }

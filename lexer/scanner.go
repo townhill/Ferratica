@@ -1,6 +1,7 @@
 package lexer
 
 import (
+	"strings"
 	"unicode"
 	"unicode/utf8"
 )
@@ -107,7 +108,8 @@ func (s *Scanner) Next() Token {
 }
 
 // scanComparison reads the comparison sign that starts with first: < <= > >= = == !=. The sign ==
-// is another spelling of =. A "!" that no "=" follows is no token.
+// is another spelling of =. A "!" that no "=" follows is the sign of the factorial, so "n!=5" reads n != 5,
+// and "n! = 5" is an equation.
 func (s *Scanner) scanComparison(first rune, startPos Position, startOffset int) Token {
 	withEqual := false
 	if r, size, ok := s.peek(); ok && r == '=' {
@@ -120,6 +122,8 @@ func (s *Scanner) scanComparison(first rune, startPos Position, startOffset int)
 		typ = Equal
 	case first == '!' && withEqual:
 		typ = NotEqual
+	case first == '!':
+		typ = Bang
 	case first == '<' && withEqual:
 		typ = LessEqual
 	case first == '<':
@@ -155,7 +159,7 @@ func (s *Scanner) scanIdentifierRest() {
 	}
 }
 
-// scanNumberRest consumes the fractional part of a number.
+// scanNumberRest consumes the rest of a number: its digits, the fractional part and the exponent (scanExponent).
 // If leadingDot is true, the caller already consumed an initial dot.
 func (s *Scanner) scanNumberRest(leadingDot bool) bool {
 	seenDot := leadingDot
@@ -178,7 +182,36 @@ func (s *Scanner) scanNumberRest(leadingDot bool) bool {
 	}
 
 done:
-	return sawDigit || !leadingDot
+	if !sawDigit && leadingDot {
+		return false
+	}
+	s.scanExponent()
+	return true
+}
+
+// scanExponent consumes the exponent of a number: e, a sign or none, and digits, with no space between them. So
+// 1e-7, 2.5e3 and .5e+2 are numbers, and "1e5x" is 1e5*x as "2x" is 2*x. Without digits the e is Euler's
+// number: "2e", "2e x", "2e-x" and "2e - 7" hold 2*e. A name that goes on with _ or $ after the digits, as in
+// "2e1_a", stays a name, and so does a capital E.
+func (s *Scanner) scanExponent() {
+	rest := s.src[s.offset:]
+	if !strings.HasPrefix(rest, "e") {
+		return
+	}
+	n := 1
+	if n < len(rest) && (rest[n] == '+' || rest[n] == '-') {
+		n++
+	}
+	digits := n
+	for n < len(rest) && '0' <= rest[n] && rest[n] <= '9' {
+		n++
+	}
+	if n == digits || n < len(rest) && (rest[n] == '_' || rest[n] == '$') {
+		return
+	}
+	for _, r := range rest[:n] {
+		s.advance(r, 1)
+	}
 }
 
 // consumeImagUnit consumes an imaginary-unit suffix (i or I) directly after a

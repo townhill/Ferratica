@@ -2,6 +2,7 @@ package polynomial
 
 import (
 	"fmt"
+	"math/big"
 	"time"
 )
 
@@ -39,10 +40,25 @@ type fieldWorkMeter struct {
 	// its request declines like one over budget (Ferratica-d15f4).
 	deadline time.Time
 	late     bool
+	// parent is the meter of the whole computation when this meter bounds one optional part of it
+	// (section): every unit spent is charged to both.
+	parent *fieldWorkMeter
 }
 
 func newFieldWorkMeter(limit int) *fieldWorkMeter {
 	return &fieldWorkMeter{limit: limit}
+}
+
+// section returns a meter for one optional part of the computation m accounts, with a limit of its
+// own (Ferratica-vwik0). Its work and its deadline are m's as well, but reaching limit trips
+// only the section: the part is abandoned and the computation goes on without it. A section of a nil
+// meter stands alone.
+func (m *fieldWorkMeter) section(limit int) *fieldWorkMeter {
+	s := newFieldWorkMeter(limit)
+	if m != nil {
+		s.parent, s.deadline = m, m.deadline
+	}
+	return s
 }
 
 // charge adds n units and returns the budget error once the limit is exceeded. Once tripped the
@@ -60,12 +76,23 @@ func (m *fieldWorkMeter) charge(n int) error {
 		}
 	}
 	if m.limit > 0 && m.spent > m.limit {
+		// The refused step is never carried out, so its estimate is not the parent's work either: one
+		// huge refused product must not trip the whole computation.
 		m.tripped = true
+		return m.err()
 	}
 	if !m.tripped && integrationDeadlinePassed(m.deadline) {
 		m.tripped, m.late = true, true
 	}
+	if m.parent != nil && m.parent.charge(n) != nil {
+		m.tripped, m.late = true, m.late || m.parent.late
+	}
 	return m.err()
+}
+
+// timedOut reports whether the meter tripped on its deadline rather than on its limit.
+func (m *fieldWorkMeter) timedOut() bool {
+	return m != nil && m.late
 }
 
 // err reports the budget error when the meter has tripped.
@@ -122,6 +149,79 @@ func (m *fieldWorkMeter) chargeRFProduct(a, b *RationalFunc) error {
 		return m.charge(maxInt)
 	}
 	return m.charge(wa * wb)
+}
+
+// chargeWeights charges the product of two work weights, the cost estimate of multiplying operands
+// of those weights, BEFORE the product is formed.
+func (m *fieldWorkMeter) chargeWeights(wa, wb int) error {
+	if m == nil {
+		return nil
+	}
+	if wa <= 0 || wb <= 0 {
+		return m.charge(0)
+	}
+	if maxInt := int(^uint(0) >> 1); wa > maxInt/wb {
+		return m.charge(maxInt)
+	}
+	return m.charge(wa * wb)
+}
+
+// chargePolyMVProduct charges the cost estimate of p*q before it is computed: the product of the
+// operands' work weights, so coefficient swell at a fixed number of terms is charged too.
+func (m *fieldWorkMeter) chargePolyMVProduct(p, q *PolyMV) error {
+	if m == nil {
+		return nil
+	}
+	return m.chargeWeights(polyMVWorkWeight(p), polyMVWorkWeight(q))
+}
+
+// chargePolyMVs charges the work weights of polys: the cost of one pass over all of them.
+func (m *fieldWorkMeter) chargePolyMVs(polys ...*PolyMV) error {
+	if m == nil {
+		return nil
+	}
+	total := 0
+	for _, p := range polys {
+		total += polyMVWorkWeight(p)
+	}
+	return m.charge(total)
+}
+
+// workWeightWordBits is the coefficient size, in bits, that one unit of ratWorkWeight stands for: a
+// machine word.
+const workWeightWordBits = 64
+
+// ratWorkWeight is the work weight of one rational coefficient: 1 plus the machine words of its
+// numerator and denominator.
+func ratWorkWeight(r *big.Rat) int {
+	if r == nil {
+		return 0
+	}
+	return 1 + (r.Num().BitLen()+r.Denom().BitLen())/workWeightWordBits
+}
+
+// densePolyWorkWeight is the sum of ratWorkWeight over the terms of p.
+func densePolyWorkWeight(p densePoly) int {
+	total := 0
+	for _, coeff := range p {
+		total += ratWorkWeight(coeff)
+	}
+	return total
+}
+
+// polyMVWorkWeight is densePolyWorkWeight read off the recursive representation of a nonzero p.
+func polyMVWorkWeight(p *PolyMV) int {
+	if p == nil {
+		return 0
+	}
+	if p.Head == nil {
+		return ratWorkWeight(p.Const)
+	}
+	total := 0
+	for t := p.Head; t != nil; t = t.Next {
+		total += polyMVWorkWeight(t.Coeff)
+	}
+	return total
 }
 
 // chargeBareissUpdate charges the product estimates of pivot*aij and aik*akj, the two products of

@@ -679,6 +679,7 @@ func (fb *FieldBuilder) buildSymbol(s *ast.Symbol) (*RationalFunc, error) {
 	switch s.Name {
 	case "pi", "π":
 		name := fb.ensureSymbolicConstant("const:pi", "c", ExtensionInfo{FuncName: "const", ArgStr: "pi"})
+		fb.noteTranscendentalNumber(name)
 		return NewRationalFunc(NewPolyVar(name), polyOne), nil
 	case "i", "I":
 		if s.Name != fb.baseVar {
@@ -690,11 +691,20 @@ func (fb *FieldBuilder) buildSymbol(s *ast.Symbol) (*RationalFunc, error) {
 		}
 	case "e":
 		name := fb.ensureSymbolicConstant("const:e", "c", ExtensionInfo{FuncName: "const", ArgStr: "e"})
+		fb.noteTranscendentalNumber(name)
 		return NewRationalFunc(NewPolyVar(name), polyOne), nil
 	}
 
 	p := NewPolyVar(s.Name)
 	return NewRationalFunc(p, polyOne), nil
+}
+
+// noteTranscendentalNumber tells the parameter registry that the builder constant name stands for
+// pi or e (ParameterRegistry.IndeterminatesAtTheirValues).
+func (fb *FieldBuilder) noteTranscendentalNumber(name string) {
+	if fb.Field != nil {
+		fb.Field.FreeParameters.noteTranscendentalNumber(name)
+	}
 }
 
 func (fb *FieldBuilder) buildUnary(u *ast.UnaryExpr) (*RationalFunc, error) {

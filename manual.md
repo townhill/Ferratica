@@ -16,6 +16,9 @@
   - [6.4 Numeric Roots from the Command Line: `nsolve`](#64-numeric-roots-from-the-command-line-nsolve)
   - [6.5 Numeric Integration from the Command Line: `nintegrate`](#65-numeric-integration-from-the-command-line-nintegrate)
   - [6.6 Values at Many Points: `compile`](#66-values-at-many-points-compile)
+  - [6.7 Curve Fitting: `fit`](#67-curve-fitting-fit)
+  - [6.8 Numeric Solutions of Differential Equations: `ndsolve`](#68-numeric-solutions-of-differential-equations-ndsolve)
+  - [6.9 Values to Any Number of Digits: `evalf`](#69-values-to-any-number-of-digits-evalf)
 - [7. Symbolic Integration](#7-symbolic-integration)
   - [Definite integrals from the command line: `defint`](#definite-integrals-from-the-command-line-defint)
   - [Iterated integrals from the command line: `multint`](#iterated-integrals-from-the-command-line-multint)
@@ -44,7 +47,7 @@ ferratica repl
 ```
 
 **Quick conventions:**
-*   Derivatives use prime notation: `y'`, `y''`, etc.
+*   Derivatives use prime notation: `y'`, `y''`, etc. The argument may be written: `y'(x)` and `y(x)` mean `y'` and `y`. An equation with the function at another argument, such as `y(x - 1)` or `y'(0)`, is declined; a product needs the `*`, as in `y'*(x + 1)`.
 *   Equations are written as expressions equal to zero.
 *   Lists use square brackets: `[1, 2, 3]`.
 *   The default variable is `x` when none is specified.
@@ -415,7 +418,7 @@ $ ferratica nsolve "x^2+1 = 0" x --start 1
 unsupported: Newton's iteration from 1 stopped at x = 0, where |f| = 1 and the function does not change sign; the derivative vanishes there: no real root was established from this starting value
 ```
 
-**Arithmetic.** The function is evaluated in the 256-bit complex arithmetic of `evalf`, with its functions and principal branches, and each value is rounded to float64. The iteration runs on float64 numbers, and a root is printed with the digits of a float64 and no more. A point where the value is not real counts as outside the domain. An expression with `abs`, `sgn`, `floor` or `ceil` is evaluated in plain float64 arithmetic with the elementary real functions.
+**Arithmetic.** The function is evaluated in 256-bit complex arithmetic, with the functions of `compile` and the principal branches of `evalf`, and each value is rounded to float64. The iteration runs on float64 numbers, and a root is printed with the digits of a float64 and no more. A point where the value is not real counts as outside the domain. An expression with `abs`, `sgn`, `floor` or `ceil` is evaluated in plain float64 arithmetic with the elementary real functions.
 
 **Methods, and what each establishes.**
 
@@ -454,7 +457,7 @@ This is **one** solution, the one Newton's method reaches from the starting poin
 
 The point is printed only when every equation is exactly zero there, or when the next Newton correction is below 1e-12 of the size of the point and one Newton step from each neighbouring point leads back to it. Otherwise the status is `unsupported`: no convergence in 200 iterations, a point outside the domain, a singular matrix of partial derivatives (also at a multiple solution), or a number of equations that differs from the number of unknowns.
 
-A starting value is an expression with a real value, or a number such as `1e-9`. In an equation `1e-9` means `1*e - 9`, so write `10^-9` there.
+A starting value is an expression with a real value, such as `pi/2` or `1e-9`.
 
 In JSON, `solutions` is a list with one object, `[{"x": "0", "y": "1"}]`, as for `solve --vars`, and `variables` repeats the unknowns. `residual` is the largest \|lhs − rhs\| at the numbers printed. `method` is `newton`, or `newton-finite-difference` when an equation has no symbolic partial derivative. `iterations` and `converged` are as for one equation, and there is no `roots`.
 
@@ -485,7 +488,7 @@ unsupported: the integrand has no real value at x = 0, between the bounds: divis
 
 **Method**, in one variable between finite bounds. Adaptive Gauss-Kronrod quadrature. Each panel is integrated by the 15-point Kronrod rule, and the difference from the embedded 7-point Gauss rule is the panel's error estimate (never less than 50 rounding units of the panel's integral of |f|). The panel with the largest estimate is halved until the estimates add up to at most 1e-12 times the integral of |f|.
 
-**Arithmetic and accuracy.** float64. The integrand is evaluated in the 256-bit arithmetic of `evalf`, with its functions (special functions included) and principal branches, and each value is rounded to float64. `error_estimate` is the sum of the panel estimates. It is an estimate from the samples taken, not a bound: for a smooth integrand it is far above the true error, and a feature narrower than the spacing of the samples that every sample misses is not seen. The value is printed with the digits the estimate supports and never more than a float64 carries.
+**Arithmetic and accuracy.** float64. The integrand is evaluated in 256-bit arithmetic, with the functions of `compile` (special functions included) and the principal branches of `evalf`, and each value is rounded to float64. `error_estimate` is the sum of the panel estimates. It is an estimate from the samples taken, not a bound: for a smooth integrand it is far above the true error, and a feature narrower than the spacing of the samples that every sample misses is not seen. The value is printed with the digits the estimate supports and never more than a float64 carries.
 
 **Singularities.** The rule does not evaluate the integrand at the ends of a panel, so a bound where the integrand has no value but the integral exists is integrated: `sin(x)/x`, `log(x)` and `1/sqrt(x)` at 0. An integrable singularity inside the interval should be made a bound: integrate the two parts and add them.
 
@@ -557,12 +560,134 @@ $ ferratica compile "round(5*x/2)" --vars x --points points.json
 [1, 5, -2]
 ```
 
-`compile` reads an expression once and evaluates it in float64 at every point of the file, for drawing a graph. It has every function of `evalf`, the special functions included, under every name `evalf` reads and with its conventions (`EllipticF(phi, m)` has the parameter `m = k^2`), and also `round`, `trunc`, `frac` and `mod`. `compile --help` lists the names.
+`compile` reads an expression once and evaluates it in float64 at every point of the file, for drawing a graph. It has the functions of [`evalf`](#69-values-to-any-number-of-digits-evalf), the special functions included, under every name `evalf` reads and with its conventions (`EllipticF(phi, m)` has the parameter `m = k^2`), other than `binomial`, `atan2`, `zeta(s)` and the Bessel functions, and also `round`, `trunc`, `frac` and `mod`. `compile --help` lists the names.
 
 *   **`null`.** A point where a value is not finite, or not real on the principal branch, has `null`: `polylog(2,x)` for `x > 1`, and also `Ei(x)`, `Ci(x)`, `Chi(x)` and `loggamma(x)` for `x < 0` and `li(x)` for `0 < x < 1`, which contain the logarithm of a negative number there.
 *   **Accuracy.** The special functions agree with `evalf` to a relative error below 1e-12, and most to 1e-15, except next to their zeros, where the error is small beside the values around it.
 *   **Speed.** Most calls take about a microsecond: 10,000 points of `Si(x)*cos(y)` take about 10 ms. `EllipticPi`, `polylog(s,x)` for a non-integer `s`, `zeta(s,x)` for `s <= 0`, `psi(n,x)` for `n <= -2` and some hypergeometric values next to a singular point are evaluated by `evalf`'s own evaluator, in 15 microseconds to 2 milliseconds, and up to 0.1 s for `Hypergeometric2F1` and `AppellF1`.
 *   **Rounding.** `round` takes a half to the even integer (`round(5/2)` is 2), `trunc` goes towards 0, `frac(x)` is `x - trunc(x)`, and `mod(x,m)` is `x - m*floor(x/m)`, with the sign of `m`, and `null` for `m = 0`.
+
+### 6.7 Curve Fitting: `fit`
+
+`fit` finds the parameters of a model for which the sum of the squares of (value − model) over given points is smallest.
+
+```console
+$ cat points.json
+[[0,3.02],[0.5,2.09],[1,1.52],[1.5,1.04],[2,0.74],[2.5,0.53],[3,0.37],[3.5,0.25]]
+$ ferratica fit "a*exp(-k*x)" --vars x --parameters a,k --data points.json
+3.01019756621175*exp(-0.70155948251973*x)
+a = 3.0101975662117466 (standard error 0.0161)
+k = 0.7015594825197341 (standard error 0.0066)
+$ ferratica fit "a*x+b*x" --vars x --parameters a,b --data points.json
+unsupported: the points do not determine a and b: they can be changed together without a change of the model at any point
+```
+
+| Flag | Value |
+| --- | --- |
+| `--vars x,y` | The variables, in the order of the numbers of a point. |
+| `--parameters a,k` | The parameters to find, in any order. A symbol of the model that is in neither list is an `error`. |
+| `--data FILE` | A JSON list of points, each a list of numbers: the values of `--vars`, then the value to fit. |
+| `--weights FILE` | A JSON list with one number from 0 on for each point, which multiplies its square. A point of weight 0 is left out. |
+| `--start a=2,k=1` | Starting values, for all parameters or for some. Without the flag they are looked for. A linear model needs none. |
+| `--exact` | Solve a linear model in rational numbers, and answer with fractions. The numbers of the files are taken as the decimals they are written as. |
+| `--time-limit 20s` | Stop after this time with status `unsupported`. `0` is no limit. |
+
+*   **Linear models.** A model is linear when no derivative by a parameter contains a parameter, as in `a + b*x + c*sin(x)`. It is solved by orthogonalization with iterative refinement, without the normal equations, whose rounding errors are far larger. Where rounding hides what the points determine, it is solved in rational numbers instead.
+*   **Other models.** The Levenberg-Marquardt method, with the symbolic derivatives. A result is a point where the sum is smallest near by: the gradient is 0 to within the rounding errors, and the matrix of second derivatives is positive definite. It is not proved to be the smallest of all.
+*   **Starting values.** Without `--start`, parameters that enter linearly are solved for, and the others take trial values of the size that the spacing and the range of the points give them. Frequencies are tried up to half a period between neighbouring points. `start` in the JSON object says which values led to the result. `alternatives` lists clearly different parameters that fit equally well, or better than those reached from `--start`.
+*   **Digits.** `result` has the digits that the rounding of float64 leaves certain. This says nothing about the noise in the points; the standard errors do.
+*   **Standard errors.** They are the square roots of the diagonal of `covariance`, which is the inverse of JᵀWJ times `sum_of_squares`/`degrees_of_freedom`, J being the derivatives of the model and W the weights. Weights are therefore relative ones. For a model that is not linear this is the usual first-order estimate.
+
+**Declined** with status `unsupported` and the reason: points that do not determine the parameters (the reason names them), a search that does not settle, a model without a finite real value at some point, and with `--exact` a model that is not linear or has a value that is not rational.
+
+| Field | Value |
+| --- | --- |
+| `result` | The model with the parameters put in. |
+| `parameters` | For each parameter, in the order of `--parameters`, `name`, `value`, `standard_error` and, with `--exact`, the fraction as `exact`. |
+| `sum_of_squares` | The weighted sum of the squares. With `--exact` also `sum_of_squares_exact`, a fraction. |
+| `r_squared` | 1 less that sum over the one around the mean of the values. Absent when all values are equal. |
+| `degrees_of_freedom` | Points of a weight above 0, less parameters. When it is 0, `covariance` and `standard_error` are absent. |
+| `covariance` | A row and a column for each parameter, in the order of `parameters`. |
+| `linear` | `true` or `false`. |
+| `method` | `qr`, `exact` or `levenberg-marquardt`. |
+| `converged` | `true` with every result. `false` only with status `unsupported`, for a search that did not settle. |
+| `iterations` | Steps of the search. Absent for a linear model. |
+| `start` | The starting values that led to the result, as `{"a": 2, "k": 1}`. Absent for a linear model. |
+| `ended_at` | Where a search ended that did not settle, in the same form. |
+| `alternatives` | At most four, each with `parameters`, `sum_of_squares` and `better` (`true` or `false`). Absent when there are none. |
+| `note` | The first of the alternatives in words. |
+| `result_latex` | With `--exact` only. |
+
+### 6.8 Numeric Solutions of Differential Equations: `ndsolve`
+
+```console
+$ ferratica ndsolve "x' = y" "y' = -x - 2/3*(x^2-1)*y" t 0 30 --vars x,y --ic "x(0) = 1" --ic "y(0) = 0" --at 1
+x(1) = 0.5128476554, y(1) = -0.96920431671
+$ ferratica ndsolve "y'' + y = 0" y t 0 pi/2 --ic "y(0) = 0" --ic "y(pi/2) = 1" --at 1
+y(1) = 0.84147098481, y'(1) = 0.54030230587
+$ ferratica ndsolve "y' = y^2" y t 0 2 --ic "y(0) = 1" --at 1/3
+y(0.3333333333333333) = 1.5
+stopped at t = 0.9999999403456252: the solution grows without bound: y
+```
+
+`ndsolve` solves initial and boundary value problems for one equation or a system, of any order. The equations, `--vars` and `--ic` are written as for `dsolve`, and the two bounds of the interval follow the variable. Every symbol needs a value. The result is an approximation with an estimate of its error; for an exact solution use `dsolve`.
+
+| Flag | Meaning |
+| --- | --- |
+| `--vars x,y` | The functions of a system. The arguments before the variable are then all equations. |
+| `--ic "y'(0) = 1"` | A condition, repeated. It may be anywhere in the interval; at different places they are boundary values. |
+| `--at 1,pi` | Places to give the solution at. |
+| `--points 401` | The number of evenly spaced places in `values`. |
+| `--tolerance 1e-9` | The error allowed in a step, relative and absolute, from `1e-12` to `1e-2`. |
+| `--start "y'=1"` | A first guess for boundary values, for what has no condition at the first place. One value needs no name. |
+
+Bounds, places and values are exact expressions, such as `pi/2` or `1e-9`. With a negative bound put the flags first, then `--`, then the arguments.
+
+| JSON field | Content |
+| --- | --- |
+| `variables`, `order` | The functions, and the highest order of the equations. |
+| `t`, `values` | The evenly spaced places, and a list of values for each function and each derivative below its order: `"y"`, `"y'"`. |
+| `at` | An object `{"t": ..., "values": {...}}` for each place of `--at`. `values` is `null` beyond the end of the solution. |
+| `reached`, `stopped` | The last place, and the reason when it is not the upper bound. `t` and `values` end there. |
+| `reached_left`, `stopped_left` | The same for the lower bound, present only when it is not reached. |
+| `method` | `dormand-prince-5(4)`, or `radau-iia-5` for a stiff problem. For boundary values `shooting with ...` or `multiple-shooting with ...`. |
+| `steps` | The number of steps. |
+| `error_estimate` | For each key of `values`, an estimate of the largest error anywhere. |
+
+*   **The error estimate** is the largest difference from a second solution with a larger tolerance. It is not a bound. For a chaotic system such as the Lorenz equations it grows with time up to the size of the solution, and the values are then worth nothing.
+*   **Where a solution stops**, `stopped` is one of: the solution grows without bound, the right side has no real value, a derivative grows without bound, a value is beyond the largest `float64` number, the limit on the number of steps was reached, or no step is short enough.
+*   **Other forms of the equation.** `t*y' + y = t^2` is solved for `y'`, and equations linear in the highest derivatives are solved together. An equation such as `(y')^2 = 1 - y^2` has two solutions for `y'` and is declined; the reason names them, and either can be given instead.
+*   **Jumps.** A step ends where a condition on the variable changes: `piecewise(1, t < 1, 0)`, `heaviside(t-1)`, `abs(t-1)`, `floor(t)`.
+*   **Boundary values.** One solution is found, and a nonlinear problem may have others. When none is found the problem is declined, which does not prove that there is none.
+
+### 6.9 Values to Any Number of Digits: `evalf`
+
+```console
+$ ferratica evalf "exp(pi*sqrt(163))" --digits 40
+{"command":"evalf","input":"exp(pi*sqrt(163))","status":"ok","result":"2.625374126407687439999999999992500725972*10^(17)","values":[{"re":"2.625374126407687439999999999992500725972e+17","im":"0.0","digits":40}],"elapsed_seconds":0.001,"version":"..."}
+$ ferratica evalf "[1/3, pi]" --digits 10
+{"command":"evalf","input":"[1/3, pi]","status":"ok","result":"[3.333333333*10^(-1), 3.141592654]","values":[{"list":[{"re":"3.333333333e-01","im":"0.0","digits":10},{"re":"3.141592654e+00","im":"0.0","digits":10}]}],"elapsed_seconds":0.001,"version":"..."}
+$ ferratica evalf "tan(pi/2)"
+{"command":"evalf","input":"tan(pi/2)","status":"ok","result":"","values":[{"error":"undefined: division by zero, cos(pi/2) is 0"}],"elapsed_seconds":0.001,"version":"..."}
+```
+
+`evalf` prints one JSON object. `--digits` goes from 1 to 10000, and is 25 when it is not given.
+
+*   **`digits`** says how many of the printed digits are certain. Every error of the evaluation is bounded, and the precision is raised until the digits are known. It may be smaller than `--digits`, and never counts a digit that is not known. The first `digits` digits of `re` and of `im` are those of the exact value, rounded.
+*   **Zero.** A part that is exactly 0 is `"0.0"`. Where no precision tells a value from 0, exact arithmetic and `simplify` are asked: `sin(1)^2+cos(1)^2-1` is `0.0`. If they do not settle it, the value has `"digits": 0`. A divisor that is 0 gives an error.
+*   **Lists.** `[a, b]` gives `{"list": [value, value]}`, and a matrix a list of lists.
+*   **`status`** is `ok` when a value was found, or when the expression has none at any point (a pole, `oo`); `unsupported` when none could be computed; `error` for input that cannot be read or a symbol without a number, with exit status 1.
+*   **`result`** is the value in the syntax of the input, when there is one and all its digits are certain.
+
+An expression with symbols needs `--eval-points`, a JSON list of points:
+
+```json
+[{"x": "1/3", "a": "sqrt(2)"}, {"x": ["0.1", "-2"], "a": 0.5}]
+```
+
+A coordinate in quotes is the exact number that it writes: a decimal number (`"0.1"` is 1/10), a fraction or an expression without symbols. `["re", "im"]` is a complex number. A number without quotes is the 64-bit number nearest to it.
+
+**Functions.** All those of `compile` except `round`, `trunc`, `frac` and `mod`, and also `binomial(n,k)`, `atan2(y,x)`, `zeta(s)`, `besselj(n,x)`, `bessely(n,x)`, `besseli(n,x)` and `besselk(n,x)`, which `compile`, `nsolve` and `nintegrate` do not evaluate. `100!` is `factorial(100)`, and `1e-7` is the exact number 1/10000000, in every command; `2e` and `2e - 7`, with a space, hold Euler's number. `integrate --eval-points` evaluates an antiderivative in the same way, to 25 digits.
 
 ---
 
@@ -769,7 +894,7 @@ Note: this holds for x > -1.
 | `result` | The exact value, in the input syntax; `oo`, `-oo` or `undefined` for a divergent integral. |
 | `conditions` | Relations between the symbols under which the value holds, such as `["x > -1"]` or `["y != 0"]`. Absent when none is needed. |
 | `convergence` | `convergent` or `divergent` for an improper integral. Absent for a proper one. |
-| `value` | Its numeric value `{"re": "...", "im": "..."}`, 25 significant digits, in the 256-bit arithmetic and principal branches of `evalf`. Absent when the result has a free symbol or a function `evalf` does not evaluate, and for a divergent integral. |
+| `value` | Its numeric value `{"re": "...", "im": "..."}`, 25 significant digits, in 256-bit arithmetic and the principal branches of `evalf`. Absent when the result has a free symbol or a function `evalf` does not evaluate, and for a divergent integral. |
 | `antiderivative` | The antiderivative the value was computed from. Absent for `curated_family`, and when the pieces of the interval have different ones. |
 | `method` | `curated_family`, `ftc`, `ftc_jump_corrected`, `ftc_entire` or `ftc_limits`. |
 
@@ -970,12 +1095,14 @@ piecewise(-1/2*x^2, x <= 0, 1/2*x^2)
 | `simplify`, `subs` | Decide each condition between numbers and exact constants (`pi > 3`), drop the cases that cannot apply and keep the others. The result is `undefined` where no case applies, or where a side of the condition that decides has no value or is not real. A comparison that cannot be decided stays. |
 | `compile`, `evalf` | The value at each point. Where no case applies, `compile` has `null` and `evalf` an error. |
 | `nintegrate` | Adds the integrals over the parts on which one case holds. In several variables each line is cut where the case changes on it. |
+| `fit` | A model by cases, such as `piecewise(a, x < 2, b)`. The cases have to apply at every point. |
 | `diff` | Differentiates case by case. A point where two cases meet is included only when the derivative exists there. The points left out are listed in the JSON field `excluded`, as conditions such as `"x = 3"`, with `excluded_latex`. With conditions whose break points are not found (`sin(x) > 0`), or whose order depends on a parameter, the printed conditions are strict instead, and there is no `excluded`. |
 | `limit` | Takes the case that holds on the side the limit comes from. The two-sided limit exists when both sides agree. |
 | `defint` | Sums over the cases; `method` is `cases`. Declined when the bounds cannot be compared with the break points, and when the function is undefined on part of the interval. |
 | `integrate` | An antiderivative by cases, continuous where the integrand is, or `unsupported`. |
 
 | `solve`, `nsolve` | Solve the equation of each case and keep the solutions at which the case applies. The conditions order real numbers, so the solutions are the real ones. What a condition leaves open is in `conditions` (`abs(x) = a` has `-a` for `a > 0` and `a` for `a >= 0`). A case that is `0 = 0` on an interval, and one that cannot be solved, decline the equation. `nsolve` without `--start` and `--interval` takes the roots of each polynomial case; a jump over 0 is no root. |
+| `ndsolve` | Takes the case that holds at each place, and ends a step where a condition on the variable changes. |
 | `sum` | Adds up to 5000 terms one by one between integer limits. For an upper limit `oo` or a symbol, adds the terms up to the last change of case and sums the rest in closed form; `conditions` then says from which upper limit on it holds. |
 | `laplace` | The transform of each case on its interval of `t > 0`. A value that may be discontinuous beyond its own case is declined. |
 | `dsolve` | A linear equation whose terms without `y` have cases. The solution and its derivatives below the order are continuous where the cases meet. |
@@ -1428,7 +1555,7 @@ $ ferratica diff "x*sin(x)" x --output json
 | `result_latex` in each entry of `steps` | `result` there | `multint` |
 | `point_latex`, `value_latex`, `determinant_latex` | `point`, `value` and `determinant` in each entry of `points` | `critical` |
 
-The subcommands are `apart`, `charpoly`, `critical`, `defint`, `det`, `diff`, `diophantine`, `discriminant`, `dsolve`, `eigenvalues`, `eigenvectors`, `expand`, `factor`, `factorint`, `gcd`, `gradient`, `groebner`, `hessian`, `hilbert`, `ilaplace`, `inverse`, `iztrans`, `jacobian`, `laplace`, `limit`, `linsolve`, `multint`, `nullspace`, `resultant`, `rref`, `series`, `simplify`, `solve`, `subs`, `sum`, `trigsimp` and `ztrans`. The numeric subcommands (`nsolve`, `nintegrate`, `compile`, `evalf`) have no LaTeX fields: their results are decimal numbers. `integrate` has its own field, `answer_latex`, in the same notation.
+The subcommands are `apart`, `charpoly`, `critical`, `defint`, `det`, `diff`, `diophantine`, `discriminant`, `dsolve`, `eigenvalues`, `eigenvectors`, `expand`, `factor`, `factorint`, `fit` (with `--exact`), `gcd`, `gradient`, `groebner`, `hessian`, `hilbert`, `ilaplace`, `inverse`, `iztrans`, `jacobian`, `laplace`, `limit`, `linsolve`, `multint`, `nullspace`, `resultant`, `rref`, `series`, `simplify`, `solve`, `subs`, `sum`, `trigsimp` and `ztrans`. The numeric subcommands (`nsolve`, `nintegrate`, `compile`, `evalf`) have no LaTeX fields: their results are decimal numbers. `integrate` has its own field, `answer_latex`, in the same notation.
 
 **What the LaTeX contains.** The expression alone: no `$`, `$$`, `\(` or `\[` around it, no left-hand side such as `y(t) =`, and no words. The JSON encoder escapes it, so a backslash arrives as `\\` in the JSON text and as one backslash after decoding; decode it with a JSON parser and pass the string to the renderer in display or inline mode. It uses only commands that KaTeX reads (`\frac`, `\sqrt`, `\left`, `\right`, `\cdot`, `\operatorname`, `\binom`, `\sum`, `\infty`, `bmatrix`, Greek letters and the named functions), and every example in the test suite is rendered with KaTeX 0.19 in strict mode.
 
@@ -2350,6 +2477,7 @@ the denominator $x^2(x^2+2)^3$ has $\nu_x(f) = -2$ and $\nu_{x^2+2}(f) = -3$. Af
     *   `matrix_inverse`: [Polynomial Algebra](#10-polynomial-algebra)
     *   `mod`: [Number Theory](#11-number-theory)
 *   **N**
+    *   `ndsolve`: [Numeric Solutions of Differential Equations](#68-numeric-solutions-of-differential-equations-ndsolve)
     *   `nsolve`: [Single-Variable Root Finding](#62-single-variable-root-finding-nsolve)
     *   Newton-Raphson: [Single-Variable Root Finding](#62-single-variable-root-finding-nsolve)
     *   Numerical roots: [Single-Variable Root Finding](#62-single-variable-root-finding-nsolve), [Polynomial Roots](#63-polynomial-roots-all_roots)

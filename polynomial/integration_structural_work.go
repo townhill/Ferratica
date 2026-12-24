@@ -84,6 +84,37 @@ type integrationRouteWork struct {
 	// residue criterion proves the verdict; IntegrateExpr ships one only when the request ends with no
 	// antiderivative (residue_criterion_verdict.go, Ferratica-i4zj5).
 	residueCriterionProofs map[string]residueCriterionProofRecord
+
+	// expRescaleProofs memoizes, per integrand of the request, what the constant-rescaling route found
+	// (exp_radical_constant_rescale_verdict.go, Ferratica-k4jxt). The skip of the parallel-Risch
+	// searches and the closing verdict hook ask on the same integrand; the second one must not send the
+	// image to the exact core again.
+	expRescaleProofs map[string]expRescaleProof
+}
+
+// expRescaleProofFor returns the memoized proof for key and runs compute when there is none yet. Its
+// callers in one request run one after the other, so compute runs once per key; two concurrent callers
+// would both compute, and both would store the same proof. A nil receiver runs it directly.
+func (w *integrationRouteWork) expRescaleProofFor(key string, compute func() expRescaleProof) expRescaleProof {
+	if w == nil {
+		return compute()
+	}
+	w.mu.Lock()
+	if proof, found := w.expRescaleProofs[key]; found {
+		w.mu.Unlock()
+		return proof
+	}
+	w.mu.Unlock()
+
+	proof := compute()
+
+	w.mu.Lock()
+	if w.expRescaleProofs == nil {
+		w.expRescaleProofs = make(map[string]expRescaleProof)
+	}
+	w.expRescaleProofs[key] = proof
+	w.mu.Unlock()
+	return proof
 }
 
 // refutedPair is one refuted candidate of a request.

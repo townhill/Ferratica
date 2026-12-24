@@ -17,7 +17,10 @@ import (
 // monomial tower, where Theorem 10.2.2 does not provide an explicit S^irr_{K:F}.
 //
 // Guardrails are deliberate: this is a heuristic precomputation and must remain fast.
-func findSpecialsMV(field *DifferentialField, clearDen *PolyMV) []*PolyMV {
+//
+// The Groebner and the extactic search each run on a section of meter (darbouxSearchBudget). When one is
+// abandoned its missing specials only make S smaller.
+func findSpecialsMV(field *DifferentialField, clearDen *PolyMV, meter *fieldWorkMeter) []*PolyMV {
 	if field == nil || field.DerivOp == nil || clearDen == nil || clearDen.IsZero() {
 		return nil
 	}
@@ -120,7 +123,7 @@ func findSpecialsMV(field *DifferentialField, clearDen *PolyMV) []*PolyMV {
 		}
 	}
 
-	for _, p := range degreeTwoGroebnerDarbouxSpecialsMV(field, clearDen, ordered) {
+	for _, p := range degreeTwoGroebnerDarbouxSpecialsMV(field, clearDen, ordered, meter.section(darbouxSearchBudget())) {
 		// Groebner coefficient-system candidates are verified before return.
 		// When their coefficients live in an algebraic constant field, plain
 		// polynomial division need not see p | Dbar(p) without quotient-field
@@ -130,7 +133,7 @@ func findSpecialsMV(field *DifferentialField, clearDen *PolyMV) []*PolyMV {
 		}
 	}
 
-	for _, p := range degreeTwoExtacticDarbouxSpecialsMV(field, clearDen, ordered) {
+	for _, p := range degreeTwoExtacticDarbouxSpecialsMV(field, clearDen, ordered, meter.section(darbouxSearchBudget())) {
 		if isSpecial(p) {
 			add(p)
 		}
@@ -1064,7 +1067,10 @@ func densePolyHasPositiveDegree(p densePoly) bool {
 	return false
 }
 
-func degreeTwoGroebnerDarbouxSpecialsMV(field *DifferentialField, clearDen *PolyMV, ordered []string) []*PolyMV {
+// degreeTwoGroebnerDarbouxSpecialsMV solves for the specials of degree at most 2 in a group of two or
+// three coupled generators by the coefficient system of Bronstein p.308. Its work is charged to meter;
+// once that has tripped the specials found so far are returned (darbouxSearchBudget).
+func degreeTwoGroebnerDarbouxSpecialsMV(field *DifferentialField, clearDen *PolyMV, ordered []string, meter *fieldWorkMeter) []*PolyMV {
 	if field == nil || field.DerivOp == nil || clearDen == nil || clearDen.IsZero() || len(ordered) < 2 {
 		return nil
 	}
@@ -1094,14 +1100,17 @@ func degreeTwoGroebnerDarbouxSpecialsMV(field *DifferentialField, clearDen *Poly
 		if !groupHasNonlinearClearedDerivative(field, clearDen, group) {
 			continue
 		}
-		for _, p := range groebnerDarbouxSpecialsForVars(field, clearDen, group, 2) {
+		for _, p := range groebnerDarbouxSpecialsForVars(field, clearDen, group, 2, meter) {
 			add(p)
+		}
+		if meter.err() != nil {
+			return out
 		}
 	}
 	return out
 }
 
-func groebnerDarbouxSpecialsForVars(field *DifferentialField, clearDen *PolyMV, vars []string, degree int) []*PolyMV {
+func groebnerDarbouxSpecialsForVars(field *DifferentialField, clearDen *PolyMV, vars []string, degree int, meter *fieldWorkMeter) []*PolyMV {
 	if field == nil || field.DerivOp == nil || clearDen == nil || clearDen.IsZero() || len(vars) == 0 || degree <= 0 || degree > 2 {
 		return nil
 	}
@@ -1159,17 +1168,20 @@ func groebnerDarbouxSpecialsForVars(field *DifferentialField, clearDen *PolyMV, 
 		if len(qBasis) == 0 || len(qBasis) > 8 {
 			continue
 		}
-		for _, p := range solveMonicDarbouxCoefficientSystem(field, basis, derivatives, qBasis, leadIdx, degree) {
+		for _, p := range solveMonicDarbouxCoefficientSystem(field, basis, derivatives, qBasis, leadIdx, degree, meter) {
 			if p == nil || polyMVTotalDegreeExcludingVars(p, constVars) > degree {
 				continue
 			}
 			add(p)
 		}
+		if meter.err() != nil {
+			return out
+		}
 	}
 	return out
 }
 
-func solveMonicDarbouxCoefficientSystem(field *DifferentialField, basis, derivatives, qBasis []*PolyMV, leadIdx, degree int) []*PolyMV {
+func solveMonicDarbouxCoefficientSystem(field *DifferentialField, basis, derivatives, qBasis []*PolyMV, leadIdx, degree int, meter *fieldWorkMeter) []*PolyMV {
 	if leadIdx < 0 || leadIdx >= len(basis) || len(basis) != len(derivatives) || len(qBasis) == 0 {
 		return nil
 	}
@@ -1240,7 +1252,7 @@ func solveMonicDarbouxCoefficientSystem(field *DifferentialField, basis, derivat
 		return []*PolyMV{candidate}
 	}
 
-	assignments := solveRationalPolynomialSystemByGroebner(equations, unknowns, 16)
+	assignments := solveRationalPolynomialSystemByGroebner(equations, unknowns, 16, meter)
 	var out []*PolyMV
 	for _, assignment := range assignments {
 		candidate := basis[leadIdx]
@@ -1268,7 +1280,7 @@ func solveMonicDarbouxCoefficientSystem(field *DifferentialField, basis, derivat
 	if field != nil && field.HasAlgebraicConstants() {
 		fieldEquations := coefficientEquationsByBaseMonomialOverField(residual, unknowns, field)
 		if len(fieldEquations) > 0 && len(fieldEquations) <= 64 {
-			for _, assignment := range solveAlgebraicPolynomialSystemByGroebner(fieldEquations, unknowns, field, 16) {
+			for _, assignment := range solveAlgebraicPolynomialSystemByGroebner(fieldEquations, unknowns, field, 16, meter) {
 				candidate := basis[leadIdx]
 				for i, monomial := range basis {
 					if i == leadIdx || monomial == nil || pUnknowns[i] == "" {
@@ -1291,6 +1303,20 @@ func coefficientUnknownName(prefix, kind string, idx int) string {
 	return prefix + "_" + kind + "_" + big.NewInt(int64(idx)).String()
 }
 
+// sortedDensePolyKeys lists the monomial keys of p in a fixed order.
+func sortedDensePolyKeys(p densePoly) []string {
+	keys := make([]string, 0, len(p))
+	for key := range p {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	return keys
+}
+
+// cofactorBasisFromBasisDerivatives lists the monomials a cofactor can have. The order of the list names
+// the unknowns of the coefficient system and so fixes the lex order of its Groebner basis: it must
+// not follow the map order of a densePoly, or the work of the same search, and whether it stays within
+// its budget, would differ from run to run (Ferratica-vwik0).
 func cofactorBasisFromBasisDerivatives(basis, derivatives []*PolyMV, leadIdx, maxDegree int) []*PolyMV {
 	if len(basis) == 0 || len(basis) != len(derivatives) || maxDegree < 0 {
 		return nil
@@ -1318,7 +1344,7 @@ func cofactorBasisFromBasisDerivatives(basis, derivatives []*PolyMV, leadIdx, ma
 			continue
 		}
 		monExp := polyMVLeadingExponentMap(monomial)
-		for key := range polyMVToDense(derivatives[i]) {
+		for _, key := range sortedDensePolyKeys(polyMVToDense(derivatives[i])) {
 			termExp := decodeMonomial(key)
 			if !expMapDivides(monExp, termExp) {
 				continue
@@ -1328,7 +1354,7 @@ func cofactorBasisFromBasisDerivatives(basis, derivatives []*PolyMV, leadIdx, ma
 	}
 	if leadIdx >= 0 && leadIdx < len(basis) {
 		leadExp := polyMVLeadingExponentMap(basis[leadIdx])
-		for key := range polyMVToDense(derivatives[leadIdx]) {
+		for _, key := range sortedDensePolyKeys(polyMVToDense(derivatives[leadIdx])) {
 			termExp := decodeMonomial(key)
 			if !expMapDivides(leadExp, termExp) {
 				continue
@@ -1552,7 +1578,7 @@ func groupHasNonlinearClearedDerivative(field *DifferentialField, clearDen *Poly
 	return false
 }
 
-func solveRationalPolynomialSystemByGroebner(equations []*PolyMV, unknowns []string, maxSolutions int) []map[string]*big.Rat {
+func solveRationalPolynomialSystemByGroebner(equations []*PolyMV, unknowns []string, maxSolutions int, meter *fieldWorkMeter) []map[string]*big.Rat {
 	// This branch extracts rational coefficient solutions from the exact
 	// Groebner system. Algebraic-constant coefficient branches are tracked
 	// separately because they need field-aware root extraction.
@@ -1570,14 +1596,14 @@ func solveRationalPolynomialSystemByGroebner(equations []*PolyMV, unknowns []str
 		return []map[string]*big.Rat{{}}
 	}
 	order := MonomialOrder{Kind: MonomialOrderLex, Vars: unknowns}
-	gb, err := ReducedGroebnerBasis(cleaned, order)
+	gb, err := reducedGroebnerBasisMetered(cleaned, order, meter)
 	if err != nil || len(gb) == 0 {
 		return nil
 	}
 	return solveRationalGroebnerRecursive(gb, unknowns, map[string]*big.Rat{}, maxSolutions)
 }
 
-func solveAlgebraicPolynomialSystemByGroebner(equations []*PolyMV, unknowns []string, field *DifferentialField, maxSolutions int) []map[string]*PolyMV {
+func solveAlgebraicPolynomialSystemByGroebner(equations []*PolyMV, unknowns []string, field *DifferentialField, maxSolutions int, meter *fieldWorkMeter) []map[string]*PolyMV {
 	if field == nil || !field.HasAlgebraicConstants() || len(equations) == 0 || len(unknowns) == 0 || maxSolutions <= 0 {
 		return nil
 	}
@@ -1604,7 +1630,12 @@ func solveAlgebraicPolynomialSystemByGroebner(equations []*PolyMV, unknowns []st
 		gbInput = append(gbInput, ac.MinimalPoly)
 	}
 
-	gb, err := ReducedGroebnerBasis(gbInput, MonomialOrder{Kind: MonomialOrderLex, Vars: orderVars})
+	gb, err := reducedGroebnerBasisMetered(gbInput, MonomialOrder{Kind: MonomialOrderLex, Vars: orderVars}, meter)
+	if meter.err() != nil {
+		// Out of work: decline. The raw equations below are a fallback for a failed basis, not
+		// for an abandoned one.
+		return nil
+	}
 	if err != nil || len(gb) == 0 {
 		gb = cleaned
 	}
@@ -2492,11 +2523,14 @@ func stringSet(values []string) map[string]bool {
 	return out
 }
 
-func degreeTwoExtacticDarbouxSpecialsMV(field *DifferentialField, clearDen *PolyMV, ordered []string) []*PolyMV {
+// degreeTwoExtacticDarbouxSpecialsMV reads the specials of degree at most 2 in a pair of generators off
+// the factors of the pair's extactic determinant. Its work is charged to meter; once that has tripped
+// the specials found so far are returned (darbouxSearchBudget).
+func degreeTwoExtacticDarbouxSpecialsMV(field *DifferentialField, clearDen *PolyMV, ordered []string, meter *fieldWorkMeter) []*PolyMV {
 	if field == nil || field.DerivOp == nil || clearDen == nil || clearDen.IsZero() || len(ordered) < 2 {
 		return nil
 	}
-	derivation := newClearedDerivation(field, clearDen)
+	derivation := newClearedDerivation(field, clearDen, meter)
 	seen := map[string]bool{}
 	var out []*PolyMV
 	add := func(p *PolyMV) {
@@ -2546,10 +2580,16 @@ func degreeTwoExtacticDarbouxSpecialsMV(field *DifferentialField, clearDen *Poly
 				}
 				row = next
 			}
+			if meter.err() != nil {
+				return out
+			}
 			if matrix == nil {
 				continue
 			}
-			extactic := polyMVMatrixDeterminant(matrix)
+			extactic := polyMVMatrixDeterminant(matrix, meter)
+			if meter.err() != nil {
+				return out
+			}
 			if extactic == nil || extactic.IsZero() {
 				continue
 			}
@@ -2761,7 +2801,9 @@ func monomialBasisTotalDegree(vars []string, maxDegree int) []*PolyMV {
 	return out
 }
 
-func polyMVMatrixDeterminant(matrix [][]*PolyMV) *PolyMV {
+// polyMVMatrixDeterminant returns the determinant of a square matrix, or nil once meter has tripped:
+// every product is charged to it before it is formed.
+func polyMVMatrixDeterminant(matrix [][]*PolyMV, meter *fieldWorkMeter) *PolyMV {
 	n := len(matrix)
 	if n == 0 {
 		return polyOne
@@ -2778,7 +2820,7 @@ func polyMVMatrixDeterminant(matrix [][]*PolyMV) *PolyMV {
 		return matrix[0][0]
 	}
 	if n <= polyMVMatrixDeterminantMaxMemoSize {
-		return polyMVMatrixDeterminantMemoized(matrix)
+		return polyMVMatrixDeterminantMemoized(matrix, meter)
 	}
 	out := polyZero
 	for col := 0; col < n; col++ {
@@ -2796,7 +2838,11 @@ func polyMVMatrixDeterminant(matrix [][]*PolyMV) *PolyMV {
 				minor[r-1] = append(minor[r-1], matrix[r][c])
 			}
 		}
-		term := entry.Mul(polyMVMatrixDeterminant(minor))
+		sub := polyMVMatrixDeterminant(minor, meter)
+		if sub == nil || meter.chargePolyMVProduct(entry, sub) != nil {
+			return nil
+		}
+		term := entry.Mul(sub)
 		if col%2 == 1 {
 			term = term.Neg()
 		}

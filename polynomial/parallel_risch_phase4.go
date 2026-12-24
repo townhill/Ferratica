@@ -1033,6 +1033,51 @@ func parallelRischFieldSolveBudget() int {
 	return parallelRischFieldSolveWorkBudget
 }
 
+// darbouxSearchWorkBudget limits each of the two searches of findSpecialsMV whose cost has no useful
+// bound: the lex Groebner basis of the coefficient system for a special of degree 2
+// (degreeTwoGroebnerDarbouxSpecialsMV) and the extactic determinants
+// (degreeTwoExtacticDarbouxSpecialsMV). The unit is one coefficient operation, weighted by machine
+// words (ratWorkWeight); a search does 0.4 to 5 million a second (Ferratica-vwik0).
+//
+// CLAUDE.md §7 override. Bronstein (Ch.10, p.308) looks for "special polynomials of low total degree"
+// through the coefficients of a candidate and its cofactor and does not say how to solve the system.
+// Buchberger's algorithm terminates only by the ascending chain condition, and for
+// (sqrt(3)*x-2)/sqrt((sqrt(12)-2*sqrt(3))*x^2+exp(sqrt(3)*x)) it took about 400 s. A stopped
+// search leaves out the specials it had not reached. S is "a finite, potentially empty, set" (p.308)
+// and a smaller one only makes the ansatz of ParallelIntegrate smaller, whose "failed" leaves it
+// "unknown whether f has an elementary integral" (p.309). So a stop decides nothing. The limit is for the
+// whole search, so a dear coefficient system also leaves out the cheap ones after it. The correct
+// version is a complete search with a cost bound; until then the budget is a performance guardrail, not
+// mathematics.
+//
+// Calibration on 1057 RUBI rows, 455 of which run a search: the 398 ProductLog rows of batch 26, 145
+// rows of the suites where a first sample saw one, and 539 rows with radicals or powers from the
+// exponential, logarithmic, hyperbolic and inverse suites. The figures above the limit are of searches on
+// an unlimited meter. At this limit no answer or verdict is lost, and three rows that took over 12 s are
+// answered.
+//   - Groebner: the dearest search that found a special the direct tests of findSpecialsMV do not find
+//     spends 43,194 units (5.3.2, i^2+1). Dearer ones find nothing (up to 505,314), a bare generator (up to
+//     8,881,946, 4 s, in 8.9) or u+1 and (u+1)^2 for a generator u (11,582,005, in 6.3), and those tests find
+//     u and u+1 by one exact division each. So stopping them loses nothing.
+//   - Extactic: none found a special the other searches had missed, at up to 2,073,298 units (5 s, in 7.6).
+//
+// The budget is more than twenty times the largest search that contributed anything. Two searches at
+// their limit leave three fifths of parallelRischFieldSolveWorkBudget to the solve, whose largest
+// success spends a tenth.
+const darbouxSearchWorkBudget = 1_000_000
+
+// darbouxSearchBudget is darbouxSearchWorkBudget unless BL_PHASE4_DARBOUX_CAP (a calibration aid, like
+// BL_PHASE4_FIELD_SOLVE_CAP) overrides it. A non-positive override lifts this limit only: the searches still
+// spend the phase-4 budget, so an unlimited search needs BL_PHASE4_FIELD_SOLVE_CAP=0 as well.
+func darbouxSearchBudget() int {
+	if v := os.Getenv("BL_PHASE4_DARBOUX_CAP"); v != "" {
+		if n, err := strconv.Atoi(v); err == nil {
+			return n
+		}
+	}
+	return darbouxSearchWorkBudget
+}
+
 // tryParallelIntegratePhase4Metered is tryParallelIntegratePhase4 with the field-path linear solve
 // charged to meter. The dense solve over Q is not metered.
 func tryParallelIntegratePhase4Metered(f *RationalFunc, field *DifferentialField, meter *fieldWorkMeter) (*RationalFunc, []parallelLogTerm, bool) {
@@ -1112,7 +1157,10 @@ func tryParallelIntegratePhase4Metered(f *RationalFunc, field *DifferentialField
 	// use the explicit list S^irr_{K:F} (Theorem 10.2.2). Otherwise use FindSpecials(hD).
 	S, monomialTower := sirrKF(field)
 	if !monomialTower {
-		S = findSpecialsMV(field, h)
+		S = findSpecialsMV(field, h, meter)
+		if meter.timedOut() {
+			return nil, nil, false
+		}
 	}
 
 	// Step: include factors from h_s (special part of den_D(K)).

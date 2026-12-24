@@ -1,8 +1,11 @@
 package cmd
 
 import (
+	"errors"
 	"fmt"
 	"regexp"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -10,20 +13,55 @@ import (
 
 var evalfPointsFlag string
 var evalfVariableFlag string
+var evalfDigitsFlag int
+var evalfOutputFlag string
+
+// maxEvalfDigits is the largest --digits.
+const maxEvalfDigits = 10000
 
 // evalfJSON is the object `evalf` prints.
 type evalfJSON struct {
-	Input          string          `json:"input"`
-	Values         []evalValueJSON `json:"values"`
-	ElapsedSeconds float64         `json:"elapsed_seconds"`
-	Version        string          `json:"version"`
+	Command string `json:"command"`
+	Input   string `json:"input"`
+	// Status is "ok" when some value was found, or when each failure is that the expression has no value there (a pole,
+	// an infinite number); "unsupported" when no value could be computed; "error" for input that cannot be read, a symbol
+	// without a number included.
+	Status string `json:"status"`
+	// Result is the value in the syntax of the input, when there is one point and all digits of it are certain.
+	Result string `json:"result"`
+	// Values has one entry per point, in order; one entry without --eval-points.
+	Values []evalAnswerJSON `json:"values"`
+	// Error is the reason of a status that is not "ok".
+	Error          string  `json:"error,omitempty"`
+	ElapsedSeconds float64 `json:"elapsed_seconds"`
+	Version        string  `json:"version"`
 }
 
 var evalfCmd = &cobra.Command{
-	Use:   "evalf [expression] --eval-points FILE",
-	Short: "Evaluate an expression numerically at given points",
-	Long: `Evaluate an expression at the points of a JSON file, in 256-bit complex arithmetic, and
-print one JSON object with a value (or an error) per point.
+	Use:   "evalf [expression] [--digits N] [--eval-points FILE]",
+	Short: "Evaluate an expression numerically, to any number of digits",
+	Long: `Evaluate an expression and print one JSON object with a value, or an error, for each point:
+  ferratica evalf "exp(pi*sqrt(163))" --digits 40
+Without --digits, 25 digits are printed.
+
+A value is {"re": ..., "im": ..., "digits": n}. The first n of the printed digits of both parts are
+certain: every error of the evaluation is bounded, and the precision is raised until the digits
+are known. n may be smaller than --digits, and never counts a digit that is not known. It is 0 where
+no bound was found: a value that is too close to 0 at every precision and that 'simplify'
+does not prove to be 0, for instance. A part that is exactly 0 is "0.0".
+A list gives {"list": [value, ...]}, and a matrix a list of lists. {"error": ...} is the reason that
+there is no value: the expression has none at the point (a pole, a division by 0, an infinite
+number), or it could not be computed.
+
+"status" is "ok" when a value was found, or when the expression has none at any point;
+"unsupported" when no value could be computed; "error" for input that cannot be read, or a symbol
+without a number. "error" then has the reason, and for "error" the exit status is 1.
+"result" is the value in the syntax of the input, when there is one and all its digits are certain.
+
+An expression with symbols needs --eval-points, a JSON list of points:
+  [{"x": "1/3", "a": "sqrt(2)"}, {"x": ["0.1", "-2"], "a": 0.5}]
+A coordinate in quotes is the exact number that it writes, a decimal number, a fraction or an expression
+without symbols; ["re", "im"] is a complex one. A number without quotes is the 64-bit number nearest to it.
 
 The expression may be anything 'integrate' prints, sums over roots included:
   ferratica evalf "Σ_{z: z^2 + 1 = 0} z*log(x - z)" --eval-points points.json
@@ -56,32 +94,90 @@ points; the roots of a sum over roots are then isolated once per set of the othe
 			return fmt.Errorf("evalf takes one expression, got %d arguments", len(args))
 		}
 		cmd.SilenceUsage = true
-		if evalfPointsFlag == "" {
-			return fmt.Errorf("--eval-points is required")
+		if !strings.EqualFold(strings.TrimSpace(evalfOutputFlag), "json") {
+			return fmt.Errorf("--output takes json, got %q: evalf prints JSON only", evalfOutputFlag)
 		}
-		points, err := readEvalPoints(evalfPointsFlag)
-		if err != nil {
+		out := evalfJSON{Command: cmd.Name(), Input: args[0], Values: []evalAnswerJSON{}, Version: buildVersion()}
+		started := time.Now()
+		// unreadable prints the object with the status "error" and makes the exit status 1.
+		unreadable := func(err error) error {
+			out.Status, out.Error = "error", err.Error()
+			out.ElapsedSeconds = time.Since(started).Seconds()
+			if err := newStdoutJSONEncoder().Encode(out); err != nil {
+				return err
+			}
 			return err
+		}
+		if evalfDigitsFlag < 1 || evalfDigitsFlag > maxEvalfDigits {
+			return unreadable(fmt.Errorf("--digits takes a number from 1 to %d, got %d", maxEvalfDigits, evalfDigitsFlag))
+		}
+		points := []evalPoint{{}}
+		if evalfPointsFlag != "" {
+			if points, err = readEvalPoints(evalfPointsFlag); err != nil {
+				return unreadable(err)
+			}
 		}
 		beginExprArgs(cmd)
 		text, err := exprArgText(cmd, args[0])
 		if err != nil {
-			return err
+			return unreadable(err)
 		}
-		started := time.Now()
 		expr, variable := stripIntegralPrefix(text)
 		if evalfVariableFlag != "" {
 			variable = evalfVariableFlag
 		}
-		out := evalfJSON{Input: args[0], Version: buildVersion()}
-		out.Values = evalAnswerAt(expr, variable, points)
-		if out.Values == nil {
-			out.Values = []evalValueJSON{}
+		var tally evalTally
+		out.Values, tally = newEvalEntry(expr, variable).evaluateAll(points, evalfDigitsFlag)
+		switch {
+		case tally.found > 0 || tally.declined+tally.unreadable == 0:
+			out.Status = "ok"
+			if len(out.Values) == 1 {
+				out.Result = evalResultText(out.Values[0], evalfDigitsFlag)
+			}
+		case tally.unreadable > 0:
+			reason := tally.unreadableFor
+			if evalfPointsFlag == "" && strings.HasPrefix(reason, "unbound symbol") {
+				reason += ": --eval-points gives the symbols their numbers"
+			}
+			return unreadable(errors.New(reason))
+		default:
+			out.Status, out.Error = "unsupported", tally.declinedFor
 		}
 		out.ElapsedSeconds = time.Since(started).Seconds()
-		enc := newStdoutJSONEncoder()
-		return enc.Encode(out)
+		return newStdoutJSONEncoder().Encode(out)
 	},
+}
+
+// evalResultText is a value in the syntax of expressions, or "" when fewer digits of it than asked for are certain.
+func evalResultText(v evalAnswerJSON, digits int) string {
+	if v.List != nil {
+		entries := make([]string, len(*v.List))
+		for i, entry := range *v.List {
+			if entries[i] = evalResultText(entry, digits); entries[i] == "" {
+				return ""
+			}
+		}
+		return "[" + strings.Join(entries, ", ") + "]"
+	}
+	if v.Error != "" || *v.Digits < digits {
+		return ""
+	}
+	part := func(number string) string {
+		mantissa, exponent, _ := strings.Cut(number, "e")
+		if n, err := strconv.Atoi(exponent); err == nil && n != 0 {
+			return fmt.Sprintf("%s*10^(%d)", mantissa, n)
+		}
+		return mantissa
+	}
+	switch im, negative := strings.CutPrefix(v.Im, "-"); {
+	case v.Im == "0.0":
+		return part(v.Re)
+	case v.Re == "0.0":
+		return part(v.Im) + "*i"
+	case negative:
+		return part(v.Re) + " - " + part(im) + "*i"
+	}
+	return part(v.Re) + " + " + part(v.Im) + "*i"
 }
 
 // integralPrefix is the "∫ f dx = " that the REPL prints before an answer (as 'integrate' did in text mode
@@ -100,7 +196,9 @@ func stripIntegralPrefix(input string) (expr, variable string) {
 }
 
 func init() {
-	evalfCmd.Flags().StringVar(&evalfPointsFlag, "eval-points", "", "JSON file of points (required)")
+	evalfCmd.Flags().IntVar(&evalfDigitsFlag, "digits", evalValueDigits, fmt.Sprintf("How many digits to print, from 1 to %d", maxEvalfDigits))
+	evalfCmd.Flags().StringVar(&evalfPointsFlag, "eval-points", "", "JSON file of points; needed for an expression with symbols")
+	evalfCmd.Flags().StringVar(&evalfOutputFlag, "output", "json", "Output format: json")
 	evalfCmd.Flags().StringVar(&evalfVariableFlag, "variable", "", "The symbol that varies between the points")
 	rootCmd.AddCommand(evalfCmd)
 }

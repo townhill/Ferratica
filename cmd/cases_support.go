@@ -15,9 +15,9 @@ import (
 // casesCommands are the commands of the shell that compute with functions by cases. integrate and
 // evalf do too, and do not come here (they are not algebra commands).
 var casesCommands = map[string]bool{
-	"apart": true, "compile": true, "defint": true, "diff": true, "dsolve": true, "expand": true, "factor": true,
+	"apart": true, "compile": true, "defint": true, "diff": true, "dsolve": true, "expand": true, "factor": true, "fit": true,
 	"gradient": true, "hessian": true, "jacobian": true, "laplace": true, "limit": true, "multint": true,
-	"nintegrate": true, "nsolve": true, "series": true, "simplify": true, "solve": true, "subs": true, "sum": true,
+	"ndsolve": true, "nintegrate": true, "nsolve": true, "series": true, "simplify": true, "solve": true, "subs": true, "sum": true,
 	"trigsimp": true,
 	"call":     true, // judged by the command it calls (casesReplCommands)
 }

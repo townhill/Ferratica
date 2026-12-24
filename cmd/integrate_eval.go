@@ -1,15 +1,19 @@
 package cmd
 
 // `integrate --eval-points FILE` and `--output json`: numeric values of the antiderivative at given
-// points, computed from the answer by the repo's own 256-bit evaluator (polynomial.AnswerEvaluator).
+// points, computed from the answer by the repo's own evaluator (polynomial.DigitsEvaluator).
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"math/big"
 	"os"
+	"runtime"
 	"runtime/debug"
-	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 
 	"ferratica/polynomial"
 )
@@ -51,10 +55,10 @@ type integrateJSON struct {
 	// reported when Semantics is partial_residual; absent otherwise, and when the outcome records none.
 	Residuals []residualJSON `json:"residuals,omitempty"`
 	// Values has one entry per point of --eval-points, in order; absent without that flag.
-	Values         []evalValueJSON `json:"values,omitempty"`
-	Error          string          `json:"error,omitempty"`
-	ElapsedSeconds float64         `json:"elapsed_seconds"`
-	Version        string          `json:"version"`
+	Values         []evalAnswerJSON `json:"values,omitempty"`
+	Error          string           `json:"error,omitempty"`
+	ElapsedSeconds float64          `json:"elapsed_seconds"`
+	Version        string           `json:"version"`
 }
 
 // verificationJSON is the "verification" object: the verdict of the answer's verification record, in
@@ -94,11 +98,23 @@ func (out *integrateJSON) reportOutcome(outcome *polynomial.IntegrationOutcome) 
 	}
 }
 
-// evalValueJSON is a value {"re", "im"} or an {"error"}.
+// evalValueJSON is a value {"re", "im"} or an {"error"}, for the commands that do not count certain digits.
 type evalValueJSON struct {
 	Re    string `json:"re,omitempty"`
 	Im    string `json:"im,omitempty"`
 	Error string `json:"error,omitempty"`
+}
+
+// evalAnswerJSON is a value of evalf or integrate: {"re", "im", "digits"}, {"list": [value, ...]} for a list (a matrix
+// is a list of lists), or {"error"}.
+type evalAnswerJSON struct {
+	Re string `json:"re,omitempty"`
+	Im string `json:"im,omitempty"`
+	// Digits is how many of the printed digits are certain, for both parts; a part "0.0" that is exactly 0 does not
+	// count. 0 says that nothing bounds the error.
+	Digits *int              `json:"digits,omitempty"`
+	List   *[]evalAnswerJSON `json:"list,omitempty"`
+	Error  string            `json:"error,omitempty"`
 }
 
 // outcomeStatus is the "status" of --output json. "non_elementary" is a verdict, so it is taken from
@@ -131,9 +147,16 @@ func integrationStatus(answer string) string {
 	return "antiderivative"
 }
 
+// evalPoint is one point of --eval-points: a number for each symbol, or what is wrong with it.
+type evalPoint struct {
+	at  map[string]polynomial.Coordinate
+	err string
+}
+
 // readEvalPoints reads a JSON list of points. A point is an object from symbol name to a number: a
-// [re, im] pair, a bare real number, or either with its parts written as strings.
-func readEvalPoints(path string) ([]map[string]complex128, error) {
+// [re, im] pair, a bare real number, or either with its parts written as strings. A bare number is the float64
+// nearest to it, a string the exact number that it writes: "0.1", "1/3" or "sqrt(2)*pi".
+func readEvalPoints(path string) ([]evalPoint, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, fmt.Errorf("--eval-points: %w", err)
@@ -142,81 +165,159 @@ func readEvalPoints(path string) ([]map[string]complex128, error) {
 	if err := json.Unmarshal(data, &raw); err != nil {
 		return nil, fmt.Errorf("--eval-points: %s is not a JSON list of points: %w", path, err)
 	}
-	points := make([]map[string]complex128, len(raw))
+	points := make([]evalPoint, len(raw))
 	for i, entry := range raw {
-		points[i] = make(map[string]complex128, len(entry))
+		points[i].at = make(map[string]polynomial.Coordinate, len(entry))
 		for name, value := range entry {
 			z, err := parseEvalNumber(value)
+			if errors.Is(err, polynomial.ErrNotFinite) {
+				points[i].err = fmt.Sprintf("the coordinate %s is not finite", name)
+				continue
+			}
 			if err != nil {
 				return nil, fmt.Errorf("--eval-points: point %d, %q: %w", i, name, err)
 			}
-			points[i][name] = z
+			points[i].at[name] = z
 		}
 	}
 	return points, nil
 }
 
-func parseEvalNumber(value json.RawMessage) (complex128, error) {
-	part := func(raw json.RawMessage) (float64, error) {
-		var f float64
-		if err := json.Unmarshal(raw, &f); err == nil {
-			return f, nil
-		}
-		var s string
-		if err := json.Unmarshal(raw, &s); err != nil {
-			return 0, fmt.Errorf("%s is not a number", string(raw))
-		}
-		return strconv.ParseFloat(strings.TrimSpace(s), 64)
-	}
+func parseEvalNumber(value json.RawMessage) (polynomial.Coordinate, error) {
+	parts := []json.RawMessage{value}
 	var pair []json.RawMessage
 	if err := json.Unmarshal(value, &pair); err == nil {
 		if len(pair) != 2 {
-			return 0, fmt.Errorf("a complex number is a [re, im] pair")
+			return polynomial.Coordinate{}, fmt.Errorf("a complex number is a [re, im] pair")
 		}
-		re, err := part(pair[0])
-		if err != nil {
-			return 0, err
-		}
-		im, err := part(pair[1])
-		if err != nil {
-			return 0, err
-		}
-		return complex(re, im), nil
+		parts = pair
 	}
-	re, err := part(value)
-	return complex(re, 0), err
-}
-
-// evalAnswerAt evaluates the answer at every point. An answer that is not an expression (a verdict, or a
-// text the evaluator cannot read) gives that reason at every point.
-func evalAnswerAt(answer, variable string, points []map[string]complex128) []evalValueJSON {
-	out := make([]evalValueJSON, len(points))
-	fail := func(reason string) []evalValueJSON {
-		for i := range out {
-			out[i] = evalValueJSON{Error: reason}
-		}
-		return out
-	}
-	if integrationStatus(answer) != "antiderivative" {
-		return fail("no antiderivative")
-	}
-	evaluator, err := polynomial.NewAnswerEvaluator(answer, variable)
-	if err != nil {
-		return fail(err.Error())
-	}
-	evaluator.EvaluateSteps()
-	for i, point := range points {
-		v := evaluator.Eval(point)
-		if v.Err != "" {
-			out[i] = evalValueJSON{Error: v.Err}
+	var floats [2]float64
+	texts := [2]string{"0", "0"}
+	written := false
+	for i, part := range parts {
+		if err := json.Unmarshal(part, &floats[i]); err == nil {
+			// the shortest decimal that has this float64 is not the float64 itself
+			texts[i] = new(big.Rat).SetFloat64(floats[i]).RatString()
 			continue
 		}
-		out[i] = evalValueJSON{
-			Re: polynomial.FormatAnswerValue(v.Re, evalValueDigits),
-			Im: polynomial.FormatAnswerValue(v.Im, evalValueDigits),
+		written = true
+		if err := json.Unmarshal(part, &texts[i]); err != nil {
+			return polynomial.Coordinate{}, fmt.Errorf("%s is not a number", string(part))
 		}
 	}
-	return out
+	if !written {
+		return polynomial.FloatCoordinate(complex(floats[0], floats[1]))
+	}
+	return polynomial.ReadCoordinate(texts[0], texts[1])
+}
+
+// evalAnswerAt evaluates the answer at every point, to so many digits. An answer that is not an expression (a verdict,
+// or a text the evaluator cannot read) gives that reason at every point.
+func evalAnswerAt(answer, variable string, points []evalPoint, digits int) []evalAnswerJSON {
+	values, _ := newEvalEntry(answer, variable).evaluateAll(points, digits)
+	return values
+}
+
+// evalEntry is an expression to evaluate, or a list of them.
+type evalEntry struct {
+	evaluator *polynomial.DigitsEvaluator
+	err       error
+	list      []evalEntry
+	isList    bool
+}
+
+func newEvalEntry(expr, variable string) evalEntry {
+	if integrationStatus(expr) != "antiderivative" {
+		return evalEntry{err: errors.New("no antiderivative")}
+	}
+	if strings.HasPrefix(strings.TrimSpace(expr), "[") {
+		if entries, isList := polynomial.ListEntriesString(expr); isList {
+			out := evalEntry{isList: true, list: make([]evalEntry, len(entries))}
+			for i, entry := range entries {
+				out.list[i] = newEvalEntry(entry, variable)
+			}
+			return out
+		}
+	}
+	evaluator, err := polynomial.NewDigitsEvaluator(expr, variable)
+	return evalEntry{evaluator: evaluator, err: err}
+}
+
+// evalTally counts the values of an evaluation by what became of them, with the first reason of each kind of failure.
+type evalTally struct {
+	found, undefined, declined, unreadable int
+	declinedFor, unreadableFor             string
+}
+
+func (e evalEntry) evaluateAll(points []evalPoint, digits int) ([]evalAnswerJSON, evalTally) {
+	out := make([]evalAnswerJSON, len(points))
+	tallies := make([]evalTally, len(points))
+	var next atomic.Int64
+	var wg sync.WaitGroup
+	for range min(runtime.GOMAXPROCS(0), len(points)) {
+		wg.Go(func() {
+			for i := int(next.Add(1)) - 1; i < len(points); i = int(next.Add(1)) - 1 {
+				out[i] = e.evaluate(points[i], digits, &tallies[i])
+			}
+		})
+	}
+	wg.Wait()
+	var tally evalTally
+	for _, t := range tallies {
+		if tally.declined == 0 {
+			tally.declinedFor = t.declinedFor
+		}
+		if tally.unreadable == 0 {
+			tally.unreadableFor = t.unreadableFor
+		}
+		tally.found += t.found
+		tally.undefined += t.undefined
+		tally.declined += t.declined
+		tally.unreadable += t.unreadable
+	}
+	return out, tally
+}
+
+func (e evalEntry) evaluate(point evalPoint, digits int, tally *evalTally) evalAnswerJSON {
+	unreadable := func(reason string) evalAnswerJSON {
+		if tally.unreadable++; tally.unreadable == 1 {
+			tally.unreadableFor = reason
+		}
+		return evalAnswerJSON{Error: reason}
+	}
+	declined := func(reason string) evalAnswerJSON {
+		if tally.declined++; tally.declined == 1 {
+			tally.declinedFor = reason
+		}
+		return evalAnswerJSON{Error: reason}
+	}
+	switch {
+	case e.isList:
+		values := make([]evalAnswerJSON, len(e.list))
+		for i, entry := range e.list {
+			values[i] = entry.evaluate(point, digits, tally)
+		}
+		return evalAnswerJSON{List: &values}
+	case errors.Is(e.err, polynomial.ErrNotAnExpression):
+		return unreadable(e.err.Error())
+	case e.err != nil:
+		return declined(e.err.Error())
+	case point.err != "":
+		return unreadable(point.err)
+	}
+	v := e.evaluator.Eval(point.at, digits)
+	switch v.Kind {
+	case polynomial.ValueUnbound:
+		return unreadable(v.Err)
+	case polynomial.ValueUndefined:
+		tally.undefined++
+		return evalAnswerJSON{Error: v.Err}
+	case polynomial.ValueUnsupported:
+		return declined(v.Err)
+	}
+	tally.found++
+	return evalAnswerJSON{Re: v.Re, Im: v.Im, Digits: &v.Digits}
 }
 
 // releaseVersion is set at link time by release builds (GoReleaser passes

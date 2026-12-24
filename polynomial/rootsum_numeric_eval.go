@@ -190,8 +190,8 @@ func evalRootSumAnswerReal(answer, variable string, binds map[string]float64) (f
 		if !ok || math.IsNaN(v) || math.IsInf(v, 0) {
 			return 0, false
 		}
-		// Plain decimal digits, never exponent notation (Ferratica-ewku2): "%.17g" prints a value
-		// below 1e-4 as 4.97e-05, which the parser reads as 4.97*e - 05 with Euler's e, so the block's
+		// Plain decimal digits, not exponent notation (Ferratica-ewku2): "%.17g" prints a value
+		// below 1e-4 as 4.97e-05, which the parser then read as 4.97*e - 05 with Euler's e, so the block's
 		// value was replaced by about 8.5 at every sample where the sum was small. For
 		// (c*x)^(-1-5/4*n)/(a+b*x^n) that happened at x = 0.032 only, the difference quotient was off by
 		// 1.3% there, and a correct answer was reported as a converged disagreement.

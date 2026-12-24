@@ -10,7 +10,7 @@ import (
 // is correct, while the sibling with 3/4 passed:
 //
 //  1. evalRootSumAnswerReal spliced each block's value into the answer with "%.17g". A value below 1e-4
-//     prints in exponent notation, 4.97e-05, which the parser reads as 4.97*e - 05 with Euler's e.
+//     prints in exponent notation, 4.97e-05, which the parser then read as 4.97*e - 05 with Euler's e.
 //  2. every rendered verifier declined a defining polynomial that mentions the variable, although here
 //     it does so only through the locally constant unit exp((n/4)*(log(x) - log(x*c))).
 

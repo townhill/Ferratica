@@ -33,6 +33,7 @@ package polynomial
 // error of that point only.
 
 import (
+	"errors"
 	"fmt"
 	"math"
 	"math/big"
@@ -68,6 +69,9 @@ type AnswerValue struct {
 	Err    string
 }
 
+// ErrNotAnExpression is wrapped by the error of NewAnswerEvaluator for a text that cannot be read at all.
+var ErrNotAnExpression = errors.New("it does not parse as an expression")
+
 // NewAnswerEvaluator parses a rendered answer. The error is the reason the text is not an evaluable
 // expression (an undecided or non-elementary verdict, an unevaluated integral).
 func NewAnswerEvaluator(answer, variable string) (*AnswerEvaluator, error) {
@@ -86,7 +90,7 @@ func NewAnswerEvaluator(answer, variable string) (*AnswerEvaluator, error) {
 	}
 	expr, errs := parser.Parse(src)
 	if len(errs) > 0 || expr == nil {
-		return nil, fmt.Errorf("answer is not evaluable: it does not parse as an expression")
+		return nil, fmt.Errorf("answer is not evaluable: %w", ErrNotAnExpression)
 	}
 	expr, _ = mapleZetaToHurwitz(expr) // Maple's Zeta(0, s, a) (maple_zeta_spelling.go)
 	ev.expr, ev.template, ev.blocks = expr, template, blocks

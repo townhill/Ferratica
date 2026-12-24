@@ -1678,7 +1678,7 @@ func expandRootSumsNumerically(template string, blocks []numericRootSumBlock, bi
 		}
 		var terms []string
 		for _, z := range roots {
-			// Plain decimal digits, never exponent notation: "6.4e-203" would read as 6.4*e - 203 with
+			// Plain decimal digits, not exponent notation: "6.4e-203" once read as 6.4*e - 203 with
 			// Euler's e. A component below 1e-15 of |z| is rounding noise of a real or imaginary root.
 			re, im := real(z), imag(z)
 			if math.Abs(im) <= 1e-15*cmplx.Abs(z) {

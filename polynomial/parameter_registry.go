@@ -31,6 +31,7 @@ type ParameterRegistry struct {
 	builder  map[string]bool                      // names the builder gave to its own constants
 	values   map[string]dependentLogConstantClass // the values of the dependent-log constants among them
 	logArgs  map[string]*big.Rat                  // r for the constants that stand for Log(r), r rational (Ferratica-qt94p)
+	numbers  map[string]bool                      // the constants that stand for pi or e (Ferratica-k4jxt)
 }
 
 // NewParameterRegistry returns a registry declaring the given names.
@@ -43,7 +44,7 @@ func NewParameterRegistry(names ...string) *ParameterRegistry {
 }
 
 func newParameterRegistrySharing(declared map[string]bool) *ParameterRegistry {
-	return &ParameterRegistry{declared: declared, builder: map[string]bool{}, values: map[string]dependentLogConstantClass{}, logArgs: map[string]*big.Rat{}}
+	return &ParameterRegistry{declared: declared, builder: map[string]bool{}, values: map[string]dependentLogConstantClass{}, logArgs: map[string]*big.Rat{}, numbers: map[string]bool{}}
 }
 
 // IsDeclared reports that name is a declared free parameter and not a builder constant.
@@ -82,7 +83,7 @@ func (r *ParameterRegistry) declaring(e ast.Expr, variable string) *ParameterReg
 			declared[name] = true
 		}
 	}
-	return &ParameterRegistry{declared: declared, builder: r.builder, values: r.values, logArgs: r.logArgs}
+	return &ParameterRegistry{declared: declared, builder: r.builder, values: r.values, logArgs: r.logArgs, numbers: r.numbers}
 }
 
 // noteBuilderConstant records a name the builder gave to one of its constants.
@@ -90,6 +91,60 @@ func (r *ParameterRegistry) noteBuilderConstant(name string) {
 	if r != nil && name != "" {
 		r.builder[name] = true
 	}
+}
+
+// noteTranscendentalNumber records that the builder constant name stands for pi or for e, numbers
+// known to be transcendental (Lindemann).
+func (r *ParameterRegistry) noteTranscendentalNumber(name string) {
+	if r == nil || name == "" || !r.builder[name] {
+		return
+	}
+	if r.numbers == nil {
+		r.numbers = map[string]bool{}
+	}
+	r.numbers[name] = true
+}
+
+// IndeterminatesAtTheirValues reports whether a polynomial statement over the algebraic numbers,
+// computed with the constant symbols names as independent indeterminates, holds at the values the
+// symbols stand for: an identity always does, and so does "this expression is not zero" exactly
+// when the values are algebraically independent (Ferratica-k4jxt).
+//
+// Declared parameters are indeterminates by definition. Of the builder's constants nothing is
+// assumed (see the type's comment: log 6 = log 2 + log 3, exp(1) = e), so at most ONE may occur,
+// and only one whose value is known to be transcendental over the algebraic numbers and the
+// parameters: pi, e, the logarithm of a rational number other than 1 (Lindemann-Weierstrass: e^a
+// is transcendental for algebraic a != 0), or a dependent-log constant of the transcendental
+// class. A nil registry knows nothing and accepts only an empty list.
+func (r *ParameterRegistry) IndeterminatesAtTheirValues(names []string) bool {
+	var builderConstants []string
+	seen := map[string]bool{}
+	for _, name := range names {
+		if seen[name] || r.IsDeclared(name) {
+			continue
+		}
+		seen[name] = true
+		builderConstants = append(builderConstants, name)
+	}
+	switch len(builderConstants) {
+	case 0:
+		return true
+	case 1:
+		c := builderConstants[0]
+		if r == nil || !r.builder[c] {
+			return false
+		}
+		if r.numbers[c] {
+			return true
+		}
+		if class, dependent := r.dependentLogConstantClassOf(c); dependent && class == dependentLogConstantTranscendental {
+			return true
+		}
+		if arg, isLog := r.logOfRationalArg(c); isLog && arg.Sign() != 0 && arg.Cmp(big.NewRat(1, 1)) != 0 {
+			return true
+		}
+	}
+	return false
 }
 
 // noteDependentLogConstant records the class of the values of a dependent-log constant the builder

@@ -1819,6 +1819,13 @@ func integrateExprPipeline(expr, variable string, opts *IntegrateOptions, tracer
 		if transported, ok := decidedVerdictLinearTransportOutcome(expr, variable, opts, outcome); ok {
 			return transported, nil
 		}
+		// u*y^k with y^n = g(x, exp(eta)) and constants that a rescaling of x, of the exponential
+		// and of the radicand removes: the proved verdict of the constant-free image carries over
+		// (exp_radical_constant_rescale_verdict.go, Ferratica-k4jxt). A verdict only, so
+		// after every route that can answer.
+		if rescaled, ok := expRadicalRescaleVerdictOutcome(expr, variable, opts, outcome); ok {
+			return rescaled, nil
+		}
 	}
 	// polylog of a symbolic or non-integer order that no route reduced: a decline, not an error
 	// (integrate_polylog_ladder.go, RUBI batch 26).
@@ -2795,6 +2802,13 @@ func integrateExprBeforeTransport(expr, variable string, opts *IntegrateOptions,
 			// one Phase 4 call ran 451 s after the core proved the obstruction in 0.1 s). It does
 			// not select the polylogarithm fallback above, which is for logarithmic towers.
 			liouvilleObstructed := elementaryObstructed || core.Result.hasProvedHyperexponentialObstruction(core.Field)
+			// So does the proof by constant rescaling (exp_radical_constant_rescale_verdict.go,
+			// Ferratica-k4jxt); its verdict is returned at the end of the pipeline. It is
+			// asked only when the core has no elementary answer: with one, the image is elementary
+			// too and sending it to the core is wasted work (5 s on one request).
+			if !liouvilleObstructed && (core.Result == nil || !core.Result.IsElementary) {
+				liouvilleObstructed = expRadicalRescaleExcludesElementary(expr, variable, opts)
+			}
 			formatted, err := integrateStringAfterCore(expr, variable, opts.Params, opts.AllowSplit, opts.DisplayMode, opts.integrationDeadline(), opts.routeWorkContext(), liouvilleObstructed, heuristicExecutionTracer)
 			if err != nil {
 				return nil, err

@@ -118,6 +118,207 @@ func mixedExponentialMonomial(ext *AlgebraicExtension, D *polynomial.DiffOperato
 	return ok && repeatedOrSpecial.Degree() > 0
 }
 
+// mixedExponentialExtension reports that θ is adjoined as exp(η), with η free of θ and y and
+// Dθ = θ·Dη. It does not certify θ as a monomial: a nonelementary verdict needs that
+// (mixedExponentialMonomial), an answer needs only D(R) = f, which its caller checks exactly.
+//
+// So the constants of k may be any field K of characteristic 0 here: numeric radicals, pi and free
+// parameters. Lemma 2.20 and Prop 2.24 (Bronstein 1990, pp.153–155), the source of the logarithms
+// over θ = 0, do not restrict the constants either (Ferratica-k4jxt). The caller applies
+// this only where θ is not a symbolic power (mixedExponentFreeOfLogarithms).
+func mixedExponentialExtension(ext *AlgebraicExtension, D *polynomial.DiffOperator, field *polynomial.DifferentialField) bool {
+	base := field.GetExtension(ext.BaseVar)
+	dt := D.VarDeriv[ext.BaseVar]
+	if base == nil || base.Type != polynomial.ExtensionExp || base.Operand == nil || dt == nil ||
+		rationalFuncHasVar(base.Operand, ext.BaseVar) || rationalFuncHasVar(base.Operand, ext.ExtVar) {
+		return false
+	}
+	d := D.DerivRationalFunc(base.Operand)
+	return d != nil && dt.Sub(mxVarRF(ext.BaseVar).Mul(d)).Simplify().IsZero()
+}
+
+// mixedExponentFreeOfLogarithms reports that the exponent η of θ = exp(η) depends, directly or
+// through the generators below θ, only on x, on constants, on exponentials and on algebraic
+// generators. θ is then not a symbolic power u^c = exp(c·log u).
+//
+// It is the scope of the constructions over a constant field beyond Q (Ferratica-k4jxt).
+// The mathematics does not need it: Lemma 2.20 and Prop 2.24 hold for any η. The pipeline does.
+// A symbolic power has routes of its own after the core, which print closed forms, and a core
+// that answers first takes their rows: 1/(x*sqrt(a+b*x^n)) came back as
+//
+//	Σ_{z: z^2 - 1/(n^2*a) = 0} z*log(-n*a*z + sqrt(a + exp(log(x)*n)*b))
+//
+// in place of (2/n)*arctan(sqrt(a+b*x^n)/sqrt(-a))/sqrt(-a), and so did 17 more RUBI rows over
+// x^n, (c*x)^n, sin(x)^n and cosh(x)^n. CLAUDE.md §7: over such a tower the constructions stay as
+// they were, with rational constants only. The complete version runs them over K as well, after
+// the power routes have declined (Ferratica-filvg).
+func mixedExponentFreeOfLogarithms(ext *AlgebraicExtension, D *polynomial.DiffOperator, field *polynomial.DifferentialField) bool {
+	base := field.GetExtension(ext.BaseVar)
+	if base == nil || base.Type != polynomial.ExtensionExp || base.Operand == nil {
+		return false
+	}
+	seen := map[string]bool{}
+	var free func(r *polynomial.RationalFunc) bool
+	free = func(r *polynomial.RationalFunc) bool {
+		if r == nil {
+			return false
+		}
+		vars := map[string]bool{}
+		polyMVVariablesInto(r.Num, vars)
+		polyMVVariablesInto(r.Den, vars)
+		for v := range vars {
+			if v == field.BaseVar || seen[v] {
+				continue
+			}
+			seen[v] = true
+			if d, known := D.VarDeriv[v]; !known || d == nil || d.IsZero() {
+				continue // a constant, whatever built it: log(2) is a number
+			}
+			e := field.GetExtension(v)
+			if e == nil {
+				return false
+			}
+			switch e.Type {
+			case polynomial.ExtensionExp:
+				if !free(e.Operand) {
+					return false
+				}
+			case polynomial.ExtensionAlgebraic:
+				if e.MinimalPoly == nil {
+					return false
+				}
+				for _, c := range polyOverFieldCoefficients(e.MinimalPoly) {
+					if c != nil && !free(c) {
+						return false
+					}
+				}
+			default:
+				return false
+			}
+		}
+		return true
+	}
+	return free(base.Operand)
+}
+
+// mixedConstantsAreIndeterminates reports that the constant symbols of the curve, of the derivation
+// and of the given elements take values at which "nonzero as a symbol" means nonzero: declared
+// parameters, algebraic numbers (reduced exactly modulo their minimal polynomials), and at most
+// one other constant, of known transcendental value (ParameterRegistry.IndeterminatesAtTheirValues).
+//
+// The logarithms built over a constant field K divide by elements of K, and the exact check of
+// D(R) = f is an identity in the symbols. It cannot see a relation between two constants: with e
+// and exp(1) carried as independent symbols, (e*x-2)/sqrt((exp(1)-e)*x^2+exp(e*x)) came back
+// "certified" as a root sum over z^2 + 1/(e - exp(1)), which divides by zero
+// (Ferratica-k4jxt, review). A field that fails this test gets the constructions only with
+// rational numbers, as before they ran over K.
+//
+// A symbol counts as a constant by its derivative, not by its place in the tower: exp(1) can be
+// an extension of the field and is still a number.
+func mixedConstantsAreIndeterminates(ext *AlgebraicExtension, D *polynomial.DiffOperator, field *polynomial.DifferentialField,
+	elements ...*polynomial.RationalFunc) bool {
+	vars := map[string]bool{}
+	addVars := func(r *polynomial.RationalFunc) {
+		if r != nil {
+			polyMVVariablesInto(r.Num, vars)
+			polyMVVariablesInto(r.Den, vars)
+		}
+	}
+	for _, e := range elements {
+		addVars(e)
+	}
+	for _, c := range polyOverFieldCoefficients(ext.MinimalPoly) {
+		addVars(c)
+	}
+	for _, d := range D.VarDeriv {
+		addVars(d)
+	}
+	algebraicNumber := map[string]bool{}
+	for _, e := range field.Extensions {
+		if e == nil {
+			return false
+		}
+		addVars(e.Operand)
+		if e.MinimalPoly == nil {
+			continue
+		}
+		for _, c := range polyOverFieldCoefficients(e.MinimalPoly) {
+			addVars(c)
+		}
+		if e.Type == polynomial.ExtensionAlgebraic && (e.Deriv == nil || e.Deriv.IsZero()) {
+			algebraicNumber[e.Var] = true
+		}
+	}
+	if field.ConstField != nil {
+		for _, ac := range field.ConstField.AlgebraicConstants {
+			if ac == nil || ac.Rep == nil || ac.MinimalPoly == nil {
+				return false
+			}
+			algebraicNumber[ac.Rep.Var] = true
+			polyMVVariablesInto(ac.MinimalPoly, vars)
+		}
+	}
+	var constants []string
+	for v := range vars {
+		if v == field.BaseVar || algebraicNumber[v] {
+			continue
+		}
+		if d, known := D.VarDeriv[v]; known && d != nil && !d.IsZero() {
+			continue // a generator of the tower
+		}
+		constants = append(constants, v)
+	}
+	return field.FreeParameters.IndeterminatesAtTheirValues(constants)
+}
+
+// mixedConstantInField returns c in a form free of nonconstant variables, or ok = false when c is
+// not visibly a constant of k that the constructions may divide by. A rational number always is.
+// Any other constant is one only over an exponential that is not a symbolic power
+// (mixedExponentFreeOfLogarithms), and only when the constants of the field and of c are
+// independent at their values (mixedConstantsAreIndeterminates). With algebraic constants the ratio of two
+// proportional elements can keep x until it is reduced modulo their minimal polynomials, so the
+// canonical form is tried too.
+func mixedConstantInField(c *polynomial.RationalFunc, ext *AlgebraicExtension, D *polynomial.DiffOperator,
+	field *polynomial.DifferentialField) (*polynomial.RationalFunc, bool) {
+	isConstant := func(r *polynomial.RationalFunc) bool {
+		vars := map[string]bool{}
+		polyMVVariablesInto(r.Num, vars)
+		polyMVVariablesInto(r.Den, vars)
+		for v := range vars {
+			if D.ConstantVars != nil && D.ConstantVars[v] {
+				continue
+			}
+			if d, ok := D.VarDeriv[v]; !ok || d == nil || !d.IsZero() {
+				return false
+			}
+		}
+		return true
+	}
+	if c == nil {
+		return nil, false
+	}
+	if polynomial.IsConstantRational(c) {
+		return c, true
+	}
+	if !mixedExponentFreeOfLogarithms(ext, D, field) {
+		return nil, false
+	}
+	n := c
+	if field.HasAlgebraicConstants() {
+		var err error
+		if n, err = kNormalize(c, field); err != nil || n == nil {
+			return nil, false
+		}
+		if polynomial.IsConstantRational(n) {
+			return n, true
+		}
+	}
+	if !isConstant(n) || !mixedConstantsAreIndeterminates(ext, D, field, n) {
+		return nil, false
+	}
+	return n, true
+}
+
 // mixedExponentialCaseOutcome runs the exponential mixed case of Bronstein 1990, Part 2, for an
 // algebraic curve over k(θ), θ = exp(η). Two direct routes come first: the special-fibre
 // construction, which supplies a verified logarithm, and the resultant criterion at the normal
@@ -129,7 +330,13 @@ func mixedExponentialMonomial(ext *AlgebraicExtension, D *polynomial.DiffOperato
 // (mixedExponentialGeneralCurve, Ferratica-6nbz4).
 func mixedExponentialCaseOutcome(f *AlgebraicFunction, basis *IntegralBasis, D *polynomial.DiffOperator,
 	field *polynomial.DifferentialField, tracer polynomial.Tracer) (*IntegrationResult, bool) {
-	if f == nil || f.Rep == nil || basis == nil || !mixedExponentialMonomial(f.Extension, D, field) {
+	if f == nil || f.Rep == nil || f.Extension == nil || basis == nil || D == nil || field == nil {
+		return nil, false
+	}
+	monomial := mixedExponentialMonomial(f.Extension, D, field)
+	if !monomial && (!mixedExponentFreeOfLogarithms(f.Extension, D, field) ||
+		!mixedExponentialExtension(f.Extension, D, field) ||
+		!mixedConstantsAreIndeterminates(f.Extension, D, field, polyOverFieldCoefficients(f.Rep)...)) {
 		return nil, false
 	}
 	if res, ok := mixedZeroFibreLog(f, basis, D, field); ok {
@@ -141,6 +348,9 @@ func mixedExponentialCaseOutcome(f *AlgebraicFunction, basis *IntegralBasis, D *
 	}
 	if res, ok := mixedNormalFibreLog(f, basis, D, field); ok {
 		return res, true
+	}
+	if !monomial {
+		return nil, false
 	}
 	if !isRadicalMinimalPoly(f.Extension) {
 		return mixedExponentialGeneralCurve(f, basis, D, field, tracer)
@@ -294,7 +504,7 @@ func mixedZeroFibreLog(f *AlgebraicFunction, basis *IntegralBasis, D *polynomial
 			return nil, false
 		}
 	}
-	if field.HasAlgebraicConstants() {
+	if field.HasAlgebraicConstants() && !mixedExponentFreeOfLogarithms(ext, D, field) {
 		return nil, false
 	}
 	gPoly, ok := rationalFuncAsPolyInVar(g, ext.BaseVar, ext.ExtVar)
@@ -340,7 +550,8 @@ func mixedZeroFibreLog(f *AlgebraicFunction, basis *IntegralBasis, D *polynomial
 		return nil, false
 	}
 	c := a.Mul(g).Mul(g.Sub(g0)).Div(num).Simplify()
-	if c.IsZero() || !polynomial.IsConstantRational(c) || !squarefreeInMainVar(gPoly) {
+	c, ok = mixedConstantInField(c, ext, D, field)
+	if !ok || c.IsZero() || !squarefreeInMainVar(gPoly) {
 		return nil, false
 	}
 	y := polynomial.NewPolyOverFieldMonomial(ext.ExtVar, polynomial.NewRationalOne(), 1)
@@ -362,7 +573,8 @@ func mixedZeroFibreLog(f *AlgebraicFunction, basis *IntegralBasis, D *polynomial
 func mixedNormalFibreLog(f *AlgebraicFunction, basis *IntegralBasis, D *polynomial.DiffOperator, field *polynomial.DifferentialField) (*IntegrationResult, bool) {
 	ext := f.Extension
 	n, g, ok := simpleRadicalRadicand(ext)
-	if !ok || n < 2 || f.Rep == nil || f.Rep.Degree() < 1 || f.Rep.Degree() >= n || field.HasAlgebraicConstants() {
+	if !ok || n < 2 || f.Rep == nil || f.Rep.Degree() < 1 || f.Rep.Degree() >= n ||
+		(field.HasAlgebraicConstants() && !mixedExponentFreeOfLogarithms(ext, D, field)) {
 		return nil, false
 	}
 	coeff := coeffsFromPoly(f.Rep, n)
@@ -564,7 +776,8 @@ func mixedFibreTerms(ext *AlgebraicExtension, D *polynomial.DiffOperator, field 
 		e := gcdInt(n, k)
 		m, h := n/e, (n-k)/e
 		q := powRationalFunc(d, m).Div(powRationalFunc(g0, h)).Simplify()
-		if !polynomial.IsConstantRational(q) || q.IsZero() {
+		q, ok := mixedConstantInField(q, ext, D, field)
+		if !ok || q.IsZero() {
 			return nil, false
 		}
 		if n == 2 {

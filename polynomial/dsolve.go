@@ -2,6 +2,7 @@ package polynomial
 
 import (
 	"ferratica/ast"
+	"errors"
 	"fmt"
 	"math/big"
 	"strings"
@@ -52,8 +53,6 @@ func dsolveReservedConstantIn(expr ast.Expr) (string, bool) {
 }
 
 type dsolveContext struct {
-	Raw      string
-	Prepared string
 	DepName  string
 	Variable string
 	Residual ast.Expr
@@ -65,8 +64,11 @@ func dsolveInternal(odeExpr, depVarRaw, variable string, classifyOnly bool) (str
 	if err != nil {
 		return "", "", err
 	}
-	prepared := dsolvePreprocessPrimeNotation(odeExpr, depName, variable)
-	residual, err := parseODEEquationToResidualAST(prepared, variable)
+	residual, err := dsolveReadEquation(odeExpr, []string{depName}, variable)
+	var elsewhere dsolveElsewhereError
+	if errors.As(err, &elsewhere) {
+		return dsolveUnsupportedReport(elsewhere.Error()), "", nil
+	}
 	if err != nil {
 		return "", "", err
 	}
@@ -79,8 +81,6 @@ func dsolveInternal(odeExpr, depVarRaw, variable string, classifyOnly bool) (str
 		}
 	}
 	ctx := dsolveContext{
-		Raw:      odeExpr,
-		Prepared: prepared,
 		DepName:  depName,
 		Variable: variable,
 		Residual: residual,
@@ -93,14 +93,17 @@ func dsolveInternal(odeExpr, depVarRaw, variable string, classifyOnly bool) (str
 		return out, out, nil
 	}
 
-	classification := formatBlumFields(
+	return dsolveUnsupportedReport("no implemented symbolic ODE family matched this equation"), "", nil
+}
+
+func dsolveUnsupportedReport(reason string) string {
+	return formatBlumFields(
 		"type = unsupported",
 		"order = unknown",
 		"linear = unknown",
 		"solution = unsupported",
-		"reason = no implemented symbolic ODE family matched this equation",
+		"reason = "+reason,
 	)
-	return classification, "", nil
 }
 
 func dsolveTryLinear(ctx dsolveContext, classifyOnly bool) (string, bool) {
@@ -2101,6 +2104,59 @@ func dsolveParseRat(raw string) (*big.Rat, bool) {
 	return evalNumericRat(parsed)
 }
 
+// dsolveReadEquation reads an equation in the unknown functions names of the variable t, as its
+// residual, left side minus right side. y, y(t), y', y'(t), diff(y, t) and diff(y(t), t) are the
+// notations; every caller that solves reads its equations here.
+//
+// A function that is still evaluated at anything other than t, as y(0) or y(t - 1) is, gives a
+// dsolveElsewhereError. The solvers look for y and its derivatives at t only, so such a term
+// would pass for a known coefficient or forcing term.
+func dsolveReadEquation(equation string, names []string, variable string) (ast.Expr, error) {
+	for _, name := range names {
+		equation = dsolvePreprocessPrimeNotation(equation, name, variable)
+	}
+	residual, err := parseODEEquationToResidualAST(equation, variable)
+	if err != nil {
+		return nil, err
+	}
+	for _, name := range names {
+		var found *ast.CallExpr
+		holdsCall(residual, func(c *ast.CallExpr) bool {
+			if c.Callee == nil || strings.TrimSpace(c.Callee.Name) != name || isDependentAtom(c, name, variable) {
+				return false
+			}
+			found = c
+			return true
+		})
+		if found != nil {
+			return nil, dsolveElsewhereError{name: name, variable: variable, args: found.Args}
+		}
+	}
+	return residual, nil
+}
+
+// dsolveElsewhereError declines an equation with the unknown function at another argument than its
+// variable. The equation was read, so this is not an input error.
+type dsolveElsewhereError struct {
+	name, variable string
+	args           []ast.Expr
+}
+
+func (e dsolveElsewhereError) Error() string {
+	out := fmt.Sprintf("%s is evaluated at something other than %s", e.name, e.variable)
+	if len(e.args) == 0 {
+		return out
+	}
+	args := make([]string, len(e.args))
+	for i, a := range e.args {
+		args[i] = ast.Format(a)
+	}
+	return out + ": at " + strings.Join(args, ", ") + " (for a product, write the *)"
+}
+
+// dsolvePreprocessPrimeNotation writes y' and y'(t) as diff(y(t), t), and higher derivatives with
+// their order. The argument belongs to the derivative: left behind, "(t)" would be read as a factor
+// t. Any other argument is kept, y'(0) as diff(y(0), t), for dsolveReadEquation to decline.
 func dsolvePreprocessPrimeNotation(raw, depName, variable string) string {
 	var out strings.Builder
 	for i := 0; i < len(raw); {
@@ -2111,20 +2167,48 @@ func dsolvePreprocessPrimeNotation(raw, depName, variable string) string {
 				count++
 				j++
 			}
-			if count > 0 {
-				if count == 1 {
-					out.WriteString("diff(" + depName + "(" + variable + "), " + variable + ")")
-				} else {
-					out.WriteString(fmt.Sprintf("diff(%s(%s), %s, %d)", depName, variable, variable, count))
+			at := variable
+			if inner, end, ok := dsolveArgumentAt(raw, j); ok {
+				j = end
+				if strings.TrimSpace(inner) != variable {
+					at = dsolvePreprocessPrimeNotation(inner, depName, variable)
 				}
-				i = j
-				continue
 			}
+			if count == 1 {
+				out.WriteString("diff(" + depName + "(" + at + "), " + variable + ")")
+			} else {
+				out.WriteString(fmt.Sprintf("diff(%s(%s), %s, %d)", depName, at, variable, count))
+			}
+			i = j
+			continue
 		}
 		out.WriteByte(raw[i])
 		i++
 	}
 	return out.String()
+}
+
+// dsolveArgumentAt is the text inside the parentheses that open at s[i], after white space, and the
+// index after them. A space before them changes nothing, as in y (t), which the parser reads as a call.
+func dsolveArgumentAt(s string, i int) (inner string, end int, ok bool) {
+	for i < len(s) && strings.IndexByte(" \t\r\n", s[i]) >= 0 {
+		i++
+	}
+	if i == len(s) || s[i] != '(' {
+		return "", 0, false
+	}
+	depth := 0
+	for j := i; j < len(s); j++ {
+		switch s[j] {
+		case '(':
+			depth++
+		case ')':
+			if depth--; depth == 0 {
+				return s[i+1 : j], j + 1, true
+			}
+		}
+	}
+	return "", 0, false
 }
 
 func dsolveBoundaryBefore(s string, i int) bool {

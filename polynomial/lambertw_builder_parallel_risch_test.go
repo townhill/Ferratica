@@ -75,7 +75,7 @@ func TestParallelRischPhase4_BronsteinExample1034LambertW(t *testing.T) {
 	}
 
 	h := denDK(builder.Field)
-	specials := findSpecialsMV(builder.Field, h)
+	specials := findSpecialsMV(builder.Field, h, nil)
 	foundW := false
 	for _, s := range specials {
 		if s != nil && strings.HasPrefix(s.String(), "w") {
