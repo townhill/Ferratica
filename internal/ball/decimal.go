@@ -157,5 +157,8 @@ func (a Real) Nearest() (n *big.Int, holds bool) {
 	return n, Ctx{Prec: a.mid.Prec() + 64}.sub(a, BigInt(n)).HasZero()
 }
 
+// BigFloat is a number known exactly.
+func BigFloat(x *big.Float) Real { return Real{mid: x} }
+
 // Fail ends an evaluation as the functions of this package do; Catch returns the reason.
 func Fail(kind Kind, reason string) { stop(kind, reason) }

@@ -71,6 +71,8 @@ func cdAtan(a cdual) cdual { return cdual{cmplx.Atan(a.v), a.d / (1 + a.v*a.v)} 
 // Hyperbolic functions, so rendered answers over an exp monomial can be verified directly.
 func cdSinh(a cdual) cdual { return cdual{cmplx.Sinh(a.v), cmplx.Cosh(a.v) * a.d} }
 func cdCosh(a cdual) cdual { return cdual{cmplx.Cosh(a.v), cmplx.Sinh(a.v) * a.d} }
+func cdSin(a cdual) cdual  { return cdual{cmplx.Sin(a.v), cmplx.Cos(a.v) * a.d} }
+func cdCos(a cdual) cdual  { return cdual{cmplx.Cos(a.v), -cmplx.Sin(a.v) * a.d} }
 func cdTanh(a cdual) cdual {
 	c := cmplx.Cosh(a.v)
 	return cdual{cmplx.Tanh(a.v), a.d / (c * c)}
@@ -462,6 +464,12 @@ func (env *dualEnv) eval(e ast.Expr) (cdual, error) {
 			return cdDiv(cdConst(1), cdSinh(a)), nil
 		case "coth":
 			return cdDiv(cdCosh(a), cdSinh(a)), nil
+		case "sin":
+			return cdSin(a), nil
+		case "cos":
+			return cdCos(a), nil
+		case "tan":
+			return cdDiv(cdSin(a), cdCos(a)), nil
 		case "asin", "arcsin":
 			return cdAsin(a), nil
 		}

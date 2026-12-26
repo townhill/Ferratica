@@ -131,8 +131,8 @@ func TestInverseLaplaceString_DeltaShift(t *testing.T) {
 	if err != nil {
 		t.Fatalf("InverseLaplaceString shifted delta returned error: %v", err)
 	}
-	if got != "delta(t - 3)" {
-		t.Fatalf("InverseLaplaceString(exp(-3*s)) = %q, want %q", got, "delta(t - 3)")
+	if got != "dirac(t - 3)" {
+		t.Fatalf("InverseLaplaceString(exp(-3*s)) = %q, want %q", got, "dirac(t - 3)")
 	}
 }
 
@@ -141,7 +141,7 @@ func TestInverseLaplaceString_ShiftedDistributionAndRegularPart(t *testing.T) {
 	if err != nil {
 		t.Fatalf("InverseLaplaceString shifted mixed term returned error: %v", err)
 	}
-	for _, want := range []string{"delta(t - 3)", "u(t - 3)", "exp(-2*(t-3))"} {
+	for _, want := range []string{"dirac(t - 3)", "u(t - 3)", "exp(-2*(t-3))"} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("expected shifted mixed inverse Laplace transform to contain %q, got %q", want, got)
 		}
@@ -291,12 +291,12 @@ func TestInverseLaplaceString_TranscendentalIsNotRational(t *testing.T) {
 	}
 	// The rational and shifted cases still work.
 	for expr, want := range map[string]string{
-		"exp(-s)":           "delta(t - 1)",
+		"exp(-s)":           "dirac(t - 1)",
 		"exp(-2*s)/s":       "u(t-2)",
 		"exp(-3*s)/(s^2+1)": "u(t-3)*sin(t-3)",
-		"s^2":               "diff(delta(t), t, 2)",
+		"s^2":               "diff(dirac(t), t, 2)",
 		"(s+1)/(s^2+2*s+5)": "exp((-1)*t)*cos(2*t)",
-		"s*exp(-s)":         "diff(delta(t - 1), t, 1)",
+		"s*exp(-s)":         "diff(dirac(t - 1), t, 1)",
 	} {
 		if got, err := InverseLaplaceString(expr, "s", "t"); err != nil || got != want {
 			t.Errorf("inverse_laplace(%s) = %q, %v; want %q", expr, got, err, want)

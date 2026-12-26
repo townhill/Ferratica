@@ -272,15 +272,28 @@ func rewriteSimpleComplexLiterals(expr ast.Expr) ast.Expr {
 	}
 }
 
+// derivativeIsNumber reports that the derivative expr is the number value: as a literal, or as a rational function
+// over Q with every call and every radical an indeterminate (exactRationalReader). The string simplifier may not
+// decide it: that reads sqrt(x^2) as x, so D exp(sqrt(x^2)-x) came out as 0 and D exp(sqrt(x^2)) as exp(sqrt(x^2)),
+// each right on half the plane only (Corless-Jeffrey, The Unwinding Number, §5.2; Ferratica-ouwe9). A 0 or 1
+// that is missed stays in the derivative as a factor.
+func derivativeIsNumber(expr ast.Expr, value int64) bool {
+	want := big.NewRat(value, 1)
+	if q, ok := extractSimpleRationalLiteral(rewriteNeutralElements(expr)); ok && q != nil {
+		return q.Cmp(want) == 0
+	}
+	return (&exactRationalReader{atoms: true}).isZero(ast.NewSub(cloneExprAST(expr), ast.NewNumberLiteral(want)))
+}
+
 func isZeroDerivativeExpr(expr ast.Expr) bool {
-	return expr == nil || realExprCanonicalString(expr) == "0"
+	return expr == nil || derivativeIsNumber(expr, 0)
 }
 
 func multiplyByDerivative(factor ast.Expr, deriv ast.Expr) ast.Expr {
 	if isZeroDerivativeExpr(deriv) {
 		return zeroExprAST()
 	}
-	if realExprCanonicalString(deriv) == "1" {
+	if derivativeIsNumber(deriv, 1) {
 		return factor
 	}
 	return ast.NewMul(factor, deriv)
@@ -354,7 +367,10 @@ func complexDerivativeAST(expr ast.Expr, variable string) (ast.Expr, error) {
 			if isZeroDerivativeExpr(baseDeriv) {
 				return zeroExprAST(), nil
 			}
-			newExp := ast.NewSub(cloneExprAST(n.Right), oneExprAST())
+			var newExp ast.Expr = ast.NewSub(cloneExprAST(n.Right), oneExprAST())
+			if q, ok := extractSimpleRationalLiteral(n.Right); ok && q != nil {
+				newExp = ast.NewNumberLiteral(q.Sub(q, big.NewRat(1, 1)))
+			}
 			factor := ast.NewMul(cloneExprAST(n.Right), ast.NewPower(cloneExprAST(n.Left), newExp))
 			return multiplyByDerivative(factor, baseDeriv), nil
 		default:

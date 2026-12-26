@@ -590,6 +590,20 @@ type linearProgrammingTwoPhaseModel struct {
 	PhaseII    []*big.Rat
 	Basis      []int
 	Artificial map[int]bool
+	// Turned marks the conditions multiplied by -1 to make their right-hand side nonnegative.
+	Turned []bool
+}
+
+// turnBackPrices makes the shadow prices of res those of the conditions as they were given. With
+// row i of A*x = b multiplied by -1, w_i*b_i is unchanged only if w_i changes sign too, so the
+// price of the given condition is minus the price of the turned one.
+func (model *linearProgrammingTwoPhaseModel) turnBackPrices(res *linearProgrammingLPResult) *linearProgrammingLPResult {
+	for i, turned := range model.Turned {
+		if turned {
+			res.ShadowPrices[i] = new(big.Rat).Neg(res.ShadowPrices[i])
+		}
+	}
+	return res
 }
 
 func linearProgrammingSolveTwoPhase(model *linearProgrammingTwoPhaseModel, maxIter int) (*linearProgrammingLPResult, error) {
@@ -603,12 +617,12 @@ func linearProgrammingSolveTwoPhase(model *linearProgrammingTwoPhaseModel, maxIt
 	}
 	if phaseI.Status != "optimal" {
 		phaseI.PhaseI = cloneRatLP(phaseI.Objective)
-		return phaseI, nil
+		return model.turnBackPrices(phaseI), nil
 	}
 	if phaseI.Objective.Sign() != 0 {
 		phaseI.Status = "infeasible"
 		phaseI.PhaseI = cloneRatLP(phaseI.Objective)
-		return phaseI, nil
+		return model.turnBackPrices(phaseI), nil
 	}
 	basis := append([]int(nil), phaseI.Basis...)
 	if err := linearProgrammingPivotArtificialBasics(model.A, model.B, basis, model.Artificial); err != nil {
@@ -624,7 +638,7 @@ func linearProgrammingSolveTwoPhase(model *linearProgrammingTwoPhaseModel, maxIt
 	}
 	phaseII.Iterations += phaseI.Iterations
 	phaseII.PhaseI = cloneRatLP(phaseI.Objective)
-	return phaseII, nil
+	return model.turnBackPrices(phaseII), nil
 }
 
 func linearProgrammingPivotArtificialBasics(A [][]*big.Rat, b []*big.Rat, basis []int, artificial map[int]bool) error {
@@ -674,7 +688,18 @@ func linearProgrammingRunSimplex(A [][]*big.Rat, b, c []*big.Rat, basis []int, a
 	}
 	basis = append([]int(nil), basis...)
 	nCols := len(c)
+	// The rule of the largest coefficient can return to a basis, at a vertex where more constraints
+	// meet than are needed, and would then go round for ever. From the first basis that comes back the entering
+	// variable is the one with the smallest index: with the leaving rule below that is Bland's rule, which
+	// never cycles. A run without a repeated basis is not touched.
+	seen := map[string]bool{}
+	smallestIndex := false
 	for iter := 0; iter <= maxIter; iter++ {
+		if !smallestIndex {
+			key := linearProgrammingBasisKey(basis)
+			smallestIndex = seen[key]
+			seen[key] = true
+		}
 		diag, err := linearProgrammingBasisDiagnostics(A, b, c, basis)
 		if err != nil {
 			return nil, err
@@ -684,7 +709,7 @@ func linearProgrammingRunSimplex(A [][]*big.Rat, b, c []*big.Rat, basis []int, a
 			if containsIntLP(basis, j) || (allowedEntering != nil && !allowedEntering[j]) {
 				continue
 			}
-			if diag.ReducedCosts[j].Sign() < 0 && (entering < 0 || diag.ReducedCosts[j].Cmp(diag.ReducedCosts[entering]) < 0) {
+			if diag.ReducedCosts[j].Sign() < 0 && (entering < 0 || !smallestIndex && diag.ReducedCosts[j].Cmp(diag.ReducedCosts[entering]) < 0) {
 				entering = j
 			}
 		}
@@ -733,6 +758,13 @@ func linearProgrammingRunSimplex(A [][]*big.Rat, b, c []*big.Rat, basis []int, a
 		basis[leaveRow] = entering
 	}
 	return nil, fmt.Errorf("simplex iteration limit exceeded (%d)", maxIter)
+}
+
+// linearProgrammingBasisKey names a basis, whatever the order of its columns.
+func linearProgrammingBasisKey(basis []int) string {
+	sorted := append([]int(nil), basis...)
+	sort.Ints(sorted)
+	return fmt.Sprint(sorted)
 }
 
 func linearProgrammingBasisDiagnostics(A [][]*big.Rat, b, c []*big.Rat, basis []int) (*linearProgrammingBasisState, error) {
@@ -838,8 +870,10 @@ func linearProgrammingBuildTwoPhaseCanonical(A [][]*big.Rat, b, c []*big.Rat, se
 	rows := cloneRatMatrixLP(A)
 	rhs := cloneRatVectorLP(b)
 	s := append([]string(nil), senses...)
+	turned := make([]bool, m)
 	for i := range rows {
 		if rhs[i].Sign() < 0 {
+			turned[i] = true
 			for j := range rows[i] {
 				rows[i][j].Neg(rows[i][j])
 			}
@@ -898,7 +932,7 @@ func linearProgrammingBuildTwoPhaseCanonical(A [][]*big.Rat, b, c []*big.Rat, se
 			next++
 		}
 	}
-	return &linearProgrammingTwoPhaseModel{A: eqA, B: rhs, PhaseI: phaseI, PhaseII: phaseII, Basis: basis, Artificial: artificial}, nil
+	return &linearProgrammingTwoPhaseModel{A: eqA, B: rhs, PhaseI: phaseI, PhaseII: phaseII, Basis: basis, Artificial: artificial, Turned: turned}, nil
 }
 
 func linearProgrammingFormatLPResult(method string, res *linearProgrammingLPResult, originalVars int, artificial map[int]bool) string {

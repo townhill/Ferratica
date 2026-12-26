@@ -17,10 +17,15 @@ import (
 // algebra_cli.go; the arithmetic is polynomial/exact_linalg.go, exact_eigen.go and
 // solve_system.go.
 
-const matrixCommonHelp = `The matrix is given as rows, "[[a,b],[c,d]]", as for det and eigenvalues. Its entries are rational
-numbers or rational functions of symbols with rational coefficients, and the arithmetic is exact:
-a result is never rounded, and JSON carries every entry as a string in the input syntax. An entry
-with a radical, a function or the imaginary unit is declined with status "unsupported".
+const matrixCommonHelp = `The matrix is given as rows, "[[a,b],[c,d]]", as for det and eigenvalues, or as an expression whose
+value is a matrix (see simplify): "2*[[1,2],[3,4]]", "transpose([[1,2],[3,4]])". The arithmetic is
+exact: a result is never rounded, and JSON carries every entry as a string in the input syntax.
+
+The entries are numbers, rational functions of symbols, and expressions with functions, roots and the
+imaginary unit i: sin(t), exp(2*t), sqrt(a^2+b^2), sqrt(2). For functions, sin(u)^2 + cos(u)^2 = 1,
+the addition formulas, the powers of exp and the definition of a root are used to find what is 0. What
+is divided by must be shown not to be 0 for all values of the symbols, by its value at a point; where
+neither can be shown, as for log(4) - 2*log(2), the matrix is declined with status "unsupported".
 
 Symbols are parameters that may take any complex value. A result that divides by an expression
 in them holds only where that expression is nonzero, and says so: "conditions" lists what must
@@ -105,20 +110,21 @@ func affineText(particular []string, basis [][]string, constants []string) strin
 	return text
 }
 
-func init() {
-	matrixCommand := func(use, short, long string, op func(matrix string, cmd *cobra.Command, out *algebraJSON) error) *cobra.Command {
-		c := newAlgebraCommand(use, short, long+"\n\n"+matrixCommonHelp, 0, 0,
-			func(cmd *cobra.Command, args []string, out *algebraJSON) error {
-				matrix, err := matrixFlag(cmd, out)
-				if err != nil {
-					return err
-				}
-				return exactErr(op(matrix, cmd, out))
-			})
-		c.Flags().String("matrix", "", `The matrix, as rows: "[[a,b],[c,d]]"`)
-		return c
-	}
+// matrixCommand registers a subcommand that takes a matrix in --matrix and nothing else.
+func matrixCommand(use, short, long string, op func(matrix string, cmd *cobra.Command, out *algebraJSON) error) *cobra.Command {
+	c := newAlgebraCommand(use, short, long+"\n\n"+matrixCommonHelp, 0, 0,
+		func(cmd *cobra.Command, args []string, out *algebraJSON) error {
+			matrix, err := matrixFlag(cmd, out)
+			if err != nil {
+				return err
+			}
+			return exactErr(op(matrix, cmd, out))
+		})
+	c.Flags().String("matrix", "", `The matrix, as rows: "[[a,b],[c,d]]"`)
+	return c
+}
 
+func init() {
 	matrixCommand("inverse --matrix MATRIX", "Exact inverse of a square matrix",
 		`"matrix" holds the inverse and "determinant" the determinant of the given matrix.
   ferratica inverse --matrix "[[1,2],[3,4]]"
@@ -262,7 +268,11 @@ and each basis vector against matrix * v = 0. With symbols, the case and the for
 the conditions listed.`,
 		func(matrix string, cmd *cobra.Command, out *algebraJSON) error {
 			rhs, _ := cmd.Flags().GetString("rhs")
-			out.Input = map[string]string{"matrix": matrix, "rhs": rhs}
+			given := matrix
+			if len(out.listsCalculated) > 0 {
+				given, _ = cmd.Flags().GetString("matrix")
+			}
+			out.Input = map[string]string{"matrix": given, "rhs": rhs}
 			if strings.TrimSpace(rhs) == "" {
 				return badInput(`--rhs is required: the right-hand side, such as "[3,1]"`)
 			}
@@ -270,6 +280,11 @@ the conditions listed.`,
 			if err != nil {
 				return errAlgebraInput{err}
 			}
+			calculated, err := calculateLists([]string{rhs}, out)
+			if err != nil {
+				return err
+			}
+			rhs = calculated[0]
 			res, err := polynomial.LinearSolveExact(matrix, rhs)
 			if err != nil {
 				return err

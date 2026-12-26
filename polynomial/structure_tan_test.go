@@ -67,6 +67,36 @@ func TestArctanDependencyDuplicate(t *testing.T) {
 	}
 }
 
+// TestArctanOfAMultipleIsIndependent: arctan(2*x) is a monomial over Q(x, arctan(x)), and
+// arctan(-x) = -arctan(x) and arctan(2*x/(1-x^2)) = 2*arctan(x) + constant are not.
+func TestArctanOfAMultipleIsIndependent(t *testing.T) {
+	field := NewDifferentialField("x")
+	x := NewRationalFunc(NewPolyVar("x"), polyOne)
+	if err := field.AddArctanExtension(x, "a1"); err != nil {
+		t.Fatalf("Failed to add arctan(x): %v", err)
+	}
+	two := NewRationalConst(big.NewRat(2, 1))
+	for _, tc := range []struct {
+		name      string
+		operand   *RationalFunc
+		dependent bool
+	}{
+		{"2*x", x.Mul(two), false},
+		{"-3*x", x.Mul(NewRationalConst(big.NewRat(-3, 1))), false},
+		{"x/2", x.Div(two), false},
+		{"-x", x.Neg(), true},
+		{"2*x/(1-x^2)", x.Mul(two).Div(rationalOne.Sub(x.Mul(x))), true},
+	} {
+		deps, err := CheckArctanDependency(tc.operand, field)
+		if err != nil {
+			t.Fatalf("arctan(%s): %v", tc.name, err)
+		}
+		if got := len(deps) > 0; got != tc.dependent {
+			t.Errorf("arctan(%s) dependent on arctan(x) = %v, want %v", tc.name, got, tc.dependent)
+		}
+	}
+}
+
 // TestArctanDependencyNoDep tests that arctan(x) is independent when no arctan extensions exist.
 func TestArctanDependencyNoDep(t *testing.T) {
 	field := NewDifferentialField("x")

@@ -347,6 +347,7 @@ func TestAlgebraicCoreMemoKey_DistinguishesEveryInput(t *testing.T) {
 		// Not mathematical, but the algebraic bridge's genus-0 restore reads it, so the two calls
 		// return different results (Ferratica-v33p).
 		{"top-level request flag", mutateField(func(f *DifferentialField) { f.TopLevelRequest = true })},
+		{"second-presentation flag", mutateField(func(f *DifferentialField) { f.secondPresentation = true })},
 		{"constant field: a nil ConstField vs an empty spec", mutateField(func(f *DifferentialField) { f.ConstField = &ConstantFieldSpec{} })},
 		{"constant field: an algebraic constant sqrt(2)", mutateField(withConst(sqrt2(0, 2, "c"), "c"))},
 		{"constant field: the same constant, other root index", mutateField(withConst(sqrt2(1, 2, "c"), "c"))},
@@ -606,7 +607,7 @@ func TestCloneIntegrationResultDeep_EveryFieldIsHandled(t *testing.T) {
 		{reflect.TypeOf(PolyOverField{}), []string{"Var", "Head", "Const"}},
 		{reflect.TypeOf(TermOverField{}), []string{"Coeff", "Exp", "Next"}},
 		// The key writers must also see every field of the field and its parts.
-		{reflect.TypeOf(DifferentialField{}), []string{"BaseVar", "Extensions", "DerivOp", "ConstField", "FreeParameters", "CanonicalConstantArithmetic", "AdjoinDependentPrimitivesForZeroTest", "TopLevelRequest", "routeWork", "steps", "faithful", "radicalReading"}},
+		{reflect.TypeOf(DifferentialField{}), []string{"BaseVar", "Extensions", "DerivOp", "ConstField", "FreeParameters", "CanonicalConstantArithmetic", "AdjoinDependentPrimitivesForZeroTest", "TopLevelRequest", "routeWork", "steps", "faithful", "radicalReading", "secondPresentation"}},
 		{reflect.TypeOf(Extension{}), []string{"Var", "Type", "Operand", "Deriv", "MinimalPoly", "OpenDerivative"}},
 		{reflect.TypeOf(ConstantFieldSpec{}), []string{"AlgebraicConstants", "CombinedMinPoly", "ConstVar"}},
 		{reflect.TypeOf(DiffOperator{}), []string{"VarDeriv", "ConstantVars"}},

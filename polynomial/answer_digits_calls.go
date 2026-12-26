@@ -80,6 +80,7 @@ var digitsFunctions = [5]map[string]digitsFunction{
 		"bessely": ofTwo(ball.Ctx.BesselY), "bessel_y": ofTwo(ball.Ctx.BesselY),
 		"besseli": ofTwo(ball.Ctx.BesselI), "bessel_i": ofTwo(ball.Ctx.BesselI),
 		"besselk": ofTwo(ball.Ctx.BesselK), "bessel_k": ofTwo(ball.Ctx.BesselK),
+		"besselj_zero": ofTwo(ball.Ctx.BesselJZero), "bessely_zero": ofTwo(ball.Ctx.BesselYZero), // of an order and an index
 	},
 	3: {
 		"hypergeometric1f1": kummerBall, "hyp1f1": kummerBall, "kummerm": kummerBall,

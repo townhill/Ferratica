@@ -145,7 +145,7 @@ func constantSystemIsConstant(r *RationalFunc, D *DiffOperator, field *Different
 		return true
 	}
 	if field != nil {
-		return field.IsInConstantField(r)
+		return field.derivativeVanishes(r)
 	}
 	return IsConstantWithDerivation(r, D)
 }

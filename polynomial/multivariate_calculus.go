@@ -381,18 +381,28 @@ func parseMultivariateExprList(raw, context string) ([]string, error) {
 }
 
 func differentiateAndSimplifyMultivariate(expr, variable string) (string, error) {
+	return differentiateMultivariateWith(expr, variable, plainDerivativeString, simplifyMultivariateExpr)
+}
+
+// differentiateInField is differentiateAndSimplifyMultivariate for a result that is computed with
+// further, as in simplifyInField.
+func differentiateInField(expr, variable string) (string, error) {
+	return differentiateMultivariateWith(expr, variable, func(e, v string) (string, error) { return DifferentiateString(e, v) }, simplifyInField)
+}
+
+func differentiateMultivariateWith(expr, variable string, differentiate func(expr, variable string) (string, error), simplify func(string) (string, error)) (string, error) {
 	if parsed, err := parseStandaloneExpr(expr); err == nil && (radicalsMayCollapse(parsed, symbolNamesOf(parsed)...) || needsRealVariableRules(parsed, variable)) {
 		derivative, err := DiffExprString(expr, variable) // DifferentiateString reads sqrt(t^2) as t, and log(y) as real
 		if err != nil {
 			return "", err
 		}
-		return simplifyMultivariateExpr(derivative)
+		return simplify(derivative)
 	}
-	out, err := DifferentiateString(expr, variable)
+	out, err := differentiate(expr, variable)
 	if err != nil {
 		return "", err
 	}
-	simplified, err := simplifyMultivariateExpr(out)
+	simplified, err := simplify(out)
 	if err != nil {
 		return out, nil
 	}
@@ -400,6 +410,15 @@ func differentiateAndSimplifyMultivariate(expr, variable string) (string, error)
 }
 
 func simplifySumMultivariate(terms []string, variable string) (string, error) {
+	return simplifySumWith(terms, simplifyMultivariateExpr)
+}
+
+// simplifySumInField is simplifySumMultivariate for a result that is computed with further.
+func simplifySumInField(terms []string, variable string) (string, error) {
+	return simplifySumWith(terms, simplifyInField)
+}
+
+func simplifySumWith(terms []string, simplify func(string) (string, error)) (string, error) {
 	nonzero := make([]string, 0, len(terms))
 	for _, term := range terms {
 		trimmed := strings.TrimSpace(term)
@@ -411,7 +430,7 @@ func simplifySumMultivariate(terms []string, variable string) (string, error) {
 	if len(nonzero) == 0 {
 		return "0", nil
 	}
-	return simplifyMultivariateExpr(strings.Join(nonzero, "+"))
+	return simplify(strings.Join(nonzero, "+"))
 }
 
 func simplifyDifferenceMultivariate(left, right, variable string) (string, error) {
@@ -482,7 +501,24 @@ func renameProblematicIntegrationParameter(expr, variable string) (string, strin
 	}
 }
 
+// simplifyMultivariateExpr simplifies a result that is printed: without half angles that expr does
+// not have.
 func simplifyMultivariateExpr(expr string) (string, error) {
+	simplified, err := simplifyInField(expr)
+	if err != nil {
+		return "", err
+	}
+	parsed, err := parseStandaloneExpr(expr)
+	if err != nil {
+		return "", err
+	}
+	return preferPlainAngles(parsed, simplified, func(ast.Expr) bool { return true }), nil
+}
+
+// simplifyInField simplifies in the field of the half angles. A long computation, such as a curvature
+// or an elimination, needs this form at every step: sin(2*x) and sin(x)^2 are written in one tangent
+// there, so terms cancel that would not in the form with whole angles.
+func simplifyInField(expr string) (string, error) {
 	simplifyVar := "_mv"
 	for strings.Contains(expr, simplifyVar) {
 		simplifyVar += "_"

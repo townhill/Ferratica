@@ -15,6 +15,11 @@ import (
 // mixedTowerOutcome -> mixedGeneralCurveOutcome (mixed_general_curve_outcome.go), the one mixed-case
 // entry for a curve over a log or exp monomial. The answer goes back through
 // algebraicResultToPolynomial and is transported to the tower's own generators on the polynomial side.
+// A second caller (Ferratica-kxyhr.1, polynomial/curve_presentation_mixed.go) sends a curve
+// whose generator had a pole at theta = 0 only, rescaled to the integral model Y = theta^c * y: the
+// registered integrator has already run its Trager pipeline on that curve, and its mixed case
+// declined because y was not integral over k[theta] (Bronstein 1990, p.130), or was not reached
+// (rewriteToStandardBaseDerivation, when integrand and curve are free of the lower generators).
 //
 // WHY NOT THE REGISTERED INTEGRATOR. integrateFromPolynomial runs the whole Trager pipeline
 // (IntegrateWithFieldTraced) before it reaches the mixed case. Trager's algorithm is for a curve over
@@ -193,12 +198,10 @@ func mixedTowerIntegrand(fNum, fDen *polynomial.PolyOverField, ext *AlgebraicExt
 	return f, nil
 }
 
-// towerCurveIsCertifiedField reports whether F is PROVED irreducible over Q(x, theta), by the
-// certificate the general-curve mixed case already uses (mrCurve.certifyField: one irreducible
-// specialization of a monic F certifies it). false means "not certified", which covers a reducible F
-// and a curve outside mrCurveBase's scope (theta not the first generator over Q(x)) alike.
+// towerCurveIsCertifiedField requires a certificate over the actual
+// coefficient field, including every generator below θ.
 func towerCurveIsCertifiedField(ext *AlgebraicExtension, D *polynomial.DiffOperator, field *polynomial.DifferentialField) bool {
-	cv, ok := mrCurveBase(ext, D, field)
+	cv, ok := mixedIntegrationCurveBase(ext, D, field)
 	return ok && cv.certifyField(ext.MinimalPoly)
 }
 
@@ -226,8 +229,8 @@ func mixedTowerDeclineNote(basis *IntegralBasis, D *polynomial.DiffOperator, fie
 		return fmt.Sprintf("The exponential mixed case does not take this curve: %s is not an exponential monomial it accepts.", ext.BaseVar)
 	}
 	if !radical {
-		if _, ok := mrCurveBase(ext, D, field); !ok {
-			return "The exponential mixed case does not take this curve: the general curve needs an exponential monomial over Q(x)."
+		if _, ok := mixedIntegrationCurveBase(ext, D, field); !ok {
+			return "The exponential mixed case does not take this curve: the general curve needs a certified lower tower."
 		}
 	}
 	return fmt.Sprintf("The exponential mixed case took the curve (%s over an exponential) and did not decide the integrand: one of its steps (the special-fibre logarithms, the resultant criterion, the reduction at the special and normal places, or the log part) declined.", curve)

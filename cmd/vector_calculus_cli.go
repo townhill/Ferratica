@@ -1,10 +1,15 @@
 package cmd
 
 import (
+	"encoding/json"
+	"errors"
 	"fmt"
+	"math"
+	"math/big"
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	"ferratica/polynomial"
 
@@ -35,10 +40,16 @@ type criticalPointJSON struct {
 	// Conditions is what the assumptions about the variables (--assume) leave open at the point.
 	Conditions      []string `json:"conditions,omitempty"`
 	ConditionsLaTeX []string `json:"conditions_latex,omitempty"`
+	// Residual is the size of the derivative at a point that is given as a decimal number (--interval).
+	Residual json.RawMessage `json:"residual,omitempty"`
 }
 
 // attachPointLaTeX fills the _latex fields of the critical points, each kind for all of them or none.
+// Decimal numbers have none.
 func attachPointLaTeX(points []criticalPointJSON) {
+	if len(points) > 0 && points[0].Residual != nil {
+		return
+	}
 	at, values, determinants := make([][]string, len(points)), make([]string, len(points)), make([]string, len(points))
 	okAt, okValues, okDeterminants := true, true, true
 	for i, p := range points {
@@ -155,6 +166,72 @@ func newFieldCommand(use, repl, short, long string, op func(cmd *cobra.Command, 
 // setMatrixResult fills "matrix", and "result" with its text.
 func setMatrixResult(out *algebraJSON, rows [][]string) {
 	out.Matrix, out.Result = rows, matrixText(rows)
+}
+
+// The values of "method" of critical with --interval.
+const (
+	methodCriticalExact   = "symbolic"
+	methodCriticalNumeric = "interval arithmetic"
+)
+
+// criticalExactLimit is the time for the symbolic way with --interval, where there is another one.
+const criticalExactLimit = 5 * time.Second
+
+// criticalBetween finds the critical points of --interval.
+func criticalBetween(cmd *cobra.Command, expr string, vars []string, out *algebraJSON) (*polynomial.IntervalCriticalPoints, error) {
+	if len(vars) != 1 {
+		return nil, badInput("--interval is for a function of one variable")
+	}
+	raw, _ := cmd.Flags().GetString("interval")
+	ends := splitTopLevelComma(raw)
+	if len(ends) != 2 {
+		return nil, badInput("--interval takes two ends separated by a comma, such as 1,2, got %q", raw)
+	}
+	if err := needExpr(ends...); err != nil {
+		return nil, badInput("--interval: %v", err)
+	}
+	ends, err := calculateLists(ends, out) // list_args.go
+	if err != nil {
+		return nil, err
+	}
+	started := time.Now()
+	points, why := withinTimeLimit(criticalExactLimit, func() (*polynomial.IntervalCriticalPoints, error) { // defint.go
+		return polynomial.CriticalPointsBetween(expr, vars[0], ends[0], ends[1])
+	})
+	if why == nil || errors.Is(why, polynomial.ErrNumericInput) {
+		return points, numericOpError(why)
+	}
+	if time.Since(started) >= criticalExactLimit {
+		why = fmt.Errorf("the symbolic solution was not finished in %s", criticalExactLimit)
+	}
+	points, err = polynomial.NumericCriticalPoints(expr, vars[0], ends[0], ends[1])
+	if err != nil {
+		return nil, fmt.Errorf("%w; and numerically: %w", why, err)
+	}
+	return points, nil
+}
+
+func reportNumericCriticalPoints(points []polynomial.NumericCriticalPoint, vars []string, out *algebraJSON) {
+	list, rows, lines := []criticalPointJSON{}, [][]string{}, []string{}
+	for _, p := range points {
+		exact := new(big.Rat).SetFloat64(p.At).RatString() // the float64 itself, not its shortest decimal form
+		open, excluded := polynomial.PointUnderAssumptions(out.Assumptions, vars, []string{exact}, nil, nil)
+		if excluded {
+			continue
+		}
+		at, value := []string{float64Text(p.At)}, float64Text(p.Value)
+		entry := criticalPointJSON{Point: orderedValues{keys: vars, values: at}, Value: value, Classification: p.Classification,
+			Conditions: open, Residual: json.RawMessage(float64Text(p.Residual))}
+		if !math.IsNaN(p.Second) {
+			entry.Determinant = float64Text(p.Second)
+		}
+		list, rows = append(list, entry), append(rows, at)
+		lines = append(lines, vars[0]+" = "+at[0]+": "+strings.ReplaceAll(p.Classification, "_", " ")+", value "+value)
+	}
+	out.Points, out.Result, out.Text, out.Method = list, matrixText(rows), strings.Join(lines, "\n"), methodCriticalNumeric
+	if len(list) == 0 {
+		out.Text = "no critical point"
+	}
 }
 
 func init() {
@@ -293,10 +370,27 @@ A function that is not known to be real around a point, such as x^2+y^2+log(a), 
 Declined ("unsupported"), since not all points can be listed: critical points that are not isolated or
 are infinitely many, over the complex numbers too; equations that solve --vars declines; a solution
 not known to be real or not; and a function whose gradient may have no value where the function has
-one, such as sqrt(x^2+y^2) at the origin.`,
-		func(_ *cobra.Command, expr string, vars []string, out *algebraJSON) error {
-			points, conditions, err := polynomial.CriticalPointsStrings(expr, vars)
-			if err != nil {
+one, such as sqrt(x^2+y^2) at the origin.
+--interval a,b lists the points of a function of one variable from a to b, both included:
+  ferratica critical "exp(-2*(x-2)^2)+exp(-(x-4)^2)" --vars x --interval 0,6
+"method" is then "symbolic" for the points of the list above, or "interval arithmetic" where that is
+declined. The points are decimal numbers in this case, "determinant" is the second derivative, and
+"residual" the size of the first. Interval arithmetic proves that no point is missing. The points where
+the function has a value and no derivative are in "excluded" (["x = 1"]). A point where the first and the second
+derivative are both 0 is declined, unless the symbolic way finds it.`,
+		func(cmd *cobra.Command, expr string, vars []string, out *algebraJSON) error {
+			points, conditions, err := []polynomial.CriticalPoint(nil), []string(nil), error(nil)
+			if cmd.Flags().Changed("interval") {
+				var between *polynomial.IntervalCriticalPoints
+				if between, err = criticalBetween(cmd, expr, vars, out); err != nil {
+					return err
+				}
+				if out.Excluded = between.Excluded; between.Numeric != nil {
+					reportNumericCriticalPoints(between.Numeric, vars, out)
+					return nil
+				}
+				points, conditions, out.Method = between.Exact, between.Conditions, methodCriticalExact
+			} else if points, conditions, err = polynomial.CriticalPointsStrings(expr, vars); err != nil {
 				return err
 			}
 			list, rows, lines := []criticalPointJSON{}, [][]string{}, []string{}
@@ -328,6 +422,7 @@ one, such as sqrt(x^2+y^2) at the origin.`,
 			setConditions(out, conditions)
 			return nil
 		})
+	criticalCmd.Flags().String("interval", "", "Only the points from a to b, as numbers if need be: a,b (one variable)")
 	acceptAssumptions(criticalCmd, `Those about the other symbols decide signs, and conditions that follow from them are left out. A point
 that those about the variables exclude is left out, and "conditions" of a point says what they leave open.`, commandAssumptions{
 		bound:  func([]string) []string { return fieldVariables(criticalCmd) },

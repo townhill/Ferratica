@@ -361,6 +361,38 @@ func Integrate(fNum, fDen *PolyOverField, field *DifferentialField, tracers ...T
 			"Early non-elementary bailout disabled to avoid false negatives.")
 	}
 
+	// The hyperbolic phase comes before every route below, the fast logarithmic path included: until
+	// it has run, cosh(x) is a symbol with derivative 0, and cosh(x)/(x*log(x)) went through the fast
+	// path as a constant times 1/(x*log(x)) (Ferratica-ouwe9).
+	//
+	// 0a. Try direct hyperbolic integration for simple hyperbolic functions. A formula table, not
+	// the book: a faithful run only rewrites the hyperbolics as exponentials (Ferratica-l49qj).
+	hyperbolicIntegrand := hasHyperbolicFunctions(fNum, fDen)
+	if hyperbolicIntegrand {
+		if !field.isFaithful() {
+			if earlyResult, done := integrateHyperbolicPhase(fNum, fDen, field, &displaySubs, tracer); done {
+				return withTrigArg(attachSubstitutions(earlyResult), nil)
+			}
+		}
+		fNum, fDen, field = rewriteHyperbolicPhase(fNum, fDen, field, &displaySubs, tracer)
+		workingNum, workingDen, workingField = fNum, fDen, field
+	}
+	// A hyperbolic placeholder left after that phase, in the integrand or in the definition of a
+	// generator, is a symbol with derivative 0 standing for a function of x. Nothing computed in
+	// such a field is about the integrand: not an antiderivative, not a proof. This is a decline
+	// (hyperbolic_placeholder_guard.go, Ferratica-ouwe9). An integrand that had no
+	// hyperbolic symbol has none now, so only the generators are read for it.
+	placeholderNum, placeholderDen := fNum, fDen
+	if !hyperbolicIntegrand {
+		placeholderNum, placeholderDen = nil, nil
+	}
+	if err := hyperbolicPlaceholderDecline(placeholderNum, placeholderDen, field); err != nil {
+		tracer.AddStep("Hyperbolic Detection",
+			"A hyperbolic function of the variable is left in the field as a symbol with derivative 0 (not handled, no verdict).",
+			err.Error())
+		return nil, err
+	}
+
 	// OPTIMIZATION: Fast path for purely logarithmic towers (Trager Chapter 5)
 	// When the field tower contains only logarithmic extensions, we can use
 	// a simplified algorithm that skips RDE solving.
@@ -404,18 +436,6 @@ func Integrate(fNum, fDen *PolyOverField, field *DifferentialField, tracers ...T
 			tracer.AddStep("Fast Log Path",
 				"Fast path returned error, falling back to general algorithm.", "")
 		}
-	}
-
-	// 0a. Try direct hyperbolic integration for simple hyperbolic functions. A formula table, not
-	// the book: a faithful run only rewrites the hyperbolics as exponentials (Ferratica-l49qj).
-	if hasHyperbolicFunctions(fNum, fDen) {
-		if !field.isFaithful() {
-			if earlyResult, done := integrateHyperbolicPhase(fNum, fDen, field, &displaySubs, tracer); done {
-				return withTrigArg(attachSubstitutions(earlyResult), nil)
-			}
-		}
-		fNum, fDen, field = rewriteHyperbolicPhase(fNum, fDen, field, &displaySubs, tracer)
-		workingNum, workingDen, workingField = fNum, fDen, field
 	}
 
 	// 0b. Check for trigonometric functions and rewrite
@@ -680,11 +700,14 @@ func integrateHyperbolicPhase(fNum, fDen *PolyOverField, field *DifferentialFiel
 
 func rewriteHyperbolicPhase(fNum, fDen *PolyOverField, field *DifferentialField, displaySubs *map[string]string, tracer Tracer) (*PolyOverField, *PolyOverField, *DifferentialField) {
 	rewrittenNum, rewrittenDen, newField, err := RewriteHyperbolicToExponential(fNum, fDen, field)
-	if err != nil {
+	if err != nil || newField == nil || newField == field {
+		// Not rewritten: the rewrite refused (the caller declines if a placeholder is left), or the
+		// integrand's hyperbolic calls are constants.
 		return fNum, fDen, field
 	}
-	if newField != field {
-		if newField == nil || len(newField.Extensions) == 0 || newField.Extensions[0] == nil {
+	// The rewrite returns a field of its own in both cases; a new generator shows in the count.
+	if len(newField.Extensions) > len(field.Extensions) {
+		if newField.Extensions[0] == nil {
 			return fNum, fDen, field
 		}
 		expExt := newField.Extensions[0]
@@ -3582,6 +3605,17 @@ func integrateAlgebraicWrapper(fNum, fDen *PolyOverField, ext *Extension, field 
 	// when the core's verdict is not shipped; Ferratica-vas6, algebraic_core_memo.go).
 	// It returns a private copy, so the in-place Rioboo step below cannot touch the memo.
 	result, err := callAlgebraicIntegrator(algIntegrator, fNum, fDen, ext, baseVar, field, tracer)
+
+	// A curve over exponentials that the builder wrote as a product of generators, or whose
+	// generator is not integral over the monomial below it (exp(x*log(x) - x) under a radical,
+	// Ferratica-kxyhr). When the call above left the integrand undecided, the same integrand
+	// is integrated in a second presentation of its field (curve_presentation_hook.go). Only a
+	// decided result returns here; otherwise the result and the error above stand as they are.
+	if algebraicCallUndecided(result, err) {
+		if res, ok := decideOnSecondPresentation(fNum, fDen, ext, field, tracer); ok {
+			return res, nil
+		}
+	}
 	if err != nil {
 		return nil, err
 	}

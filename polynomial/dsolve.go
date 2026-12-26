@@ -144,6 +144,9 @@ func dsolveTryLinear(ctx dsolveContext, classifyOnly bool) (string, bool) {
 		if out, ok := dsolveTrySpecialSecondOrder(ctx, part, classifyOnly); ok {
 			return out, true
 		}
+		if out, ok := dsolveSolveBessel(ctx, part, classifyOnly); ok {
+			return out, true
+		}
 		a2 := dsolveComponentCoeffText(part, 2, ctx.Variable)
 		a1 := dsolveComponentCoeffText(part, 1, ctx.Variable)
 		a0 := dsolveComponentCoeffText(part, 0, ctx.Variable)
@@ -270,11 +273,11 @@ func dsolveTryFirstOrderNonlinear(ctx dsolveContext, classifyOnly bool) (string,
 }
 
 func dsolveTryExact(ctx dsolveContext, M, N string, classifyOnly bool) (string, bool) {
-	dMdy, err := DifferentiateString(M, ctx.DepName)
+	dMdy, err := plainDerivativeString(M, ctx.DepName)
 	if err != nil {
 		return "", false
 	}
-	dNdx, err := DifferentiateString(N, ctx.Variable)
+	dNdx, err := plainDerivativeString(N, ctx.Variable)
 	if err != nil {
 		return "", false
 	}
@@ -300,7 +303,7 @@ func dsolveTryExact(ctx dsolveContext, M, N string, classifyOnly bool) (string, 
 		return formatBlumFields(fields...), true
 	}
 	F0 = dsolveStripConstant(F0, ctx.Variable)
-	dF0dy, err := DifferentiateString(F0, ctx.DepName)
+	dF0dy, err := plainDerivativeString(F0, ctx.DepName)
 	if err != nil {
 		return "", false
 	}
@@ -607,11 +610,7 @@ func dsolveSolveConstantCoefficientLinear(ctx dsolveContext, part dsolveLinearCo
 	// Orders one and two had a closed-form rule for a few forcing functions before the general
 	// method existed (a polynomial, one exponential off resonance). Its answers are kept as they
 	// were, so that those results do not change.
-	settled := false
-	if legacy {
-		earlier, viaGreen := dsolveParticularConstantCoefficient(order, coeffs, basis, forcing, ctx.Variable)
-		settled = earlier != "" && !viaGreen
-	}
+	settled := legacy && dsolveExponentialForcingParticular(coeffs, forcing, ctx.Variable) != ""
 	// Otherwise undetermined coefficients first: exact, certified in the exponential-polynomial
 	// ring, and printed term by term.
 	if particular, ok := dsolveUCParticular(coeffs, written, ctx.Variable); ok && !settled {
@@ -1242,11 +1241,20 @@ func dsolveLinearOrder(part dsolveLinearComponent) int {
 }
 
 func dsolveComponentCoeffText(part dsolveLinearComponent, order int, variable string) string {
-	return simplifyStandaloneFormattedExpr(odeExprOrZero(part.coeffs[order]), variable)
+	return simplifyPlainExpr(odeExprOrZero(part.coeffs[order]), variable)
 }
 
 func dsolveFreeText(part dsolveLinearComponent, variable string) string {
-	return simplifyStandaloneFormattedExpr(odeExprOrZero(part.free), variable)
+	// The simplifier writes sin(60*t)*cos(59*t) in tan(t/2), with a degree above 100. The ring of
+	// exponential polynomials has it as 1/2*sin(119*t) + 1/2*sin(t).
+	if free := odeExprOrZero(part.free); circularMultiple(free, variable) >= halfAngleRingMultiple {
+		if p, ok := dsExpPolyFromAST(free, variable); ok {
+			if text, ok := p.realString(variable); ok {
+				return text
+			}
+		}
+	}
+	return simplifyPlainExpr(odeExprOrZero(part.free), variable)
 }
 
 func dsolveLinearCoefficientsAreConstant(part dsolveLinearComponent, variable string) bool {
@@ -1260,11 +1268,40 @@ func dsolveLinearCoefficientsAreConstant(part dsolveLinearComponent, variable st
 
 func dsolveCoeffRat(part dsolveLinearComponent, order int, variable string) (*big.Rat, bool) {
 	expr := normalizeStandaloneExpr(odeExprOrZero(part.coeffs[order]), variable)
-	r, ok := evalNumericRat(expr)
+	r, ok := evalNumericRat(dsolveFoldPowers(expr))
 	if !ok || r == nil {
 		return nil, false
 	}
 	return new(big.Rat).Set(r), true
+}
+
+// dsolveFoldPowers writes a power of numbers with a small whole exponent as its value: 6000^2 is
+// 36000000, which evalNumericRat does not read.
+func dsolveFoldPowers(e ast.Expr) ast.Expr {
+	return mapExprAST(e, func(n ast.Expr) ast.Expr {
+		power, ok := n.(*ast.BinaryExpr)
+		if !ok || power.Op != ast.BinaryPow {
+			return n
+		}
+		base, okBase := evalNumericRat(power.Left)
+		exponent, okExponent := evalNumericRat(power.Right)
+		if !okBase || !okExponent || !exponent.IsInt() || !exponent.Num().IsInt64() || base.Sign() == 0 {
+			return n
+		}
+		k := exponent.Num().Int64()
+		if k > 64 || k < -64 {
+			return n
+		}
+		value := big.NewRat(1, 1)
+		if k < 0 {
+			base.Inv(base)
+			k = -k
+		}
+		for ; k > 0; k-- {
+			value.Mul(value, base)
+		}
+		return ast.NewNumberLiteral(value)
+	})
 }
 
 func dsolveHomogeneousSeriesCommand(part dsolveLinearComponent, depName, variable string) string {
@@ -1394,8 +1431,8 @@ func dsolveDecomposeFirstDerivative(expr ast.Expr, depName, variable string) (ds
 		return dsolveFirstDerivativeParts{}, err
 	}
 	return dsolveFirstDerivativeParts{
-		Coeff: dsolveClean(simplifyStandaloneFormattedExpr(odeExprOrZero(part.coeff), variable), variable),
-		Free:  dsolveClean(simplifyStandaloneFormattedExpr(odeExprOrZero(part.free), variable), variable),
+		Coeff: dsolveClean(simplifyPlainExpr(odeExprOrZero(part.coeff), variable), variable),
+		Free:  dsolveClean(simplifyPlainExpr(odeExprOrZero(part.free), variable), variable),
 	}, nil
 }
 
@@ -1843,6 +1880,17 @@ func dsolveQuadraticFrequencyExpr(positiveDiscriminant, denom *big.Rat) string {
 	den := new(big.Rat).Set(denom)
 	if den.Sign() < 0 {
 		den.Neg(den)
+	}
+	// sqrt(14396)/2 is sqrt(3599), and sqrt(48)/2 is 2*sqrt(3).
+	if square := new(big.Rat).Quo(positiveDiscriminant, new(big.Rat).Mul(den, den)); square.IsInt() {
+		if s, primes, ok := squarefreeSplit(square.Num()); ok && s.Cmp(big.NewInt(1)) != 0 {
+			m := big.NewInt(1)
+			for _, p := range primes {
+				m.Mul(m, p)
+			}
+			return s.String() + "*sqrt(" + m.String() + ")"
+		}
+		return "sqrt(" + formatRat(square) + ")"
 	}
 	radical := "sqrt(" + formatRat(positiveDiscriminant) + ")"
 	if den.Cmp(big.NewRat(1, 1)) == 0 {

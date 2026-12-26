@@ -1,29 +1,30 @@
 package polynomial
 
 import (
+	"ferratica/ast"
 	"fmt"
 	"math"
+	"math/big"
+	"strconv"
 	"strings"
 )
 
 type dividedDifferenceResult struct {
-	Variable         string
-	Nodes            []float64
-	Values           []float64
-	Table            [][]float64
-	Diagonal         []float64
-	PolynomialCoeffs []float64
+	Variable   string
+	Nodes      []float64
+	Values     []float64
+	Table      [][]float64
+	Diagonal   []float64
+	Polynomial []*big.Rat // exact, ascending
+	Rational   bool       // the data are rational numbers, not float64 approximations
 }
 
 type hermiteInterpolationResult struct {
-	Variable         string
-	Nodes            []float64
-	Values           []float64
-	Derivatives      []float64
-	Z                []float64
-	Table            [][]float64
-	Diagonal         []float64
-	PolynomialCoeffs []float64
+	Variable   string
+	Z          []float64 // every node twice
+	Diagonal   []float64
+	Polynomial []*big.Rat // exact, ascending
+	Rational   bool       // the data are rational numbers, not float64 approximations
 }
 
 type numericCubicSplineResult struct {
@@ -55,11 +56,12 @@ type numericInterpolationEvalResult struct {
 }
 
 type numericLagrangeResult struct {
-	Variable         string
-	Nodes            []float64
-	Values           []float64
-	BasisCoeffs      [][]float64
-	PolynomialCoeffs []float64
+	Variable   string
+	Nodes      []float64
+	Values     []float64
+	Basis      [][]*big.Rat // exact, ascending
+	Polynomial []*big.Rat   // exact, ascending
+	Rational   bool         // the data are rational numbers, not float64 approximations
 }
 
 type numericNevilleResult struct {
@@ -80,7 +82,11 @@ func DividedDifferencesString(xRaw, yRaw string, decimalPlaces int, optArgs ...s
 	if err != nil {
 		return "", err
 	}
-	res, err := buildDividedDifferenceResult(x, y, variable)
+	data, err := parseExactInterpolationData(xRaw, yRaw)
+	if err != nil {
+		return "", err
+	}
+	res, err := buildDividedDifferenceResult(x, y, data, variable)
 	if err != nil {
 		return "", err
 	}
@@ -99,7 +105,11 @@ func LagrangeInterpolationString(xRaw, yRaw string, decimalPlaces int, optArgs .
 	if err != nil {
 		return "", err
 	}
-	res, err := buildLagrangeInterpolationResult(x, y, variable)
+	data, err := parseExactInterpolationData(xRaw, yRaw)
+	if err != nil {
+		return "", err
+	}
+	res, err := buildLagrangeInterpolationResult(x, y, data, variable)
 	if err != nil {
 		return "", err
 	}
@@ -107,15 +117,15 @@ func LagrangeInterpolationString(xRaw, yRaw string, decimalPlaces int, optArgs .
 }
 
 func LagrangeInterpolationEvalString(xRaw, yRaw, pointRaw string, decimalPlaces int) (string, error) {
-	x, y, err := parseInterpolationData(xRaw, yRaw)
+	x, _, err := parseInterpolationData(xRaw, yRaw)
 	if err != nil {
 		return "", err
 	}
-	point, err := parseStandaloneRealFloat(pointRaw)
+	data, err := parseExactInterpolationData(xRaw, yRaw)
 	if err != nil {
-		return "", fmt.Errorf("invalid point: %w", err)
+		return "", err
 	}
-	value, err := lagrangeInterpolationEval(x, y, point)
+	value, err := data.valueAt(pointRaw)
 	if err != nil {
 		return "", err
 	}
@@ -153,7 +163,11 @@ func NewtonInterpolationString(xRaw, yRaw string, decimalPlaces int, optArgs ...
 	if err != nil {
 		return "", err
 	}
-	res, err := buildDividedDifferenceResult(x, y, variable)
+	data, err := parseExactInterpolationData(xRaw, yRaw)
+	if err != nil {
+		return "", err
+	}
+	res, err := buildDividedDifferenceResult(x, y, data, variable)
 	if err != nil {
 		return "", err
 	}
@@ -241,41 +255,34 @@ func HermiteInterpolationString(xRaw, yRaw, ypRaw string, decimalPlaces int, opt
 	if len(optArgs) == 1 {
 		variable = normalizeStandaloneVariable(optArgs[0], "x")
 	}
-	x, y, yp, err := parseHermiteData(xRaw, yRaw, ypRaw)
+	if _, _, _, err := parseHermiteData(xRaw, yRaw, ypRaw); err != nil {
+		return "", err
+	}
+	data, err := parseExactHermiteData(xRaw, yRaw, ypRaw)
 	if err != nil {
 		return "", err
 	}
-	res, err := buildHermiteInterpolationResult(x, y, yp, variable)
-	if err != nil {
-		return "", err
-	}
-	return formatHermiteInterpolationResultString(res, decimalPlaces, false), nil
+	return formatHermiteInterpolationResultString(buildHermiteInterpolationResult(data, variable), decimalPlaces), nil
 }
 
 func HermiteInterpolationEvalString(xRaw, yRaw, ypRaw, pointRaw string, decimalPlaces int, optArgs ...string) (string, error) {
-	variable := "x"
 	if len(optArgs) > 1 {
 		return "", fmt.Errorf("usage: hermite_interp_eval(x, y, yp, point[, var])")
 	}
-	if len(optArgs) == 1 {
-		variable = normalizeStandaloneVariable(optArgs[0], "x")
+	if _, _, _, err := parseHermiteData(xRaw, yRaw, ypRaw); err != nil {
+		return "", err
 	}
-	x, y, yp, err := parseHermiteData(xRaw, yRaw, ypRaw)
+	data, err := parseExactHermiteData(xRaw, yRaw, ypRaw)
 	if err != nil {
 		return "", err
 	}
-	point, err := parseStandaloneRealFloat(pointRaw)
-	if err != nil {
-		return "", fmt.Errorf("invalid point: %w", err)
-	}
-	res, err := buildHermiteInterpolationResult(x, y, yp, variable)
+	value, err := data.valueAt(pointRaw)
 	if err != nil {
 		return "", err
 	}
-	value := evalNewtonForm(res.Diagonal, res.Z, point)
 	return formatInterpolationEvalResultString(&numericInterpolationEvalResult{
 		Approximation: value,
-		Degree:        len(res.Diagonal) - 1,
+		Degree:        len(data.nodes) - 1,
 	}, decimalPlaces), nil
 }
 
@@ -389,28 +396,35 @@ func ParametricLagrangeString(tRaw, xRaw, yRaw string, decimalPlaces int, optArg
 	if len(optArgs) == 1 {
 		variable = normalizeStandaloneVariable(optArgs[0], "t")
 	}
-	t, xVals, err := parseInterpolationData(tRaw, xRaw)
+	if _, _, err := parseInterpolationData(tRaw, xRaw); err != nil {
+		return "", err
+	}
+	if _, _, err := parseInterpolationData(tRaw, yRaw); err != nil {
+		return "", err
+	}
+	xData, err := parseExactInterpolationData(tRaw, xRaw)
 	if err != nil {
 		return "", err
 	}
-	_, yVals, err := parseInterpolationData(tRaw, yRaw)
+	yData, err := parseExactInterpolationData(tRaw, yRaw)
 	if err != nil {
 		return "", err
 	}
-	xRes, err := buildDividedDifferenceResult(t, xVals, variable)
-	if err != nil {
-		return "", err
+	xPoly := xData.polynomial()
+	yPoly := yData.polynomial()
+	parts := []string{
+		fmt.Sprintf("x(%s) = %s", variable, roundedPolynomialText(xPoly, variable, decimalPlaces)),
+		fmt.Sprintf("y(%s) = %s", variable, roundedPolynomialText(yPoly, variable, decimalPlaces)),
 	}
-	yRes, err := buildDividedDifferenceResult(t, yVals, variable)
-	if err != nil {
-		return "", err
+	if !printsExactly(xPoly, decimalPlaces) || !printsExactly(yPoly, decimalPlaces) {
+		parts = append(parts,
+			fmt.Sprintf("exact_x(%s) = %s", variable, formatPolynomialRat(xPoly, variable)),
+			fmt.Sprintf("exact_y(%s) = %s", variable, formatPolynomialRat(yPoly, variable)),
+			fmt.Sprintf("note = the coefficients of x(%[1]s) and y(%[1]s) are rounded and the curve does not go through the points; exact_x(%[1]s) and exact_y(%[1]s) do%[2]s",
+				variable, inexactDataNote(xData.rational && yData.rational)),
+		)
 	}
-	return fmt.Sprintf("{x(%s) = %s, y(%s) = %s}",
-		xRes.Variable,
-		formatPolynomialFloat(xRes.PolynomialCoeffs, xRes.Variable, decimalPlaces),
-		yRes.Variable,
-		formatPolynomialFloat(yRes.PolynomialCoeffs, yRes.Variable, decimalPlaces),
-	), nil
+	return "{" + strings.Join(parts, ", ") + "}", nil
 }
 
 func ParametricLagrangeEvalString(tRaw, xRaw, yRaw, pointRaw string, decimalPlaces int) (string, error) {
@@ -558,6 +572,234 @@ func parseHermiteData(xRaw, yRaw, ypRaw string) ([]float64, []float64, []float64
 	return x, y, yp, nil
 }
 
+// exactInterpolationData holds the points as rational numbers. A node that occurs twice in a row
+// (Hermite data) comes with the derivative there, in slopes at the index of its second place.
+//
+// The printed polynomials, lagrange_interp_eval and the Hermite commands are calculated from it. In
+// float64 the terms of an expanded polynomial can exceed its value by many orders of magnitude and
+// cancel to noise: with 19 points at 73, ..., 91 they reach 1e23 where the values are about 40.
+type exactInterpolationData struct {
+	nodes, values, slopes []*big.Rat
+	rational              bool // false when an entry, such as sqrt(2), is its float64 approximation
+}
+
+// parseExactReal reads a finite real number as parseStandaloneRealFloat does, without rounding it
+// where it is a rational number; otherwise it is the float64 value, and the second result is false.
+func parseExactReal(raw string) (*big.Rat, bool, error) {
+	raw = strings.TrimSpace(raw)
+	v, err := parseStandaloneRealFloat(raw)
+	if err != nil {
+		return nil, false, err
+	}
+	approx := new(big.Rat).SetFloat64(v)
+	if _, err := strconv.ParseFloat(raw, 64); err == nil {
+		// A literal below the range of float64, such as 1e-999999999, would be expensive to expand.
+		if v != 0 {
+			if exact, ok := new(big.Rat).SetString(raw); ok {
+				return exact, true, nil
+			}
+		}
+		mantissa, _, _ := strings.Cut(strings.ToLower(raw), "e")
+		return approx, v == 0 && !strings.ContainsAny(mantissa, "123456789"), nil
+	}
+	if parsed, err := parseStandaloneExpr(raw); err == nil && smallPowersOnly(parsed) {
+		if exact, ok := evalNumericRationalConstant(parsed); ok {
+			return exact, true, nil
+		}
+	}
+	return approx, false, nil
+}
+
+// smallPowersOnly reports whether no exponent in e exceeds 1000, so that expanding its powers
+// exactly is cheap; (1 + 10^(-9))^(10^9) is left to float64.
+func smallPowersOnly(e ast.Expr) bool {
+	switch n := e.(type) {
+	case *ast.UnaryExpr:
+		return smallPowersOnly(n.Expr)
+	case *ast.BinaryExpr:
+		if n.Op == ast.BinaryPow {
+			exponent, ok := evalNumericRat(n.Right)
+			if !ok || exponent.Abs(exponent).Cmp(big.NewRat(1000, 1)) > 0 {
+				return false
+			}
+		}
+		return smallPowersOnly(n.Left) && smallPowersOnly(n.Right)
+	}
+	return true
+}
+
+func parseExactVector(raw string) ([]*big.Rat, bool, error) {
+	raw = strings.TrimSpace(raw)
+	parts, err := splitNumericBracketArgs(strings.TrimSuffix(strings.TrimPrefix(raw, "["), "]"))
+	if err != nil {
+		return nil, false, err
+	}
+	out, rational := make([]*big.Rat, len(parts)), true
+	for i, part := range parts {
+		value, exact, err := parseExactReal(part)
+		if err != nil {
+			return nil, false, fmt.Errorf("vector entry %d: %w", i+1, err)
+		}
+		out[i], rational = value, rational && exact
+	}
+	return out, rational, nil
+}
+
+// parseExactInterpolationData reads data that parseInterpolationData has accepted: vectors of one
+// length and distinct nodes.
+func parseExactInterpolationData(xRaw, yRaw string) (*exactInterpolationData, error) {
+	x, xRational, err := parseExactVector(xRaw)
+	if err != nil {
+		return nil, err
+	}
+	y, yRational, err := parseExactVector(yRaw)
+	if err != nil {
+		return nil, err
+	}
+	return &exactInterpolationData{nodes: x, values: y, rational: xRational && yRational}, nil
+}
+
+// parseExactHermiteData reads data that parseHermiteData has accepted, with every node doubled.
+func parseExactHermiteData(xRaw, yRaw, ypRaw string) (*exactInterpolationData, error) {
+	data, err := parseExactInterpolationData(xRaw, yRaw)
+	if err != nil {
+		return nil, err
+	}
+	yp, rational, err := parseExactVector(ypRaw)
+	if err != nil {
+		return nil, err
+	}
+	doubled := &exactInterpolationData{rational: data.rational && rational}
+	for i, node := range data.nodes {
+		doubled.nodes = append(doubled.nodes, node, node)
+		doubled.values = append(doubled.values, data.values[i], data.values[i])
+		doubled.slopes = append(doubled.slopes, nil, yp[i])
+	}
+	return doubled, nil
+}
+
+// newtonCoefficients returns the divided differences f[x_0], f[x_0,x_1], ..., exactly.
+func (d *exactInterpolationData) newtonCoefficients() []*big.Rat {
+	diffs := append([]*big.Rat(nil), d.values...)
+	for order := 1; order < len(diffs); order++ {
+		for i := len(diffs) - 1; i >= order; i-- {
+			width := new(big.Rat).Sub(d.nodes[i], d.nodes[i-order])
+			if width.Sign() == 0 {
+				diffs[i] = d.slopes[i]
+				continue
+			}
+			diffs[i] = width.Quo(new(big.Rat).Sub(diffs[i], diffs[i-1]), width)
+		}
+	}
+	return diffs
+}
+
+// polynomial returns the coefficients of the interpolating polynomial, ascending.
+func (d *exactInterpolationData) polynomial() []*big.Rat {
+	return newtonToMonomialRat(d.newtonCoefficients(), d.nodes)
+}
+
+// valueAt evaluates the interpolating polynomial exactly and rounds only the result.
+func (d *exactInterpolationData) valueAt(pointRaw string) (float64, error) {
+	at, _, err := parseExactReal(pointRaw)
+	if err != nil {
+		return 0, fmt.Errorf("invalid point: %w", err)
+	}
+	coeffs := d.newtonCoefficients()
+	value := new(big.Rat)
+	for k := len(coeffs) - 1; k >= 0; k-- {
+		value.Add(value.Mul(value, new(big.Rat).Sub(at, d.nodes[k])), coeffs[k])
+	}
+	out, _ := value.Float64()
+	if math.IsInf(out, 0) {
+		return 0, fmt.Errorf("the value at %s is too large for float64", strings.TrimSpace(pointRaw))
+	}
+	return out, nil
+}
+
+// newtonToMonomialRat expands sum_k c_k*prod_{i<k} (x - x_i), by Horner's rule.
+func newtonToMonomialRat(coeffs, nodes []*big.Rat) []*big.Rat {
+	last := len(coeffs) - 1
+	poly := []*big.Rat{new(big.Rat).Set(coeffs[last])}
+	for k := last - 1; k >= 0; k-- {
+		poly = multiplyByLinearFactorRat(poly, nodes[k])
+		poly[0].Add(poly[0], coeffs[k])
+	}
+	return poly
+}
+
+// multiplyByLinearFactorRat returns p(x)*(x - node), coefficients ascending.
+func multiplyByLinearFactorRat(p []*big.Rat, node *big.Rat) []*big.Rat {
+	out := make([]*big.Rat, len(p)+1)
+	out[len(p)] = new(big.Rat).Set(p[len(p)-1])
+	for i := len(p) - 1; i >= 0; i-- {
+		out[i] = new(big.Rat).Mul(p[i], node)
+		out[i].Neg(out[i])
+		if i > 0 {
+			out[i].Add(out[i], p[i-1])
+		}
+	}
+	return out
+}
+
+func evalPolynomialRat(coeffs []*big.Rat, at *big.Rat) *big.Rat {
+	value := new(big.Rat)
+	for i := len(coeffs) - 1; i >= 0; i-- {
+		value.Add(value.Mul(value, at), coeffs[i])
+	}
+	return value
+}
+
+// roundedPolynomialText prints an exact polynomial with decimal coefficients.
+func roundedPolynomialText(coeffs []*big.Rat, variable string, decimalPlaces int) string {
+	rounded := make([]float64, len(coeffs))
+	for i, c := range coeffs {
+		rounded[i], _ = c.Float64()
+		if math.IsInf(rounded[i], 0) {
+			return formatPolynomialRat(coeffs, variable) // too large for a decimal in float64
+		}
+	}
+	return formatPolynomialFloat(rounded, variable, decimalPlaces)
+}
+
+// printsExactly reports whether roundedPolynomialText still describes coeffs, by reading it back.
+func printsExactly(coeffs []*big.Rat, decimalPlaces int) bool {
+	printed, err := parseStandalonePoly(roundedPolynomialText(coeffs, "x", decimalPlaces), "x")
+	if err != nil {
+		return false
+	}
+	back, err := polyOverFieldDenseRatCoeffs(printed)
+	if err != nil || len(back) > len(coeffs) {
+		return false
+	}
+	for i, c := range coeffs {
+		if i < len(back) && c.Cmp(back[i]) != 0 || i >= len(back) && c.Sign() != 0 {
+			return false
+		}
+	}
+	return true
+}
+
+// interpolatingPolynomialFields prints the field polynomial and, when its rounded coefficients no
+// longer describe the interpolating polynomial, the exact one beside it with a note that says so.
+func interpolatingPolynomialFields(coeffs []*big.Rat, rational bool, variable string, decimalPlaces int, fault string) []string {
+	fields := []string{"polynomial = " + roundedPolynomialText(coeffs, variable, decimalPlaces)}
+	if !printsExactly(coeffs, decimalPlaces) {
+		fields = append(fields,
+			"exact_polynomial = "+formatPolynomialRat(coeffs, variable),
+			"note = the decimal coefficients are rounded and polynomial does not "+fault+"; exact_polynomial does"+inexactDataNote(rational),
+		)
+	}
+	return fields
+}
+
+func inexactDataNote(rational bool) string {
+	if rational {
+		return ""
+	}
+	return " for the data rounded to float64"
+}
+
 func validateIncreasingNodes(x []float64) error {
 	for i := 1; i < len(x); i++ {
 		if !(x[i] > x[i-1]) {
@@ -567,7 +809,7 @@ func validateIncreasingNodes(x []float64) error {
 	return nil
 }
 
-func buildDividedDifferenceResult(x, y []float64, variable string) (*dividedDifferenceResult, error) {
+func buildDividedDifferenceResult(x, y []float64, data *exactInterpolationData, variable string) (*dividedDifferenceResult, error) {
 	table, err := dividedDifferenceTable(x, y)
 	if err != nil {
 		return nil, err
@@ -576,55 +818,42 @@ func buildDividedDifferenceResult(x, y []float64, variable string) (*dividedDiff
 	for i := range table {
 		diag[i] = table[i][i]
 	}
-	poly := newtonToMonomial(diag, x)
 	return &dividedDifferenceResult{
-		Variable:         normalizeStandaloneVariable(variable, "x"),
-		Nodes:            append([]float64(nil), x...),
-		Values:           append([]float64(nil), y...),
-		Table:            table,
-		Diagonal:         diag,
-		PolynomialCoeffs: poly,
+		Variable:   normalizeStandaloneVariable(variable, "x"),
+		Nodes:      append([]float64(nil), x...),
+		Values:     append([]float64(nil), y...),
+		Table:      table,
+		Diagonal:   diag,
+		Polynomial: data.polynomial(),
+		Rational:   data.rational,
 	}, nil
 }
 
-func buildLagrangeInterpolationResult(x, y []float64, variable string) (*numericLagrangeResult, error) {
-	basis, err := lagrangeBasisCoefficients(x)
-	if err != nil {
-		return nil, err
-	}
-	poly := make([]float64, 1)
-	for k, coeffs := range basis {
-		poly = addPolys(poly, scalePoly(coeffs, y[k]))
-	}
+func buildLagrangeInterpolationResult(x, y []float64, data *exactInterpolationData, variable string) (*numericLagrangeResult, error) {
 	return &numericLagrangeResult{
-		Variable:         normalizeStandaloneVariable(variable, "x"),
-		Nodes:            append([]float64(nil), x...),
-		Values:           append([]float64(nil), y...),
-		BasisCoeffs:      basis,
-		PolynomialCoeffs: trimTrailingNearZero(poly),
+		Variable:   normalizeStandaloneVariable(variable, "x"),
+		Nodes:      append([]float64(nil), x...),
+		Values:     append([]float64(nil), y...),
+		Basis:      lagrangeBasisCoefficients(data.nodes),
+		Polynomial: data.polynomial(),
+		Rational:   data.rational,
 	}, nil
 }
 
-func buildHermiteInterpolationResult(x, y, yp []float64, variable string) (*hermiteInterpolationResult, error) {
-	z, table, err := hermiteDividedDifferenceTable(x, y, yp)
-	if err != nil {
-		return nil, err
+func buildHermiteInterpolationResult(data *exactInterpolationData, variable string) *hermiteInterpolationResult {
+	coeffs := data.newtonCoefficients()
+	res := &hermiteInterpolationResult{
+		Variable:   normalizeStandaloneVariable(variable, "x"),
+		Z:          make([]float64, len(coeffs)),
+		Diagonal:   make([]float64, len(coeffs)),
+		Polynomial: newtonToMonomialRat(coeffs, data.nodes),
+		Rational:   data.rational,
 	}
-	diag := make([]float64, len(z))
-	for i := range diag {
-		diag[i] = table[i][i]
+	for i := range coeffs {
+		res.Z[i], _ = data.nodes[i].Float64()
+		res.Diagonal[i], _ = coeffs[i].Float64()
 	}
-	poly := newtonToMonomial(diag, z)
-	return &hermiteInterpolationResult{
-		Variable:         normalizeStandaloneVariable(variable, "x"),
-		Nodes:            append([]float64(nil), x...),
-		Values:           append([]float64(nil), y...),
-		Derivatives:      append([]float64(nil), yp...),
-		Z:                z,
-		Table:            table,
-		Diagonal:         diag,
-		PolynomialCoeffs: poly,
-	}, nil
+	return res
 }
 
 func naturalCubicSpline(x, y []float64, variable string) (*numericCubicSplineResult, error) {
@@ -821,36 +1050,28 @@ func buildBezierCurve(nodesRaw, leftGuidesRaw, rightGuidesRaw, variable string) 
 	return res, nil
 }
 
-func lagrangeBasisCoefficients(x []float64) ([][]float64, error) {
-	basis := make([][]float64, len(x))
-	for k := range x {
-		coeffs := []float64{1}
-		denom := 1.0
-		for i := range x {
-			if i == k {
-				continue
-			}
-			coeffs = multiplyPolyByLinearFactor(coeffs, -x[i])
-			denom *= x[k] - x[i]
+// lagrangeBasisCoefficients expands L_k(x) = prod_{i != k} (x - x_i)/(x_k - x_i) exactly: each
+// numerator is prod_i (x - x_i) divided by its factor x - x_k, by synthetic division.
+func lagrangeBasisCoefficients(nodes []*big.Rat) [][]*big.Rat {
+	product := []*big.Rat{big.NewRat(1, 1)}
+	for _, node := range nodes {
+		product = multiplyByLinearFactorRat(product, node)
+	}
+	basis := make([][]*big.Rat, len(nodes))
+	for k, node := range nodes {
+		quotient := make([]*big.Rat, len(nodes))
+		carry := new(big.Rat)
+		for i := len(nodes) - 1; i >= 0; i-- {
+			carry = new(big.Rat).Add(product[i+1], new(big.Rat).Mul(carry, node))
+			quotient[i] = carry
 		}
-		if math.Abs(denom) <= 1e-15 {
-			return nil, fmt.Errorf("Lagrange basis denominator vanished")
+		scale := new(big.Rat).Inv(evalPolynomialRat(quotient, node))
+		for i, c := range quotient {
+			quotient[i] = new(big.Rat).Mul(c, scale)
 		}
-		basis[k] = scalePoly(coeffs, 1/denom)
+		basis[k] = quotient
 	}
-	return basis, nil
-}
-
-func lagrangeInterpolationEval(x, y []float64, point float64) (float64, error) {
-	basis, err := lagrangeBasisCoefficients(x)
-	if err != nil {
-		return 0, err
-	}
-	value := 0.0
-	for k, coeffs := range basis {
-		value += y[k] * evalPolynomialSlice(coeffs, point)
-	}
-	return value, nil
+	return basis
 }
 
 func nevilleInterpolation(x, y []float64, point float64) (*numericNevilleResult, error) {
@@ -893,42 +1114,6 @@ func dividedDifferenceTable(x, y []float64) ([][]float64, error) {
 		}
 	}
 	return table, nil
-}
-
-func hermiteDividedDifferenceTable(x, y, yp []float64) ([]float64, [][]float64, error) {
-	n := len(x)
-	m := 2 * n
-	z := make([]float64, m)
-	table := make([][]float64, m)
-	for i := 0; i < m; i++ {
-		table[i] = make([]float64, i+1)
-	}
-	for i := 0; i < n; i++ {
-		z[2*i] = x[i]
-		z[2*i+1] = x[i]
-		table[2*i][0] = y[i]
-		table[2*i+1][0] = y[i]
-		table[2*i+1][1] = yp[i]
-		if i == 0 {
-			table[0][0] = y[0]
-		} else {
-			denom := z[2*i] - z[2*i-1]
-			if math.Abs(denom) <= 1e-15 {
-				return nil, nil, fmt.Errorf("Hermite first divided-difference denominator vanished")
-			}
-			table[2*i][1] = (table[2*i][0] - table[2*i-1][0]) / denom
-		}
-	}
-	for i := 2; i < m; i++ {
-		for j := 2; j <= i; j++ {
-			denom := z[i] - z[i-j]
-			if math.Abs(denom) <= 1e-15 {
-				return nil, nil, fmt.Errorf("Hermite divided-difference denominator vanished")
-			}
-			table[i][j] = (table[i][j-1] - table[i-1][j-1]) / denom
-		}
-	}
-	return z, table, nil
 }
 
 func newtonInterpolationEval(x, y []float64, point float64, degree int) (*numericInterpolationEvalResult, error) {
@@ -975,17 +1160,6 @@ func parsePointMatrixLiteral(raw string) ([][2]float64, error) {
 	return points, nil
 }
 
-func newtonToMonomial(diag, x []float64) []float64 {
-	poly := []float64{diag[0]}
-	basis := []float64{1}
-	for k := 1; k < len(diag); k++ {
-		basis = multiplyPolyByLinearFactor(basis, -x[k-1])
-		term := scalePoly(basis, diag[k])
-		poly = addPolys(poly, term)
-	}
-	return trimTrailingNearZero(poly)
-}
-
 func evalNewtonForm(diag, x []float64, point float64) float64 {
 	value := diag[len(diag)-1]
 	for k := len(diag) - 2; k >= 0; k-- {
@@ -1013,46 +1187,6 @@ func evalPolynomialSlice(coeffs []float64, t float64) float64 {
 	return value
 }
 
-func multiplyPolyByLinearFactor(coeffs []float64, constant float64) []float64 {
-	out := make([]float64, len(coeffs)+1)
-	for i, c := range coeffs {
-		out[i] += constant * c
-		out[i+1] += c
-	}
-	return out
-}
-
-func scalePoly(coeffs []float64, scalar float64) []float64 {
-	out := make([]float64, len(coeffs))
-	for i, c := range coeffs {
-		out[i] = scalar * c
-	}
-	return out
-}
-
-func addPolys(a, b []float64) []float64 {
-	n := len(a)
-	if len(b) > n {
-		n = len(b)
-	}
-	out := make([]float64, n)
-	for i := 0; i < len(a); i++ {
-		out[i] += a[i]
-	}
-	for i := 0; i < len(b); i++ {
-		out[i] += b[i]
-	}
-	return trimTrailingNearZero(out)
-}
-
-func trimTrailingNearZero(coeffs []float64) []float64 {
-	last := len(coeffs) - 1
-	for last > 0 && math.Abs(coeffs[last]) <= 1e-14 {
-		last--
-	}
-	return coeffs[:last+1]
-}
-
 func formatParametricCurveString(res *numericParametricCurveResult, decimalPlaces int) string {
 	return fmt.Sprintf("{x(%s) = %s, y(%s) = %s}",
 		res.Variable,
@@ -1063,14 +1197,13 @@ func formatParametricCurveString(res *numericParametricCurveResult, decimalPlace
 }
 
 func formatLagrangeInterpolationResultString(res *numericLagrangeResult, decimalPlaces int) string {
-	basis := make([]string, len(res.BasisCoeffs))
-	for i, coeffs := range res.BasisCoeffs {
-		basis[i] = fmt.Sprintf("L%d = %s", i, formatPolynomialFloat(coeffs, res.Variable, decimalPlaces))
+	basis := make([]string, len(res.Basis))
+	for i, coeffs := range res.Basis {
+		basis[i] = fmt.Sprintf("L%d = %s", i, roundedPolynomialText(coeffs, res.Variable, decimalPlaces))
 	}
-	return fmt.Sprintf("{basis = [%s], polynomial = %s}",
-		strings.Join(basis, ", "),
-		formatPolynomialFloat(res.PolynomialCoeffs, res.Variable, decimalPlaces),
-	)
+	parts := append([]string{fmt.Sprintf("basis = [%s]", strings.Join(basis, ", "))},
+		interpolatingPolynomialFields(res.Polynomial, res.Rational, res.Variable, decimalPlaces, "go through the points")...)
+	return "{" + strings.Join(parts, ", ") + "}"
 }
 
 func formatNevilleInterpolationResultString(res *numericNevilleResult, decimalPlaces int) string {
@@ -1218,26 +1351,23 @@ func formatDividedDifferenceResultString(res *dividedDifferenceResult, decimalPl
 	parts := []string{
 		fmt.Sprintf("coeffs = %s", formatNumericVectorString(res.Diagonal, decimalPlaces)),
 		fmt.Sprintf("newton = %s", formatNewtonBasisFloat(res.Diagonal, res.Nodes, res.Variable, decimalPlaces)),
-		fmt.Sprintf("polynomial = %s", formatPolynomialFloat(res.PolynomialCoeffs, res.Variable, decimalPlaces)),
 	}
+	parts = append(parts, interpolatingPolynomialFields(res.Polynomial, res.Rational, res.Variable, decimalPlaces, "go through the points")...)
 	if includeTable {
 		parts = append(parts, fmt.Sprintf("table = %s", formatDividedDifferenceTable(res.Table, decimalPlaces)))
 	}
 	return "{" + strings.Join(parts, ", ") + "}"
 }
 
-func formatHermiteInterpolationResultString(res *hermiteInterpolationResult, decimalPlaces int, includeTable bool) string {
+func formatHermiteInterpolationResultString(res *hermiteInterpolationResult, decimalPlaces int) string {
 	if res == nil {
 		return "{}"
 	}
 	parts := []string{
 		fmt.Sprintf("coeffs = %s", formatNumericVectorString(res.Diagonal, decimalPlaces)),
 		fmt.Sprintf("newton = %s", formatNewtonBasisFloat(res.Diagonal, res.Z, res.Variable, decimalPlaces)),
-		fmt.Sprintf("polynomial = %s", formatPolynomialFloat(res.PolynomialCoeffs, res.Variable, decimalPlaces)),
 	}
-	if includeTable {
-		parts = append(parts, fmt.Sprintf("table = %s", formatDividedDifferenceTable(res.Table, decimalPlaces)))
-	}
+	parts = append(parts, interpolatingPolynomialFields(res.Polynomial, res.Rational, res.Variable, decimalPlaces, "match the values and derivatives")...)
 	return "{" + strings.Join(parts, ", ") + "}"
 }
 

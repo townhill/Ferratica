@@ -381,6 +381,7 @@ var verificationUnsupportedCalls = map[string]bool{
 	"sgn":   true,
 	"sign":  true,
 	"delta": true,
+	"dirac": true,
 	"omega": true,
 	"ω":     true,
 }
@@ -497,3 +498,7 @@ func verificationIdentRuneAt(s string, i int) bool {
 func verificationIsIdentRune(r rune) bool {
 	return r == '_' || (r >= '0' && r <= '9') || (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || r > 127
 }
+
+// CoreCertificateDetail opens the record of an answer the algebraic core verified itself, by exact
+// differentiation in its function field (IntegrationResult.CertifiedInFunctionField).
+const CoreCertificateDetail = "verified exactly by the algebraic core"

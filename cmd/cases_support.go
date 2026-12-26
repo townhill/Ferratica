@@ -16,7 +16,7 @@ import (
 // evalf do too, and do not come here (they are not algebra commands).
 var casesCommands = map[string]bool{
 	"apart": true, "compile": true, "defint": true, "diff": true, "dsolve": true, "expand": true, "factor": true, "fit": true,
-	"gradient": true, "hessian": true, "jacobian": true, "laplace": true, "limit": true, "multint": true,
+	"gradient": true, "hessian": true, "jacobian": true, "laplace": true, "limit": true, "maximize": true, "minimize": true, "multint": true,
 	"ndsolve": true, "nintegrate": true, "nsolve": true, "series": true, "simplify": true, "solve": true, "subs": true, "sum": true,
 	"trigsimp": true,
 	"call":     true, // judged by the command it calls (casesReplCommands)
@@ -67,8 +67,14 @@ it is declined.`,
 Functions by cases are integrated case by case, and the value of an inner integral may have cases in a
 later variable: that of piecewise(1, x < y, 0) for 0 < x < 1 is piecewise(y, y < 1, 1) for y > 0.`,
 	"expand": casesEachHelp, "apart": casesEachHelp, "trigsimp": casesEachHelp,
-	"factor": casesEachHelp + ` There is then no "unit" and no "factors".`,
+	"factor":   casesEachHelp + ` There is then no "unit" and no "factors".`,
+	"minimize": casesOptimizeHelp, "maximize": casesOptimizeHelp,
 }
+
+const casesOptimizeHelp = `
+
+Of a function by cases, or one with abs, sign, max, min, floor or heaviside, the values and limits on both sides of
+every point where the cases meet are compared too.`
 
 const casesFieldHelp = `
 

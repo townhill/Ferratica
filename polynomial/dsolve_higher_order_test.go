@@ -551,7 +551,9 @@ func TestDSolveReductionOfOrder(t *testing.T) {
 		{"(t^2 - t)*y'' - t*y' + y = 0", "0", "nonzero"},
 		{"y'' + sin(y) = 0", "t", "linear"},
 		{"y' + y = 0", "exp(-t)", "order two or more"},
-		{"t*y''' - y'' - t*y' + y = 0", "t", "reduced equation of order 2"},
+		{"t^2*y''' - t*y'' - (t + 1)*t*y' + (t + 1)*y = 0", "t", "reduced equation of order 2"},
+		// The reduced equation t^2*w'' + 2*t*w' - (t^2 + 2)*w = 0 has Bessel functions of order 3/2.
+		{"t*y''' - y'' - t*y' + y = 0", "t", "which reduction of order needs"},
 	} {
 		if _, err := DSolveWithKnownSolutionString(tc.ode, "y", "t", tc.known, nil); err == nil || !strings.Contains(err.Error(), tc.reason) {
 			t.Errorf("%s with %s: error %v, want one that mentions %q", tc.ode, tc.known, err, tc.reason)
@@ -619,7 +621,6 @@ func TestDSolveLinearSystem(t *testing.T) {
 	}{
 		{[]string{"x' = x*y", "y' = x"}, []string{"x", "y"}, nil, "not linear"},
 		{[]string{"x' = t*x", "y' = x"}, []string{"x", "y"}, nil, "constant rational coefficients"},
-		{[]string{"x'' = y", "y' = x"}, []string{"x", "y"}, nil, "first-order"},
 		{[]string{"x' + y' = x", "x' + y' = y"}, []string{"x", "y"}, nil, "singular"},
 		{[]string{"x' = y", "y' = -x + tan(t)"}, []string{"x", "y"}, nil, "forcing term tan(t)"},
 		{[]string{"x' = y"}, []string{"x", "y"}, nil, "as many equations"},

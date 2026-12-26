@@ -120,8 +120,8 @@ func TestExactEigenvectorsDeclinedAndErrors(t *testing.T) {
 	if got != nil {
 		t.Errorf("a declined decomposition returned %+v", got)
 	}
-	_, err = MatrixEigenvectorsExact("[[sqrt(2),1],[1,1]]")
-	exTestDeclined(t, "sqrt entry", err)
+	_, err = MatrixEigenvectorsExact("[[log(4)-2*log(2),1],[0,0]]")
+	exTestDeclined(t, "a zero that is not found", err)
 	_, err = MatrixEigenvectorsExact("[[1,2,3],[4,5,6]]")
 	exTestInputError(t, "not square", err)
 }

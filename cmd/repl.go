@@ -977,6 +977,11 @@ func executeStandaloneCommandRepl(input string, outputSyntax polynomial.OutputSy
 	if err != nil {
 		return "", true, err
 	}
+	if name != "subs" && name != "substitute" {
+		if args, err = calculateLists(args, &algebraJSON{}); err != nil { // list_args.go
+			return "", true, err
+		}
+	}
 	return dispatchStandalone(name, args, outputSyntax, nil, decimalPlacesOpt...)
 }
 
@@ -2545,6 +2550,9 @@ func dispatchStandalone(name string, args []string, outputSyntax polynomial.Outp
 		}
 		res, err := polynomial.SubstituteString(args[0], args[1], args[2], varName)
 		if err != nil {
+			return "", true, err
+		}
+		if res, err = calculateResult(res); err != nil { // list_args.go
 			return "", true, err
 		}
 		return handledAssignmentRepl(name+"("+strings.Join(args[:3], ", ")+", "+varName+")", res, outputSyntax)

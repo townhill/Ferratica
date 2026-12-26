@@ -52,7 +52,12 @@ func (cv *mrCurve) validCoefficients(p *polynomial.PolyOverField, y string) bool
 		}
 	}
 	vars, closed := splitFibreLowerFieldVars(inputs, cv.theta, y, cv.D)
-	return closed && (len(vars) == 0 || len(vars) == 1 && vars[0] == cv.x)
+	for _, v := range vars {
+		if v != cv.x && (cv.baseField == nil || cv.baseField.GetExtension(v) == nil) {
+			return false
+		}
+	}
+	return closed
 }
 
 // A monic factorization over Q(x,θ) specializes at every point where
@@ -61,6 +66,13 @@ func (cv *mrCurve) validCoefficients(p *polynomial.PolyOverField, y string) bool
 // Skip points where the leading coefficient vanishes. If these
 // specializations fail, use the full polynomial in all variables.
 func (cv *mrCurve) certifyField(F *polynomial.PolyOverField) bool {
+	if cv.baseField != nil && len(cv.baseField.Extensions) > 0 {
+		vars := []string{cv.x}
+		for _, e := range cv.baseField.Extensions {
+			vars = append(vars, e.Var)
+		}
+		return mixedCurveIrreducibleBySpecialization(F, cv.theta, F.Var, vars) != ""
+	}
 	coeff := coeffsFromPoly(F, cv.n+1)
 	for _, u := range mxSpecializationCandidates {
 		for _, v := range mxSpecializationCandidates {

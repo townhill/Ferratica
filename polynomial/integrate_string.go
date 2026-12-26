@@ -140,6 +140,9 @@ func integrateStringWithParamsSentinel(expr string, variable string, params []st
 // A function by cases is integrated case by case (integrateByCases), and so is one with max, min or
 // heaviside, which the engine cannot read.
 func integrateStringOutcome(expr string, variable string, params []string, mode AlgebraicLogDisplayMode, tracers ...Tracer) (*IntegrationOutcome, error) {
+	if parsed, err := parseStandaloneExpr(expr); err == nil && holdsImpulse(parsed, normalizeStandaloneVariable(variable, "x")) {
+		return integrateImpulses(parsed, expr, normalizeStandaloneVariable(variable, "x"), params, mode)
+	}
 	if parsed, ok := readCases(expr); ok {
 		return integrateByCases(parsed, variable, params, mode)
 	}
@@ -159,7 +162,8 @@ func integrateStringOutcome(expr string, variable string, params []string, mode 
 }
 
 // ErrFunctionNotIntegrated marks an integrand with a function that the program evaluates and does not
-// integrate: floor, ceiling, round, trunc, frac or mod. It is no statement about the integral.
+// integrate: floor, ceiling, round, trunc, frac or mod, or a Bessel function outside the rules of
+// bessel_integrate.go. It is no statement about the integral.
 var ErrFunctionNotIntegrated = errors.New("no antiderivative was found: the integrator has no rule for")
 
 func stepIntegralError(expr string, err error) error {
@@ -1458,7 +1462,7 @@ func integrateStringAfterCore(expr string, variable string, params []string, all
 	tracer.PopSection()
 
 	// Parallel Risch pipeline (Phases 1–4 + AST candidates), verified by differentiation.
-	if res, ok := tryParallelRischPipeline(parsed, variable, builder, rf, deadline, elementaryObstructed); ok && res != nil {
+	acceptParallelRisch := func(res *parallelRischPipelineResult) (string, bool) {
 		switch res.Method {
 		case parallelRischPipelineHeuristic:
 			tracer.PushSection("Parallel Risch Heuristic")
@@ -1485,11 +1489,20 @@ func integrateStringAfterCore(expr string, variable string, params []string, all
 				if richTracer != nil {
 					richTracer.PrintResult(expr, variable, formatted)
 				}
-				return formatted, nil
+				return formatted, true
 			}
 			tracer.AddStep("Rejected", "Parallel candidate failed final differentiation check against original integrand; continuing with full pipeline.", formatted)
 		}
+		// The candidate was rejected or did not format, and the full pipeline continues on the
+		// request's field: without the constants the heuristic adjoined for it (Ferratica-11w7i).
+		res.discard()
 		tracer.PopSection()
+		return "", false
+	}
+	if res, ok := tryParallelRischPipeline(parsed, variable, builder, rf, deadline, elementaryObstructed); ok && res != nil {
+		if formatted, accepted := acceptParallelRisch(res); accepted {
+			return formatted, nil
+		}
 	}
 
 	// 3. Simplify by GCD reduction
@@ -1576,6 +1589,9 @@ func integrateStringAfterCore(expr string, variable string, params []string, all
 			}
 		}
 	}
+
+	// A function of a hyperbolic call the core has not decided is searched over the hyperbolic rewrite
+	// only once every other route has declined (hyperbolic_tower_search_route.go, Ferratica-ouwe9).
 
 	// 4b. Attempt to convert Weierstrass rational parts (t = tan(x/2)) back to trig.
 	trigRational, _ := applyWeierstrassPostProcess(result, variable, builder)

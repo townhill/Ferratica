@@ -691,9 +691,14 @@ func TestExpCarrierSplitLabelFollowsTheRecordX3lna(t *testing.T) {
 // than the real-axis derivative gate, so an exponential-tower answer that shipped without a certificate
 // (skipped, or a sample) was reported as proved. The label now follows the sub-outcome's own
 // certificate (Ferratica-x3lna, Ferratica-b6rkh); whether the answer ships is unchanged.
+//
+// The integrand must be one the exact core errors on, or the fallback is not reached: here the
+// builder refuses exp(x/3) next to exp(x/2). cosh(x)*cosh(2*x)*cosh(3*x) served until the field
+// rewrite covered every argument of a function and the core integrated it itself
+// (Ferratica-ouwe9).
 func TestHyperbolicExpFallbackLabelFollowsTheSubOutcomeX3lna(t *testing.T) {
-	const integrand = "cosh(x)*cosh(2*x)*cosh(3*x)"
-	const primitive = "1/4*x+1/8*sinh(2*x)+1/16*sinh(4*x)+1/24*sinh(6*x)"
+	const integrand = "cosh(x)*cosh(x/2)*sinh(x/3)"
+	const primitive = "3/22*cosh(11/6*x)-3/14*cosh(7/6*x)+3/10*cosh(5/6*x)-3/2*cosh(1/6*x)"
 	if !verifyAntiderivativeNumeric(integrand, primitive, "x", nil) {
 		t.Fatalf("test premise: %s must pass the numeric gate", primitive)
 	}

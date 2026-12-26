@@ -62,8 +62,9 @@ type nsolveSystem struct {
 // numericRealFuncN evaluates a real function of several real variables.
 type numericRealFuncN func(x []float64) (float64, error)
 
-// numericRealFunctionN is numericRealFunction for several variables.
-func numericRealFunctionN(expr string, vars []string) (numericRealFuncN, error) {
+// numericRealFunctionN is numericRealFunction for several variables. The functions with the same shared evaluate what they have in
+// common once at each point.
+func numericRealFunctionN(expr string, vars []string, shared *sharedValues) (numericRealFuncN, error) {
 	parsed, err := parseStandaloneExpr(expr)
 	if err != nil {
 		return nil, err
@@ -92,6 +93,7 @@ func numericRealFunctionN(expr string, vars []string) (numericRealFuncN, error) 
 	if err != nil {
 		return nil, err
 	}
+	ev.shareValues(shared)
 	return func(x []float64) (float64, error) {
 		point := make(map[string]complex128, len(vars))
 		for j, v := range vars {
@@ -184,15 +186,16 @@ func NSolveSystemStrings(equations, vars []string, start map[string]string) (*NS
 			return nil, fmt.Errorf("no equation contains %s, so its value is not determined", v)
 		}
 	}
+	shared := newSharedValues()
 	for i, text := range texts {
-		f, err := numericRealFunctionN(text, vars)
+		f, err := numericRealFunctionN(text, vars, shared)
 		if err != nil {
 			return nil, fmt.Errorf("equation %d: %v", i+1, err)
 		}
 		row := make([]numericRealFuncN, len(vars))
 		for j, v := range vars {
 			if d, err := DiffExprString(text, v); err == nil {
-				if compiled, err := numericRealFunctionN(d, vars); err == nil {
+				if compiled, err := numericRealFunctionN(d, vars, shared); err == nil {
 					row[j] = compiled
 				}
 			}

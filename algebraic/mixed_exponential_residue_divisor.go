@@ -14,7 +14,7 @@ import (
 // 2.19–2.20 and Def 2.21 (p.153), Props 2.22–2.24 (pp.154–155). Notes:
 // docs/bronstein_1990_mixed_case.md §5.4 step 4 and §5.5.
 //
-// INPUT. f ∈ K = k(θ, y), k = Q(x), θ = exp(η), y^n = a with a polynomial in θ, and f REDUCED:
+// INPUT. f ∈ K = k(θ, y), k a log/exp tower over Q(x), θ = exp(η), y^n = a with a polynomial in θ, and f REDUCED:
 // normal, and integral at every place over θ = 0 and θ = ∞ (p.148). Then any v in Liouville's form
 // lies in k (Lemmas 1.8 and 2.7), which leaves (E₄), p.152:
 //
@@ -32,7 +32,7 @@ import (
 //
 //	v_p(f) − v_p̄(f) = (ε/r)·η'·T_p + Σ c_i·δ_i'/δ_i,   T_p = Σ c_i·ν_p(u_i).
 //
-// η' is not a constant combination of logarithmic derivatives (mixedExponentialBase), so the
+// η' is not a constant combination of logarithmic derivatives (mixedExpLowerField), so the
 // constant c with v_p(f) − v_p̄(f) = c·η' + Σ c_i·δ_i'/δ_i is unique and τ_p(f) = ε·r·c (Def 2.21,
 // p.153). If no such c exists, (E₄) has no solution (Prop 2.22, p.154).
 //
@@ -65,7 +65,7 @@ import (
 // guard on the place assignment.
 // If N·D = div(W) with N minimal, the proof of Prop 2.13 (used verbatim for Prop 2.24) gives
 // f − (1/(N·H))·W'/W ∈ C̄k ∩ K = k for every solution of (E₄); so a remainder outside k, or a D of
-// infinite order, proves that ∫f is not elementary. A remainder in k = Q(x) is integrated there.
+// infinite order, proves that ∫f is not elementary. A remainder in k is integrated there.
 // Every elementary answer is verified exactly against the original integrand before it is returned.
 
 // mixedExpSpecialPlace is a place over θ = 0 or θ = ∞ with the value of the reduced integrand.
@@ -169,12 +169,15 @@ const (
 	mixedExpCoefficientUndefined // proved: no constant c exists
 )
 
-// logDerivativeCoefficient decides whether R ∈ Q(x) is c·η' + Σ c_i·δ_i'/δ_i for a constant c, and
+// logDerivativeCoefficient decides whether R ∈ k is c·η' + Σ c_i·δ_i'/δ_i for a constant c, and
 // returns the unique c (see the file comment).
 func (p *mixedExpProblem) logDerivativeCoefficient(R *polynomial.RationalFunc) (*big.Rat, mixedExpCoefficientStatus) {
 	R = R.Simplify()
-	if !p.inBaseField(R) {
+	if !mixedExpElementOf(R, p.baseField) {
 		return nil, mixedExpCoefficientDeclined
+	}
+	if len(p.baseField.Extensions) > 0 {
+		return p.towerLogCoefficient(R)
 	}
 	if p.properWithSimplePoles(R) {
 		return new(big.Rat), mixedExpCoefficientDefined
@@ -412,7 +415,7 @@ func (p *mixedExpProblem) residueDivisorStageOf(fr *AlgebraicFunction, basis *In
 			return nil, false
 		}
 		c := polynomial.NewRationalConst(big.NewRat(1, int64(tor.Order)*H))
-		logs = append(logs, LogTerm{Coeff: c, Argument: W})
+		logs = append(logs, mixedExpDivisorLog(W, Winv, c))
 		rest = fr.Add(dW.Mul(Winv).Scale(c.Neg()))
 		if rest == nil || rest.Rep == nil {
 			return nil, false
@@ -431,24 +434,15 @@ func (p *mixedExpProblem) residueDivisorStageOf(fr *AlgebraicFunction, basis *In
 			return nil, false
 		}
 		return prove("remainder",
-			fmt.Sprintf("an elementary solution requires D = %s, but after removing its logarithm the remainder %v is not in k = Q(%s)",
-				described, rest, p.x),
+			fmt.Sprintf("an elementary solution requires D = %s, but after removing its logarithm the remainder %v is not in k = %s",
+				described, rest, mixedExpFieldName(p.baseField)),
 			"Bronstein 1990, Lemmas 1.8 and 2.7 (pp.123, 138), Props 2.22 and 2.24 (pp.154–155)")
 	}
 	out := &IntegrationResult{RationalPart: NewAlgebraicFunction(polynomial.NewPolyOverFieldZero(), p.ext), LogTerms: logs, IsElementary: true}
 	if r0.IsZero() {
 		return &mixedExpLogPartOutcome{Result: out}, true
 	}
-	num, errN := polynomial.PolyMVToPolyOverFieldSafe(r0.Num, p.x)
-	den, errD := polynomial.PolyMVToPolyOverFieldSafe(r0.Den, p.x)
-	if errN != nil || errD != nil || num == nil || den == nil {
-		return nil, false
-	}
-	res, err := polynomial.Integrate(num, den, p.baseField, polynomial.NoOpTracer{})
-	if err != nil || res == nil || !res.IsElementary {
-		return nil, false
-	}
-	base, why := baseFieldResultOnExtension(res, p.ext, "remainder in k")
+	base, why := mixedExpIntegrateRemainder(r0, p.baseField, p.ext)
 	if base == nil || why != "" {
 		return nil, false
 	}
@@ -573,4 +567,35 @@ func (p *mixedExpProblem) residuesVanish(rest *AlgebraicFunction, basis *Integra
 		}
 	}
 	return true
+}
+
+// A quadratic generator W=A+B*y and its inverse have opposite relative
+// signs between their two coordinates. When the leading terms cancel on
+// the positive sheet, evaluating the printed logarithm can lose every
+// digit (in particular if θ itself is a nested exponential). Prefer the
+// sum on that sheet. Dlog(W)=-Dlog(1/W) on BOTH sheets, independently
+// of the signs of any input values. The final field check includes this
+// choice, and the public verifier still checks the printed expression.
+func mixedExpDivisorLog(w, inv *AlgebraicFunction, c *polynomial.RationalFunc) LogTerm {
+	if w.Extension.MinimalPoly.Degree() == 2 && w.Rep.Degree() == 1 && !mxRFZero(w.Rep.Const) {
+		ratio := w.Rep.Const.Div(w.Rep.LeadingCoeff()).Simplify()
+		sign := func(p *polynomial.PolyMV) int {
+			if !polyMVCoefficientsHaveOneSign(p) {
+				return 0
+			}
+			for !p.IsConstant() {
+				p = p.Head.Coeff
+			}
+			return p.Const.Sign()
+		}
+		if sign(ratio.Num)*sign(ratio.Den) < 0 {
+			// A constant sign does not affect Dlog. Prefer a real
+			// logarithm when the coordinates are negative on this sheet.
+			if a := inv.Rep.Const; !mxRFZero(a) && sign(a.Num)*sign(a.Den) < 0 {
+				inv = inv.Scale(mxRatConst(-1))
+			}
+			return LogTerm{Coeff: c.Neg(), Argument: inv}
+		}
+	}
+	return LogTerm{Coeff: c, Argument: w}
 }

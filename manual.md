@@ -99,6 +99,18 @@ y(t) = 1/2*cos(t) + 1/4*exp(t) + 1/4*exp(-t)
 *   **Conditions.** `--ic` accepts derivatives of any order. With fewer conditions than the order the remaining constants stay in the answer; inconsistent conditions are reported as such.
 *   **Limits.** An irreducible factor of degree five or more has no exact roots here: the command answers `unsupported` and names the factor. A quartic factor is solved by Ferrari's method, and its roots can be long. Coefficients with parameters are accepted only when one formula holds for every value of the parameters.
 
+### 2.4a Bessel Equations
+**Bessel equations** $x^2 y'' + (1-2a)\,x y' + (\pm\lambda^2 q^2 x^{2q} + a^2 - \nu^2 q^2)\,y = 0$ and their multiples have the solutions $x^a F_\nu(\lambda x^q)$, with J and Y for the sign $+$ and I and K for the sign $-$ (NIST Handbook 10.13.5 and 10.36). $a = 0$, $q = 1$ is Bessel's own equation. They hold for $x > 0$. The JSON field `conditions` says so, and also when a symbol must not be 0:
+
+```console
+$ ferratica dsolve "x^2*y''+x*y'+(x^2-n^2)*y=0" y x
+y(x) = C1*besselj(n, x) + C2*bessely(n, x)
+$ ferratica dsolve "x^2*y''+x*y'+x^2*y=0" y x --ic "y(1)=1" --ic "y'(1)=0"
+y(x) = -1/2*pi*bessely(1, 1)*besselj(0, x) + 1/2*pi*besselj(1, 1)*bessely(0, x)
+```
+
+The equation must be homogeneous, and one with an imaginary order ($x^2 y'' + x y' + (x^2+4)y = 0$) is `unsupported`. So is a condition at a point that is not positive.
+
 ### 2.5 Euler-Cauchy Equations, Reduction of Order and Linear Systems
 **Euler-Cauchy equations** $a_n t^n y^{(n)} + \cdots + a_1 t y' + a_0 y = f(t)$ are solved at any order for $t > 0$. The roots $m$ of the auxiliary polynomial $\sum a_k\, m(m-1)\cdots(m-k+1)$ give $t^m \ln^j t$, and a complex pair $a \pm bi$ gives $t^a\cos(b\ln t)$ and $t^a\sin(b\ln t)$. A right-hand side that is a sum of powers of $t$ times powers of $\ln t$ is solved by undetermined coefficients.
 
@@ -116,7 +128,7 @@ $ ferratica dsolve "(t^2 - t)*y'' - t*y' + y = 0" y t --known t
 y(t) = t*C1 + (log(t)*t + 1)*C2
 ```
 
-**Linear systems.** With `--vars` the arguments are the equations of a first-order linear system with constant coefficients, then the variable. Different eigenvalues give the eigenvector solutions; repeated rational or Gaussian-rational eigenvalues are solved through the matrix exponential. Forcing terms may be sums of polynomials times exponentials, sines and cosines, and a condition is written on a function, `--ic "x(0) = 1"`.
+**Linear systems.** With `--vars` the arguments are the equations of a linear system with constant coefficients, then the variable. Different eigenvalues give the eigenvector solutions; repeated rational or Gaussian-rational eigenvalues are solved through the matrix exponential. Forcing terms may be sums of polynomials times exponentials, sines and cosines, and a condition is written on a function, `--ic "x(0) = 1"`, or on a derivative below its highest one, `--ic "x'(0) = 0"`. A system of higher order is solved as one of the first order with names for the derivatives; it is `unsupported` when the equations do not determine the highest derivatives.
 
 ```console
 $ ferratica dsolve "x' = -3*x + y" "y' = x - 3*y" t --vars x,y
@@ -125,6 +137,9 @@ y(t) = C1*exp(-2*t) + C2*exp(-4*t)
 $ ferratica dsolve "x' = -y" "y' = x" t --vars x,y --ic "x(0) = 1" --ic "y(0) = 0"
 x(t) = cos(t)
 y(t) = sin(t)
+$ ferratica dsolve "x'' = y" "y'' = x" t --vars x,y
+x(t) = C1*exp(t) + C2*exp(-t) + C3*cos(t) + C4*sin(t)
+y(t) = C1*exp(t) + C2*exp(-t) - C3*cos(t) - C4*sin(t)
 ```
 
 The coefficients, the forcing terms and the conditions may hold other symbols, which stand for real numbers. What the solution needs of them is printed as a note and is the JSON field `conditions`, a list of strings that is absent when nothing is needed. When it depends on the symbols whether the solutions are exponential or oscillate, `--assume` decides it; otherwise the answer is written for one case and the condition says which:
@@ -560,7 +575,7 @@ $ ferratica compile "round(5*x/2)" --vars x --points points.json
 [1, 5, -2]
 ```
 
-`compile` reads an expression once and evaluates it in float64 at every point of the file, for drawing a graph. It has the functions of [`evalf`](#69-values-to-any-number-of-digits-evalf), the special functions included, under every name `evalf` reads and with its conventions (`EllipticF(phi, m)` has the parameter `m = k^2`), other than `binomial`, `atan2`, `zeta(s)` and the Bessel functions, and also `round`, `trunc`, `frac` and `mod`. `compile --help` lists the names.
+`compile` reads an expression once and evaluates it in float64 at every point of the file, for drawing a graph. It has the functions of [`evalf`](#69-values-to-any-number-of-digits-evalf), the special functions included, under every name `evalf` reads and with its conventions (`EllipticF(phi, m)` has the parameter `m = k^2`), other than `binomial`, `atan2` and `zeta(s)`, and also `round`, `trunc`, `frac` and `mod`. `compile --help` lists the names.
 
 *   **`null`.** A point where a value is not finite, or not real on the principal branch, has `null`: `polylog(2,x)` for `x > 1`, and also `Ei(x)`, `Ci(x)`, `Chi(x)` and `loggamma(x)` for `x < 0` and `li(x)` for `0 < x < 1`, which contain the logarithm of a negative number there.
 *   **Accuracy.** The special functions agree with `evalf` to a relative error below 1e-12, and most to 1e-15, except next to their zeros, where the error is small beside the values around it.
@@ -687,7 +702,7 @@ An expression with symbols needs `--eval-points`, a JSON list of points:
 
 A coordinate in quotes is the exact number that it writes: a decimal number (`"0.1"` is 1/10), a fraction or an expression without symbols. `["re", "im"]` is a complex number. A number without quotes is the 64-bit number nearest to it.
 
-**Functions.** All those of `compile` except `round`, `trunc`, `frac` and `mod`, and also `binomial(n,k)`, `atan2(y,x)`, `zeta(s)`, `besselj(n,x)`, `bessely(n,x)`, `besseli(n,x)` and `besselk(n,x)`, which `compile`, `nsolve` and `nintegrate` do not evaluate. `100!` is `factorial(100)`, and `1e-7` is the exact number 1/10000000, in every command; `2e` and `2e - 7`, with a space, hold Euler's number. `integrate --eval-points` evaluates an antiderivative in the same way, to 25 digits.
+**Functions.** All those of `compile` except `round`, `trunc`, `frac` and `mod`, and also `binomial(n,k)`, `atan2(y,x)` and `zeta(s)`, which `compile`, `nsolve` and `nintegrate` do not evaluate. The Bessel functions `besselj(n,x)`, `bessely(n,x)`, `besseli(n,x)` and `besselk(n,x)` take any real order `n`. `besselj_zero(n,k)` and `bessely_zero(n,k)` are the `k`-th positive zeros of `besselj(n,x)` and `bessely(n,x)`, for `k = 1, 2, 3, ...`; the zero of `besselj(n,x)` at `x = 0` does not count. `evalf "besselj_zero(0,1)" --digits 30` is `2.40482555769577276862163187933`. In `compile` the order and the index of a zero have to be numbers. `100!` is `factorial(100)`, and `1e-7` is the exact number 1/10000000, in every command; `2e` and `2e - 7`, with a space, hold Euler's number. `integrate --eval-points` evaluates an antiderivative in the same way, to 25 digits.
 
 ---
 
@@ -896,7 +911,7 @@ Note: this holds for x > -1.
 | `convergence` | `convergent` or `divergent` for an improper integral. Absent for a proper one. |
 | `value` | Its numeric value `{"re": "...", "im": "..."}`, 25 significant digits, in 256-bit arithmetic and the principal branches of `evalf`. Absent when the result has a free symbol or a function `evalf` does not evaluate, and for a divergent integral. |
 | `antiderivative` | The antiderivative the value was computed from. Absent for `curated_family`, and when the pieces of the interval have different ones. |
-| `method` | `curated_family`, `ftc`, `ftc_jump_corrected`, `ftc_entire` or `ftc_limits`. |
+| `method` | `curated_family`, `ftc`, `ftc_jump_corrected`, `ftc_entire`, `ftc_limits`, `cases` or `impulses`. |
 
 **Methods.**
 - `curated_family`: the integrand and bounds matched a definite-integral family of the exact library (gamma and beta integrals, Frullani integrals and the like). No antiderivative is used. `Gamma` of an integer or a half-integer is written as a number: `exp(-x)` on `[0, oo)` gives `1`.
@@ -904,6 +919,18 @@ Note: this holds for x > -1.
 - `ftc_jump_corrected`: one of those constructs occurs in `F`. Its possible jumps (rational zeros of polynomial divisors and of `sign` arguments, for rational bounds) are all located, and the value is `F(b-) - F(a+)` minus the jumps, from one-sided limits. A numerical quadrature that disagrees rejects it.
 - `ftc_entire`: the integrand or a bound has a symbolic parameter, and both the integrand and `F` are entire functions of the variable by structure: sums, products and non-negative integer powers of numbers, symbols, `exp`, `sin`, `cos`, `sinh` and `cosh`, with division by a nonzero rational number only. `F(b) - F(a)` then holds for every value of the bounds.
 - `ftc_limits`: what the other methods decline. The points where the integrand or `F` may not be continuous are the zeros of a few quantities read off both (below). They cut the interval into pieces, and the value is the sum of `F(end-) - F(start+)` over the pieces, by substitution where `F` is continuous and by a one-sided limit elsewhere. With a symbol, a condition is stated under which such a quantity has no zero between the bounds. A sum whose antiderivative is written with `tan` of a half angle, or is not found, is integrated term by term. The derivative of `F` and the value are then compared with the integrand numerically, at sample values of the symbols, which can only reject the value.
+- `impulses`: the integrand is linear in impulses `dirac(x - p)`. Each one between the bounds adds the value of its factor at `p`, and the rest is integrated by one of the methods above. An impulse at a bound is `unsupported`.
+
+**Impulses.** `dirac` is the unit impulse in `dsolve`, `laplace`, `ilaplace`, `integrate`, `defint` and `diff`; `delta` and `impulse` are read as well. `dsolve` takes conditions at the moment of an impulse as holding just before it, and says so in `conditions`:
+
+```console
+$ ferratica dsolve "x'' + x = dirac(t-1)" x t --ic "x(0) = 0" --ic "x'(0) = 0"
+x(t) = heaviside(t - 1)*sin(t - 1)
+$ ferratica defint "dirac(x-1)*cos(x)" x 0 2
+cos(1)
+$ ferratica integrate "dirac(x)" x
+heaviside(x)
+```
 
 **Continuity, for `ftc_limits`.** For a real argument `u` the engine knows where these functions can be undefined or jump:
 
@@ -1053,6 +1080,82 @@ The list is complete or there is none. The status is `unsupported` when
 - `solve --vars` declines the equations, or it is not decided whether a solution is real;
 - the gradient may have no value at a point where the function has one, as for `sqrt(x^2+y^2)` at the origin: such a point is not found by solving gradient = 0.
 
+With `--interval a,b`, a function of one variable is searched from a to b, both included. `method` is then `symbolic` for the points of the list above, or `interval arithmetic` where that is declined. In the second case the points are decimal numbers without LaTeX fields, `determinant` is the second derivative, and `residual` the size of the first. Interval arithmetic proves that no point is missing. `excluded` lists the points where the function has a value and no derivative. A point where the first and the second derivative are both 0 is declined, unless the symbolic way finds it.
+
+```console
+$ ferratica critical "exp(-2*(x-2)^2)+exp(-(x-4)^2)" --vars x --interval 0,6
+x = 2.019624476951338: local maximum, value 1.0190337420646298
+x = 2.9216726119855023: local minimum, value 0.49548625334443896
+x = 3.998644440520845: local maximum, value 1.000337281555304
+```
+
+### Largest and smallest values: `minimize` and `maximize`
+
+`minimize` and `maximize` find the smallest and the largest value of a function, on its whole domain or where the conditions of `--where` hold, and the places where it has it:
+
+```console
+$ ferratica maximize "x/(x^2+1)" --vars x
+1/2 at x = 1
+$ ferratica minimize "x^4-x^2" --vars x --where "-1/2 <= x" --where "x <= 2"
+-1/4 at x = sqrt(2)/2
+$ ferratica maximize "4*x-3*y+2*z" --vars x,y,z --where "3*x-5*y+z <= 60" --where "x-y+2*z <= 10" --where "x+y-z <= 20" --where "x >= 0 and y >= 0 and z >= 0"
+45 at x = 15, y = 5, z = 0
+$ ferratica maximize "x*y" --vars x,y --where "x^2+y^2 = 1"
+1/2
+at x = -sqrt(2)/2, y = -sqrt(2)/2
+at x = sqrt(2)/2, y = sqrt(2)/2
+$ ferratica maximize "1/(x-2)" --vars x
+oo, not attained: approached for x -> 2
+$ ferratica maximize "x/(x^2+1)" --vars x --output json
+{"command":"maximize","value":"1/2","numeric_value":0.5,"input":"x/(x^2+1)","status":"ok","result":"1/2","result_latex":"\\frac{1}{2}","points":[{"point":{"x":"1"},"point_latex":{"x":"1"},"on_boundary":false}],"variables":["x"],"method":"critical points and limits","where":[],"attained":true,"value_latex":"\\frac{1}{2}","all_points":true,"global":true,"elapsed_seconds":0.003,"version":"..."}
+```
+
+| Flag | Effect |
+|---|---|
+| `--vars x,y` | The variables. Needed |
+| `--where` | A condition with `<`, `<=`, `>`, `>=` or `=`, also in a chain (`0 <= x <= 6`) or joined by `and`. May be repeated |
+| `--assume` | What is known of the other symbols: `maximize "x*(p-x)" --vars x --assume "p > 0"` gives `(1/4)*p^2` |
+| `--numeric` | Search numerically at once. Otherwise that is done only when the exact methods decline |
+| `--start x=2,y=1` | Search numerically for a local extreme near this point |
+| `--time-limit 20s` | The time for the whole search; `0` is no limit |
+
+| Field | Meaning |
+|---|---|
+| `value`, `value_latex` | The largest (smallest) value, or the least upper (greatest lower) bound when `attained` is false: an expression, `oo` or `-oo`, or a decimal number of the numeric search |
+| `numeric_value` | `value` as a number. Absent when it is infinite or holds a symbol |
+| `attained` | Whether the function has the value somewhere |
+| `points` | The places: each has `point`, `point_latex`, `on_boundary` (a condition is tight there, or the function ends there), for a periodic function `periodic` and `periodic_latex`, its period, and in a numeric answer `residual`, the largest amount by which a condition, or the condition for an extreme, fails there. `[]` when `attained` is false |
+| `all_points` | `false` when there may be more places than those in `points` |
+| `approached`, `approached_latex` | A place where a value that is not attained is approached: `{"x": "oo"}` or `{"x": "2"}` |
+| `feasible` | `false` when no point satisfies the conditions. Then there is no `value`. Absent otherwise |
+| `global` | `true` only when it is proved that no value is beyond this one, for a numeric answer up to a relative error of about 1e-10 |
+| `bound` | In a numeric answer, a number that is proved to be beyond every value |
+| `time_limit_reached` | `true` when `--time-limit` ended the numeric search |
+| `where` | The conditions as they were read |
+| `method` | How the answer was found; see below |
+
+The exact methods come first:
+
+- `critical points and limits`, for one variable: the values at the critical points, at the ends and where the derivative does not exist, and the limits at infinity and at poles.
+- `simplex`, for a linear function under linear conditions, in rational numbers.
+- `critical points and Lagrange multipliers`, for several variables. The best of these points is the answer only where it is proved that there is a best value: on a closed and bounded set, or when the function grows at infinity.
+
+When they decline, a numeric search follows:
+
+- `branch and bound with interval arithmetic`: every part of the set was searched or excluded, so `global` is `true`.
+- `local searches from many starting points`: the best value found, with `global` `false`.
+- `local search`, with `--start`: a local extreme near the point, with `global` `false`. It follows the corners of `abs`, `max`, `min` and of square roots of sums of squares, and the borders between the cases of `piecewise`, where the function can have a corner or a jump. When a jump leaves the best value to a case that does not hold on the border itself, as in `piecewise(x^2, x > 1, 5)`, `attained` is `false` and `approached` has the place. Where the search stands still at a point that is no extreme, as it can where several borders meet, the status is `unsupported`.
+
+```console
+$ ferratica maximize "exp(-2*(x-2)^2)+exp(-(x-4)^2)" --vars x --where "0 <= x <= 6"
+1.0190337420646298 at x = 2.019624476951338
+$ ferratica maximize "exp(-2*(x-2)^2)+exp(-(x-4)^2)" --vars x --start x=4
+1.000337281555304 at x = 3.998644440520845
+not proved to be the best value of all
+```
+
+The status is `unsupported`, with the reason, when the answer depends on the sign of a symbol that `--assume` does not settle, and when neither way decides: for a numeric search that is mostly a value that is approached at infinity, as in `minimize "(x*y-1)^2+x^2"`.
+
 ### Simplification: `simplify`
 Simplify rational expressions by cancelling common factors.
 
@@ -1062,6 +1165,69 @@ Simplify rational expressions by cancelling common factors.
 > simplify((x^2 - 1)/(x - 1), x)
 simplify((x^2 - 1)/(x - 1)) = x + 1
 ```
+
+### Lists in expressions
+
+From the command line, a list of expressions is a vector and a list of rows of equal length a matrix. They take part in sums, multiples, products and powers in every command that takes a list, such as `simplify`, `expand`, `subs`, `diff` and `evalf`:
+
+```console
+$ ferratica simplify "[1,2]+[3,4]"
+[4, 6]
+$ ferratica simplify "[[1,2],[3,4]]*[5,6]"
+[17, 39]
+$ ferratica simplify "[5,6]*[[1,2],[3,4]]"
+[23, 34]
+$ ferratica subs "2*v+w" "v=[1,2]" "w=[3,4]"
+[5, 8]
+$ ferratica subs "b*a" "a=[[1,2],[3,4]]" "b=[[0,1],[1,0]]"
+[[3, 4], [1, 2]]
+$ ferratica simplify "[[a,b],[c,d]]^(-1)"
+[[d/(a*d - b*c), -b/(a*d - b*c)], [-c/(a*d - b*c), a/(a*d - b*c)]]
+conditions: a*d - b*c != 0
+```
+
+- A sum takes lists of equal size. A number multiplies or divides each entry.
+- The order of the factors of a product counts. A vector is a column to the right of a matrix and a row to the left of one.
+- A square matrix has whole powers: `^0` is the identity, and `^(-1)` the inverse as `inverse` gives it.
+- A symbol stands for a number. `subs` puts its values in before it calculates, so `A*B - B*A` keeps the order in which it was written.
+- What has no value is `unsupported`, and the reason names the sizes: `[1,2]+[1,2,3]`, `[1,2]+1`, a power of a vector, division by a list, `sin([0,1])`, and the product of two vectors with `*`.
+- These functions take lists:
+
+| Function | Value |
+|---|---|
+| `dot(u,v)` | The sum of the products of the entries, without conjugates |
+| `cross(u,v)` | The cross product of two vectors with three entries |
+| `norm(v)` | The length: the root of the sum of `abs(x)^2` over the entries. Symbols are real, so `norm([a,b])` is `sqrt(a^2 + b^2)` |
+| `transpose(A)`, `inverse(A)` | The transposed matrix, and the inverse as `inverse` gives it |
+| `det(A)`, `trace(A)`, `rank(A)` | Numbers; `rank` has the conditions of `rref` |
+
+- They may stand anywhere in an expression: `dot([-1,4],[2,6])/dot([2,6],[2,6])*[2,6]` is `[11/10, 33/10]`. `compile`, `nintegrate`, `nsolve` and `ndsolve` take those whose value is a number. A call with symbols only, `dot(u,v)`, stays as it is.
+- `evalf` checks at each point that every part of the input has a value and that the conditions of the calculation hold. Where a condition fails, it calculates again with the numbers of the point: `rank([[x]])` is 0 at `x = 0`, and `det(inverse([[x,0],[0,1/x]]))` has no value there. `compile` has `null` at such a point, and `fit` declines a condition on a variable or a parameter.
+- In JSON, `matrix` holds the entries of a matrix that was calculated, and `conditions` what the calculation needed.
+
+The commands of calculus take a list or a matrix entry by entry, and `solve` and `nsolve` read an equation between two lists as one equation for each entry:
+
+```console
+$ ferratica integrate "[x,x^2]" x
+[(1/2)*x^2, (1/3)*x^3]
+$ ferratica defint "[x,x^2]" x 0 1
+[1/2, 1/3]
+$ ferratica limit "[x,sin(x)/x]" x 0
+[0, 1]
+$ ferratica sum "[k,k^2]" k 1 3
+[6, 14]
+$ ferratica series "[exp(x),x]" x 0 2
+[1 + x + 1/2*x^2, x]
+$ ferratica solve "[[1,2],[3,4]]*[x,y] = [5,6]" --vars x,y
+x = -4, y = 9/2
+```
+
+- The first entry that is declined declines the list, and the reason names it: `entry 2 of the list: ...`. `--time-limit` holds for all entries together.
+- For `integrate`, `verified` is true when every entry is. The first entry without an antiderivative gives the list its `status` and `semantics`, and `note` names it. Otherwise `semantics` and `verification` are those of the first entry that is not verified, or else not `proved_elementary`. `conditions` lists what the calculation of the lists needed.
+- For `defint`, `limit` and `sum`, the result is `undefined` when that of an entry is; `left` and `right` of a limit are then lists. `conditions` are those of all entries, `convergence` is that of the first entry that does not converge, and `method` is present when all entries have the same. `value` of `defint` is `{"list": [...]}`, as for `evalf`.
+- In `solve`, the two sides must have the same size. More than one equation needs `--vars`.
+- `minimize`, `maximize` and `critical` take the functions whose value is a number, also in `--where` and `--interval`: `maximize "dot([1,2],[x,y])" --vars x,y --where "norm([x,y]) <= 1"`.
+- `solve`, `sum`, `critical`, `minimize` and `maximize` decline lists whose calculation needs a condition on the variable itself, as `x*det(inverse([[x]]))` needs `x != 0`.
 
 ### Functions defined by cases: `piecewise`
 
@@ -1147,6 +1313,37 @@ $ ferratica defint "piecewise(1, x<a, 2)" x 0 3 --assume "0 < a < 3"
 ```
 
 **Functions with a step.** `abs`, `sign`, `max`, `min`, `floor`, `ceiling`, `round`, `trunc`, `frac`, `mod` and `heaviside` have their values at numbers and exact constants: `simplify "floor(-pi)"` is `-4`. `round` goes to the nearest integer, and at a half to the even one (`round(5/2)` is `2`); `trunc` goes towards 0; `frac(x)` is `x - trunc(x)`; and `mod(x, m)` is `x - m*floor(x/m)`, which has the sign of `m` and no value for `m = 0`. The derivative of `floor`, `ceiling`, `round` and `trunc` is 0 between their jumps, and `excluded` names the equation of the jumps (`floor(x) = x`, where `x` is an integer). Their limits are taken from each side: `limit "floor(x)" x 2` is `undefined`, with `left` 1 and `right` 2. `integrate` has no rule for them and answers `unsupported`. `max`, `min` and `heaviside` are differentiated and integrated by cases where that is needed; the derivative of `heaviside(x)` is `delta(x)`. `heaviside(0)` is left as it is, and has no numeric value, because its value is a convention.
+
+**Bessel functions.** `simplify`, `diff`, `limit` and `series` have the exact rules of `besselj(n,x)`, `bessely(n,x)`, `besseli(n,x)` and `besselk(n,x)`:
+
+```console
+$ ferratica simplify "besselj(-1,x)"
+-besselj(1, x)
+$ ferratica diff "besselj(1,x)" x
+(1/2)*(besselj(0, x) - besselj(2, x))
+$ ferratica limit "bessely(0,x)" x 0 --direction right
+-oo
+$ ferratica series "besselj(0,x)" x 0 6
+1 - 1/4*x^2 + 1/64*x^4 - 1/2304*x^6
+```
+
+`simplify` gives J and I of the order 0 the value 1 at 0, and of another integer or positive order the value 0; it writes a negative integer order as a positive one, and any negative order of K. It leaves an order such as `1/2` as it is, and `bessely(0,0)`, which has no value. `diff` declines a derivative with respect to the order. `series` declines a point where there is no series in whole powers: 0 for Y and K, and for J and I of an order that is not an integer. `limit` takes the argument to 0, to a point or to infinity. It answers `unsupported` where J or Y oscillates without going to 0, as in `sqrt(x)*besselj(0,x)` at `oo`.
+
+`integrate` and `defint` take sums of powers of `x` times these functions of `c*x^p`, and of `a*x+b`:
+
+```console
+$ ferratica integrate "x*besselj(0,k*x)" x
+x*besselj(1, k*x)/k
+conditions: k != 0
+$ ferratica integrate "x*besselj(0,k*x)^2" x
+(x^2*(besselj(0, k*x)^2 + besselj(1, k*x)^2))/2
+$ ferratica defint "besselj(1,x)" x 0 1
+1 - besselj(0, 1)
+$ ferratica defint "besselj(1,x)" x 0 oo
+1
+```
+
+The answer is a combination of powers and Bessel functions of the same argument, and is differentiated and compared with the integrand exactly before it is printed. `conditions` names what it divides by. Where there is no such answer (`besselj(0,x)`, whose integral needs Struve functions), where two functions with different arguments are multiplied, and where another function of `x` stands in the product, the status is `unsupported`: no antiderivative was found, which says nothing about whether there is one. `defint` also declines an order that is not an integer when the interval reaches 0, and an integral to `oo` where the antiderivative of J or Y does not settle.
 
 ---
 
@@ -1414,7 +1611,20 @@ Other matrix commands: `matrix_trace`, `matrix_transpose`, `matrix_rref`, `matri
 
 ### Matrices and systems from the command line
 
-Six subcommands of the `ferratica` program, run from the shell, do exact linear algebra on a matrix given as `--matrix "[[a,b],[c,d]]"`, and `solve` takes a system of equations with `--vars`. All arithmetic is exact: entries are rational numbers, symbols, and rational functions of symbols. An entry with a radical, a function or the imaginary unit `i` is declined.
+Nine subcommands of the `ferratica` program, run from the shell, do exact linear algebra on a matrix given as `--matrix "[[a,b],[c,d]]"`, and `solve` takes a system of equations with `--vars`. All arithmetic is exact. The entries are numbers, rational functions of symbols, and expressions with functions, roots and the imaginary unit `i`. The matrix, and `--rhs`, may be an expression whose value is a matrix or a list ([Lists in expressions](#lists-in-expressions)):
+
+```console
+$ ferratica inverse --matrix "2*[[1,2],[3,4]]"
+[[-1, 1/2], [3/4, -1/4]]
+$ ferratica inverse --matrix "[[sin(t),cos(t)],[cos(t),-sin(t)]]"
+[[sin(t), cos(t)], [cos(t), -sin(t)]]
+$ ferratica inverse --matrix "[[sin(t),1],[2,3]]"
+[[3/(3*sin(t) - 2), -1/(3*sin(t) - 2)], [-2/(3*sin(t) - 2), sin(t)/(3*sin(t) - 2)]]
+conditions: 3*sin(t) - 2 != 0
+```
+
+With functions, the subcommands know `sin(u)^2 + cos(u)^2 = 1`, the addition formulas, the powers of `exp` and the definition of a root, so a pivot such as `sin(t)^2 + cos(t)^2 - 1` is 0. A pivot that is divided by must be shown to differ from 0 at some point; it is then a condition, or, for a number, no condition. Where neither is shown, as for `log(4) - 2*log(2)`, the matrix is declined.
+
 
 ```console
 $ ferratica inverse --matrix "[[1,2],[3,4]]"
@@ -1433,6 +1643,14 @@ lambda^2 - 4*lambda + 3
 $ ferratica eigenvectors --matrix "[[2,1],[1,2]]"
 eigenvalue 1, multiplicity 1: [[-1, 1]]
 eigenvalue 3, multiplicity 1: [[1, 1]]
+$ ferratica orthogonalize --matrix "[[1,1,0],[1,0,1]]"
+[[sqrt(2)/2, sqrt(2)/2, 0], [sqrt(6)/6, -sqrt(6)/6, sqrt(6)/3]]
+$ ferratica qr --matrix "[[3,1],[4,2]]"
+q = [[3/5, -4/5], [4/5, 3/5]]
+r = [[5, 11/5], [0, 2/5]]
+$ ferratica jordan --matrix "[[3,1],[-1,1]]"
+s = [[1, 1], [-1, 0]]
+j = [[2, 1], [0, 2]]
 $ ferratica linsolve --matrix "[[1,1],[1,-1]]" --rhs "[3,1]"
 [2, 1]
 $ ferratica linsolve --matrix "[[1,1],[2,2]]" --rhs "[3,6]"
@@ -1480,6 +1698,9 @@ A solution that is written with `i`, or that is real for no value of the paramet
 | `nullspace` | A basis of the vectors `v` with `A*v = 0`; an empty list when only the zero vector qualifies |
 | `charpoly` | `det(lambda*I - A)`, the convention of `matrix_charpoly` above. `--var t` names the variable |
 | `eigenvectors` | Each distinct eigenvalue with its algebraic multiplicity and a basis of its eigenspace. Eigenvalues are written as `solve` writes roots, so the imaginary unit prints as `sqrt(-1)`. Eigenvalues with no expression in radicals are declined |
+| `orthogonalize` | Gram-Schmidt on the rows: an orthonormal basis of the space they span. Rows that depend on the ones before them are left out. The symbols are real here |
+| `qr` | `q` with orthonormal columns and `r`, upper triangular with a positive diagonal, with `A = q*r`. The columns of `A` must be independent. Mathematica's `QRDecomposition` gives the conjugate transpose of this `q` |
+| `jordan` | The Jordan form: `s` and `j` with `A = s*j*s^(-1)`. `j` has a 1 above the diagonal inside a block. Checked by `A*s = s*j` before it is printed. An eigenvalue with no expression in radicals is declined |
 | `linsolve` | The solutions of `A*x = b`, with `--rhs "[3,1]"`: one solution, none, or a particular solution plus a basis of the homogeneous solutions |
 | `solve ... --vars x,y` | The solutions of a system. Every argument is then an equation |
 
@@ -1513,6 +1734,11 @@ Nothing is solved numerically here. For one numeric solution, use `nsolve --vars
 | `basis` | `nullspace`, `linsolve`, `solve --vars` | Basis vectors: of the null space, or of the homogeneous solutions when there are infinitely many. Arrays of strings; for `solve --vars`, objects keyed by unknown |
 | `variable`, `coefficients` | `charpoly` | The variable, and the coefficients from the constant term up; the last is `"1"` |
 | `eigenspaces` | `eigenvectors` | One object for each distinct eigenvalue: `eigenvalue`, `multiplicity` (algebraic), `geometric_multiplicity`, and `basis` |
+| `basis`, `orthogonal` | `orthogonalize` | The vectors with length 1, and a positive multiple of each without the root |
+| `dependent_rows` | `orthogonalize` | The rows left out, counted from 0. Absent when there are none |
+| `q`, `r` | `qr` | The two matrices, arrays of rows of strings |
+| `s`, `j` | `jordan` | The two matrices, arrays of rows of strings |
+| `blocks` | `jordan` | One object for each block of `j`, in the order of the diagonal: `eigenvalue` and `size` |
 | `consistent` | `linsolve`, `solve --vars` | `false` when there is no solution |
 | `solutions` | `linsolve`, `solve --vars` | The solutions; `[]` when there is none, and absent when `particular` and `basis` give them. For `linsolve`, arrays of strings; for `solve --vars`, objects keyed by unknown, such as `[{"x": "2", "y": "1"}]`, also for one unknown. A free unknown is its own value: `[{"x": "0", "y": "y"}]` |
 | `free` | `solve --vars` | For each entry of `solutions`, the unknowns that may take any value: `[["y"], []]`. Absent when there are none |
@@ -1545,17 +1771,21 @@ $ ferratica diff "x*sin(x)" x --output json
 | `conditions_latex` | `conditions` | `sum`, `defint`, `multint`, `solve`, `dsolve`, `critical`, `gradient --direction` and the matrix subcommands. A condition is a relation, such as `r \neq 1`; an entry is `""` where `conditions` has `""` |
 | `singular_solutions_latex` | `singular_solutions` | `dsolve` |
 | `factor_latex`, `unit_latex` | `factor` in each entry of `factors`, and `unit` | `factor`; `factor_latex` also for `factorint` |
-| `basis_latex` | `basis` | `groebner`, `nullspace`, `linsolve`, `solve --vars` |
+| `basis_latex` | `basis` | `groebner`, `nullspace`, `orthogonalize`, `linsolve`, `solve --vars` |
 | `matrix_latex`, `determinant_latex` | `matrix`, `determinant` | `inverse`, `rref`; `matrix_latex` also `gradient`, `hessian`, `jacobian` and `diff` of a matrix. `matrix_latex` is an array of rows, one string per entry; the whole matrix is in `result_latex` as a `bmatrix` |
 | `particular_latex` | `particular` | `linsolve`, `solve --vars` |
 | `eigenvalue_latex`, `basis_latex` | `eigenvalue` and `basis` in each entry of `eigenspaces` | `eigenvectors` |
+| `orthogonal_latex`, `q_latex`, `r_latex`, `s_latex`, `j_latex` | `orthogonal`, `q`, `r`, `s`, `j` | `orthogonalize`, `qr`, `jordan` |
+| `eigenvalue_latex` | `eigenvalue` in each entry of `blocks` | `jordan` |
 | `coefficients_latex` | `coefficients` | `charpoly` |
 | `left_latex`, `right_latex` | `left`, `right` | `limit`, when the two-sided limit is `undefined` |
 | `antiderivative_latex` | `antiderivative` | `defint` |
 | `result_latex` in each entry of `steps` | `result` there | `multint` |
 | `point_latex`, `value_latex`, `determinant_latex` | `point`, `value` and `determinant` in each entry of `points` | `critical` |
+| `value_latex`, `approached_latex` | `value`, `approached` | `minimize`, `maximize`, for an exact answer |
+| `point_latex`, `periodic_latex` | `point` and `periodic` in each entry of `points` | `minimize`, `maximize`, for an exact answer |
 
-The subcommands are `apart`, `charpoly`, `critical`, `defint`, `det`, `diff`, `diophantine`, `discriminant`, `dsolve`, `eigenvalues`, `eigenvectors`, `expand`, `factor`, `factorint`, `fit` (with `--exact`), `gcd`, `gradient`, `groebner`, `hessian`, `hilbert`, `ilaplace`, `inverse`, `iztrans`, `jacobian`, `laplace`, `limit`, `linsolve`, `multint`, `nullspace`, `resultant`, `rref`, `series`, `simplify`, `solve`, `subs`, `sum`, `trigsimp` and `ztrans`. The numeric subcommands (`nsolve`, `nintegrate`, `compile`, `evalf`) have no LaTeX fields: their results are decimal numbers. `integrate` has its own field, `answer_latex`, in the same notation.
+The subcommands are `apart`, `charpoly`, `critical`, `defint`, `det`, `diff`, `diophantine`, `discriminant`, `dsolve`, `eigenvalues`, `eigenvectors`, `expand`, `factor`, `factorint`, `fit` (with `--exact`), `gcd`, `gradient`, `groebner`, `hessian`, `hilbert`, `ilaplace`, `inverse`, `iztrans`, `jacobian`, `jordan`, `laplace`, `limit`, `linsolve`, `maximize`, `minimize`, `multint`, `nullspace`, `orthogonalize`, `qr`, `resultant`, `rref`, `series`, `simplify`, `solve`, `subs`, `sum`, `trigsimp` and `ztrans`. The numeric subcommands (`nsolve`, `nintegrate`, `compile`, `evalf`) have no LaTeX fields: their results are decimal numbers. `integrate` has its own field, `answer_latex`, in the same notation.
 
 **What the LaTeX contains.** The expression alone: no `$`, `$$`, `\(` or `\[` around it, no left-hand side such as `y(t) =`, and no words. The JSON encoder escapes it, so a backslash arrives as `\\` in the JSON text and as one backslash after decoding; decode it with a JSON parser and pass the string to the renderer in display or inline mode. It uses only commands that KaTeX reads (`\frac`, `\sqrt`, `\left`, `\right`, `\cdot`, `\operatorname`, `\binom`, `\sum`, `\infty`, `bmatrix`, Greek letters and the named functions), and every example in the test suite is rendered with KaTeX 0.19 in strict mode.
 

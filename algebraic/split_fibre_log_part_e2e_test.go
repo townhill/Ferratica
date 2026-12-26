@@ -114,8 +114,15 @@ func TestSplitFibreLogPartNegativeControls(t *testing.T) {
 
 func checkRenderedPrimitive(t *testing.T, integrand, rendered string) {
 	t.Helper()
+	checkRenderedPrimitiveAt(t, integrand, rendered, splitFibreSamples)
+}
+
+// checkRenderedPrimitiveAt is checkRenderedPrimitive at the given real points, for an answer that
+// float64 cannot evaluate at the default ones.
+func checkRenderedPrimitiveAt(t *testing.T, integrand, rendered string, samples []float64) {
+	t.Helper()
 	checked := 0
-	for _, xv := range splitFibreSamples {
+	for _, xv := range samples {
 		x := complex(xv, 0)
 		got, e1 := derivativeOfRendered(rendered, x)
 		if e1 != nil {

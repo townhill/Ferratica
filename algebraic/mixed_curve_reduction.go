@@ -205,15 +205,25 @@ func (cv *mrCurve) specialLaurent(f *AlgebraicFunction, b *IntegralBasis, inf bo
 			A[i] = append(mxPoly{}, M[i]...)
 			A[i][i] = A[i][i].Add(cv.etaPrime.Mul(mxRatConst(int64(sign * order))))
 		}
-		sols, ok := cv.rationalSystem(A, []mxPoly{rhs})
-		if !ok {
-			return nil, "the rational differential system was not decided"
-		}
 		var coeff mxPoly
-		for _, s := range sols {
-			if s.c[0].Sign() != 0 {
-				coeff = mxScale(s.y, polynomial.NewRationalConst(new(big.Rat).Inv(s.c[0])))
-				break
+		if len(cv.baseField.Extensions) > 0 {
+			// The rational-system degree bounds use d/dx. In a tower
+			// solve over k instead. A failure to construct a solution
+			// is not the inconsistency certificate of rationalSystem.
+			coeff, ok = cv.mixedExpCoupledSolution(A, rhs)
+			if !ok {
+				return nil, "the coupled system over the lower tower was not decided"
+			}
+		} else {
+			sols, ok := cv.rationalSystem(A, []mxPoly{rhs})
+			if !ok {
+				return nil, "the rational differential system was not decided"
+			}
+			for _, s := range sols {
+				if s.c[0].Sign() != 0 {
+					coeff = mxScale(s.y, polynomial.NewRationalConst(new(big.Rat).Inv(s.c[0])))
+					break
+				}
 			}
 		}
 		if mxIsZero(coeff) {
@@ -324,7 +334,7 @@ func (cv *mrCurve) reduceCurveLaurent(f *AlgebraicFunction, field *polynomial.Di
 
 // Above a log, solve (E₃) on the residual after subtracting the
 // logarithmic part. Above an exponential, Prop 2.24 requires the
-// remaining reduced term to belong to Q(x). A failed construction
+// remaining reduced term to belong to k. A failed construction
 // of the logarithmic part is inconclusive in either case: the one
 // negative verdict issued here is the resultant criterion of Prop 2.9.
 func mixedCurveRemainder(f, g, h *AlgebraicFunction, b *IntegralBasis, D *polynomial.DiffOperator, field *polynomial.DifferentialField, log bool) (*IntegrationResult, bool) {
@@ -359,15 +369,8 @@ func mixedCurveRemainderOf(res *mixedCurveResidues, f, g, h *AlgebraicFunction, 
 			if rest.Rep.Degree() > 0 || rest.Rep.Const == nil || rationalFuncHasVar(rest.Rep.Const, f.Extension.BaseVar) {
 				return nil, false
 			}
-			num, den, ok := thetaFraction(rest.Rep.Const, field.BaseVar)
-			if !ok {
-				return nil, false
-			}
-			r, err := polynomial.Integrate(num, den, polynomial.NewDifferentialField(field.BaseVar), polynomial.NoOpTracer{})
-			if err != nil || r == nil || !r.IsElementary {
-				return nil, false
-			}
-			base, why := baseFieldResultOnExtension(r, f.Extension, "reduced differential in Q(x)")
+			k := mixedExpCoefficientField(f.Extension, D, field)
+			base, why := mixedExpIntegrateRemainder(rest.Rep.Const, k, f.Extension)
 			if base == nil || why != "" {
 				return nil, false
 			}

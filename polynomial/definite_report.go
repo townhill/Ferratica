@@ -33,6 +33,9 @@ const (
 	// antiderivative that are entire functions of the variable by structure
 	// (definiteExprEntireByStructure). The theorem then holds for every value of the bounds.
 	DefiniteMethodFTCEntire DefiniteIntegralMethod = "ftc_entire"
+	// DefiniteMethodImpulses: the integrand has impulses, dirac(x - p). Each one inside the interval
+	// adds its weight to the integral of the rest (impulses.go).
+	DefiniteMethodImpulses DefiniteIntegralMethod = "impulses"
 )
 
 // DefiniteIntegralReport is the value of a definite integral and how it was established.
@@ -126,6 +129,9 @@ func definiteIntegrateRoutes(expr, variable, lower, upper string, given []dfFact
 		}
 		*bound = value
 	}
+	if parsed, err := parseStandaloneExpr(expr); err == nil && holdsImpulse(parsed, variable) {
+		return definiteWithImpulses(parsed, variable, lower, upper, given, tracer)
+	}
 	if parsed, ok := readCases(expr); ok {
 		return definiteByCases(parsed, variable, lower, upper, given, tracer)
 	}
@@ -142,8 +148,15 @@ func definiteIntegrateRoutes(expr, variable, lower, upper string, given []dfFact
 
 func definiteIntegrateWhole(expr, variable, lower, upper string, given []dfFact, tracer Tracer) (*DefiniteIntegralReport, error) {
 	report := &DefiniteIntegralReport{}
-	value, declined := definiteIntegrateDirect(expr, variable, lower, upper, tracer, report)
 	parsed, err := parseStandaloneExpr(expr)
+	var value string
+	var declined error
+	if err == nil && containsBesselCall(parsed) {
+		// The direct routes put the bounds into the antiderivative, also at 0, where Y and K have no value.
+		declined = ErrFunctionNotIntegrated
+	} else {
+		value, declined = definiteIntegrateDirect(expr, variable, lower, upper, tracer, report)
+	}
 	if err != nil {
 		return nil, declined
 	}

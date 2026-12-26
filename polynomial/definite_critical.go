@@ -295,6 +295,13 @@ func (c *dfCriticalList) visitCall(a *dfAtom) {
 			v.fail("the order of an incomplete gamma function depends on the variable")
 		}
 		c.addCut(u, true)
+	case "besselj", "bessely", "besseli", "besselk":
+		if a.args[0].hasSymbol(dfVariableName) {
+			v.fail("the order of a Bessel function depends on the variable")
+		}
+		if !dfBesselEntire(a.name, a.args[0]) {
+			c.addCut(u, true)
+		}
 	case "polylog":
 		if a.args[0].hasSymbol(dfVariableName) {
 			v.fail("the order of a polylogarithm depends on the variable")
@@ -358,7 +365,7 @@ var dfEntireFunctions = map[string]bool{
 
 // regularAt reports whether the function is analytic at the point `at` of its argument.
 func (v *dfEnv) regularAt(a *dfAtom, at *dfForm) bool {
-	if dfEntireFunctions[a.name] {
+	if dfEntireFunctions[a.name] || dfBesselKind(a.name) != 0 && dfBesselEntire(a.name, a.args[0]) {
 		return true
 	}
 	if !v.isReal(at) {

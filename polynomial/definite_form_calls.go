@@ -29,6 +29,8 @@ var dfCallNames = map[string]string{
 	"gamma": "Gamma", "digamma": "Digamma", "gammainc": "GammaInc", "polylog": "polylog", "dilog": "dilog", "li2": "dilog", "li_2": "dilog",
 	"ti_2": "Ti_2", "elliptic_e": "elliptic_e", "elliptic_f": "elliptic_f", "elliptic_pi": "elliptic_pi",
 	"hypergeometric1f1": "Hypergeometric1F1", "zeta": "zeta",
+	"besselj": "besselj", "bessely": "bessely", "besseli": "besseli", "besselk": "besselk", // bessel_definite.go
+	"bessel_j": "besselj", "bessel_y": "bessely", "bessel_i": "besseli", "bessel_k": "besselk",
 	dfParityName: dfParityName,
 }
 
@@ -94,6 +96,8 @@ func (v *dfEnv) call(name string, args []*dfForm) *dfForm {
 			return plain()
 		case "polylog":
 			return v.polylog(args[0], args[1])
+		case "besselj", "bessely", "besseli", "besselk":
+			return v.bessel(name, args[0], args[1])
 		case "elliptic_e", "elliptic_f":
 			if args[0].isZero() {
 				return dfZeroForm
@@ -483,6 +487,8 @@ func (v *dfEnv) callDerivative(name string, args []*dfForm) (*dfForm, bool) {
 			return v.neg(v.mul(v.power(args[1], v.sub(args[0], one)), v.exp(v.neg(args[1])))), true
 		case "polylog":
 			return v.div(v.polylog(v.sub(args[0], one), args[1]), args[1]), true
+		case "besselj", "bessely", "besseli", "besselk":
+			return v.besselDerivative(name, args[0], args[1]), true
 		case "elliptic_f", "elliptic_e":
 			radicand := v.sub(one, v.mul2(args[1], v.powInt(v.trig("sin", args[0]), 2)))
 			if name == "elliptic_f" {

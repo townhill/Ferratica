@@ -183,8 +183,9 @@ func TestExactInverseSingularAndDeclined(t *testing.T) {
 		_, err := MatrixInverseExact(m)
 		exTestInputError(t, m, err)
 	}
-	// Entries outside Q(parameters) are declined, never approximated.
-	for _, m := range []string{"[[sqrt(2),1],[1,1]]", "[[i,1],[1,1]]", "[[sin(a),1],[1,1]]", "[[e,pi],[1,1]]"} {
+	// What cannot be calculated with, or not be shown to differ from 0, is declined, never approximated.
+	// Other entries outside Q(parameters) are in exact_functions_test.go.
+	for _, m := range []string{"[[log(4)-2*log(2),1],[0,1]]", "[[piecewise(1,x>0,2),1],[1,1]]"} {
 		_, err := MatrixInverseExact(m)
 		exTestDeclined(t, m, err)
 	}
@@ -237,8 +238,8 @@ func TestExactRREF(t *testing.T) {
 			t.Errorf("%s: reducing the form again gives %v, %v", tc.matrix, again, err)
 		}
 	}
-	_, err := MatrixRREFExact("[[sqrt(a),1],[1,1]]")
-	exTestDeclined(t, "sqrt entry", err)
+	_, err := MatrixRREFExact("[[log(4)-2*log(2),1],[0,1]]")
+	exTestDeclined(t, "a zero that is not found", err)
 }
 
 func TestExactNullspace(t *testing.T) {
@@ -411,8 +412,8 @@ func TestExactLinearSolve(t *testing.T) {
 			t.Errorf("%v: accepted", bad)
 		}
 	}
-	_, err := LinearSolveExact("[[1,1],[1,-1]]", "[sqrt(2),1]")
-	exTestDeclined(t, "sqrt in the right-hand side", err)
+	_, err := LinearSolveExact("[[1,1],[1,-1]]", "[piecewise(1,x>0,2),1]")
+	exTestDeclined(t, "cases in the right-hand side", err)
 }
 
 // A pivot that vanishes for some parameter value must show in the conditions: at such a value

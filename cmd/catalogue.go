@@ -3,6 +3,7 @@ package cmd
 import (
 	"bufio"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"sort"
@@ -72,6 +73,11 @@ func evaluateCatalogue(input string, out *algebraJSON) error {
 	if err := casesDeclinedByRepl(name, args); err != nil {
 		return err // unsupported, not an input error
 	}
+	if name != "subs" && name != "substitute" {
+		if args, err = calculateLists(args, out); err != nil {
+			return err // unsupported, as for the commands (list_args.go)
+		}
+	}
 	switch name {
 	case "int":
 		return catalogueIntegral(input, out, trace)
@@ -81,6 +87,9 @@ func evaluateCatalogue(input string, out *algebraJSON) error {
 		return catalogueIterated(name, args, out)
 	}
 	rendered, handled, err := dispatchStandalone(name, args, polynomial.OutputSyntaxText, trace)
+	if errors.As(err, new(errListDeclined)) {
+		return err
+	}
 	if err != nil {
 		return errAlgebraInput{err}
 	}

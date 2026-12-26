@@ -181,6 +181,17 @@ func limitStringByRules(expr, variable, pointExpr string, tracer Tracer, richTra
 	}
 	tracer.AddStep("Limit point", describeLimitPoint(pointKind, pointAST), "")
 
+	if out, handled, err := limitOfBessel(asWritten, variable, pointKind, pointAST, dir); handled { // bessel_limit.go
+		tracer.PopSection()
+		if err == nil {
+			tracer.AddStep("Bessel functions", "Expanded the Bessel functions around the point, or replaced them by their limiting forms.", out)
+			if richTracer != nil {
+				richTracer.PrintLimitResult(expr, variable, pointExpr, dir, out)
+			}
+		}
+		return out, err
+	}
+
 	localSimplified := simplifyLimitWorkingASTAt(parsed, variable, limitNonRealFinitePoint(pointAST))
 	if formatExpr(localSimplified) != formatExpr(parsed) {
 		tracer.AddStep("Simplification", "Applied local exact-cancellation and constant-call cleanup before the limit test.", formatExpr(localSimplified))

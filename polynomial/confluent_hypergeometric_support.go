@@ -320,13 +320,22 @@ func slaterSpecialDerivativeAST(call *ast.CallExpr, variable string, diffArg fun
 		return nil, false, nil
 	}
 	name := canonicalSpecialOutputFunctionName(call.Callee.Name)
+	// Every rule below differentiates in the last argument only, so it is no rule for an order or a parameter that
+	// depends on the variable: D HankelH1(x, 3) is not 0 (Ferratica-ouwe9). besselDerivative makes the same
+	// check for J, Y, I and K.
+	switch name {
+	case "Hypergeometric2F1", "Hypergeometric1F1", "HypergeometricU", "WhittakerM", "WhittakerW", "HankelH1",
+		"HankelH2", "LaguerreL":
+		for i := 0; i+1 < len(call.Args); i++ {
+			if containsVariable(call.Args[i], variable) {
+				return nil, true, fmt.Errorf("%s parameter differentiation is not supported", name)
+			}
+		}
+	}
 	switch name {
 	case "Hypergeometric2F1":
 		if len(call.Args) != 4 {
 			return nil, true, nil
-		}
-		if containsVariable(call.Args[0], variable) || containsVariable(call.Args[1], variable) || containsVariable(call.Args[2], variable) {
-			return nil, true, fmt.Errorf("Hypergeometric2F1 parameter differentiation is not supported")
 		}
 		argDeriv, err := diffArg(call.Args[3], variable)
 		if err != nil {
@@ -387,17 +396,13 @@ func slaterSpecialDerivativeAST(call *ast.CallExpr, variable string, diffArg fun
 			cloneExprAST(z),
 		)
 		return multiplyByDerivative(outer, argDeriv), true, nil
-	case "BesselI":
+	case "BesselI", "BesselJ", "BesselY", "BesselK":
 		if len(call.Args) != 2 {
 			return nil, true, nil
 		}
-		argDeriv, err := diffArg(call.Args[1], variable)
-		if err != nil {
-			return nil, true, err
-		}
-		outer := ast.NewMul(ratLiteralAST(halfRat), ast.NewAdd(ast.NewCall("BesselI", ast.NewSub(cloneExprAST(call.Args[0]), oneExprAST()), cloneExprAST(call.Args[1])), ast.NewCall("BesselI", ast.NewAdd(cloneExprAST(call.Args[0]), oneExprAST()), cloneExprAST(call.Args[1]))))
-		return multiplyByDerivative(outer, argDeriv), true, nil
-	case "BesselJ", "BesselY", "HankelH1", "HankelH2":
+		derivative, err := besselDerivative(call, besselKind(name), variable, diffArg)
+		return derivative, true, err
+	case "HankelH1", "HankelH2":
 		if len(call.Args) != 2 {
 			return nil, true, nil
 		}
@@ -406,16 +411,6 @@ func slaterSpecialDerivativeAST(call *ast.CallExpr, variable string, diffArg fun
 			return nil, true, err
 		}
 		outer := ast.NewMul(ratLiteralAST(halfRat), ast.NewSub(ast.NewCall(name, ast.NewSub(cloneExprAST(call.Args[0]), oneExprAST()), cloneExprAST(call.Args[1])), ast.NewCall(name, ast.NewAdd(cloneExprAST(call.Args[0]), oneExprAST()), cloneExprAST(call.Args[1]))))
-		return multiplyByDerivative(outer, argDeriv), true, nil
-	case "BesselK":
-		if len(call.Args) != 2 {
-			return nil, true, nil
-		}
-		argDeriv, err := diffArg(call.Args[1], variable)
-		if err != nil {
-			return nil, true, err
-		}
-		outer := &ast.UnaryExpr{Op: ast.UnaryMinus, Expr: ast.NewMul(ratLiteralAST(halfRat), ast.NewAdd(ast.NewCall("BesselK", ast.NewSub(cloneExprAST(call.Args[0]), oneExprAST()), cloneExprAST(call.Args[1])), ast.NewCall("BesselK", ast.NewAdd(cloneExprAST(call.Args[0]), oneExprAST()), cloneExprAST(call.Args[1]))))}
 		return multiplyByDerivative(outer, argDeriv), true, nil
 	case "LaguerreL":
 		if len(call.Args) != 3 {

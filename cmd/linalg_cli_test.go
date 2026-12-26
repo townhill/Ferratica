@@ -133,7 +133,7 @@ func TestLinalgCLIInverse(t *testing.T) {
 	linalgInputError(t, "inverse", "--matrix", "[[1,2],[3]]")
 	linalgInputError(t, "inverse", "--matrix", "[]")
 	linalgInputError(t, "inverse")
-	linalgUnsupported(t, "sqrt(2)", "inverse", "--matrix", "[[sqrt(2),1],[1,1]]")
+	linalgUnsupported(t, "could not be decided", "inverse", "--matrix", "[[log(4)-2*log(2),1],[0,1]]")
 
 	text, err := runLinalgText(t, "inverse", "--matrix", "[[1,2],[3,4]]")
 	if err != nil || text != "[[-2, 1], [3/2, -1/2]]" {
@@ -173,7 +173,7 @@ func TestLinalgCLIRREFAndNullspace(t *testing.T) {
 		"nullspace", "--matrix", "[[1,0],[0,1]]")
 	linalgInputError(t, "rref", "--matrix", "[[1,2],[3]]")
 	linalgInputError(t, "nullspace", "--matrix", "1,2")
-	linalgUnsupported(t, "not a rational function", "nullspace", "--matrix", "[[sin(x),1],[1,1]]")
+	linalgUnsupported(t, "could not be decided", "nullspace", "--matrix", "[[log(4)-2*log(2),1],[0,1]]")
 
 	text, err := runLinalgText(t, "rref", "--matrix", "[[1,2],[2,4]]")
 	if err != nil || text != "[[1, 2], [0, 0]]" {

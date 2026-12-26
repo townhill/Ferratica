@@ -43,6 +43,14 @@ var multiFunctions = map[string]struct {
 	"hypergeometric2f1": {4, gauss2F1},
 	"hyp2f1":            {4, gauss2F1},
 	"appellf1":          {6, appellF1},
+	"besselj":           {2, besselJKernel},
+	"bessel_j":          {2, besselJKernel},
+	"bessely":           {2, besselYKernel},
+	"bessel_y":          {2, besselYKernel},
+	"besseli":           {2, besselIKernel},
+	"bessel_i":          {2, besselIKernel},
+	"besselk":           {2, besselKKernel},
+	"bessel_k":          {2, besselKKernel},
 }
 
 // listFunctions take two lists of parameters and an argument: hypergeometric([a, ...], [b, ...], z).
@@ -53,7 +61,13 @@ type callN struct {
 	arity     int
 	kernel    multiKernel
 	elsewhere evaluator
+	// absoluteError is the error of a value next to a zero of the function, for rounding.go.
+	absoluteError float64
 }
+
+// absoluteErrors are those of the functions that oscillate: their values next to a zero have no relative accuracy.
+// It is above a tenth of the largest entry for J and Y of the table in accuracy.go.
+var absoluteErrors = map[string]float64{"besselj": 2e-15, "bessel_j": 2e-15, "bessely": 2e-15, "bessel_y": 2e-15}
 
 // value is NaN when an argument is not finite: a kernel only sees finite ones.
 func (c *callN) value(args []float64) float64 {
@@ -69,6 +83,9 @@ func (c *callN) value(args []float64) float64 {
 func (c *compiler) multiCall(n *ast.CallExpr) (known bool, err error) {
 	name := n.Callee.Name
 	lower := strings.ToLower(name)
+	if zeroFunctions[lower] != nil {
+		return true, c.besselZero(n, zeroFunctions[lower])
+	}
 	if listFunctions[lower] {
 		return true, c.listCall(n)
 	}
@@ -134,7 +151,8 @@ func (c *compiler) emitCall(name, layout string, kernel multiKernel, args []ast.
 		}
 	}
 	n := len(args)
-	call := &callN{arity: n, kernel: kernel, elsewhere: elsewhereCall(c.elsewhere, name, layout, n)}
+	call := &callN{arity: n, kernel: kernel, elsewhere: elsewhereCall(c.elsewhere, name, layout, n),
+		absoluteError: absoluteErrors[strings.ToLower(name)]}
 	c.depth -= n - 1
 	if c.constTail(n) {
 		code := c.p.code

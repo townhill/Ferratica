@@ -307,6 +307,17 @@ type exTower struct {
 	deg []int
 	// rel[k][j], j < deg[k]: t_k^deg[k] = -sum_j rel[k][j] * t_k^j, each of length dimAt(k).
 	rel [][]exElem
+	// record, when not nil, takes the place of c.requireNonzero for an element that was inverted
+	// (exact_functions.go).
+	record func(t *exTower, u exElem, norm *PolyMV)
+}
+
+func (t *exTower) inverted(u exElem, norm *PolyMV) {
+	if t.record != nil {
+		t.record(t, u, norm)
+		return
+	}
+	t.c.requireNonzero(norm)
 }
 
 func (t *exTower) dimAt(k int) int {
@@ -326,7 +337,7 @@ func (t *exTower) extend(lower []exElem) *exTower {
 	for j, r := range lower {
 		rel[j] = t.pad(r)
 	}
-	return &exTower{c: t.c, deg: append(append([]int(nil), t.deg...), len(lower)), rel: append(append([][]exElem(nil), t.rel...), rel)}
+	return &exTower{c: t.c, record: t.record, deg: append(append([]int(nil), t.deg...), len(lower)), rel: append(append([][]exElem(nil), t.rel...), rel)}
 }
 
 // gen returns the generator of level k (0-based).
@@ -520,7 +531,7 @@ func (t *exTower) inv(u exElem) (exElem, error) {
 	if err != nil {
 		return nil, err
 	}
-	t.c.requireNonzero(norm)
+	t.inverted(u, norm)
 	return v, nil
 }
 
@@ -569,7 +580,7 @@ func (t *exTower) rref(M [][]exElem) ([]int, error) {
 			}
 			continue
 		}
-		t.c.requireNonzero(bestNorm)
+		t.inverted(M[best][c], bestNorm)
 		M[r], M[best] = M[best], M[r]
 		for j := c; j < cols; j++ {
 			M[r][j] = t.mul(M[r][j], bestInv)
@@ -964,6 +975,13 @@ type ExactInverse struct {
 func MatrixInverseExact(matrixRaw string) (*ExactInverse, error) {
 	c := newExCtx()
 	A, err := exParseMatrix(c, matrixRaw)
+	if exNotRational(err) {
+		f, A, _, err := readFunctions(matrixRaw, "")
+		if err != nil {
+			return nil, err
+		}
+		return f.inverse(A)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -1016,6 +1034,13 @@ type ExactRREF struct {
 func MatrixRREFExact(matrixRaw string) (*ExactRREF, error) {
 	c := newExCtx()
 	A, err := exParseMatrix(c, matrixRaw)
+	if exNotRational(err) {
+		f, A, _, err := readFunctions(matrixRaw, "")
+		if err != nil {
+			return nil, err
+		}
+		return f.rref(A)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -1046,6 +1071,13 @@ type ExactNullspace struct {
 func MatrixNullspaceExact(matrixRaw string) (*ExactNullspace, error) {
 	c := newExCtx()
 	A, err := exParseMatrix(c, matrixRaw)
+	if exNotRational(err) {
+		f, A, _, err := readFunctions(matrixRaw, "")
+		if err != nil {
+			return nil, err
+		}
+		return f.nullspace(A)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -1109,6 +1141,13 @@ func MatrixCharpolyExact(matrixRaw, variable string) (*ExactCharpoly, error) {
 	}
 	c := newExCtx()
 	A, err := exParseMatrix(c, matrixRaw)
+	if exNotRational(err) {
+		f, A, _, err := readFunctions(matrixRaw, "")
+		if err != nil {
+			return nil, err
+		}
+		return f.charpoly(A, variable)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -1157,10 +1196,23 @@ type ExactLinearSolution struct {
 func LinearSolveExact(matrixRaw, rhsRaw string) (*ExactLinearSolution, error) {
 	c := newExCtx()
 	A, err := exParseMatrix(c, matrixRaw)
+	functions := func() (*ExactLinearSolution, error) {
+		f, A, b, err := readFunctions(matrixRaw, rhsRaw)
+		if err != nil {
+			return nil, err
+		}
+		return f.linsolve(A, b, matrixRaw, rhsRaw)
+	}
+	if exNotRational(err) {
+		return functions()
+	}
 	if err != nil {
 		return nil, err
 	}
 	b, err := exParseVector(c, rhsRaw, "--rhs")
+	if exNotRational(err) {
+		return functions()
+	}
 	if err != nil {
 		return nil, err
 	}

@@ -153,7 +153,10 @@ type algebraicCoreMemo struct {
 	// tower holds the outcomes of the mixed-case call on a re-presented nested tower
 	// (nested_tower_hook.go, Ferratica-6nbz4), under a cap of its own for the same reason:
 	// its entries must not take slots from callAlgebraicIntegrator. A nil result is an entry too:
-	// "the curve call did not decide this integrand".
+	// "the curve call did not decide this integrand". The mixed-case call of the curve-presentation
+	// stage on a bare power keeps its outcomes here as well, under a namespace of its own
+	// (curve_presentation_mixed.go, Ferratica-kxyhr.1): both are calls of the one
+	// MixedTowerIntegrator, on towers of different kinds.
 	tower map[string]algebraicCoreOutcome
 	// towerDeclines counts the curve calls of the nested-tower stage that ended undecided, in this
 	// request and in the inner requests sharing the memo (nestedTowerMaxDeclinedCurveCalls).
@@ -868,8 +871,13 @@ func sigWriteDifferentialField(b *strings.Builder, f *DifferentialField) {
 	// FreeParameters decides which constants the structure-theorem refuter may read as independent
 	// (rde_structure_refutation.go), so two fields that differ only there can get different Risch DE
 	// verdicts (Ferratica-jxnaf).
+	// secondPresentation stops the wrapper's second-presentation stage on the field that stage built
+	// (curve_presentation_hook.go). The stage runs after the memoized call, not inside it, but the
+	// integrator can come back to the wrapper on the field it was given, and there the flag decides
+	// whether the stage acts. Two fields that differ only in the flag therefore do not share an
+	// entry (Ferratica-kxyhr).
 	fmt.Fprintf(b, ";params=%q", f.FreeParameters.Declared())
-	fmt.Fprintf(b, ";canon=%t;top=%t;dep0=%t;cf=", f.CanonicalConstantArithmetic, f.TopLevelRequest, f.AdjoinDependentPrimitivesForZeroTest)
+	fmt.Fprintf(b, ";canon=%t;top=%t;dep0=%t;second=%t;cf=", f.CanonicalConstantArithmetic, f.TopLevelRequest, f.AdjoinDependentPrimitivesForZeroTest, f.secondPresentation)
 	if f.ConstField == nil {
 		b.WriteByte('~')
 	} else {

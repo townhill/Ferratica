@@ -65,6 +65,7 @@ const dsolveSystemMaxSize = 6
 // DSolveSystemSolution is the solution of a system of differential equations.
 type DSolveSystemSolution struct {
 	Type      string   // the family that was recognised
+	Order     int      // the highest order of a derivative in the equations
 	Functions []string // the unknown functions, as given
 	Solutions []string // one expression per function, in the same order
 	Constants []string // the arbitrary constants left in Solutions
@@ -728,12 +729,15 @@ type dsSystemEquations struct {
 	values, derivatives []string   // those symbols
 }
 
-// DSolveLinearSystemString solves a first-order linear system with constant coefficients for
-// the functions (of variable) named in functions. Each condition is "x(t0) = value" for one of
-// the functions. Coefficients may hold symbols; the answer then states what it needs of them in
+// DSolveLinearSystemString solves a linear system with constant coefficients for the functions (of
+// variable) named in functions. Each condition is "x(t0) = value" for one of the functions, or
+// "x'(t0) = value" for a derivative below the highest one of that function. Coefficients may hold symbols; the answer then states what it needs of them in
 // Conditions.
 func DSolveLinearSystemString(equations, functions []string, variable string, conditions []string) (*DSolveSystemSolution, error) {
 	variable = normalizeStandaloneVariable(variable, "x")
+	if res, ok, err := dsolveSystemOfHigherOrder(equations, functions, variable, conditions); ok {
+		return res, err
+	}
 	system, err := dsolveSystemRead(equations, functions, variable)
 	if err != nil {
 		return nil, err
@@ -741,9 +745,13 @@ func DSolveLinearSystemString(equations, functions []string, variable string, co
 	res, err := dsolveRationalSystem(system, variable, conditions)
 	var beyond dsSystemBeyondRational
 	if errors.As(err, &beyond) {
-		return dsolveSymbolicSystem(system, variable, conditions, beyond.error)
+		res, err = dsolveSymbolicSystem(system, variable, conditions, beyond.error)
 	}
-	return res, err
+	if err != nil {
+		return nil, err
+	}
+	res.Order = 1
+	return res, nil
 }
 
 func dsolveSystemRead(equations, functions []string, variable string) (*dsSystemEquations, error) {
@@ -785,6 +793,9 @@ func dsolveSystemRead(equations, functions []string, variable string) (*dsSystem
 					return nil, fmt.Errorf("the equations use the name %s, which the solution needs for an arbitrary constant", s)
 				}
 			}
+		}
+		if holdsImpulse(residual, variable) {
+			return nil, impulseDeclined("equation %d of the system has an impulse, which only single equations can have", i+1)
 		}
 		residuals[i] = residual
 		all += " " + ast.Format(residual)

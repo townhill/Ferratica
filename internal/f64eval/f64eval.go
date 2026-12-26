@@ -20,7 +20,7 @@
 // THE FUNCTIONS are all those of the evaluator behind evalf (polynomial.AnswerEvaluator), under every name
 // it reads, with its conventions and its principal branches restricted to real values, and round, trunc,
 // frac and mod. The special functions of one argument are in special.go, those of several in
-// special_multi.go and special_hyper.go, and their measured accuracy in accuracy.go. evalf's Ei(x), Ci(x),
+// special_multi.go, special_hyper.go and special_bessel.go, and their measured accuracy in accuracy.go. evalf's Ei(x), Ci(x),
 // Chi(x) and ln Gamma(x) contain ln x, and so have an imaginary part for x < 0, as li(x) = Ei(ln x) has for
 // x < 1: they are NaN there, not the real part. round takes a half to the even integer, trunc goes towards 0, frac(x) is
 // x - trunc(x), and mod(x, m) is x - m floor(x/m), with the sign of m.
@@ -110,7 +110,7 @@ type Program struct {
 // Functions lists, sorted, the lower-case names of the functions a Program evaluates. A name
 // is matched without regard to case, as evalf matches it. The names of FurtherNames are left out.
 func Functions() []string {
-	out := make([]string, 0, len(realFunctions)+len(multiFunctions)+len(listFunctions)+2)
+	out := make([]string, 0, len(realFunctions)+len(multiFunctions)+len(listFunctions)+len(zeroFunctions)+2)
 	out = append(out, "max", "min") // of any number of arguments
 	for name := range realFunctions {
 		out = append(out, name)
@@ -121,6 +121,9 @@ func Functions() []string {
 		}
 	}
 	for name := range listFunctions {
+		out = append(out, name)
+	}
+	for name := range zeroFunctions {
 		out = append(out, name)
 	}
 	out = slices.DeleteFunc(out, func(name string) bool { return slices.Contains(furtherNames, name) })

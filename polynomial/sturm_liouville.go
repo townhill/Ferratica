@@ -126,14 +126,15 @@ func SturmLiouvilleSolveString(operatorExpr, weightExpr, bcRaw, variable, lowerE
 			return "", fmt.Errorf("supported Fourier-Bessel problems currently require [regular, dirichlet] boundary conditions")
 		}
 		upperText := ast.Format(upperAST)
+		upperFactor := standaloneFactorText(upperText)
 		lines = append(lines,
 			"family = Fourier-Bessel",
 			"order = "+orderText,
 			"eigenvalue_parameter = lambda",
 			"eigenvalues = (besselj_zero("+orderText+", n)/("+upperText+"))^2, n = 1, 2, 3, ...",
 			"eigenfunctions = BesselJ("+orderText+", (besselj_zero("+orderText+", n)/("+upperText+"))*"+variable+")",
-			"orthogonality = int("+variable+"*J_"+orderText+"(j_m*"+variable+"/"+upperText+")*J_"+orderText+"(j_n*"+variable+"/"+upperText+"), "+variable+", 0, "+upperText+") = 0 for m != n",
-			"normalization = int("+variable+"*J_"+orderText+"(j_n*"+variable+"/"+upperText+")^2, "+variable+", 0, "+upperText+") = ("+upperText+"^2/2)*BesselJ("+incrementStandaloneExprText(orderText, 1)+", besselj_zero("+orderText+", n))^2",
+			"orthogonality = int("+variable+"*J_"+orderText+"(j_m*"+variable+"/"+upperFactor+")*J_"+orderText+"(j_n*"+variable+"/"+upperFactor+"), "+variable+", 0, "+upperText+") = 0 for m != n",
+			"normalization = int("+variable+"*J_"+orderText+"(j_n*"+variable+"/"+upperFactor+")^2, "+variable+", 0, "+upperText+") = ("+upperFactor+"^2/2)*BesselJ("+incrementStandaloneExprText(orderText, 1)+", besselj_zero("+orderText+", n))^2",
 			"suggested_expansion = fourier_bessel(f, "+variable+", N, "+orderText+")",
 		)
 		return strings.Join(lines, "\n"), nil
@@ -246,11 +247,32 @@ func orthogonalExpandLegendre(expr, variable string, lowerAST, upperAST ast.Expr
 	return strings.Join(lines, "\n"), nil
 }
 
+// standaloneFactorText is text ready to stand under a power or after a division sign: a sum, a
+// product, a quotient or a sign gets parentheses, a number, a symbol or a call stays as it is.
+func standaloneFactorText(text string) string {
+	if parsed, err := parseStandaloneExpr(text); err == nil {
+		switch n := parsed.(type) {
+		case *ast.NumberLiteral:
+			if n.Value.Sign() >= 0 && !strings.Contains(text, "/") {
+				return text
+			}
+		case *ast.Symbol, *ast.CallExpr:
+			return text
+		}
+	}
+	return "(" + text + ")"
+}
+
+// orthogonalExpandBessel writes the Fourier-Bessel coefficients of f on [0, b],
+// c_n = int(x*f*J_nu(j_n*x/b), x, 0, b)/h_n with the squared norm of the basis function
+// h_n = int(x*J_nu(j_n*x/b)^2, x, 0, b) = (b^2/2)*J_{nu+1}(j_n)^2 (NIST Handbook 10.22.37 with
+// J_nu'(j_n) = -J_{nu+1}(j_n), scaled from [0, 1]).
 func orthogonalExpandBessel(expr, variable string, lowerAST, upperAST ast.Expr, order int, besselOrder string) (string, error) {
 	if !isZeroStandaloneExpr(lowerAST) {
 		return "", fmt.Errorf("Fourier-Bessel expansion requires left endpoint 0")
 	}
 	upperText := simplifyStandaloneFormattedExpr(upperAST, variable)
+	upperFactor := standaloneFactorText(upperText)
 	nextOrder := incrementStandaloneExprText(besselOrder, 1)
 	lines := []string{
 		"family = Fourier-Bessel",
@@ -258,16 +280,16 @@ func orthogonalExpandBessel(expr, variable string, lowerAST, upperAST ast.Expr, 
 		"weight = " + variable,
 		"interval = [0, " + upperText + "]",
 		"basis = BesselJ(" + besselOrder + ", (besselj_zero(" + besselOrder + ", n)/(" + upperText + "))*" + variable + ")",
-		"normalization = (" + upperText + "^2/2)*BesselJ(" + nextOrder + ", besselj_zero(" + besselOrder + ", n))^2",
+		"normalization = (" + upperFactor + "^2/2)*BesselJ(" + nextOrder + ", besselj_zero(" + besselOrder + ", n))^2",
 	}
 
 	partialSum := "0"
 	for n := 1; n <= order; n++ {
 		zeroText := fmt.Sprintf("besselj_zero(%s, %d)", besselOrder, n)
 		basisText := fmt.Sprintf("BesselJ(%s, ((%s)/(%s))*%s)", besselOrder, zeroText, upperText, variable)
-		normText := fmt.Sprintf("(%s^2/2)*BesselJ(%s, %s)^2", upperText, nextOrder, zeroText)
+		normText := fmt.Sprintf("(%s^2/2)*BesselJ(%s, %s)^2", upperFactor, nextOrder, zeroText)
 		numerator := fmt.Sprintf("defint(%s*(%s)*(%s), %s, 0, %s)", variable, expr, basisText, variable, upperText)
-		coeffFormula := fmt.Sprintf("((2)/(%s))*%s", normText, numerator)
+		coeffFormula := fmt.Sprintf("(1/(%s))*%s", normText, numerator)
 		coeffValue := coeffFormula
 		lines = append(lines,
 			fmt.Sprintf("basis_%d = %s", n, basisText),

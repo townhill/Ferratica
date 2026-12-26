@@ -49,7 +49,29 @@ type compileAccuracyRow struct {
 	spans     []span
 	reference string
 	floor     func(x float64) float64
+	// cut is set where the function is not real for x < 0. evalf drops an imaginary part that is too small beside
+	// the real one, as that of Y_4(x), 2 J_4(|x|), next to 0.
+	cut bool
 }
+
+// The arguments of the Bessel functions: small and large ones, and closely those where the kernel changes its
+// method, 2, 25 and, for the orders 50 and 99/2, the order and nu^2/2.
+var (
+	besselSpans   = []span{bothSigns(1e-3, 1000), uniform(1.5, 2.5), uniform(20, 30), uniform(40, 60), uniform(1200, 1300)}
+	modifiedSpans = []span{bothSigns(1e-3, 700), uniform(1.5, 2.5), uniform(20, 30), uniform(40, 60)}
+)
+
+// besselFloorOf is a tenth of the amplitude sqrt(2/(pi x)) of J and Y beyond the order, where they have their zeros.
+func besselFloorOf(order float64) func(x float64) float64 {
+	return func(x float64) float64 {
+		if x = math.Abs(x); x < order {
+			return 0
+		}
+		return 0.1 * math.Min(1, math.Sqrt(2/(math.Pi*x)))
+	}
+}
+
+var besselFloor = besselFloorOf(0.5)
 
 func constantFloor(f float64) func(float64) float64 { return func(float64) float64 { return f } }
 
@@ -147,6 +169,47 @@ var compileAccuracyRows = []compileAccuracyRow{
 	{expr: "HypergeometricPFQ([1/2,1/2],[3/2,3/2],x)", other: []string{"hypergeometric"}, spans: []span{uniform(-60, 60)}},
 	{expr: "HypergeometricPFQ([1/2,1/2,1],[3/2,3/2],x)", spans: []span{uniform(-1.2, 1.2)}},
 	{expr: "HypergeometricPFQ([],[3/2],x)", spans: []span{uniform(-300, 100)}},
+	{expr: "BesselJ(0,x)", other: []string{"bessel_j"}, spans: besselSpans, floor: besselFloor},
+	{expr: "BesselJ(1,x)", spans: besselSpans, floor: besselFloor},
+	{expr: "BesselJ(3,x)", spans: besselSpans, floor: besselFloor},
+	{expr: "BesselJ(50,x)", spans: besselSpans, floor: besselFloorOf(50)},
+	{expr: "BesselJ(1/2,x)", spans: besselSpans, floor: besselFloor},
+	{expr: "BesselJ(1/3,x)", spans: besselSpans, floor: besselFloor},
+	{expr: "BesselJ(99/2,x)", spans: besselSpans, floor: besselFloorOf(49.5)},
+	{expr: "BesselJ(-3,x)", spans: besselSpans, floor: besselFloor},
+	{expr: "BesselJ(-5/2,x)", spans: besselSpans, floor: besselFloor},
+	{expr: "BesselJ(-7/3,x)", spans: besselSpans, floor: besselFloor},
+	{expr: "BesselJ(1000,x)", spans: []span{uniform(900, 1100), positive(1000, 1e6)}, floor: besselFloorOf(1000)},
+	{expr: "BesselJ(x,7)", spans: []span{uniform(-20, 40)}, floor: constantFloor(1e-3)},
+	{expr: "BesselJ(x,40)", spans: []span{uniform(-20, 60)}, floor: constantFloor(1e-3)},
+	{expr: "BesselY(0,x)", other: []string{"bessel_y"}, spans: besselSpans, floor: besselFloor, cut: true},
+	{expr: "BesselY(1,x)", spans: besselSpans, floor: besselFloor, cut: true},
+	{expr: "BesselY(4,x)", spans: besselSpans, floor: besselFloor, cut: true},
+	{expr: "BesselY(50,x)", spans: besselSpans, floor: besselFloorOf(50), cut: true},
+	{expr: "BesselY(1/2,x)", spans: besselSpans, floor: besselFloor, cut: true},
+	{expr: "BesselY(1/3,x)", spans: besselSpans, floor: besselFloor, cut: true},
+	{expr: "BesselY(99/2,x)", spans: besselSpans, floor: besselFloorOf(49.5), cut: true},
+	{expr: "BesselY(-3,x)", spans: besselSpans, floor: besselFloor, cut: true},
+	{expr: "BesselY(-5/2,x)", spans: besselSpans, floor: besselFloor, cut: true},
+	{expr: "BesselY(x,7)", spans: []span{uniform(-20, 40)}, floor: constantFloor(0.01)},
+	{expr: "BesselY(x,1)", spans: []span{uniform(-20, 40)}, floor: constantFloor(0.01)},
+	{expr: "BesselI(0,x)", other: []string{"bessel_i"}, spans: modifiedSpans},
+	{expr: "BesselI(1,x)", spans: modifiedSpans},
+	{expr: "BesselI(50,x)", spans: modifiedSpans},
+	{expr: "BesselI(1/2,x)", spans: modifiedSpans},
+	{expr: "BesselI(99/2,x)", spans: modifiedSpans},
+	{expr: "BesselI(-3,x)", spans: modifiedSpans},
+	{expr: "BesselI(-1/3,x)", spans: modifiedSpans},
+	{expr: "BesselI(x,7)", spans: []span{uniform(0, 40)}},
+	{expr: "BesselK(0,x)", other: []string{"bessel_k"}, spans: modifiedSpans, cut: true},
+	{expr: "BesselK(1,x)", spans: modifiedSpans, cut: true},
+	{expr: "BesselK(50,x)", spans: modifiedSpans, cut: true},
+	{expr: "BesselK(1/2,x)", spans: modifiedSpans, cut: true},
+	{expr: "BesselK(1/3,x)", spans: modifiedSpans, cut: true},
+	{expr: "BesselK(99/2,x)", spans: modifiedSpans, cut: true},
+	{expr: "BesselK(-3,x)", spans: modifiedSpans, cut: true},
+	{expr: "BesselK(x,7)", spans: []span{uniform(-40, 40)}},
+	{expr: "BesselK(x,1)", spans: []span{uniform(-40, 40)}},
 	{expr: "AppellF1(1/2,1/3,1/4,3/2,x,x/2)", spans: []span{uniform(-3, 1.1)}},
 	{expr: "AppellF1(1/3,-1/2,1/2,4/3,x,-x)", spans: []span{uniform(-1, 1)}},
 }
@@ -197,7 +260,7 @@ func measureCompileAccuracy(row compileAccuracyRow, seed int64, budget time.Dura
 		}
 		if math.IsNaN(got) {
 			// Not real: evalf's value has an imaginary part, which it drops beside a real one above 1e13.
-			if imaginary == 0 && math.Abs(want) < 1e13 {
+			if imaginary == 0 && math.Abs(want) < 1e13 && !(row.cut && x < 0) {
 				m.failure = fmt.Sprintf("no value at x = %v, evalf has %v", x, want)
 			}
 			continue
@@ -241,7 +304,8 @@ func TestCompileAgreesWithEvalf(t *testing.T) {
 		}()
 	}
 	wg.Wait()
-	covered := map[string]bool{"omega": true} // its values are in internal/f64eval
+	// The values of omega are in internal/f64eval, those of the zeros in TestBesselZeroTable.
+	covered := map[string]bool{"omega": true, "besselj_zero": true, "bessely_zero": true}
 	for i, row := range compileAccuracyRows {
 		m := results[i]
 		t.Logf("%-46s %5d points, %4d real, %3d declined by evalf: %.1e at %-22v %v a call",

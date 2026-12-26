@@ -667,22 +667,13 @@ func CheckArctanDependency(f *RationalFunc, field *DifferentialField) ([]*Extens
 		return nil, nil
 	}
 
-	// Strategy 1: Check if f matches an existing arctan operand.
+	// Strategy 1: Check if f matches an existing arctan operand. A multiple of one is no dependence:
+	// D arctan(n*a) = n*Da/(1+n^2*a^2) is a rational multiple of D arctan(a) = Da/(1+a^2) only for
+	// n = 1 and -1, or a constant a. Strategy 2 finds n = -1.
 	for _, ext := range field.Extensions {
 		if ext.Type == ExtensionArctan && ext.Operand != nil {
 			if IsZeroInField(ext.Operand.Sub(f).Simplify(), field) {
 				return []*Extension{ext}, nil
-			}
-			// Check scalar multiple: arctan(n·a) for small integer n
-			if !ext.Operand.IsZero() {
-				ratio := f.Div(ext.Operand)
-				if IsConstantWithDerivation(ratio, field.DerivOp) {
-					if n, ok := rationalFuncAsRat(ratio); ok && n.IsInt() {
-						if nVal, ok := ratIntegerInRange(n, -10, 10); ok && nVal != 0 {
-							return []*Extension{ext}, nil
-						}
-					}
-				}
 			}
 		}
 	}

@@ -214,6 +214,10 @@ func safeLaTeXName(name string) bool {
 // "n != 0", "abs(r) < 1", "t > 0". It has exactly one relation sign, outside every parenthesis. Several
 // relations may be joined by "and" or "or". "sqrt(a) integer" and "a real" say that a value is one.
 func ConditionLaTeX(text string) (string, bool) {
+	if at, ok := strings.CutPrefix(text, "conditions just before "); ok { // dsolve, with an impulse there
+		out, ok := relationLaTeX(at)
+		return `\text{conditions just before } ` + out, ok
+	}
 	for _, joint := range []string{" or ", " and "} { // "and" binds more tightly
 		if left, right, ok := cutOutsideParentheses(text, joint); ok {
 			l, okLeft := ConditionLaTeX(left)

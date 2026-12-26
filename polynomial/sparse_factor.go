@@ -332,6 +332,13 @@ func spFactorize(p *spPoly, g *spGens) (*big.Rat, []spPolyFactor, error) {
 	if len(vars) == 0 {
 		return unit, out, nil
 	}
+	if linearIrreducible(f, vars, degs) { // sparse_factor_linear.go
+		if spPrimitiveScale(f, g).Sign() < 0 {
+			f = f.neg()
+			unit.Neg(unit)
+		}
+		return unit, append(out, spPolyFactor{f, 1}), nil
+	}
 
 	// One variable: the univariate factorizer directly (Kronecker with n = 1 is the identity).
 	M := 0
@@ -760,7 +767,8 @@ func GCDExprString(pExpr, qExpr, variable string) (string, error) {
 	return text, nil
 }
 
-// FactorGaussianString factors a univariate polynomial with rational coefficients over Q(i).
+// FactorGaussianString factors a univariate polynomial with rational coefficients over Q(i). The
+// factors are monic, and Unit is the leading coefficient of the polynomial.
 func FactorGaussianString(expr string) (*FactorResult, error) {
 	symbols, _, err := ExprSymbolsString(expr)
 	if err != nil {
@@ -783,14 +791,18 @@ func FactorGaussianString(expr string) (*FactorResult, error) {
 	if !certified {
 		return nil, fmt.Errorf("%w: the factorization over Q(i) is not certified irreducible", ErrFactorDeclined)
 	}
-	res := &FactorResult{Unit: "1", Factors: []FactorTerm{}}
+	// The certified factorization leaves the leading coefficient out.
+	coeffs, err := polyOverFieldDenseRatCoeffs(f)
+	if err != nil {
+		return nil, err
+	}
+	unit := coeffs[len(coeffs)-1]
+	res := &FactorResult{Unit: unit.RatString(), Factors: []FactorTerm{}}
 	var parts []string
 	for _, fac := range factors {
 		text := strings.ReplaceAll(fac.String(), unitVar, "i")
 		if fac.Degree() < 1 {
-			res.Unit = text
-			parts = append([]string{spParen(text)}, parts...)
-			continue
+			return &FactorResult{Unit: text, Factors: []FactorTerm{}, Text: spParen(text)}, nil
 		}
 		if n := len(res.Factors); n > 0 && res.Factors[n-1].Factor == text {
 			res.Factors[n-1].Multiplicity++
@@ -806,5 +818,11 @@ func FactorGaussianString(expr string) (*FactorResult, error) {
 		parts = append(parts, s)
 	}
 	res.Text = strings.Join(parts, "*")
+	switch {
+	case unit.Cmp(big.NewRat(-1, 1)) == 0:
+		res.Text = "-" + res.Text
+	case unit.Cmp(big.NewRat(1, 1)) != 0:
+		res.Text = res.Unit + "*" + res.Text
+	}
 	return res, nil
 }

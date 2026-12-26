@@ -941,7 +941,7 @@ func inverseLaplaceSymbolic(parsed ast.Expr, transformVar, timeVar string) (out 
 				if c.isZero() {
 					continue
 				}
-				body := "delta(" + p.timeText(at) + ")"
+				body := impulseHead + "(" + p.timeText(at) + ")"
 				if j > 0 {
 					body = fmt.Sprintf("diff(%s, %s, %d)", body, timeVar, j)
 				}

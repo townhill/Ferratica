@@ -471,8 +471,8 @@ func TestAlgebraCLICompileValuesAndErrors(t *testing.T) {
 		t.Errorf("sqrt(x)^0 + 1^log(x) at -1 and 4: %s", run.raw)
 	}
 
-	// Declined: a function that evalf has not either, and the imaginary unit.
-	for _, expr := range []string{"BesselJ(0, x)", "x + i", "gamma(1/2, x)"} {
+	// Declined: functions that evalf has not either, and the imaginary unit.
+	for _, expr := range []string{"AiryAi(x)", "x + i", "gamma(1/2, x)"} {
 		requireUnsupported(t, "compile", expr, "--vars", "x", "--points", points)
 	}
 	// Input errors.

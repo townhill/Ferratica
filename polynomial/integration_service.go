@@ -685,6 +685,9 @@ func IntegrateExpr(expr, variable string, opts *IntegrateOptions, tracers ...Tra
 		}
 	}
 	outcome = vetoRefutedFinalOutcome(expr, variable, opts, outcome)
+	// An answer to a hyperbolic integrand that the core's own check left without a certificate is checked
+	// as printed (hyperbolic_answer_certificate.go, Ferratica-ouwe9).
+	outcome = certifyHyperbolicAnswer(expr, variable, opts, outcome)
 	// The exact core's residue-criterion proof for this integrand, when the request ends with no
 	// antiderivative and no other verdict (residue_criterion_verdict.go, Ferratica-i4zj5).
 	outcome = withRecordedResidueCriterionVerdict(expr, integrand, variable, opts, outcome)
@@ -766,6 +769,10 @@ var hyperbolicExpFallbackIntegrate func(expr, variable string, opts *IntegrateOp
 func init() { hyperbolicExpFallbackIntegrate = IntegrateExpr }
 
 func integrateExprPipeline(expr, variable string, opts *IntegrateOptions, tracers ...Tracer) (*IntegrationOutcome, error) {
+	// Bessel functions have no generator in the towers and no route below reads them (bessel_integrate.go).
+	if outcome, err, handled := integrateBessel(expr, variable, opts, tracers...); handled {
+		return outcome, err
+	}
 	// Radicals of bare parameter symbols (Ferratica-nsczg,
 	// integrate_parameter_radical_reparam.go): a^(1/3) over Q(a) is the purely transcendental
 	// field Q(a^(1/3)), and presenting it as an algebraic constant over Q(a) makes the residue
@@ -873,6 +880,11 @@ func integrateExprPipeline(expr, variable string, opts *IntegrateOptions, tracer
 		var user Tracer
 		if len(tracers) > 0 {
 			user = tracers[0]
+		}
+		// Check a visible product derivative in the original functions before the tower
+		// separates hyperbolic calls from calls nested inside radicals and primitives.
+		if product, ok := hyperbolicProductDerivativeOutcome(expr, variable, opts); ok {
+			return product, nil
 		}
 		// x^M*F(A + B*log(c*x^n)) for F in Ei, Si, Ci, Shi, Chi, Gamma(p, .), S, C with (M+1)/n != 0: the logarithmic
 		// chart and by parts, where the core grinds for minutes (integrate_log_argument_special.go, RUBI batch 18).
@@ -1035,6 +1047,10 @@ func integrateExprPipeline(expr, variable string, opts *IntegrateOptions, tracer
 	// their chance (Ferratica-23vv). IntegrateExpr vetoes again on whatever they return.
 	if err == nil {
 		outcome = vetoRefutedFinalOutcome(expr, variable, opts, outcome)
+		// sinh(x)*erf(cosh(x)): the by-parts answer in the integrand's calls for the core's in exponentials.
+		if written, ok := specialAnswerInWrittenCalls(expr, variable, outcome, opts, tracers); ok {
+			return written, nil
+		}
 	}
 	// Binomial function-algebra components (Ferratica-gc1u, binomial_components.go): a
 	// FALLBACK, tried only once the normal path has already failed or come back short of
@@ -1596,6 +1612,15 @@ func integrateExprPipeline(expr, variable string, opts *IntegrateOptions, tracer
 	// transports below, so that its special-function answer is kept
 	// (integrate_mobius_radical_reparametrization.go, Ferratica-unfbp).
 	if (err != nil && !errors.Is(err, errIntegrationTimeLimit)) || (err == nil && outcomeHasNoAntiderivative(outcome)) {
+		// The tower search over the hyperbolic rewrite, for a function of a hyperbolic call
+		// (hyperbolic_tower_search_route.go, Ferratica-ouwe9): after every route above, which
+		// answer in a fraction of a second what it can search for minutes; outermost request only. A
+		// field with a radical is not searched, so the radical pull-backs below are unaffected.
+		if err == nil {
+			if tower, ok := hyperbolicTowerSearchFallbackOutcome(expr, variable, outcome, opts); ok {
+				return tower, nil
+			}
+		}
 		if mobius, ok := integrateMobiusRadicalAfterCoreDecline(expr, variable, opts, tracers); ok {
 			return mobius, nil
 		}
@@ -2575,7 +2600,9 @@ func integrateExprBeforeTransport(expr, variable string, opts *IntegrateOptions,
 		// rewrite, not proofs of non-elementarity: expanding cosh/sinh/tanh to exponentials at
 		// the AST level is an exact identity that sidesteps both, since it needs no extension
 		// surgery and does not care whether the arguments share a common frequency. It
-		// integrates cosh(x)cosh(2x)cosh(3x) and cosh(3x/2)sinh(x)sinh(5x/2) immediately.
+		// integrates cosh(x)*cosh(x/2)*sinh(x/3) immediately, where the builder refuses exp(x/3)
+		// next to exp(x/2). cosh(x)cosh(2x)cosh(3x) came here until the field rewrite covered
+		// every argument of a function; the core integrates it now (Ferratica-ouwe9).
 		//
 		// STRUCTURALLY GATED to hyperbolic POLYNOMIALS (sums/products/integer powers of
 		// hyperbolic calls, no division and no fractional power). That is exactly the family
@@ -2809,11 +2836,18 @@ func integrateExprBeforeTransport(expr, variable string, opts *IntegrateOptions,
 			if !liouvilleObstructed && (core.Result == nil || !core.Result.IsElementary) {
 				liouvilleObstructed = expRadicalRescaleExcludesElementary(expr, variable, opts)
 			}
-			formatted, err := integrateStringAfterCore(expr, variable, opts.Params, opts.AllowSplit, opts.DisplayMode, opts.integrationDeadline(), opts.routeWorkContext(), liouvilleObstructed, heuristicExecutionTracer)
+			formatted, err := secondPassAfterCore(expr, variable, opts.Params, opts.AllowSplit, opts.DisplayMode, opts.integrationDeadline(), opts.routeWorkContext(), liouvilleObstructed, heuristicExecutionTracer)
 			if err != nil {
 				return nil, err
 			}
 			formatted = normalizeRedundantSymbolParens(formatted)
+			// The second pass may improve on the core's verified answer; it may not remove it
+			// (exact_core_answer_kept.go, Ferratica-11w7i).
+			if kept, ok := certifiedCoreAnswerFor(core, variable, opts, formatted); ok {
+				formatted = normalizeRedundantSymbolParens(kept)
+				heuristicExecutionTracer.AddStep("Exact core answer kept",
+					"The string pipeline ended without an antiderivative, and the exact core holds one it verified. The core's answer stands.", formatted)
+			}
 			formattedComparison := normalizeServiceFormattedForComparison(formatted)
 			outcome.Formatted = formatted
 			if exactComparison == "" || formattedComparison != exactComparison {
@@ -3214,6 +3248,21 @@ func integrateExprBeforeTransport(expr, variable string, opts *IntegrateOptions,
 	// 1/cosh⁵, sech^(3/4)·tanh⁵, sinh/(−9+4cosh²)^(5/2), while the carrier images are
 	// small algebraic integrals (RUBI Timofeev c14–c19; Ferratica-0gk6). The
 	// route verifies every emission numerically. Top-level requests only.
+	//
+	// Before it, for a function of a hyperbolic call such as sin(cosh(x)/2): the derivative-divides
+	// route, which returns only an answer it has checked (Ferratica-ouwe9). The core used to
+	// stop with an error on these, and that route, which runs after a failure, integrated
+	// sinh(x)*sin(cosh(x)/2). Now the core declines, and the substitution below would answer first,
+	// unchecked and in sqrt(1 + sinh(x)^2).
+	if !opts.isNestedIntegrationRequest() &&
+		(outcome.Formatted == "" || outcome.Formatted == "Non-elementary integral") &&
+		exprHasFunctionOfHyperbolicCall(mustParseOrNil(expr), variable) {
+		if checked, ok := derivativeDividesFallbackOutcome(expr, variable, outcome, opts, nil); ok {
+			outcome.Formatted = checked.Formatted
+			outcome.Certificate = checked.Certificate
+			outcome.UsedHeuristics = true
+		}
+	}
 	if !opts.isNestedIntegrationRequest() &&
 		(outcome.Formatted == "" || outcome.Formatted == "Non-elementary integral") {
 		if parsed, perr := parser.Parse(expr); perr == nil && parsed != nil {
@@ -3221,15 +3270,24 @@ func integrateExprBeforeTransport(expr, variable string, opts *IntegrateOptions,
 				// Acceptance gate (Ferratica-23vv): the Verification below used to be written by this
 				// caller; the independent refuter and the allowlist now decide whether the candidate ships.
 				if ver, accepted := acceptLastResortPreExact(opts, "hyperbolic-odd-cofactor-substitution", "verified by the branch-safe numeric derivative check after the exact u = sinh/cosh/tanh carrier substitution", expr, normalizeRedundantSymbolParens(res), variable); accepted {
+					failed := *outcome
 					outcome.Formatted = normalizeRedundantSymbolParens(res)
-					if outcome.Certificate == nil {
-						outcome.Certificate = &IntegrationCertificate{}
+					// A new record: failed keeps the core's.
+					certificate := IntegrationCertificate{}
+					if outcome.Certificate != nil {
+						certificate = *outcome.Certificate
 					}
+					outcome.Certificate = &certificate
 					outcome.Certificate.Engine = "exact-core-fallback"
 					outcome.Certificate.Method = "hyperbolic-odd-cofactor-substitution"
 					outcome.Certificate.Verification = ver
 					outcome.Certificate.Verified = ver.Certifies()
 					outcome.Certificate.Reason = "core verdict rescued by the hyperbolic odd-cofactor carrier substitution (cosh² − sinh² = 1 Jacobians)"
+					if split, ok := checkedSplitBeforeCarrierAnswer(expr, variable, &failed, ver, opts); ok {
+						outcome.Formatted = split.Formatted
+						outcome.Certificate = split.Certificate
+						outcome.UsedHeuristics = true
+					}
 				}
 			}
 		}
@@ -3696,10 +3754,29 @@ func integrateExprExactCore(expr, variable string, opts *IntegrateOptions, trace
 		// same field: it inspects the extension tower the result's log parts live in, and that is the
 		// working field (E is a top exponential extension there, which forces full verification).
 		verifyNum, verifyDen, verifyField := verificationInputsFor(result, fNum, fDen, integrationField)
-		if result.CertifiedInFunctionField && result.WorkingNum == nil {
+		// Every check below is an exact differentiation in the field the integrator worked in.
+		// Where a hyperbolic call of the variable is left there as a symbol with derivative 0, that
+		// field's derivation is not the request's and no such check says anything about this
+		// integrand. Integrate declines in such a field (hyperbolicPlaceholderDecline), so the one
+		// result that reaches this point from it is the table's answer for a bare sinh(x), coth(x),
+		// ... (IntegrateHyperbolic), a formula written in the same symbols. The record says the
+		// field did not check it; the answer is checked afterwards from its rendered form
+		// (hyperbolic_placeholder_guard.go, Ferratica-ouwe9).
+		if placeholder := survivingHyperbolicPlaceholder(verifyNum, verifyDen, verifyField); placeholder != "" {
+			verification = newInconclusive(nil, fmt.Sprintf("%s: %s is a symbol with derivative 0 there, and differentiation there is not differentiation of this integrand", placeholderFieldNotCheckedDetail, placeholder))
+			appendServiceVerificationTrace(tracer, verification)
+		} else if result.CertifiedInFunctionField {
 			// The algebraic core differentiated this very result in the function field and
-			// compared it with the integrand it was given, which is fNum/fDen here (no
-			// WorkingNum rewrite).
+			// compared it with the integrand it was given. That is the request's integrand after
+			// the identity rewrites Integrate applies before it calls the core: fNum/fDen here,
+			// or, when the hyperbolic phase rewrote sinh and cosh to E = exp(u), the triple
+			// WorkingNum/WorkingDen/WorkingField that every other check of this result compares
+			// against (verificationInputsFor). The rewrite runs before the core is called, and
+			// what Integrate does to the result afterwards is the same with and without the
+			// rewrite (its logarithms are reduced modulo the constants and put in real form), so
+			// the certificate holds for the rewritten integrand as it does for fNum/fDen. It used
+			// to be dropped there, and a correct logarithm came back unverified and unsupported
+			// (Ferratica-ouwe9).
 			//
 			// A nested radical tower over a log or exp monomial (Ferratica-6nbz4) sets the
 			// flag in two ways, and the message covers both. (1) The mixed case verified the result
@@ -3709,7 +3786,7 @@ func integrateExprExactCore(expr, variable string, opts *IntegrateOptions, trace
 			// (nested_tower_representation.go, nested_tower_transport.go). (2) The core's own result
 			// on the top curve was differentiated and compared with fNum/fDen in the tower ring
 			// itself (nested_tower_ring_check.go), on every component when the tower is not a field.
-			verification = newVerified("verified exactly by the algebraic core: exact differentiation in the algebraic function field (genus-0 completion over parameters or numeric constants, Trager Ch.5 trace descent; y-degree split, Trager App. A.1; nested radical tower over a log or exp monomial as one curve, Bronstein 1990, or in the tower ring itself)")
+			verification = newVerified(CoreCertificateDetail + ": exact differentiation in the algebraic function field (genus-0 completion over parameters or numeric constants, Trager Ch.5 trace descent; y-degree split, Trager App. A.1; nested radical tower over a log or exp monomial as one curve, Bronstein 1990, or in the tower ring itself)")
 			appendServiceVerificationTrace(tracer, verification)
 		} else if skip, reason := shouldSkipStringResultVerification(result, verifyField); skip {
 			verification = newSkipped(reason)

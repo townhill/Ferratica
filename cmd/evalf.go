@@ -8,6 +8,8 @@ import (
 	"strings"
 	"time"
 
+	"ferratica/polynomial"
+
 	"github.com/spf13/cobra"
 )
 
@@ -49,7 +51,9 @@ certain: every error of the evaluation is bounded, and the precision is raised u
 are known. n may be smaller than --digits, and never counts a digit that is not known. It is 0 where
 no bound was found: a value that is too close to 0 at every precision and that 'simplify'
 does not prove to be 0, for instance. A part that is exactly 0 is "0.0".
-A list gives {"list": [value, ...]}, and a matrix a list of lists. {"error": ...} is the reason that
+A list gives {"list": [value, ...]}, and a matrix a list of lists. Operations on lists are calculated
+exactly first ([[1,2],[3,4]]*[5,6], see 'simplify --help'); at a point where that value does not hold,
+they are calculated with the numbers of the point: rank([[x]]) is 0 at x = 0. {"error": ...} is the reason that
 there is no value: the expression has none at the point (a pole, a division by 0, an infinite
 number), or it could not be computed.
 
@@ -126,8 +130,20 @@ points; the roots of a sum over roots are then isolated once per set of the othe
 		if evalfVariableFlag != "" {
 			variable = evalfVariableFlag
 		}
+		calculated, err := polynomial.CalculateListsString(expr) // 2*[1,2] is a list (list_args.go)
+		if err != nil {
+			out.Status, out.Error = "unsupported", oneLine(err.Error())
+			out.ElapsedSeconds = time.Since(started).Seconds()
+			return newStdoutJSONEncoder().Encode(out)
+		}
+		var entry evalEntry
+		if calculated != nil {
+			entry = newListEvalEntry(expr, variable, calculated) // evalf_lists.go
+		} else {
+			entry = newEvalEntry(expr, variable)
+		}
 		var tally evalTally
-		out.Values, tally = newEvalEntry(expr, variable).evaluateAll(points, evalfDigitsFlag)
+		out.Values, tally = entry.evaluateAll(points, evalfDigitsFlag)
 		switch {
 		case tally.found > 0 || tally.declined+tally.unreadable == 0:
 			out.Status = "ok"

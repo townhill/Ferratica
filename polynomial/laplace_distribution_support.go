@@ -352,7 +352,7 @@ func distributionTermString(coeff *RationalFunc, order int, timeVar string, shif
 		shiftText := simplifyStandaloneFormattedExpr(shift, timeVar)
 		baseArg = timeVar + " - " + shiftText
 	}
-	base := "delta(" + baseArg + ")"
+	base := impulseHead + "(" + baseArg + ")"
 	if order > 0 {
 		base = "diff(" + base + ", " + timeVar + ", " + fmt.Sprintf("%d", order) + ")"
 	}

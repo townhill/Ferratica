@@ -974,6 +974,11 @@ func (d *dsEnv) callAtSpecial(a *dfAtom, s *dsSeries, at *dfForm, small *dsSerie
 			}
 			return d.sum(d.constant(v.call("zeta", []*dfForm{a.args[0]})), d.boundedBy(small))
 		}
+	case "besselj", "bessely", "besseli", "besselk":
+		if !at.isZero() {
+			return nil
+		}
+		return d.besselAtZero(a, small)
 	case "Ei", "Ci", "Chi":
 		if !at.isZero() {
 			return nil
@@ -1066,6 +1071,9 @@ func (d *dsEnv) callAtInfinity(a *dfAtom, s *dsSeries) *dsSeries {
 	}
 	if !s.real {
 		return fail()
+	}
+	if dfBesselKind(a.name) != 0 {
+		return d.besselAtInfinity(a, s)
 	}
 	sign := d.leadSign(s)
 	size := d.scaled(s, dfIntForm(sign))

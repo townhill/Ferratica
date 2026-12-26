@@ -181,6 +181,13 @@ func (t *exTower) evalMonic(lower []*RationalFunc, at exElem) exElem {
 func MatrixEigenvectorsExact(matrixRaw string) (*ExactEigen, error) {
 	c := newExCtx()
 	A, err := exParseMatrix(c, matrixRaw)
+	if exNotRational(err) {
+		f, A, _, err := readFunctions(matrixRaw, "")
+		if err != nil {
+			return nil, err
+		}
+		return f.eigenvectors(A)
+	}
 	if err != nil {
 		return nil, err
 	}

@@ -608,6 +608,7 @@ var namedSpecialFunctionTokens = []string{
 	"BesselI(",
 	"BesselJ(",
 	"BesselK(",
+	"besselj(", "bessely(", "besseli(", "besselk(", // bessel_integrate.go
 	"LaguerreL(",
 	"li(",
 	"lnGAMMA(",

@@ -83,10 +83,19 @@ Beside the common fields, --output json has:
                                         The bounds must be comparable with the points where the
                                         cases change. max, min and heaviside are integrated so when
                                         nothing else applies.
+                    impulses            the integrand is linear in impulses dirac(x - p). Each one
+                                        between the bounds adds the value of its factor at p; the
+                                        rest is integrated by one of the methods above. An impulse
+                                        at a bound is "unsupported".
 
 --time-limit stops a computation that has not finished (20s unless given; 0 means no limit). The
-integral is then "unsupported", which is not a verdict.`,
-		4, 4, defintOp)
+integral is then "unsupported", which is not a verdict.`+entryByEntryHelp+`
+The time limit holds for all of them together. "convergence" is then that of the first entry that
+does not converge, "method" is present when all entries have the same, and the result is undefined
+when an entry is.
+  ferratica defint "[x,x^2]" x 0 1
+  [1/2, 1/3]`,
+		4, 4, entryByEntry(defintOp)) // entry_by_entry.go
 	acceptAssumptions(c, `The value holds for the symbols that satisfy them, and "conditions" does not repeat what follows from
 them. An integer n is what Fourier coefficients need:
   ferratica defint "sin(n*x)^2" x 0 pi --assume "n integer" --assume "n != 0"
@@ -190,7 +199,11 @@ func withinTimeLimit[T any](limit time.Duration, compute func() (*T, error)) (*T
 		report, err := compute()
 		done <- answer{report: report, err: err}
 	}()
-	timer := time.NewTimer(limit)
+	wait := limit
+	if !listDeadline.IsZero() {
+		wait = min(wait, max(time.Until(listDeadline), time.Nanosecond))
+	}
+	timer := time.NewTimer(wait)
 	defer timer.Stop()
 	select {
 	case a := <-done:

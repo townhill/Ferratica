@@ -47,6 +47,14 @@ func parallelCoeffEqualsRat(c *RationalFunc, r *big.Rat) bool {
 }
 
 func tryParallelRischHeuristic(f *RationalFunc, field *DifferentialField, deadline time.Time) (*RationalFunc, []parallelLogTerm, bool) {
+	// Every phase below accepts v when D(v) = f in field's derivation. With a hyperbolic placeholder
+	// under f that derivation is not the derivative: for y^2 = cosh(x) the field has D(y) = 0, and
+	// sqrt(cosh(x))*(x^2 + ... + log(x)) was integrated term by term with y held constant. The
+	// phases already turned away a placeholder named in f itself; one under a generator of f is the
+	// same symbol (Ferratica-ouwe9). No candidate, no verdict.
+	if writtenOverHyperbolicPlaceholder(f, field) {
+		return nil, nil, false
+	}
 	if v, logs, ok := tryParallelRischPolynomialWithLogs(f, field); ok {
 		return v, logs, true
 	}

@@ -4,6 +4,7 @@ import (
 	"math/big"
 	"sort"
 	"strings"
+	"time"
 
 	"ferratica/ast"
 )
@@ -78,6 +79,8 @@ const (
 type dfEnv struct {
 	facts *dfFacts
 	work  int
+	until time.Time      // when the computation has to end, like the work limit; zero for no such time
+	ticks int            // calls of tick, for a look at the clock now and then
 	depth int            // recursion guard of the sign rules
 	chain int            // the number of facts combined so far (linearSign)
 	signs map[string]int // signs of constants, which do not depend on the facts
@@ -102,6 +105,9 @@ func (v *dfEnv) tick(n int) {
 	v.work += n
 	if v.work > dfWorkLimit {
 		v.fail("the expression is too large to analyse")
+	}
+	if v.ticks++; v.ticks&63 == 0 && !v.until.IsZero() && time.Now().After(v.until) {
+		v.fail("the time is over")
 	}
 }
 

@@ -54,6 +54,9 @@ type tsEngine struct {
 	point    *spPoly
 	work     int // working order: nothing above h^work is computed
 	depth    int
+	// logarithm is the text of the logarithm of the variable, which bessel_limit.go has among the constants for a limit
+	// from one side, and "" elsewhere.
+	logarithm string
 }
 
 func (t *tsEngine) constant(p *spPoly) *tsSeries {
@@ -204,6 +207,9 @@ func (t *tsEngine) nonzero(p *spPoly) error {
 		if isStandaloneIdentifier(name) && name != "e" && name != "pi" && name != "i" {
 			point[name] = complex(0.7391+0.1173*float64(i), 0.0311*float64(i+1))
 		}
+	}
+	if t.logarithm != "" {
+		point[t.variable] = 0.2937
 	}
 	v := ev.Eval(point)
 	if v.Err != "" {
@@ -474,6 +480,9 @@ func (t *tsEngine) evalPower(n *ast.BinaryExpr, env map[string]*tsSeries) (*tsSe
 	if err != nil {
 		return nil, err
 	}
+	if t.logarithmIn(base) {
+		return nil, errSeriesDeclined
+	}
 	g, err := t.regular(base)
 	if err != nil {
 		return nil, err
@@ -531,6 +540,9 @@ func (t *tsEngine) logDerivative(s *tsSeries) (*tsSeries, error) {
 }
 
 func (t *tsEngine) evalCall(n *ast.CallExpr, env map[string]*tsSeries) (*tsSeries, error) {
+	if call, kind := besselCall(n); call != nil {
+		return t.bessel(call, kind, env)
+	}
 	if len(n.Args) != 1 {
 		return nil, errSeriesDeclined
 	}
@@ -560,6 +572,14 @@ func (t *tsEngine) evalCall(n *ast.CallExpr, env map[string]*tsSeries) (*tsSerie
 	arg, err := t.eval(u, env)
 	if err != nil {
 		return nil, err
+	}
+	if t.logarithm != "" {
+		if t.logarithmIn(arg) {
+			return nil, errSeriesDeclined
+		}
+		if (n.Callee.Name == "log" || n.Callee.Name == "ln") && (len(arg.c) == 0 || arg.val != 0) {
+			return t.logarithmOf(arg)
+		}
 	}
 	g, err := t.regular(arg)
 	if err != nil {
@@ -686,6 +706,9 @@ func SeriesExprString(expr, variable, pointExpr, orderExpr string) (string, erro
 func seriesExprString(expr, variable, pointExpr, orderExpr string) (string, error) {
 	out, err := seriesPowerEngineString(expr, variable, pointExpr, orderExpr)
 	if errors.Is(err, errSeriesDeclined) {
+		if parsed, parseErr := parseStandaloneExpr(expr); parseErr == nil && containsBesselCall(parsed) {
+			return "", errBesselSeries
+		}
 		return SeriesString(expr, variable, pointExpr, orderExpr)
 	}
 	return out, err
@@ -725,7 +748,7 @@ func seriesPowerEngineString(expr, variable, pointExpr, orderExpr string) (strin
 		if err != nil {
 			return "", err
 		}
-		if len(s.c) > 0 && s.val < 0 {
+		if len(s.c) > 0 && s.val < 0 && !containsBesselCall(parsed) { // SeriesString has the Laurent series of the others
 			return "", errSeriesDeclined
 		}
 		if s.prec < order {
@@ -748,7 +771,7 @@ func (t *tsEngine) format(s *tsSeries, order int) string {
 		}
 	}
 	var b strings.Builder
-	for k := 0; k <= order; k++ {
+	for k := min(0, s.val); k <= order; k++ {
 		c := s.at(k)
 		if c == nil || c.isZero() {
 			continue
@@ -764,6 +787,10 @@ func (t *tsEngine) format(s *tsSeries, order int) string {
 			power = h
 		case k > 1:
 			power = fmt.Sprintf("%s^%d", h, k)
+		case k == -1:
+			power = h
+		case k < -1:
+			power = fmt.Sprintf("%s^%d", h, -k)
 		}
 		negative := false
 		if terms == 1 {
@@ -784,6 +811,8 @@ func (t *tsEngine) format(s *tsSeries, order int) string {
 		switch {
 		case power == "":
 			b.WriteString(text)
+		case k < 0:
+			b.WriteString(text + "/" + power)
 		case text == "1":
 			b.WriteString(power)
 		default:

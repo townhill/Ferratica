@@ -1,6 +1,8 @@
 package polynomial
 
 import (
+	"math/big"
+	"math/rand"
 	"strings"
 	"testing"
 )
@@ -211,5 +213,112 @@ func TestIPBranchBoundUnboundedRelaxations(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestLinearProgrammingShadowPriceSigns: a condition with a negative right-hand side is turned
+// round for phase I, and its price must still be that of the condition as it was given.
+func TestLinearProgrammingShadowPriceSigns(t *testing.T) {
+	twoPhase := []struct{ A, b, c, senses, prices string }{
+		{"[[1,1],[-1,0]]", "[4,-1]", "[1,2]", "[le,le]", "[2, 1]"},
+		{"[[-1]]", "[-1]", "[-1]", "[eq]", "[1]"},
+		{"[[2,3,3,2,2],[6,5,4,1,4],[-3,-2,-3,-4,0],[-1,-1,0,-1,0]]", "[10,30,-5,-10]",
+			"[-5,7,-7,-5,-6]", "[ge,ge,ge,ge]", "[0, -3/2, -29/4, 0]"},
+	}
+	for _, tc := range twoPhase {
+		out, err := LPTwoPhaseDataString(tc.A, tc.b, tc.c, tc.senses, 8)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want := "  shadow_prices = " + tc.prices; !strings.Contains(out, want) {
+			t.Errorf("lp_two_phase_data(%s, %s, %s, %s): missing %q:\n%s", tc.A, tc.b, tc.c, tc.senses, want, out)
+		}
+	}
+	dual := []struct{ A, b, c, prices, value string }{
+		{"[[1,1],[-1,0]]", "[4,-1]", "[1,2]", "[2, 1]", "7"},
+		{"[[-1]]", "[-1]", "[-1]", "[1]", "-1"},
+	}
+	for _, tc := range dual {
+		out, err := LPDualDataString(tc.A, tc.b, tc.c, 8)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, want := range []string{
+			"  primal_objective = " + tc.value + ",",
+			"  shadow_price_solution = " + tc.prices + ",",
+			"  dual_objective_at_shadow_prices = " + tc.value + "\n",
+		} {
+			if !strings.Contains(out, want) {
+				t.Errorf("lp_dual_data(%s, %s, %s): missing %q:\n%s", tc.A, tc.b, tc.c, want, out)
+			}
+		}
+	}
+}
+
+// TestLinearProgrammingShadowPricesAreDualOptimal checks the prices of random programs by what
+// they mean, without the simplex tables: b^T*w is the objective, w_i has the sign of its
+// condition, and A^T*w >= c. By weak duality these three together prove w optimal for the dual.
+func TestLinearProgrammingShadowPricesAreDualOptimal(t *testing.T) {
+	rng := rand.New(rand.NewSource(21))
+	names := []string{"<=", ">=", "="}
+	optimal, turned := 0, map[string]int{}
+	for trial := 0; trial < 600; trial++ {
+		m, n := 1+rng.Intn(4), 1+rng.Intn(4)
+		small := func(span int) *big.Rat { return big.NewRat(int64(rng.Intn(2*span+1)-span), int64(1+rng.Intn(2))) }
+		A := make([][]*big.Rat, m)
+		b, senses := make([]*big.Rat, m), make([]string, m)
+		for i := range A {
+			A[i] = make([]*big.Rat, n)
+			for j := range A[i] {
+				A[i][j] = small(4)
+			}
+			b[i], senses[i] = small(9), names[rng.Intn(3)]
+		}
+		c := make([]*big.Rat, n)
+		for j := range c {
+			c[j] = small(5)
+		}
+		model, err := linearProgrammingBuildTwoPhaseCanonical(A, b, c, senses)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res, err := linearProgrammingSolveTwoPhase(model, linearProgrammingLPDefaultMaxIter)
+		if err != nil {
+			t.Fatalf("A=%v b=%v c=%v %v: %v", A, b, c, senses, err)
+		}
+		if res.Status != "optimal" {
+			continue
+		}
+		optimal++
+		w := res.ShadowPrices
+		bad := dotRat(b, w).Cmp(res.Objective) != 0
+		for i, s := range senses {
+			if b[i].Sign() < 0 && w[i].Sign() != 0 {
+				turned[s]++
+			}
+			bad = bad || s == "<=" && w[i].Sign() < 0 || s == ">=" && w[i].Sign() > 0
+		}
+		for j, v := range linearProgrammingTransposeMatVec(A, w) {
+			bad = bad || v.Cmp(c[j]) < 0
+		}
+		if bad {
+			t.Fatalf("A=%v b=%v c=%v %v: objective %v, prices %v", A, b, c, senses, res.Objective, w)
+		}
+	}
+	// The programs must reach the case in question often enough for each kind of condition.
+	if optimal < 100 || turned["<="] < 10 || turned[">="] < 10 || turned["="] < 10 {
+		t.Fatalf("too few cases: %d optimal, binding with a negative right-hand side %v", optimal, turned)
+	}
+}
+
+// The example of Beale: with the rule of the largest coefficient the simplex method returns to its first basis after six steps, and
+// would go round for ever (Nocedal and Wright, Numerical Optimization, 2nd ed., pp. 381-382, on cycling).
+func TestLinearProgrammingDoesNotCycle(t *testing.T) {
+	got, err := LPSimplexDataString("[[1/4,-60,-1/25,9],[1/2,-90,-1/50,3],[0,0,1,0]]", "[0,0,1]", "[3/4,-150,1/50,-6]", 6)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(got, "objective = 1/20") {
+		t.Errorf("the largest value is 1/20:\n%s", got)
 	}
 }

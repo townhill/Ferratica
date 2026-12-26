@@ -225,13 +225,23 @@ func hyperbolicAsExponentials(e ast.Expr) (ast.Expr, bool) {
 // every point the assumptions allow, and the certificate compares with the rewritten input
 // (assumption_rewrite.go).
 func SimplifyAutoString(expr string) (string, error) {
+	text, _, err := simplifyAuto(expr)
+	return text, err
+}
+
+// simplifyAuto is SimplifyAutoString; replaced reports that the simplifier answered in half angles
+// that expr does not have, and that a form without them was given instead (simplify_half_angle.go).
+func simplifyAuto(expr string) (text string, replaced bool, err error) {
 	parsed, err := parseStandaloneExpr(expr)
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 	// Constants of Q(i) are evaluated exactly before anything else: (1+i)^2 = 2*i, abs(i) = 1
 	// (gaussian_constants_3cyz1.go, Ferratica-3cyz1).
 	if folded := foldGaussianConstants(parsed); !sameExprAST(folded, parsed) {
+		parsed, expr = folded, ast.Format(folded)
+	}
+	if folded, changed := besselFoldAll(parsed); changed {
 		parsed, expr = folded, ast.Format(folded)
 	}
 	if anyAssumptionInForce() {
@@ -246,26 +256,46 @@ func SimplifyAutoString(expr string) (string, error) {
 				best = text
 			}
 		}
-		return complexLiteralPublicNotation(best), nil
+		return complexLiteralPublicNotation(best), false, nil
 	}
-	best, err := simplifyCertifiedText(expr, parsed)
+	best, replaced, err := simplifyCertifiedForm(expr, parsed)
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
-	return complexLiteralPublicNotation(best), nil
+	return complexLiteralPublicNotation(best), replaced, nil
 }
 
 // simplifyCertifiedText is the shortest certified simplification of parsed, with no assumption in
 // force, or parsed as it was read. expr is the text of parsed.
 func simplifyCertifiedText(expr string, parsed ast.Expr) (string, error) {
+	text, _, err := simplifyCertifiedForm(expr, parsed)
+	return text, err
+}
+
+// simplifyCertifiedForm is simplifyCertifiedText; replaced is that of simplifyAuto.
+func simplifyCertifiedForm(expr string, parsed ast.Expr) (text string, replaced bool, err error) {
 	all, inside, err := ExprSymbolsString(expr)
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 	variable := simplifyVariableOf(all, inside)
 	var candidates []string
-	if primary, err := SimplifyString(expr, variable); err == nil {
-		candidates = append(candidates, primary)
+	// sin(20*t)*cos(19*t) takes the field seconds and sin(60*t)*cos(59*t) minutes; the ring of
+	// exponential polynomials has the same normal form at once (simplify_half_angle.go).
+	multiple := circularMultiple(parsed, variable)
+	ring, inRing := "", false
+	if multiple >= halfAngleRingMultiple {
+		ring, inRing = dsolveLinearNormalForm(expr, variable)
+	}
+	switch {
+	case inRing:
+		if len(ring) < len(ast.Format(parsed)) {
+			candidates = append(candidates, ring)
+		}
+	case multiple < halfAngleFieldMultiple:
+		if primary, err := SimplifyString(expr, variable); err == nil {
+			candidates = append(candidates, primary)
+		}
 	}
 	if rewritten, changed := hyperbolicAsExponentials(parsed); changed {
 		if alt, altErr := SimplifyString(ast.Format(rewritten), variable); altErr == nil {
@@ -295,7 +325,11 @@ func simplifyCertifiedText(expr string, parsed ast.Expr) (string, error) {
 		}
 		best, found = c, true
 	}
-	return best, nil
+	if found {
+		plain := preferPlainAngles(parsed, best, func(candidate ast.Expr) bool { return simplifyCertified(parsed, candidate) })
+		best, replaced = plain, plain != best
+	}
+	return best, replaced, nil
 }
 
 // simplerUnderEquations reports whether text holds fewer symbols than best, or as many and is shorter.

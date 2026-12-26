@@ -272,6 +272,10 @@ type rsBigEnv struct {
 	jitter        float64
 	jitterPattern int
 	liftSeq       int
+	// roundJitterExp is the size of a rounding pass (rsRoundErrBoundExp), 0 in an ordinary evaluation;
+	// roundSeq counts the values scaled so far.
+	roundJitterExp int
+	roundSeq       int
 	// extended admits the functions the float64 complex-AD evaluator cdEval (complex_ad_verifier.go)
 	// supports but rsEval does not: cbrt, arccos, Si, Ci, Shi, Chi, Ei, li, erf, erfc, erfi, and a power
 	// with a NON-constant (or irrational) exponent u^w = exp(w*log u). It is OFF for every root-sum caller; only the
@@ -316,6 +320,9 @@ type rsBigEnv struct {
 	// wideExp evaluates exp, sinh and cosh of a real argument up to rsBigWideExpMax by the exact kernel
 	// instead of lifting them, whose float64 value overflows. Only AnswerEvaluator.EvalReal sets it.
 	wideExp bool
+	// shared, when not nil, keeps the values of the nodes that occur more than once in the expressions of a system
+	// (shared_values.go). Only AnswerEvaluator sets it.
+	shared *sharedValues
 }
 
 // rsBigSnapRealAxis is cdSnapRealAxis at 256 bits, with the same bound cdRealAxisNoise: the argument given
@@ -324,6 +331,9 @@ type rsBigEnv struct {
 func rsBigSnapRealAxis(z rsBigComplex) rsBigComplex {
 	if z.re == nil || z.im == nil {
 		return z
+	}
+	if z.im.Sign() == 0 { // the real part is then as large as z
+		return rsBigComplex{z.re, rsBFloat()}
 	}
 	bound := rsBFloat().Mul(rsBigAbs(z), rsBFloat().SetFloat64(cdRealAxisNoise))
 	re, im := z.re, z.im
@@ -381,6 +391,63 @@ func rsLiftWeight(pattern, k int) float64 {
 		f++
 	}
 	return 2*f - 1
+}
+
+// A rounding pass (rsBigEnv.roundJitterExp = -n) multiplies the value and the derivative of every operation
+// and call, and the constants pi and e, by 1 + 2^-n*w_k with the weights of rsRoundWeight. It is the
+// counterpart of the lift jitter for the roundings of this evaluator itself. A literal exponent is read from
+// the tree and is not touched, so a power keeps its branch.
+//
+// rsRoundErrBoundExp is a generous bound for the relative rounding error of one such value: 2^16 unit
+// roundoffs (an integer power up to rsBigMaxExpNumerator loses 2^12). A pass of this size therefore shows how
+// far rounding can move a quantity. It is not extrapolated from a larger pass, because the response need not
+// be linear: exp(10^120*(exp(2)*exp(3) - exp(5))^2) is 1 here and moves by about 2^-67, but by exp(2^12) in a pass
+// of size 2^-200.
+//
+// That movement alone does not make a disagreement rounding noise. A quantity that JUMPS moves by about its
+// own size however small the perturbation is: a quotient by a divisor that is 0 up to rounding, or a
+// logarithm whose argument lies on the cut. A second pass of size 2^rsRoundWideExp tells them apart: 2^40
+// times the perturbation moves the difference of two equal terms by 2^40 times as much, its square root by
+// 2^20, and a jump no further. rsRoundGrowthExp is the growth asked for.
+const (
+	rsRoundErrBoundExp = -(rsBigPrec - 16)
+	rsRoundWideExp     = -200
+	rsRoundGrowthExp   = 8
+)
+
+// rsRoundWeight is the k-th weight of a rounding pass, in (-1, 1): the SplitMix64 mix of k. The weights of
+// rsLiftWeight will not do. They are linear in k modulo 2, so their combinations can vanish: the terms 10^18
+// of (10^9+u)^2 - (10^9)^2 - ... then moved by 2^-229 instead of 2^-200, and the noise left by them looked
+// like a disagreement.
+func rsRoundWeight(k int) float64 {
+	z := (uint64(k) + 1) * 0x9e3779b97f4a7c15
+	z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9
+	z = (z ^ (z >> 27)) * 0x94d049bb133111eb
+	z ^= z >> 31
+	return float64(int64(z)>>11) / (1 << 52)
+}
+
+// jitterRounding scales the value and the derivative of one node in a rounding pass.
+func (env *rsBigEnv) jitterRounding(u rsBigDual) rsBigDual {
+	scale := func(z rsBigComplex) rsBigComplex {
+		w := rsBFloat().SetFloat64(rsRoundWeight(env.roundSeq))
+		env.roundSeq++
+		return rsBigScale(z, w.Add(rsBFloat().SetInt64(1), w.SetMantExp(w, env.roundJitterExp)))
+	}
+	return rsBigDual{scale(u.v), scale(u.d)}
+}
+
+// isRounded reports whether the value of the node is rounded by this evaluator: an operation, a call, or one
+// of the constants pi and e (the symbols that are not bound).
+func (env *rsBigEnv) isRounded(e ast.Expr) bool {
+	switch n := e.(type) {
+	case *ast.BinaryExpr, *ast.CallExpr:
+		return true
+	case *ast.Symbol:
+		_, bound := env.lookup(n.Name)
+		return !bound
+	}
+	return false
 }
 
 // lift evaluates fn at the complex128 nearest to a and widens the result back to 256 bits. In a
@@ -876,9 +943,20 @@ func (env *rsBigEnv) evalTop(e ast.Expr) (out rsBigDual, ok bool) {
 
 // eval is evalNode, with every node snapped to the real or the imaginary axis in real-axis mode.
 func (env *rsBigEnv) eval(e ast.Expr) (rsBigDual, bool) {
+	if env.shared != nil {
+		if out, ok := env.shared.value(e); ok {
+			return out, true
+		}
+	}
 	out, ok := env.evalNode(e)
+	if ok && env.roundJitterExp != 0 && env.isRounded(e) {
+		out = env.jitterRounding(out)
+	}
 	if ok && env.realAxis {
 		out = rsBigDual{rsBigSnapRealAxis(out.v), rsBigSnapRealAxis(out.d)}
+	}
+	if ok && env.shared != nil {
+		env.shared.keep(e, out)
 	}
 	return out, ok
 }

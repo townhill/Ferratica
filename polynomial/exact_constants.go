@@ -51,6 +51,9 @@ func SimplifyExactString(expr string) (string, error) {
 		}
 		// Folding comes after simplifying: arcsin(x/x) is arcsin(1).
 		folded, changed := foldExactConstants(parsed)
+		if valued := foldCircularValues(folded); !sameExprAST(valued, folded) {
+			folded, changed = valued, true
+		}
 		if stepped := foldStepValues(folded); !sameExprAST(stepped, folded) {
 			folded, changed = stepped, true
 		}

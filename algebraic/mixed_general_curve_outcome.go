@@ -76,7 +76,7 @@ func mixedGeneralCurveOutcome(f *AlgebraicFunction, basis *IntegralBasis, D *pol
 }
 
 // mixedExponentialGeneralCurve is the exponential case on a curve that is not a radical, after
-// the special-fibre constructions of mixedExponentialCaseOutcome: the driver over k = Q(x) where
+// the special-fibre constructions of mixedExponentialCaseOutcome: the driver over a certified tower where
 // it applies, and the exact sequence of the file comment otherwise.
 func mixedExponentialGeneralCurve(f *AlgebraicFunction, basis *IntegralBasis, D *polynomial.DiffOperator,
 	field *polynomial.DifferentialField, tracer polynomial.Tracer) (*IntegrationResult, bool) {
@@ -86,14 +86,14 @@ func mixedExponentialGeneralCurve(f *AlgebraicFunction, basis *IntegralBasis, D 
 	return mixedGeneralCurveExactSequence(f, basis, D, field, false, tracer)
 }
 
-// mixedExponentialCurveDriver is the driver of the exponential case for a curve over k = Q(x)
+// mixedExponentialCurveDriver is the driver of the exponential case for a curve over k
 // that is not a radical (Bronstein 1990, pp.148-155): the coupled reduction (S_exp) in local
 // coordinates with the Hermite reduction between its two passes (reduceCurveLaurent), then the
 // reduced remainder (mixedCurveRemainderOf). ran = false when the curve or f is outside that
 // scope or the reduction declined; nothing has then been decided about f.
 func mixedExponentialCurveDriver(f *AlgebraicFunction, D *polynomial.DiffOperator, field *polynomial.DifferentialField,
 	tracer polynomial.Tracer) (res *IntegrationResult, ok, ran bool) {
-	cv, inScope := mrCurveBase(f.Extension, D, field)
+	cv, inScope := mixedIntegrationCurveBase(f.Extension, D, field)
 	if !inScope || !cv.isExp || !cv.validCoefficients(f.Rep, f.Extension.ExtVar) {
 		return nil, false, false
 	}

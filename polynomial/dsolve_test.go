@@ -147,7 +147,7 @@ func TestDSolveConstantCoefficientAndUnsupported(t *testing.T) {
 			ode:  "diff(y(x),x,2)+2*y(x)=0",
 			contains: []string{
 				"characteristic = r^2 + 2",
-				"homogeneous_basis = [cos(((sqrt(8))/2)*x), sin(((sqrt(8))/2)*x)]",
+				"homogeneous_basis = [cos(sqrt(2)*x), sin(sqrt(2)*x)]",
 			},
 		},
 		{

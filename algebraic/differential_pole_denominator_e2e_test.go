@@ -1,6 +1,7 @@
 package algebraic_test
 
 import (
+	"strings"
 	"testing"
 
 	"ferratica/polynomial"
@@ -16,7 +17,6 @@ func TestDifferentialPolesInAnotherGeneratorAreUndecided(t *testing.T) {
 		"exp(x)*sqrt(1+sqrt(x+exp(x)))",
 		"sqrt(1+sqrt(x+a*exp(x)))",
 		"sqrt(1+sqrt(x+tan(x)))",
-		"sqrt(exp(x)+exp(x^2))",
 		"exp(x)*sqrt(log(x)+exp(x))",
 		"sqrt(tan(x)+log(x))",
 	} {
@@ -33,6 +33,26 @@ func TestDifferentialPolesInAnotherGeneratorAreUndecided(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// sqrt(exp(x)+exp(x^2)) is proved non-elementary over the certified lower tower
+// (Ferratica-fk3ju). At infinity in the top exponential the coefficient of y solves
+// g' + x*g = 1, which has no solution in Q(x)(exp(x)): Bronstein 1990, Prop 2.18, p.151. Its
+// elementary sibling is in the test below.
+func TestDifferentialPolesInAnotherGeneratorProved(t *testing.T) {
+	const expr = "sqrt(exp(x)+exp(x^2))"
+	for run := 0; run < 3; run++ {
+		o, err := polynomial.IntegrateExpr(expr, "x", nil)
+		if err != nil || o == nil {
+			t.Fatalf("run %d: no outcome: %v", run, err)
+		}
+		if o.Status != polynomial.IntegrationStatusNonElementary || o.Semantics != polynomial.IntegrationSemanticProvedNonElementary {
+			t.Fatalf("run %d: want a proof, got %s/%s: %s", run, o.Status, o.Semantics, o.Formatted)
+		}
+		if o.ExactResult == nil || !strings.HasPrefix(o.ExactResult.NonElementaryReason, "certified non-elementary (exponential mixed case, Bronstein 1990)") {
+			t.Fatalf("run %d: the verdict carries no certificate of the exponential mixed case: %+v", run, o.ExactResult)
+		}
 	}
 }
 

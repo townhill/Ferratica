@@ -13,7 +13,7 @@ import (
 // (S_exp2) (pp.150–152). Page numbers are journal pages; reading notes in
 // docs/bronstein_1990_mixed_case.md §5.4.
 //
-// SETTING. k = Q(x), θ = exp(η) with η ∈ k nonconstant (mixedExponentialBase), K = k(θ, y) with
+// SETTING. k a log/exp tower over Q(x), θ = exp(η) certified by mixedExpCoefficientField, K = k(θ, y) with
 // y^n = a ∈ k[θ]. The special places are those over θ = 0 and θ = ∞ (Lemma 1.5, p.121). There
 // differentiation does not lower the order (Lemma 1.8(2), p.123), so Hermite reduction cannot
 // remove a pole and the paper removes it by solving Risch equations over k.
@@ -51,9 +51,9 @@ import (
 // Write v = Σ V_i·w_i, V_i ∈ k(θ). If V_i has a pole of order m' ≥ 1 at 0 with leading coefficient
 // γ ≠ 0, the leading coefficient of V_i' + λ_i·V_i is γ' + (λ_i(0) − m'·η')·γ. It is not zero:
 // otherwise γ'/γ = (m' − φ)·η' − s'/s with m' − φ > 0 would make η' a combination of logarithmic
-// derivatives of radicals over k, which mixedExponentialBase excludes. So m' = m and γ solves the
+// derivatives of radicals over k, which mixedExpLowerField excludes. So m' = m and γ solves the
 // equation above; no solution in k proves that (E₁) has none (Prop 2.18, p.151). The same holds at
-// ∞ with δ + q_i > 0. The equations are over k = Q(x), where polynomial.RischDEGeneral decides.
+// ∞ with δ + q_i > 0. The equations use the top generator of k and its full derivation.
 //
 // A pole at ∞ of degree δ < 0 (possible only when κ_i ≥ 2) asks for a term γ·θ^δ·w_i, which has a
 // pole over θ = 0. For a normal f, v is integral at the normal places (Lemma 2.7, p.138), so each
@@ -91,7 +91,7 @@ type mixedExpProblem struct {
 	*globalAlgebraicPartProblem
 	x         string
 	etaPrime  *polynomial.RationalFunc
-	baseField *polynomial.DifferentialField // k = Q(x), D(x) = 1
+	baseField *polynomial.DifferentialField // certified k below θ
 	radDeg    int                           // deg_θ a
 	kappa     []int                         // κ_i = ⌈(i·deg a − n·deg d_i)/n⌉
 	lamZero   []*polynomial.RationalFunc    // λ_i(0)
@@ -100,8 +100,12 @@ type mixedExpProblem struct {
 
 // newMixedExpProblem checks the setting and returns it, or nil and the reason it is out of scope.
 func newMixedExpProblem(f *AlgebraicFunction, D *polynomial.DiffOperator, field *polynomial.DifferentialField) (*mixedExpProblem, string) {
-	if f == nil || f.Extension == nil || !mixedExponentialBase(f.Extension, D, field) {
-		return nil, "θ is not a certified exponential monomial over Q(x)"
+	if f == nil {
+		return nil, "missing integrand"
+	}
+	k := mixedExpCoefficientField(f.Extension, D, field)
+	if k == nil {
+		return nil, "θ is not a certified exponential monomial over the lower differential field"
 	}
 	base, why := newRadicalMonomialProblem(f, D, field, polynomial.ExtensionExp)
 	if base == nil {
@@ -111,15 +115,17 @@ func newMixedExpProblem(f *AlgebraicFunction, D *polynomial.DiffOperator, field 
 	inputs := append([]*polynomial.RationalFunc{}, polyOverFieldCoefficients(p.radicand)...)
 	inputs = append(inputs, polyOverFieldCoefficients(f.Rep)...)
 	vars, closed := splitFibreLowerFieldVars(inputs, p.theta, p.ext.ExtVar, D)
-	if !closed || len(vars) > 1 || (len(vars) == 1 && vars[0] != p.x) {
-		return nil, "the integrand and the radicand are not over Q(x)(θ)"
+	if !closed {
+		return nil, "the lower field is not closed under differentiation"
+	}
+	for _, v := range vars {
+		if v != p.x && k.GetExtension(v) == nil {
+			return nil, "a coefficient lies outside the certified lower field"
+		}
 	}
 	eta := field.GetExtension(p.theta).Operand
 	p.etaPrime = D.DerivRationalFunc(eta).Simplify()
-	p.baseField = polynomial.NewDifferentialField(p.x)
-	if p.baseField == nil || p.baseField.DerivOp == nil {
-		return nil, "the base field Q(x) could not be built"
-	}
+	p.baseField = k
 	p.radDeg = p.radicand.Degree()
 	p.kappa = make([]int, p.n)
 	p.lamZero = make([]*polynomial.RationalFunc, p.n)
@@ -244,18 +250,18 @@ func thetaPower(theta string, j int) *polynomial.RationalFunc {
 	return out
 }
 
-// solveOverBase solves γ' + F·γ = b in k = Q(x). solved carries the verified γ; proved means the
+// solveOverBase solves γ' + F·γ = b in k. solved carries the verified γ; proved means the
 // Chapter 6 driver proved there is no solution; otherwise why is the reason for a decline.
 func (p *mixedExpProblem) solveOverBase(F, b *polynomial.RationalFunc) (gamma *polynomial.RationalFunc, solved, proved bool, why string) {
 	for _, r := range []*polynomial.RationalFunc{F, b} {
-		if rationalFuncHasVar(r, p.theta) || rationalFuncHasVar(r, p.ext.ExtVar) {
+		if !mixedExpElementOf(r, p.baseField) {
 			return nil, false, false, "an equation over k has a coefficient outside k"
 		}
 	}
 	kD := p.baseField.DerivOp
-	res, err := polynomial.RischDEGeneral(F, b, kD, p.baseField, p.x)
+	res, err := polynomial.RischDEGeneral(F, b, kD, p.baseField, p.baseField.GetTopVariable())
 	if err != nil || res == nil {
-		return nil, false, false, fmt.Sprintf("the Risch equation over Q(%s) was not decided: %v", p.x, errOrNilGlobal(err))
+		return nil, false, false, fmt.Sprintf("the Risch equation over %s was not decided: %v", mixedExpFieldName(p.baseField), errOrNilGlobal(err))
 	}
 	if !res.HasSolution {
 		return nil, false, true, ""
@@ -264,7 +270,7 @@ func (p *mixedExpProblem) solveOverBase(F, b *polynomial.RationalFunc) (gamma *p
 	if gamma == nil {
 		gamma = polynomial.NewRationalZero()
 	}
-	if !kD.DerivRationalFunc(gamma).Add(F.Mul(gamma)).Sub(b).Simplify().IsZero() {
+	if !mixedExpElementOf(gamma, p.baseField) || !kD.DerivRationalFunc(gamma).Add(F.Mul(gamma)).Sub(b).Simplify().IsZero() {
 		return nil, false, false, "the solution of the Risch equation over k failed substitution"
 	}
 	return gamma.Simplify(), true, false, ""
@@ -411,8 +417,8 @@ func (p *mixedExpProblem) removeLeadingTerm(i int, c, F, b *polynomial.RationalF
 		}
 		return nil, nil, &MixedExponentialCaseCertificate{
 			Step: "special pole",
-			Reason: fmt.Sprintf("the coefficient of w_%d has the term (%v)·θ^(%d) at %s, and γ' + (%v)·γ = %v has no solution in Q(%s)",
-				i+1, b, j, where, F, b, p.x),
+			Reason: fmt.Sprintf("the coefficient of w_%d has the term (%v)·θ^(%d) at %s, and γ' + (%v)·γ = %v has no solution in %s",
+				i+1, b, j, where, F, b, mixedExpFieldName(p.baseField)),
 			Theorem: "Bronstein 1990, Prop 2.18 and (S_exp2), p.151 (Lemma 1.8, p.123; Lemma 2.16, p.148); Bronstein, Symbolic Integration I, Ch.6 (RischDE)",
 		}, ""
 	}

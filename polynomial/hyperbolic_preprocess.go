@@ -3,6 +3,7 @@ package polynomial
 import (
 	"fmt"
 	"math/big"
+	"sort"
 	"strings"
 )
 
@@ -253,12 +254,7 @@ func normalizeHyperbolicArgs(args []string, baseVar string) (string, *big.Rat, m
 func cloneDifferentialField(f *DifferentialField) *DifferentialField {
 	newField := NewDifferentialField(f.BaseVar)
 	newField.CanonicalConstantArithmetic = f.CanonicalConstantArithmetic
-	newField.AdjoinDependentPrimitivesForZeroTest = f.AdjoinDependentPrimitivesForZeroTest
-	newField.routeWork = f.routeWork           // same request (Ferratica-vas6)
-	newField.steps = f.steps                   // same derivation run (Ferratica-6ebwt)
-	newField.faithful = f.faithful             // same derivation run (Ferratica-l49qj)
-	newField.radicalReading = f.radicalReading // same reading of the input (Ferratica-6nbz4)
-	newField.FreeParameters = f.FreeParameters // same declared parameters (Ferratica-jxnaf)
+	carryRequestContext(newField, f)
 	if f.ConstField != nil {
 		newField.ConstField = f.ConstField
 	}
@@ -280,6 +276,20 @@ func cloneDifferentialField(f *DifferentialField) *DifferentialField {
 	return newField
 }
 
+// carryRequestContext copies from src to dst what a field holds about the request it serves and
+// about how it was built, none of it part of the field's mathematics. A field that replaces src for
+// the same integrand carries all of it: a copy (cloneDifferentialField), and the field the
+// hyperbolic rewrite builds (rebuildHyperbolicField, Ferratica-ouwe9). TopLevelRequest and
+// secondPresentation are not copied, by their own rules (field.go).
+func carryRequestContext(dst, src *DifferentialField) {
+	dst.AdjoinDependentPrimitivesForZeroTest = src.AdjoinDependentPrimitivesForZeroTest
+	dst.routeWork = src.routeWork           // same request (Ferratica-vas6)
+	dst.steps = src.steps                   // same derivation run (Ferratica-6ebwt)
+	dst.faithful = src.faithful             // same derivation run (Ferratica-l49qj)
+	dst.radicalReading = src.radicalReading // same reading of the input (Ferratica-6nbz4)
+	dst.FreeParameters = src.FreeParameters // same declared parameters (Ferratica-jxnaf)
+}
+
 func pickHyperbolicExpVar(field *DifferentialField, preferred string) string {
 	if field == nil || !field.Contains(preferred) {
 		return preferred
@@ -292,9 +302,46 @@ func pickHyperbolicExpVar(field *DifferentialField, preferred string) string {
 	}
 }
 
-func rewriteHyperbolicFieldInPlace(field *DifferentialField, subs map[string]*RationalFunc) error {
+// fieldWithOwnExtensions returns a copy of f that shares no extension and no derivation table with
+// it, so that rewriting the copy leaves f, and every clone that shares f's extensions, as they were.
+// The copy takes f's place for the rest of the same Integrate call, so it keeps every other field
+// of f, TopLevelRequest included, as the rewrite in place did.
+func fieldWithOwnExtensions(f *DifferentialField) *DifferentialField {
+	own := *f
+	own.DerivOp = f.DerivOp.Clone()
+	own.Extensions = make([]*Extension, len(f.Extensions))
+	for i, ext := range f.Extensions {
+		if ext != nil {
+			e := *ext
+			own.Extensions[i] = &e
+		}
+	}
+	return &own
+}
+
+// rewriteHyperbolicFieldInPlace substitutes subs (placeholder -> its expression in the exp
+// generator) into the definition of every extension of field and recomputes the derivation. The
+// caller passes a field it owns (fieldWithOwnExtensions, rebuildHyperbolicField): every extension is
+// modified, and after an error the field is not a field and must be dropped. It returns the
+// generators whose definition it changed, for the caller to certify the tower again
+// (certifyRewrittenTower): correct derivatives do not make the generators independent.
+//
+// It fails with a hyperbolicRewriteRefusal when the substitution cannot make the tower consistent
+// (Ferratica-ouwe9):
+//
+//   - A rewritten definition would depend on a generator above it. The exp generator reused from the
+//     field can lie above the generator being rewritten: with t = exp(x) above y^2 = x^3 + cosh(x),
+//     the substitution used to leave y^2 = x^3 + (t^2+1)/(2*t) with D(y) = 3*x^2/(2*y), computed
+//     before t had a derivative. The placeholder's name was gone and its derivation was not, and the
+//     derivative of exp(x)*cosh(x)*sqrt(x^3+cosh(x)) was proved non-elementary there.
+//   - A generator whose derivative is stored, not recomputed here (the special functions), has an
+//     operand over a placeholder or over a generator whose derivative this rewrite corrects. Its
+//     stored derivative holds the factor D(operand), computed while the placeholder was a constant:
+//     s = FresnelS(cosh(x)) kept D(s) = 0, and x*cosh(x)*FresnelS(cosh(x)) was answered as if s
+//     were a constant, verified.
+func rewriteHyperbolicFieldInPlace(field *DifferentialField, subs map[string]*RationalFunc) (map[string]bool, error) {
 	if field == nil {
-		return fmt.Errorf("rewriteHyperbolicFieldInPlace: nil field")
+		return nil, fmt.Errorf("rewriteHyperbolicFieldInPlace: nil field")
 	}
 	if field.DerivOp == nil {
 		field.DerivOp = &DiffOperator{VarDeriv: make(map[string]*RationalFunc)}
@@ -311,9 +358,11 @@ func rewriteHyperbolicFieldInPlace(field *DifferentialField, subs map[string]*Ra
 
 	extVars := make(map[string]bool, len(field.Extensions)+1)
 	extVars[baseVar] = true
+	generators := make(map[string]bool, len(field.Extensions))
 	for _, ext := range field.Extensions {
 		if ext != nil && ext.Var != "" {
 			extVars[ext.Var] = true
+			generators[ext.Var] = true
 		}
 	}
 
@@ -326,13 +375,55 @@ func rewriteHyperbolicFieldInPlace(field *DifferentialField, subs map[string]*Ra
 	}
 	field.DerivOp.VarDeriv = newVarDeriv
 
+	// below holds the generators already rewritten. corrected holds those whose derivative was
+	// computed with a placeholder as a constant and is recomputed here.
+	below := make(map[string]bool, len(field.Extensions))
+	corrected := make(map[string]bool)
+	overPlaceholder := func(vars map[string]bool) bool {
+		for v := range vars {
+			if subs[v] != nil || corrected[v] {
+				return true
+			}
+		}
+		return false
+	}
+	// aboveInTower returns a generator at or above ext that the rewritten definition mentions.
+	aboveInTower := func(ext *Extension) string {
+		vars := map[string]bool{}
+		addPolyOverFieldVariables(ext.MinimalPoly, vars)
+		if ext.Operand != nil {
+			addRationalFuncVariables(ext.Operand, vars)
+		}
+		var names []string
+		for v := range vars {
+			if generators[v] && v != ext.Var && !below[v] {
+				names = append(names, v)
+			}
+		}
+		sort.Strings(names)
+		if len(names) == 0 {
+			return ""
+		}
+		return names[0]
+	}
+
 	for _, ext := range field.Extensions {
 		if ext == nil {
 			continue
 		}
+		// The definition the derivative is computed from: the minimal polynomial and the operand.
+		defining := map[string]bool{}
+		addPolyOverFieldVariables(ext.MinimalPoly, defining)
+		if ext.Operand != nil {
+			addRationalFuncVariables(ext.Operand, defining)
+		}
+		stale := overPlaceholder(defining)
+
+		recomputed := false
 		switch ext.Type {
 		case ExtensionExp:
 			if ext.Operand != nil {
+				recomputed = true
 				ext.Operand = substituteHyperbolicInRF(ext.Operand, subs)
 				Df := field.DerivOp.DerivRationalFunc(ext.Operand)
 				tPoly := NewPolyVar(ext.Var)
@@ -342,6 +433,7 @@ func rewriteHyperbolicFieldInPlace(field *DifferentialField, subs map[string]*Ra
 			}
 		case ExtensionLog:
 			if ext.Operand != nil {
+				recomputed = true
 				ext.Operand = substituteHyperbolicInRF(ext.Operand, subs)
 				Df := field.DerivOp.DerivRationalFunc(ext.Operand)
 				ext.Deriv = Df.Div(ext.Operand)
@@ -350,6 +442,7 @@ func rewriteHyperbolicFieldInPlace(field *DifferentialField, subs map[string]*Ra
 			}
 		case ExtensionTan:
 			if ext.Operand != nil {
+				recomputed = true
 				ext.Operand = substituteHyperbolicInRF(ext.Operand, subs)
 				Df := field.DerivOp.DerivRationalFunc(ext.Operand)
 				tPoly := NewPolyVar(ext.Var)
@@ -361,24 +454,18 @@ func rewriteHyperbolicFieldInPlace(field *DifferentialField, subs map[string]*Ra
 			}
 		case ExtensionAlgebraic:
 			if ext.MinimalPoly == nil {
-				return fmt.Errorf("rewriteHyperbolicFieldInPlace: algebraic extension %s missing minimal polynomial", ext.Var)
+				return nil, fmt.Errorf("rewriteHyperbolicFieldInPlace: algebraic extension %s missing minimal polynomial", ext.Var)
 			}
+			recomputed = true
 			ext.MinimalPoly = substituteHyperbolicInPOF(ext.MinimalPoly, subs, "")
 			deriv, err := computeAlgebraicDeriv(ext.MinimalPoly, ext.Var, field.DerivOp)
 			if err != nil {
-				return fmt.Errorf("rewriteHyperbolicFieldInPlace: algebraic derivation failed: %w", err)
+				return nil, fmt.Errorf("rewriteHyperbolicFieldInPlace: algebraic derivation failed: %w", err)
 			}
 			ext.Deriv = deriv
-		case ExtensionPrimitive, ExtensionArctan, ExtensionArcsin, ExtensionArccos, ExtensionArcsec, ExtensionArccsc, ExtensionArccot,
-			ExtensionErf, ExtensionEi, ExtensionLi, ExtensionSi, ExtensionCi, ExtensionLi2, ExtensionTi2, ExtensionClausen2, ExtensionEllipticF, ExtensionEllipticE,
-			ExtensionFresnelS, ExtensionFresnelC, ExtensionGammaInc, ExtensionDigamma, ExtensionPolyGamma, ExtensionIncompleteBeta:
-			if ext.Operand != nil {
-				ext.Operand = substituteHyperbolicInRF(ext.Operand, subs)
-			}
-			if ext.Deriv != nil {
-				ext.Deriv = substituteHyperbolicInRF(ext.Deriv, subs)
-			}
 		default:
+			// The special functions (erf, Ei, FresnelS, ...) and any generator this rewrite does not
+			// know: the derivative is the builder's, with hyperbolic symbols written out in it.
 			if ext.Operand != nil {
 				ext.Operand = substituteHyperbolicInRF(ext.Operand, subs)
 			}
@@ -390,20 +477,45 @@ func rewriteHyperbolicFieldInPlace(field *DifferentialField, subs map[string]*Ra
 			}
 		}
 
+		if stale {
+			if !recomputed {
+				return nil, refuseHyperbolicRewrite(ext.Var, refusalStoredDerivative,
+					"its derivative was computed with a hyperbolic placeholder in its operand as a constant, and is not recomputed here")
+			}
+			if above := aboveInTower(ext); above != "" {
+				return nil, refuseHyperbolicRewrite(ext.Var, refusalGeneratorAbove,
+					"its rewritten definition depends on %s, which is not below it in the tower", above)
+			}
+			corrected[ext.Var] = true
+		}
+		below[ext.Var] = true
+
 		if ext.Deriv != nil {
 			field.DerivOp.VarDeriv[ext.Var] = ext.Deriv
 		}
 	}
 
-	return nil
+	return corrected, nil
 }
 
-func rebuildHyperbolicField(field *DifferentialField, expVar string, expOperand *RationalFunc, subs map[string]*RationalFunc) *DifferentialField {
+// rebuildHyperbolicField returns a new field with expVar = exp(expOperand) below every generator of
+// field, which it copies. The caller rewrites the copies (rewriteHyperbolicFieldInPlace).
+func rebuildHyperbolicField(field *DifferentialField, expVar string, expOperand *RationalFunc) *DifferentialField {
 	newField := NewDifferentialField(field.BaseVar)
 	// The policy flag travels with the constants, as in GetSubField and cloneDifferentialField: a
 	// radical promoted to a constant is about to go through Trager's residue machinery, and without
 	// the flag the resultant over E = exp(x) printed sqrt(b^2-c^2)^2 unreduced.
 	newField.CanonicalConstantArithmetic = field.CanonicalConstantArithmetic
+	// The rewritten field serves the same request, and the same integrand once every placeholder is
+	// written through E (cosh(u) = (E + 1/E)/2 is an identity; Integrate declines in a field where
+	// one is left, hyperbolicPlaceholderDecline). Without the request's context a proof that needs
+	// the declared parameters declined (sinh(x)^(3/2)/x^3), the algebraic core was not memoized
+	// between the exact core and the second pass, and a steps-mode run lost its recorder
+	// (Ferratica-ouwe9). With it the proof routes run here, so the tower must be a
+	// certified tower before it is returned: the caller tests every rewritten generator again
+	// (certifyRewrittenTower). Two tangents made dependent by the rewrite and kept as two
+	// monomials were enough to prove an exact derivative non-elementary.
+	carryRequestContext(newField, field)
 	if field.ConstField != nil {
 		newField.ConstField = field.ConstField
 	}
@@ -426,20 +538,9 @@ func rebuildHyperbolicField(field *DifferentialField, expVar string, expOperand 
 		if ext == nil {
 			continue
 		}
-		newField.Extensions = append(newField.Extensions, &Extension{
-			Var:            ext.Var,
-			Type:           ext.Type,
-			Operand:        ext.Operand,
-			Deriv:          ext.Deriv,
-			MinimalPoly:    ext.MinimalPoly,
-			OpenDerivative: ext.OpenDerivative,
-		})
+		own := *ext
+		newField.Extensions = append(newField.Extensions, &own)
 	}
-
-	if err := rewriteHyperbolicFieldInPlace(newField, subs); err != nil {
-		return newField
-	}
-
 	return newField
 }
 
@@ -539,23 +640,33 @@ func findReusableHyperbolicExp(field *DifferentialField, g *big.Rat) (string, in
 // where g is the common generator.
 // Returns the rewritten numerator, denominator, and updated field.
 func RewriteHyperbolicToExponential(fNum, fDen *PolyOverField, field *DifferentialField) (*PolyOverField, *PolyOverField, *DifferentialField, error) {
-	// 1. Collect all hyperbolic functions
-	hypFuncs := make(map[HyperbolicFunction]string)
-	collectHyperbolicVarsDeep(fNum, hypFuncs)
-	collectHyperbolicVarsDeep(fDen, hypFuncs)
-
-	if len(hypFuncs) == 0 {
+	// 1. Collect every hyperbolic placeholder of the integrand, by name. A call of the same function
+	// at two arguments is two symbols: keyed by function alone, cosh(x)*cosh(2*x) lost one of them,
+	// which then stayed a constant in the rewritten integrand. A call whose argument is free of the
+	// base variable, cosh(a), is a constant and stays as it is.
+	vars := map[string]bool{}
+	addPolyOverFieldVariables(fNum, vars)
+	addPolyOverFieldVariables(fDen, vars)
+	names := hyperbolicPlaceholdersAmong(vars, field)
+	if len(names) == 0 {
 		return fNum, fDen, field, nil
 	}
 
 	// 2. Extract unique arguments
-	argSet := make(map[string]bool)
-	for _, arg := range hypFuncs {
-		argSet[arg] = true
+	type placeholder struct {
+		function HyperbolicFunction
+		arg      string
 	}
-	args := make([]string, 0, len(argSet))
-	for arg := range argSet {
-		args = append(args, arg)
+	placeholders := make(map[string]placeholder, len(names))
+	argSet := make(map[string]bool)
+	var args []string
+	for _, name := range names {
+		function, arg, _ := parseHyperbolicVarString(name)
+		placeholders[name] = placeholder{function: function, arg: arg}
+		if !argSet[arg] {
+			argSet[arg] = true
+			args = append(args, arg)
+		}
 	}
 
 	// 3. Normalize arguments to find common generator
@@ -577,25 +688,42 @@ func RewriteHyperbolicToExponential(fNum, fDen *PolyOverField, field *Differenti
 	}
 
 	// 5. Build substitution map: "sinh(arg)" -> RationalFunc in E
-	subs := make(map[string]*RationalFunc)
-	for hf, arg := range hypFuncs {
-		power := powers[arg] * expVarScale
-		identity := hyperbolicToExpWithPower(hf, expVar, power)
-		varName := fmt.Sprintf("%s(%s)", hf.String(), arg)
-		subs[varName] = identity
+	subs := make(map[string]*RationalFunc, len(names))
+	for _, name := range names {
+		p := placeholders[name]
+		subs[name] = hyperbolicToExpWithPower(p.function, expVar, powers[p.arg]*expVarScale)
 	}
 
+	// The field is rewritten on a copy of its own. Rewriting the caller's field also rewrote every
+	// clone of it, which shares its extensions (cloneDifferentialField), and a rewrite that fails
+	// midway must leave nothing behind (Ferratica-ouwe9).
 	var newField *DifferentialField
 	if reuseExisting {
-		if err := rewriteHyperbolicFieldInPlace(field, subs); err != nil {
-			return nil, nil, nil, err
-		}
-		newField = field
+		newField = fieldWithOwnExtensions(field)
 	} else {
 		gConst := NewRationalConst(g)
 		xPoly := NewPolyVar(field.BaseVar)
 		operand := NewRationalFunc(xPoly, polyOne).Mul(gConst)
-		newField = rebuildHyperbolicField(field, expVar, operand, subs)
+		newField = rebuildHyperbolicField(field, expVar, operand)
+	}
+	corrected, err := rewriteHyperbolicFieldInPlace(newField, subs)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	// The tower is certified again from the lowest generator this rewrite added or changed: the exp
+	// generator a rebuild puts at the bottom, or the lowest generator with a corrected definition
+	// above a reused one (hyperbolic_rewrite_certificate.go).
+	lowestChanged := len(newField.Extensions)
+	if !reuseExisting {
+		lowestChanged = 0
+	}
+	for i, ext := range newField.Extensions {
+		if ext != nil && corrected[ext.Var] && i < lowestChanged {
+			lowestChanged = i
+		}
+	}
+	if err := certifyRewrittenTower(newField, lowestChanged, corrected); err != nil {
+		return nil, nil, nil, err
 	}
 
 	// 6. Apply substitutions on the full rational function.

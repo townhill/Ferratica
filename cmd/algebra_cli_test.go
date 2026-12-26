@@ -49,6 +49,8 @@ type algebraOutput struct {
 	Singular       []string        `json:"singular_solutions"`
 	Basis          []string        `json:"basis"`
 	Terms          *int            `json:"terms"`
+	Matrix         [][]string      `json:"matrix"`
+	ResultLaTeX    string          `json:"result_latex"`
 	ElapsedSeconds float64         `json:"elapsed_seconds"`
 	Version        string          `json:"version"`
 }

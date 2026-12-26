@@ -9,14 +9,17 @@ import (
 )
 
 // dsolveSystemHelp is the part of the long help of dsolve about systems.
-const dsolveSystemHelp = `With --vars the arguments are the equations of a first-order linear system with constant
-coefficients, followed by the variable, and --vars names the unknown functions in order:
+const dsolveSystemHelp = `With --vars the arguments are the equations of a linear system with constant coefficients, followed by the variable, and --vars names the unknown functions in order:
   ferratica dsolve "x' = 3*x - 4*y" "y' = x - y" t --vars x,y
   x(t) = C1*(2*t*exp(t) + exp(t)) - 4*C2*t*exp(t)
   y(t) = C1*t*exp(t) + C2*(-2*t*exp(t) + exp(t))
 "solutions" then holds one object with an expression for each function. The forcing terms may
 be sums of polynomials times exponentials, sines and cosines. A condition is on a function
-itself, --ic "x(0) = 1".
+itself, --ic "x(0) = 1", or on a derivative below its highest one:
+  ferratica dsolve "x'' = y" "y'' = x" t --vars x,y
+  x(t) = C1*exp(t) + C2*exp(-t) + C3*cos(t) + C4*sin(t)
+  y(t) = C1*exp(t) + C2*exp(-t) - C3*cos(t) - C4*sin(t)
+A system whose equations do not determine the highest derivatives is "unsupported".
 The coefficients may hold symbols, which stand for real numbers:
   ferratica dsolve "x' = a*y" "y' = -a*x" t --vars x,y
   x(t) = C1*cos(a*t) + C2*sin(a*t)
@@ -63,8 +66,7 @@ func dsolveSystemOp(cmd *cobra.Command, args []string, out *algebraJSON) error {
 	if constants == nil {
 		constants = []string{}
 	}
-	one := 1
-	out.Variables, out.Constants, out.Family, out.Order = res.Functions, constants, res.Type, &one
+	out.Variables, out.Constants, out.Family, out.Order = res.Functions, constants, res.Type, &res.Order
 	if len(res.Conditions) > 0 {
 		out.Conditions = res.Conditions
 	}

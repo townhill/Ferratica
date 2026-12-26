@@ -32,8 +32,11 @@ JSON includes direction only when requested. For an undefined two-sided limit,
 it includes left and right if both one-sided values are known.
   ferratica limit "(1+1/x)^x" x oo
   ferratica limit "abs(x)/x" x 0 --direction left
-  ferratica limit "1/(x+2)" x -- -2 --direction right`,
-		3, 3, runLimit)
+  ferratica limit "1/(x+2)" x -- -2 --direction right`+entryByEntryHelp+`
+The time limit holds for all of them together. The limit is undefined when that of an entry is.
+  ferratica limit "[x,sin(x)/x]" x 0
+  [0, 1]`,
+		3, 3, entryByEntry(runLimit)) // entry_by_entry.go
 	acceptAssumptions(c, `They decide the signs that a limit depends on, such as that of a in exp(-a*x) at oo:
   ferratica limit "exp(-a*x)" x oo --assume "a > 0"
   0

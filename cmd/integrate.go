@@ -58,6 +58,7 @@ Examples:
   ferratica integrate "sin(x)" x
   ferratica integrate "int(x*sin(x), x)"
   ferratica integrate "1/(x^2+1)" x
+  ferratica integrate "dirac(x - 1)" x    (an impulse: heaviside(x - 1))
   ferratica integrate "1/x" x --trace
 
 An expression that starts with a minus sign must follow "--", or it is read as a flag. Flags may
@@ -78,9 +79,9 @@ JSON. --output json prints one JSON object on one line:
   input, variable   the integrand and the variable of integration
   status            "antiderivative", "non_elementary", "undecided" or "error"; "non_elementary" only
                     when semantics is proved_non_elementary or certified_abelian_integral. For a
-                    function by cases, or one with floor, ceiling, round, trunc, frac or mod, also
-                    "unsupported", with the reason in error: no antiderivative was found, which is
-                    not a verdict
+                    function by cases, or one with floor, ceiling, round, trunc, frac or mod or with
+                    a Bessel function, also "unsupported", with the reason in error: no
+                    antiderivative was found, which is not a verdict
   answer, note      the two lines of the text output (note is "" when none is printed)
   answer_latex      the answer in LaTeX: the antiderivative alone, without "\int ... =" and without
                     $ delimiters; with status "antiderivative" only. It is written in the notation
@@ -109,6 +110,17 @@ Functions by cases. The antiderivative of piecewise(value, condition, ..., other
 cases, with constants that make it continuous where the integrand is; it takes one antiderivative
 of each value. max, min and heaviside are integrated by their cases:
   ferratica integrate "piecewise(x^2, x < 1, x)" x
+
+Lists. A list or a matrix is integrated entry by entry, and operations on lists are calculated first
+(see simplify); --time-limit holds for all entries together:
+  ferratica integrate "[x,x^2]" x
+"verified" is then true when every entry is. The first entry without an antiderivative decides the
+status of the list, and the note names it. "conditions" lists what a calculation with lists needed,
+such as "a != 0" for an inverse.
+
+Bessel functions. Powers of x times besselj, bessely, besseli and besselk of c*x^p or a*x+b are integrated
+where the answer is a combination of the same functions; "conditions" then has what the answer divides by:
+  ferratica integrate "x*besselj(0,k*x)" x          # x*besselj(1, k*x)/k, k != 0
 
 Numeric values. --eval-points FILE evaluates the antiderivative at the points of a JSON file; with
 --output json the values are the object's "values":
@@ -195,12 +207,27 @@ Conventions of the evaluator, the ones the integrator's answers are written in:
 			}
 			polynomial.ForgetAssumptions(varName)
 		}
-		// The integrand under the assumptions; without any it is expr itself.
-		integrand := polynomial.RewriteUnderAssumptions(expr)
-
 		// The arguments are well formed: a failure from here on is about the integrand, and is
 		// reported as one line without the usage text.
 		cmd.SilenceUsage = true
+
+		calculated, conditions, err := calculateIntegrand(expr) // dot([x,1],[x,x]) (integrate_list.go)
+		if err != nil {
+			if !jsonOutput {
+				fmt.Println("unsupported: " + oneLine(err.Error()))
+				return nil
+			}
+			return printIntegrateJSON(integrateJSON{Input: expr, Variable: varName, Assumptions: assumptions, Status: "unsupported",
+				Error: oneLine(err.Error()), ElapsedSeconds: time.Since(argsStarted).Seconds(), Version: buildVersion()})
+		}
+		ofList := isListText(calculated)
+		// The integrand under the assumptions; without any it is what was calculated, or expr itself.
+		integrand := calculated
+		if ofList {
+			integrand = rewriteAssuming(calculated)
+		} else {
+			integrand = polynomial.RewriteUnderAssumptions(calculated)
+		}
 
 		if jsonOutput && (traceFlag != "" || stepsFlag) {
 			return fmt.Errorf("--output json cannot be combined with --trace or --steps")
@@ -213,22 +240,30 @@ Conventions of the evaluator, the ones the integrator's answers are written in:
 		}
 		started := time.Now()
 		if jsonOutput {
-			out := integrateJSON{Input: expr, Variable: varName, Assumptions: assumptions, Version: buildVersion()}
+			out := integrateJSON{Input: expr, Variable: varName, Assumptions: assumptions, Conditions: conditions, Version: buildVersion()}
+			out.ConditionsLaTeX, _ = latexStrings(conditions, polynomial.ConditionLaTeX)
 			mode, err := polynomial.ParseAlgebraicLogDisplayMode(algebraicLogDisplayFlag)
 			if err != nil {
 				return err
 			}
-			answer := outcomeWithinTimeLimit(integrateTimeLimit(cmd), func() timedAnswer {
+			integrate := func(integrand string) timedAnswer {
 				text, note, outcome, err := integrationAnswerOutcome(nil, integrand, varName, mode, polynomial.OutputSyntaxText, false, nil)
 				return timedAnswer{text: text, note: note, outcome: outcome, err: err}
-			})
+			}
+			var answer timedAnswer
+			if ofList {
+				answer.err = out.integrateList(integrand, integrateTimeLimit(cmd), integrate)
+				answer.text = out.Answer
+			} else {
+				answer = outcomeWithinTimeLimit(integrateTimeLimit(cmd), func() timedAnswer { return integrate(integrand) })
+			}
 			text := answer.text
 			if intErr := answer.err; integrationDeclined(intErr) {
-				out.Status, out.Error = "unsupported", intErr.Error()
+				out.Status, out.Error, out.Conditions, out.ConditionsLaTeX = "unsupported", intErr.Error(), nil, nil
 				out.ElapsedSeconds = time.Since(started).Seconds()
 				return printIntegrateJSON(out)
 			} else if intErr != nil {
-				out.Status, out.Error = "error", intErr.Error()
+				out.Status, out.Error, out.Conditions, out.ConditionsLaTeX = "error", intErr.Error(), nil, nil
 				out.ElapsedSeconds = time.Since(started).Seconds()
 				if err := printIntegrateJSON(out); err != nil {
 					return err
@@ -236,17 +271,21 @@ Conventions of the evaluator, the ones the integrator's answers are written in:
 				cmd.SilenceErrors = true
 				return fmt.Errorf("integration failed: %w", intErr)
 			}
-			out.Status, out.Answer, out.Note = outcomeStatus(text, answer.outcome), text, strings.TrimSpace(answer.note)
-			if out.Status == "undecided" {
-				// The text is never a verdict the status does not give.
-				out.Answer = polynomial.UndecidedIntegralText
+			if !ofList {
+				out.Status, out.Answer, out.Note = outcomeStatus(text, answer.outcome), text, strings.TrimSpace(answer.note)
+				if out.Status == "undecided" {
+					// The text is never a verdict the status does not give.
+					out.Answer = polynomial.UndecidedIntegralText
+				}
+				out.StoppedAtTimeLimit = answer.stopped
 			}
-			out.StoppedAtTimeLimit = answer.stopped
 			if out.Status == "antiderivative" {
 				// Typeset from the answer already computed: no second integration.
-				out.AnswerLaTeX = polynomial.AnswerLaTeX(text)
+				out.AnswerLaTeX = answerLaTeX(text)
 			}
-			out.reportOutcome(answer.outcome)
+			if !ofList {
+				out.reportOutcome(answer.outcome)
+			}
 			if evalPointsFlag != "" {
 				out.Values = evalAnswerAt(text, varName, evalPoints, evalValueDigits)
 				if out.Values == nil {
@@ -275,6 +314,9 @@ Conventions of the evaluator, the ones the integrator's answers are written in:
 			return err
 		}
 
+		if ofList && (stepsFlag || outputSyntax == polynomial.OutputSyntaxPNG) {
+			return fmt.Errorf("--steps and --output png take one integrand, not a list: give them one entry")
+		}
 		var stepsRep *polynomial.StepsReport
 		if stepsFlag {
 			if stepsRep, err = printIntegrationSteps(integrand, varName, mode); err != nil {
@@ -282,9 +324,25 @@ Conventions of the evaluator, the ones the integrator's answers are written in:
 			}
 		}
 
-		result, note, err := answerWithinTimeLimit(integrateTimeLimit(cmd), func() (string, string, error) {
-			return integrationAnswer(stepsRep, integrand, varName, mode, outputSyntax, traceFlag != "", tracer)
-		})
+		var result, note string
+		if ofList {
+			var list integrateJSON
+			err = list.integrateList(integrand, integrateTimeLimit(cmd), func(entry string) timedAnswer {
+				text, note, outcome, err := integrationAnswerOutcome(nil, entry, varName, mode, polynomial.OutputSyntaxText, traceFlag != "", tracer)
+				return timedAnswer{text: text, note: note, outcome: outcome, err: err}
+			})
+			conditions = withConditions(conditions, list.Conditions)
+			if result, note = list.Answer, list.Note; err == nil && outputSyntax == polynomial.OutputSyntaxLaTeX {
+				result = answerLaTeX(result)
+			}
+		} else {
+			answer := outcomeWithinTimeLimit(integrateTimeLimit(cmd), func() timedAnswer {
+				text, note, outcome, err := integrationAnswerOutcome(stepsRep, integrand, varName, mode, outputSyntax, traceFlag != "", tracer)
+				return timedAnswer{text: text, note: note, outcome: outcome, err: err}
+			})
+			result, note, err = answer.text, answer.note, answer.err
+			conditions = withConditions(conditions, polynomial.AnswerConditions(answer.outcome))
+		}
 		if integrationDeclined(err) {
 			fmt.Println("unsupported: " + err.Error())
 			return nil
@@ -293,9 +351,15 @@ Conventions of the evaluator, the ones the integrator's answers are written in:
 			return fmt.Errorf("integration failed: %w", err)
 		}
 		noteText := noteLine(note, outputSyntax)
+		if len(conditions) > 0 {
+			noteText += noteLine("conditions: "+strings.Join(conditions, ", "), outputSyntax)
+		}
 
 		if outputSyntax == polynomial.OutputSyntaxLaTeX {
 			exprLaTeX := polynomial.FormatExpressionInlineLaTeX(expr)
+			if calculated != expr || ofList {
+				exprLaTeX = answerLaTeX(expr)
+			}
 			varLaTeX := polynomial.FormatExpressionInlineLaTeX(varName)
 			fmt.Printf("$\\int %s\\,d%s = %s$\n%s", exprLaTeX, varLaTeX, result, noteText)
 			return nil
@@ -312,6 +376,14 @@ Conventions of the evaluator, the ones the integrator's answers are written in:
 			for i, v := range evalAnswerAt(result, varName, evalPoints, evalValueDigits) {
 				if v.Error != "" {
 					fmt.Printf("value %d: error: %s\n", i, v.Error)
+					continue
+				}
+				if v.List != nil {
+					if text := evalResultText(v, 0); text != "" {
+						fmt.Printf("value %d: %s\n", i, text)
+					} else {
+						fmt.Printf("value %d: error: an entry has no value\n", i)
+					}
 					continue
 				}
 				fmt.Printf("value %d: %s + %s*i\n", i, v.Re, v.Im)
@@ -407,5 +479,6 @@ under them. Those about the variable are not used: an antiderivative of abs(x) i
 
 // integrationDeclined reports an integrand that was read and that no method takes. It is no verdict.
 func integrationDeclined(err error) bool {
-	return errors.Is(err, polynomial.ErrCasesDeclined) || errors.Is(err, polynomial.ErrFunctionNotIntegrated)
+	return errors.Is(err, polynomial.ErrCasesDeclined) || errors.Is(err, polynomial.ErrFunctionNotIntegrated) ||
+		errors.Is(err, polynomial.ErrImpulse)
 }

@@ -45,16 +45,22 @@ type algebraLaTeX struct {
 	// SolutionConditionsLaTeX has the shape of solution_conditions: a list for each solution.
 	SolutionConditionsLaTeX [][]string `json:"solution_conditions_latex,omitempty"`
 	SingularSolutionsLaTeX  []string   `json:"singular_solutions_latex,omitempty"`
+	ImplicitLaTeX           string     `json:"implicit_latex,omitempty"`
 	MatrixLaTeX             [][]string `json:"matrix_latex,omitempty"`
 	DeterminantLaTeX        string     `json:"determinant_latex,omitempty"`
 	CoefficientsLaTeX       []string   `json:"coefficients_latex,omitempty"`
 	LeftLaTeX               string     `json:"left_latex,omitempty"`
 	RightLaTeX              string     `json:"right_latex,omitempty"`
 	AntiderivativeLaTeX     string     `json:"antiderivative_latex,omitempty"`
+	OrthogonalLaTeX         [][]string `json:"orthogonal_latex,omitempty"`
+	QLaTeX                  [][]string `json:"q_latex,omitempty"`
+	RLaTeX                  [][]string `json:"r_latex,omitempty"`
+	SLaTeX                  [][]string `json:"s_latex,omitempty"`
+	JLaTeX                  [][]string `json:"j_latex,omitempty"`
 }
 
 // latexCommands names the subcommands whose results are exact mathematics in the input syntax.
-// fit has LaTeX with --exact only: its other results hold decimal numbers. The numeric commands
+// fit has LaTeX with --exact only: its other results hold decimal numbers. minimize and maximize have it for an exact answer. The numeric commands
 // (nsolve, nintegrate, ndsolve, compile) print decimal numbers, which are their own
 // notation, and call prints what the REPL prints, which is not always an expression: none of
 // them gets LaTeX.
@@ -62,8 +68,8 @@ var latexCommands = func() map[string]bool {
 	names := map[string]bool{}
 	for _, n := range strings.Fields(`apart charpoly critical defint det diff diophantine discriminant dsolve eigenvalues
 		eigenvectors expand factor factorint fit gcd gradient groebner hessian hilbert ilaplace inverse iztrans jacobian
-		laplace limit linsolve
-		multint nullspace resultant rref series simplify solve subs sum trigsimp ztrans`) {
+		jordan laplace limit linsolve maximize minimize
+		multint nullspace orthogonalize qr resultant rref series simplify solve subs sum trigsimp ztrans`) {
 		names[n] = true
 	}
 	return names
@@ -74,6 +80,12 @@ var latexCommands = func() map[string]bool {
 func attachLaTeX(command string, out *algebraJSON) {
 	if out.Status != "ok" || !latexCommands[command] || out.Arguments != nil {
 		return
+	}
+	if o := out.optimizeJSON; o != nil {
+		if o.numeric || o.Feasible != nil {
+			return
+		}
+		attachOptimumLaTeX(out) // optimize_cli.go
 	}
 	l := &out.algebraLaTeX
 	l.ResultLaTeX = resultLaTeX(out)
@@ -88,11 +100,30 @@ func attachLaTeX(command string, out *algebraJSON) {
 	l.FreeLaTeX, _ = latexRows(out.Free, polynomial.ResultLaTeX)
 	l.SolutionConditionsLaTeX, _ = latexRows(out.SolutionConditions, polynomial.ConditionLaTeX)
 	l.SingularSolutionsLaTeX, _ = latexStrings(out.SingularSolutions, polynomial.ResultLaTeX)
+	if out.Implicit != "" {
+		l.ImplicitLaTeX, _ = polynomial.ConditionLaTeX(out.Implicit)
+	}
 	l.MatrixLaTeX, _ = latexRows(out.Matrix, polynomial.ResultLaTeX)
 	l.DeterminantLaTeX = latexString(out.Determinant)
 	l.CoefficientsLaTeX, _ = latexStrings(out.Coefficients, polynomial.ResultLaTeX)
 	l.LeftLaTeX, l.RightLaTeX = latexString(out.Left), latexString(out.Right)
 	l.AntiderivativeLaTeX = latexString(out.Antiderivative)
+	l.OrthogonalLaTeX, _ = latexRows(out.Orthogonal, polynomial.ResultLaTeX)
+	l.QLaTeX, _ = latexRows(out.Q, polynomial.ResultLaTeX)
+	l.RLaTeX, _ = latexRows(out.R, polynomial.ResultLaTeX)
+	l.SLaTeX, _ = latexRows(out.S, polynomial.ResultLaTeX)
+	l.JLaTeX, _ = latexRows(out.J, polynomial.ResultLaTeX)
+	if len(out.Blocks) > 0 {
+		values := make([]string, len(out.Blocks))
+		for i, b := range out.Blocks {
+			values[i] = b.Eigenvalue
+		}
+		if values, ok := latexStrings(values, polynomial.ResultLaTeX); ok {
+			for i := range out.Blocks {
+				out.Blocks[i].EigenvalueLaTeX = values[i]
+			}
+		}
+	}
 
 	switch factors := out.Factors.(type) {
 	case []factorJSON:
@@ -326,6 +357,21 @@ func resultPieces(out *algebraJSON) []shown {
 		}
 	}
 
+	// qr and jordan: the list of the two matrices.
+	for _, pair := range [][2][][]string{{out.Q, out.R}, {out.S, out.J}} {
+		if pair[0] == nil {
+			continue
+		}
+		items := make([]shown, 2)
+		for i, m := range pair {
+			items[i].text = matrixText(m)
+			if rows, ok := latexRows(m, polynomial.ResultLaTeX); ok {
+				items[i].latex, items[i].ok = polynomial.LaTeXMatrix(rows)
+			}
+		}
+		pieces = append(pieces, shownList(items))
+	}
+
 	// critical: the list of the points.
 	if points, ok := out.Points.([]criticalPointJSON); ok {
 		rows := make([][]string, len(points))
@@ -367,6 +413,10 @@ func resultPieces(out *algebraJSON) []shown {
 // that a matrix is set as a matrix and a condition beside its solution, or else as one value. ""
 // when it is neither, or when a part cannot be typeset.
 func resultLaTeX(out *algebraJSON) string {
+	if out.Implicit != "" {
+		latex, _ := polynomial.ConditionLaTeX(out.Implicit) // an equation
+		return latex
+	}
 	for _, piece := range resultPieces(out) {
 		if piece.text == out.Result {
 			if piece.ok {

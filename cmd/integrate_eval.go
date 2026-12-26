@@ -11,6 +11,7 @@ import (
 	"os"
 	"runtime"
 	"runtime/debug"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -29,8 +30,8 @@ type integrateJSON struct {
 	Assumptions []string `json:"assumptions,omitempty"`
 	// Status is "antiderivative", "non_elementary", "undecided", or "error". It is "non_elementary"
 	// exactly when Semantics is a proof, proved_non_elementary or certified_abelian_integral
-	// (outcomeStatus); an integral with no answer and no proof is "undecided". For a function by cases
-	// it may be "unsupported", with the reason in Error (integrationDeclined).
+	// (outcomeStatus); an integral with no answer and no proof is "undecided". For a function by cases,
+	// with a step or with a Bessel function it may be "unsupported", with the reason in Error (integrationDeclined).
 	Status string `json:"status"`
 	Answer string `json:"answer"`
 	// AnswerLaTeX is Answer typeset in LaTeX: the antiderivative alone, without `\int ... =` and without
@@ -55,10 +56,15 @@ type integrateJSON struct {
 	// reported when Semantics is partial_residual; absent otherwise, and when the outcome records none.
 	Residuals []residualJSON `json:"residuals,omitempty"`
 	// Values has one entry per point of --eval-points, in order; absent without that flag.
-	Values         []evalAnswerJSON `json:"values,omitempty"`
-	Error          string           `json:"error,omitempty"`
-	ElapsedSeconds float64          `json:"elapsed_seconds"`
-	Version        string           `json:"version"`
+	Values []evalAnswerJSON `json:"values,omitempty"`
+	// Conditions are what the calculation of lists in the integrand needed, "a != 0", and what an answer with
+	// Bessel functions needs, "k != 0" for the integral of x*besselj(0,k*x), and ConditionsLaTeX
+	// the same typeset; absent for none.
+	Conditions      []string `json:"conditions,omitempty"`
+	ConditionsLaTeX []string `json:"conditions_latex,omitempty"`
+	Error           string   `json:"error,omitempty"`
+	ElapsedSeconds  float64  `json:"elapsed_seconds"`
+	Version         string   `json:"version"`
 }
 
 // verificationJSON is the "verification" object: the verdict of the answer's verification record, in
@@ -88,6 +94,9 @@ func (out *integrateJSON) reportOutcome(outcome *polynomial.IntegrationOutcome) 
 		return
 	}
 	out.Semantics = string(outcome.Semantics)
+	if out.Status == "antiderivative" {
+		out.addConditions(polynomial.AnswerConditions(outcome)) // the answer divides by these
+	}
 	if outcome.Semantics == polynomial.IntegrationSemanticPartialResidual {
 		for _, r := range outcome.Residuals {
 			out.Residuals = append(out.Residuals, residualJSON{Integrand: r.Expr, Variable: r.Variable, Reason: r.Reason})
@@ -96,6 +105,25 @@ func (out *integrateJSON) reportOutcome(outcome *polynomial.IntegrationOutcome) 
 	if verdict, ok := polynomial.OutcomeVerificationVerdict(outcome); ok {
 		out.Verification = &verificationJSON{Verdict: verdict}
 	}
+}
+
+// addConditions adds conditions that are not there yet.
+func (out *integrateJSON) addConditions(more []string) {
+	if len(more) == 0 {
+		return
+	}
+	out.Conditions = withConditions(out.Conditions, more)
+	out.ConditionsLaTeX, _ = latexStrings(out.Conditions, polynomial.ConditionLaTeX)
+}
+
+func withConditions(conditions, more []string) []string {
+	conditions = slices.Clone(conditions)
+	for _, c := range more {
+		if !slices.Contains(conditions, c) {
+			conditions = append(conditions, c)
+		}
+	}
+	return conditions
 }
 
 // evalValueJSON is a value {"re", "im"} or an {"error"}, for the commands that do not count certain digits.
@@ -225,6 +253,7 @@ type evalEntry struct {
 	err       error
 	list      []evalEntry
 	isList    bool
+	lists     *listNeeds // what operations on lists needed (evalf_lists.go)
 }
 
 func newEvalEntry(expr, variable string) evalEntry {
@@ -291,6 +320,11 @@ func (e evalEntry) evaluate(point evalPoint, digits int, tally *evalTally) evalA
 			tally.declinedFor = reason
 		}
 		return evalAnswerJSON{Error: reason}
+	}
+	if e.lists != nil && point.err == "" {
+		if value, done := e.lists.check(point, digits, tally, unreadable, declined); done {
+			return value
+		}
 	}
 	switch {
 	case e.isList:

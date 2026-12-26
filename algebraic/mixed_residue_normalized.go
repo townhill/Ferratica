@@ -13,7 +13,7 @@ import (
 // need not have this property at singularities of the plane model.
 func mixedNormalizedResidues(f *AlgebraicFunction, D *polynomial.DiffOperator, field *polynomial.DifferentialField) ([]mixedResidueGroup, string) {
 	ext := f.Extension
-	cv, ok := mrCurveBase(ext, D, field)
+	cv, ok := mixedIntegrationCurveBase(ext, D, field)
 	if !ok || !cv.validCoefficients(f.Rep, ext.ExtVar) || ext.ExtVar == mixedResultantZVar {
 		return nil, "unsupported coefficient field for normalized residues"
 	}

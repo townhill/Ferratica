@@ -99,7 +99,7 @@ func ExteriorDerivativeString(formRaw, degreeRaw, coordsRaw string) (string, err
 			if coeff == "" || symbolicIsZero(coeff) {
 				continue
 			}
-			deriv, err := differentiateAndSimplifyMultivariate(coeff, form.Coords[coordIndex])
+			deriv, err := differentiateInField(coeff, form.Coords[coordIndex])
 			if err != nil {
 				return "", err
 			}
@@ -114,7 +114,7 @@ func ExteriorDerivativeString(formRaw, degreeRaw, coordsRaw string) (string, err
 			}
 			terms = append(terms, deriv)
 		}
-		sum, err := simplifySumMultivariate(terms, form.Coords[0])
+		sum, err := simplifySumInField(terms, form.Coords[0])
 		if err != nil {
 			return "", err
 		}
@@ -174,7 +174,7 @@ func WedgeProductString(alphaRaw, alphaDegreeRaw, betaRaw, betaDegreeRaw, coords
 	}
 	out := make([]string, len(outBasis))
 	for i, I := range outBasis {
-		sum, err := simplifySumMultivariate(acc[dgBasisKey(I)], alpha.Coords[0])
+		sum, err := simplifySumInField(acc[dgBasisKey(I)], alpha.Coords[0])
 		if err != nil {
 			return "", err
 		}
@@ -220,7 +220,7 @@ func InteriorProductString(vectorRaw, formRaw, degreeRaw, coordsRaw string) (str
 	}
 	out := make([]string, len(outBasis))
 	for i, I := range outBasis {
-		sum, err := simplifySumMultivariate(acc[dgBasisKey(I)], coords[0])
+		sum, err := simplifySumInField(acc[dgBasisKey(I)], coords[0])
 		if err != nil {
 			return "", err
 		}
@@ -245,7 +245,7 @@ func LieBracketString(leftRaw, rightRaw, coordsRaw string) (string, error) {
 	for i := range coords {
 		terms := make([]string, 0, 2*len(coords))
 		for j, coord := range coords {
-			dRight, err := differentiateAndSimplifyMultivariate(right[i], coord)
+			dRight, err := differentiateInField(right[i], coord)
 			if err != nil {
 				return "", err
 			}
@@ -254,7 +254,7 @@ func LieBracketString(leftRaw, rightRaw, coordsRaw string) (string, error) {
 				return "", err
 			}
 			terms = append(terms, leftTerm)
-			dLeft, err := differentiateAndSimplifyMultivariate(left[i], coord)
+			dLeft, err := differentiateInField(left[i], coord)
 			if err != nil {
 				return "", err
 			}
@@ -268,7 +268,7 @@ func LieBracketString(leftRaw, rightRaw, coordsRaw string) (string, error) {
 			}
 			terms = append(terms, rightTerm)
 		}
-		out[i], err = simplifySumMultivariate(terms, coords[0])
+		out[i], err = simplifySumInField(terms, coords[0])
 		if err != nil {
 			return "", err
 		}
@@ -410,12 +410,12 @@ func dgCurvature(metric [][]string, coords []string) (*dgCurvatureData, error) {
 				riemann[l][i][j] = make([]string, n)
 				for k := 0; k < n; k++ {
 					terms := make([]string, 0, 2+2*n)
-					dj, err := differentiateAndSimplifyMultivariate(gamma[l][i][k], coords[j])
+					dj, err := differentiateInField(gamma[l][i][k], coords[j])
 					if err != nil {
 						return nil, err
 					}
 					terms = append(terms, dj)
-					dk, err := differentiateAndSimplifyMultivariate(gamma[l][i][j], coords[k])
+					dk, err := differentiateInField(gamma[l][i][j], coords[k])
 					if err != nil {
 						return nil, err
 					}
@@ -440,7 +440,7 @@ func dgCurvature(metric [][]string, coords []string) (*dgCurvatureData, error) {
 						}
 						terms = append(terms, p2)
 					}
-					riemann[l][i][j][k], err = simplifySumMultivariate(terms, coords[0])
+					riemann[l][i][j][k], err = simplifySumInField(terms, coords[0])
 					if err != nil {
 						return nil, err
 					}
@@ -456,7 +456,7 @@ func dgCurvature(metric [][]string, coords []string) (*dgCurvatureData, error) {
 			for j := 0; j < n; j++ {
 				terms[j] = riemann[j][i][j][k]
 			}
-			ricci[i][k], err = simplifySumMultivariate(terms, coords[0])
+			ricci[i][k], err = simplifySumInField(terms, coords[0])
 			if err != nil {
 				return nil, err
 			}
@@ -476,7 +476,7 @@ func dgCurvature(metric [][]string, coords []string) (*dgCurvatureData, error) {
 			scalarTerms = append(scalarTerms, term)
 		}
 	}
-	scalar, err := simplifySumMultivariate(scalarTerms, coords[0])
+	scalar, err := simplifySumInField(scalarTerms, coords[0])
 	if err != nil {
 		return nil, err
 	}
@@ -497,19 +497,19 @@ func dgChristoffel(metric [][]string, coords []string) ([][][]string, error) {
 			for j := 0; j < n; j++ {
 				terms := make([]string, 0, n)
 				for l := 0; l < n; l++ {
-					digl, err := differentiateAndSimplifyMultivariate(metric[j][l], coords[i])
+					digl, err := differentiateInField(metric[j][l], coords[i])
 					if err != nil {
 						return nil, err
 					}
-					djgl, err := differentiateAndSimplifyMultivariate(metric[i][l], coords[j])
+					djgl, err := differentiateInField(metric[i][l], coords[j])
 					if err != nil {
 						return nil, err
 					}
-					dlgij, err := differentiateAndSimplifyMultivariate(metric[i][j], coords[l])
+					dlgij, err := differentiateInField(metric[i][j], coords[l])
 					if err != nil {
 						return nil, err
 					}
-					sum, err := simplifySumMultivariate([]string{digl, djgl, "-(" + dlgij + ")"}, coords[0])
+					sum, err := simplifySumInField([]string{digl, djgl, "-(" + dlgij + ")"}, coords[0])
 					if err != nil {
 						return nil, err
 					}
@@ -519,7 +519,7 @@ func dgChristoffel(metric [][]string, coords []string) ([][][]string, error) {
 					}
 					terms = append(terms, term)
 				}
-				sum, err := simplifySumMultivariate(terms, coords[0])
+				sum, err := simplifySumInField(terms, coords[0])
 				if err != nil {
 					return nil, err
 				}
@@ -630,7 +630,7 @@ func parseDGForm(formRaw, degreeRaw, coordsRaw string) (*dgForm, error) {
 		return nil, fmt.Errorf("degree-%d form in dimension %d requires %d coefficients in lexicographic basis order, got %d", degree, len(coords), len(basis), len(coeffs))
 	}
 	for i, coeff := range coeffs {
-		coeffs[i], err = simplifyMultivariateExpr(coeff)
+		coeffs[i], err = simplifyInField(coeff)
 		if err != nil {
 			coeffs[i] = coeff
 		}

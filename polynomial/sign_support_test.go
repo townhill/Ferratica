@@ -40,7 +40,7 @@ func TestDifferentiateString_SignFunctionDistributional(t *testing.T) {
 	if err != nil {
 		t.Fatalf("diff sgn(x): %v", err)
 	}
-	if compact := strings.ReplaceAll(got, " ", ""); compact != "2*delta(x)" && compact != "(2)*(delta(x))" && compact != "2*(delta(x))" {
+	if compact := strings.ReplaceAll(got, " ", ""); compact != "2*dirac(x)" && compact != "(2)*(dirac(x))" && compact != "2*(dirac(x))" {
 		t.Fatalf("unexpected derivative for sgn(x): %q", got)
 	}
 
@@ -49,7 +49,7 @@ func TestDifferentiateString_SignFunctionDistributional(t *testing.T) {
 		t.Fatalf("diff sgn(x^2-1): %v", err)
 	}
 	compact := strings.ReplaceAll(got, " ", "")
-	if !strings.Contains(compact, "delta(x^2-1)") || !strings.Contains(compact, "2*x") {
+	if !strings.Contains(compact, "dirac(x^2-1)") || !strings.Contains(compact, "2*x") {
 		t.Fatalf("expected distributional chain-rule derivative, got %q", got)
 	}
 }

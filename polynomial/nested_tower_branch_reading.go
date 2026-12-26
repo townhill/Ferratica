@@ -48,8 +48,9 @@ package polynomial
 //
 // WHO HAS A RECORD. The field that integrateExprExactCore (integration_service.go) or
 // integrateStringAfterCore (integrate_string.go) builds from its input, and the fields
-// cloned or descended from it within the request (cloneDifferentialField, GetSubField, the curve field
-// of the re-presentation). A field built any other way has no record, and the stage declines on it.
+// cloned or descended from it within the request (cloneDifferentialField, GetSubField, the field the
+// hyperbolic rewrite builds, the curve field of the re-presentation). A field built any other way
+// has no record, and the stage declines on it.
 
 import (
 	"fmt"

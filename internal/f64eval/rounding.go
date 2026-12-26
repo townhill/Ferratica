@@ -69,7 +69,7 @@ func (p *Program) EvalWithError(args, errs []float64) (value, bound float64) {
 				values[j] = a.v
 			}
 			v := call.value(values)
-			e := specialKernelError * math.Abs(v)
+			e := math.Max(specialKernelError*math.Abs(v), call.absoluteError)
 			for j, a := range st[at:] {
 				if a.e > 0 {
 					values[j] = a.v + a.e

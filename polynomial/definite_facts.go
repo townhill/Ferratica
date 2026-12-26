@@ -942,6 +942,8 @@ func (v *dfEnv) isRealFactor(f dfFactor) bool {
 		switch f.a.name {
 		case "log", "Ci", "Chi", "li", "GammaInc":
 			ok = atLeast(u)
+		case "besselj", "bessely", "besseli", "besselk":
+			ok = atLeast(u) || dfBesselEntire(f.a.name, f.a.args[0])
 		case "Ei":
 			ok = true
 		case "arcsin", "arccos", "arctanh":

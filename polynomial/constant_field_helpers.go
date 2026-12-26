@@ -121,8 +121,11 @@ func IsConstantInField(f *RationalFunc, field *DifferentialField) bool {
 		return f.IsConstant()
 	}
 	df := field.DerivOp.DerivRationalFunc(f)
-	if df == nil {
-		return true
+	if df != nil && !IsZeroInField(df.Simplify(), field) {
+		return false
 	}
-	return IsZeroInField(df.Simplify(), field)
+	// D(f) = 0 in the field as built. Over a hyperbolic placeholder that says nothing about f: the
+	// symbol cosh(x) has derivative 0 until the rewrite gives it its meaning, and a constant minted
+	// from it hides it from then on (hyperbolic_placeholder_guard.go, Ferratica-ouwe9).
+	return !writtenOverHyperbolicPlaceholder(f, field)
 }

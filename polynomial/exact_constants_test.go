@@ -113,7 +113,7 @@ func TestSimplifyExactLeavesOtherResults(t *testing.T) {
 	for _, in := range []string{
 		"sqrt(2)", "sqrt(6)/2", "3*sqrt(2)/2", "1/sqrt(2)", "2^(-1/2)", "2^(2/3)", "(-8)^(1/3)", "sqrt(-2)",
 		"arcsin(1/3)", "arcsin(2)", "arctan(2)", "arcsin(x)", "arccos(sqrt(2))", "sqrt(x^2/4)", "sqrt(8*x)",
-		"pi/2", "x+x", "(x^2-1)/(x-1)", "cos(pi/4)", "log(8)", "sin(x)^2+cos(x)^2", "arctan(i)", "arccot(0)",
+		"pi/2", "x+x", "(x^2-1)/(x-1)", "cos(pi/12)", "log(8)", "sin(x)^2+cos(x)^2", "arctan(i)", "arccot(0)",
 	} {
 		want, wantErr := SimplifyAutoString(in)
 		got, err := SimplifyExactString(in)

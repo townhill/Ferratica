@@ -75,7 +75,7 @@ type mrCurve struct {
 	lam       *polynomial.RationalFunc // y'/y = a'/(n·a)
 	etaPrime  *polynomial.RationalFunc // η' (exponential) or θ' (logarithm)
 	D         *polynomial.DiffOperator
-	baseField *polynomial.DifferentialField // Q(x)
+	baseField *polynomial.DifferentialField // k, restricted to Q(x) for Part 3
 }
 
 func (c *mrCurve) zero() mrElem {

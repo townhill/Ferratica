@@ -6,7 +6,7 @@ package f64eval
 // (cmd/compile_evalf_test.go, with BL_SLOW_TESTS=1): at 300 random points for each interval of a row, with
 // magnitudes spread logarithmically, both signs, and an interval around each point where a kernel changes its
 // method. Next to a zero of the function an error is measured against a tenth of its size there: 0.1 for Ei,
-// li, Chi, loggamma, digamma and zeta, 0.1 min(1, 1/x) for Ci. The arguments are float64 numbers taken as
+// li, Chi, loggamma, digamma and zeta, 0.1 min(1, 1/x) for Ci, 0.1 sqrt(2/(pi x)) for J and Y beyond the order. The arguments are float64 numbers taken as
 // exact. Where evalf itself works in float64 only, or loses digits (E_n(x), 1F1 for x < 0, Li_2 next to 0),
 // the reference is evalf's value of an equal expression in functions it has to 256 bits.
 //
@@ -22,6 +22,8 @@ package f64eval
 //	dilog (Li_2)                  9.1e-16    Hypergeometric2F1                 1.1e-15
 //	lambert_w                     5.5e-16    HypergeometricPFQ                 1.3e-15
 //	arccot, arcsec, arccsc        4.2e-16    AppellF1                          1.1e-14
+//	BesselJ                       4.2e-14    BesselI                           1.3e-14
+//	BesselY                       1.5e-14    BesselK                           4.8e-15
 //
 // The larger entries are the sensitivity of the function to its argument, or evalf's own float64: the last bit
 // of x near a pole of psi(n, x) and zeta(s, x) or near pi/2 for EllipticF(x, 1), and that of x^2 in
@@ -29,6 +31,12 @@ package f64eval
 // (TestExpIntegralAgainstBig). Gamma(n, x) and E_(1-n)(x) are within 8.3e-15 of (8.4.8) in big.Float for
 // integers 1 <= n <= 1500 and 0.1 < |x| < 740, where x^n, e^(-x) and Gamma(n) are out of the range of
 // float64 by themselves (TestIncompleteGammaAgainstBig): a value is lost only when it is out of the range itself.
+//
+// THE BESSEL FUNCTIONS are measured for the orders 0, 1, 3, 4, 50, 1/2, 1/3, 99/2, 1000 and some negative ones at
+// 0.001 <= |x| <= 1000 (I and K to 700), and as functions of the order. The absolute error of J and Y next to a zero
+// is below 1e-15, so the relative one grows there as the value falls. The points where a method changes, x = 2,
+// x = 25, x = nu^2/2, and x^2/4 = nu + 1, have no larger error than their surroundings. besselj_zero(n, k) and
+// bessely_zero(n, k) are constants, computed once by internal/ball to 80 bits when the expression is compiled.
 //
 // SPEED. A call takes 0.1 to 1 microseconds for the functions of one argument, GammaInc, Ei(n, x), psi and
 // EllipticF, and 1 to 5 for EllipticE, 1F1 and 2F1, up to about 100 for 2F1 and AppellF1 with an argument
@@ -42,6 +50,8 @@ package f64eval
 //	zeta(s, x), s <= 0                                        15
 //	polylog(s, x), s not an integer, or beyond -20 ... 80     180
 //	psi(n, x), n <= -2                                        180
+//	J, Y, I, K of an order above 20,000 where no series serves,
+//	    and I and K where e^x K or a factor is out of range   1,000
 //	pFq with p = q + 1 >= 3 and |x| > 0.998                   100 to 2,000
 //	2F1 with a z or z/(z-1) in (0.998, 1), where c - a - b, or b - a,
 //	    is within 1/50 of an integer but is none              30,000

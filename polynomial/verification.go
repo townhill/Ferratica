@@ -1365,6 +1365,14 @@ func verifyByDifferentiationExact(integrand, integral, variable string, parsedIn
 	// constants and a shifted-Ei sum whose correctness rests on e^4 * (e^-1)^2 = e^2 is rejected
 	// even though it is right (Ferratica-oey3).
 	builder.CanonicalizeExpConstants = true
+	// The exponentials of both sides are written over their primitive generators together, as
+	// BuildNormalized writes an integrand's (exp_primitive_generator.go; exp(a+b) = exp(a)*exp(b), exact
+	// on every branch). Built as written, exp(2*x) before exp(x/2) is an error, exp(x/2) being algebraic
+	// over it, so whether an answer was checked hung on the order of its terms: the answer to
+	// exp((x+1)/2)*sinh(x) over exp(1/2)*exp(x/2) was left unchecked (Ferratica-ouwe9).
+	if joint, ok := builder.rewriteExpToPrimitiveGenerator(ast.NewAdd(parsedIntegral, parsedIntegrand)).(*ast.BinaryExpr); ok && joint.Op == ast.BinaryAdd {
+		parsedIntegral, parsedIntegrand = joint.Left, joint.Right
+	}
 	builder.promoteNestedNumericRadicals(parsedIntegral, parsedIntegrand)
 	intRF, err := builder.Build(parsedIntegral)
 	if err != nil {

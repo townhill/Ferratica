@@ -139,7 +139,8 @@ type DifferentialField struct {
 	// routeWork is the request-local context of the integration request this field serves, or
 	// nil (direct library calls, fields built outside a request). It is set on the field handed
 	// to Integrate by the exact core and by the heuristic string cascade, and carried by
-	// cloneDifferentialField and GetSubField (a subfield belongs to the same request) and by the
+	// cloneDifferentialField and GetSubField (a subfield belongs to the same request), by the
+	// field the hyperbolic rewrite builds (carryRequestContext, Ferratica-ouwe9) and by the
 	// radical-compositum routes to the fields they descend to (Ferratica-s3x40). Its
 	// consumers are callAlgebraicIntegrator and the simple-radical adapter (radical_adapter.go,
 	// Ferratica-e5gy2), which memoize the registered algebraic integrator per request
@@ -150,8 +151,9 @@ type DifferentialField struct {
 
 	// steps is the step recorder of a steps-mode derivation run (derivation.go,
 	// Ferratica-6ebwt), or nil. Like routeWork it belongs to the request, not to the field's
-	// mathematics: carried by cloneDifferentialField and GetSubField, never part of a memo key, and
-	// nil everywhere outside the derivation run, so recording never changes a result.
+	// mathematics: carried by cloneDifferentialField, GetSubField and the hyperbolic rewrite
+	// (carryRequestContext), never part of a memo key, and nil everywhere outside the derivation
+	// run, so recording never changes a result.
 	steps *stepRecorder
 
 	// faithful asks the integrator to follow the book's algorithms and skip the core's own
@@ -164,6 +166,12 @@ type DifferentialField struct {
 	// as "not proved exact". Carried like routeWork; never part of a memo key, because it says how
 	// the field came to be and not what it is.
 	radicalReading *radicalReadingCheck
+
+	// secondPresentation marks a field that the curve-presentation stage built for its inner call
+	// (curve_presentation_hook.go, Ferratica-kxyhr). The stage does not act on such a
+	// field, so it runs at most once per curve. Clones and subfields do not carry it: a clone is
+	// a new presentation as far as the stage knows, and re-planning there is a fixed point.
+	secondPresentation bool
 }
 
 // isFaithful reports whether the integrator must follow the book's algorithms and skip its own
@@ -940,7 +948,26 @@ func (df *DifferentialField) GetAlgebraicConstant(varName string) *AlgebraicNumb
 
 // IsInConstantField checks if a RationalFunc lies in Const(K).
 // An element r is constant if D(r) = 0.
+//
+// An element written over a hyperbolic placeholder is not reported constant: cosh(x) is a symbol
+// with derivative 0 until the hyperbolic rewrite gives it its meaning, so D(r) = 0 says nothing
+// about it (hyperbolic_placeholder_guard.go, Ferratica-ouwe9). The routes that build a
+// field of their own and ask whether a coefficient is constant took cosh(x) for one:
+// cosh(x)*sin(pi*x^2/2)*FresnelS(x) was answered (1/2)*cosh(x)*FresnelS(x)^2.
 func (df *DifferentialField) IsInConstantField(r *RationalFunc) bool {
+	if r == nil || r.IsZero() {
+		return true
+	}
+	if writtenOverHyperbolicPlaceholder(r, df) {
+		return false
+	}
+	return df.derivativeVanishes(r)
+}
+
+// derivativeVanishes reports whether D(r) = 0 in the field as it stands. It is IsInConstantField
+// without the rule for hyperbolic placeholders, for the constant-system reduction, which runs
+// inside Integrate where no placeholder is left and asks this of every matrix entry.
+func (df *DifferentialField) derivativeVanishes(r *RationalFunc) bool {
 	if r == nil || r.IsZero() {
 		return true
 	}

@@ -379,13 +379,13 @@ func (in *mixedResultantInput) setLowerField(dt *polynomial.RationalFunc, field 
 	// Do not assume independence from other extensions in the request.
 	allowed := map[string]bool{field.BaseVar: true}
 	if in.exponential {
-		base := field.GetExtension(in.t)
-		deps, ok := splitFibreLowerFieldVars([]*polynomial.RationalFunc{base.Operand}, in.t, in.y, in.D)
-		if !ok {
-			return "the exponential operand does not lie in a differential subfield"
-		}
-		for _, v := range deps {
-			allowed[v] = true
+		// A rational operand alone certifies Q(x)(θ). Admit independent
+		// lower generators in the curve and f only with the full rank test.
+		ext := &AlgebraicExtension{BaseVar: in.t, ExtVar: in.y}
+		if k := mixedExpLowerField(ext, in.D, field); k != nil {
+			for _, e := range k.Extensions {
+				allowed[e.Var] = true
+			}
 		}
 	}
 	for _, v := range vars {

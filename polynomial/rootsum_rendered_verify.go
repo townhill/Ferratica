@@ -1049,6 +1049,28 @@ func rsBigDiffExtKernelsMemo(aExpr, iExpr ast.Expr, blocks []numericRootSumBlock
 func rsBigDiffExtKernelsMemoMode(aExpr, iExpr ast.Expr, blocks []numericRootSumBlock, roots []rsBlockRoots,
 	binding map[string]complex128, variable string, x complex128, jitter float64, pattern int, extended, hyp2f1 bool,
 	memo bigAppellMemo, realAxis bool) (diff rsBigComplex, den *big.Float, ok bool) {
+	return rsBigDiffWith(aExpr, iExpr, blocks, roots, binding, variable, x, func(env *rsBigEnv) {
+		env.jitter, env.jitterPattern = jitter, pattern
+		env.extended = extended
+		env.hyp2f1 = hyp2f1
+		env.appellMemo = memo
+		env.realAxis = realAxis
+	})
+}
+
+// rsBigDiffRounding is rsBigDiffExt with the extended function set in a rounding pass of size 2^jitterExp
+// (rsRoundErrBoundExp), without the lift jitter.
+func rsBigDiffRounding(aExpr, iExpr ast.Expr, binding map[string]complex128, variable string, x complex128, jitterExp int) (diff rsBigComplex, den *big.Float, ok bool) {
+	return rsBigDiffWith(aExpr, iExpr, nil, nil, binding, variable, x, func(env *rsBigEnv) {
+		env.extended = true
+		env.roundJitterExp = jitterExp
+	})
+}
+
+// rsBigDiffWith evaluates D(answer) - integrand and |integrand| at x, each side in its own environment
+// prepared by configure.
+func rsBigDiffWith(aExpr, iExpr ast.Expr, blocks []numericRootSumBlock, roots []rsBlockRoots,
+	binding map[string]complex128, variable string, x complex128, configure func(env *rsBigEnv)) (diff rsBigComplex, den *big.Float, ok bool) {
 	xb, ok := rsBigFromComplex(x)
 	if !ok {
 		return rsBigComplex{}, nil, false
@@ -1063,13 +1085,8 @@ func rsBigDiffExtKernelsMemoMode(aExpr, iExpr ast.Expr, blocks []numericRootSumB
 	for i := range roots {
 		aEnv.roots[i] = roots[i].r256
 	}
-	for _, env := range []*rsBigEnv{iEnv, aEnv} {
-		env.jitter, env.jitterPattern = jitter, pattern
-		env.extended = extended
-		env.hyp2f1 = hyp2f1
-		env.appellMemo = memo
-		env.realAxis = realAxis
-	}
+	configure(iEnv)
+	configure(aEnv)
 	iEnv.syms[variable] = rsBigDual{xb, rsBigOne()}
 	aEnv.syms[variable] = rsBigDual{xb, rsBigOne()}
 

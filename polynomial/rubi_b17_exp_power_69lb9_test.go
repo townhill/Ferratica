@@ -175,7 +175,9 @@ func TestRubiB17ExponentialPowerProductFamily69lb9(t *testing.T) {
 
 // Numeric non-integer exponents: before the change (cosh(2*x)+sinh(2*x))^(1/3) was answered by the exp-power
 // substitution as (3/2)*exp(-8*x/3)*exp(2*x)^(2/3)*..., which is exp(2*pi*i/3)-wrong for Im(x) > pi/2. The
-// post-failure position answers it; the pre-core position declines numeric exponents.
+// post-failure position answers it; the pre-core position declines numeric exponents. Since Ferratica-ouwe9
+// the core no longer reads the derivative of the radicand's placeholders as 0 and answers the two pipeline rows
+// itself, so what is demanded there is a certified answer that holds off the strip, by any route.
 func TestRubiB17ExponentialPowerProductNumericExponents69lb9(t *testing.T) {
 	for _, row := range []struct {
 		integrand, expForm string
@@ -198,7 +200,14 @@ func TestRubiB17ExponentialPowerProductNumericExponents69lb9(t *testing.T) {
 			epp69Certified(t, row.integrand, direct.Formatted)
 			epp69OffStrip(t, row.integrand, direct.Formatted, row.expForm, nil)
 			if row.viaPipeline {
-				epp69OffStrip(t, row.integrand, epp69Pipeline(t, row.integrand, nil), "", nil)
+				out, err := IntegrateExpr(row.integrand, "x", &IntegrateOptions{AllowSplit: true, AllowHeuristics: true, Verify: true})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if out.Status != IntegrationStatusSuccess || out.Certificate == nil || !out.Certificate.Verified {
+					t.Fatalf("status %s, want a certified answer: %s", out.Status, out.Formatted)
+				}
+				epp69OffStrip(t, row.integrand, out.Formatted, "", nil)
 			}
 		})
 	}

@@ -100,6 +100,9 @@ func laplaceExprString(expr ast.Expr, timeVar, transformVar string) (string, err
 	if out, ok := laplaceDeltaRule(expr, timeVar, transformVar); ok {
 		return out, nil
 	}
+	if out, ok := laplaceImpulseProduct(expr, timeVar, transformVar); ok {
+		return out, nil
+	}
 	if out, ok, err := laplaceTimeShift(expr, timeVar, transformVar); ok {
 		return out, err
 	}

@@ -258,7 +258,8 @@ const (
 //     float64 relative error exceeds 1e-6 is re-evaluated at 256 bits (rsBigEnv, extended with the
 //     functions cdEval has and rsEval lacks) and counts as a refutation only if the 256-bit relative
 //     error exceeds 1e-2 AND exceeds what perturbing the lifted transcendental values by their
-//     possible error can explain (rsBigLiftSensitivity). A sample the 256-bit evaluator cannot
+//     possible error can explain (rsBigLiftSensitivity) AND exceeds what the rounding of the 256-bit
+//     evaluator can explain (isRoundingNoise). A sample the 256-bit evaluator cannot
 //     evaluate is inconclusive. One confirmed sample suffices.
 //   - Samples where either side is non-finite, undefined, has |integrand| outside [1e-8, 1e8], or
 //     lies within rsCutTol of a principal cut are skipped. Skipping is not examining: when, for some
@@ -318,9 +319,10 @@ func preExactIndependentRefutationReport(expr, formatted, variable string, param
 type preExactRefuteLimits struct {
 	// maxNodes bounds the AST of each side; a larger side is inconclusive, never refuted.
 	maxNodes int
-	// bigSamples bounds how many float64-flagged samples are re-examined at 256 bits (each costs four
-	// 256-bit evaluations: the value and the two perturbed sensitivity runs); < 0 is unlimited. When the
-	// budget is spent without a confirmation the answer is inconclusive.
+	// bigSamples bounds how many float64-flagged samples are re-examined at 256 bits (each costs at most
+	// five 256-bit evaluations: the value, two rounding passes and two passes of the lift sensitivity); < 0 is
+	// unlimited. When the budget is spent without a confirmation the answer is inconclusive. As many samples
+	// that show only rounding noise (three evaluations each) are not charged.
 	bigSamples int
 	// skipTransport skips re-examining the radical-transported string (the final answer has already
 	// been transported by IntegrateExpr, and the transport costs a field-sized pass).
@@ -335,7 +337,8 @@ var preExactCandidateLimits = preExactRefuteLimits{maxNodes: preExactRefuterMaxN
 // can be far larger than a candidate (the exact core's 52,333-character answer for
 // sqrt(cos(x)^3*sin(x))/(1+sqrt(tan(x))), Ferratica-6iej7, was skipped by the 6000-node cap and
 // shipped although it is wrong on the real axis), so the veto examines up to 60000 nodes per side. The
-// 256-bit confirmation stays bounded: at most 6 flagged samples are re-examined (24 evaluations).
+// 256-bit confirmation stays bounded: at most 6 flagged samples are re-examined (30 evaluations), besides 6 with
+// nothing but rounding noise (18 evaluations).
 var preExactVetoLimits = preExactRefuteLimits{maxNodes: 60000, bigSamples: 6, skipTransport: true}
 
 // undefinedAnswerWitness starts a refutation found by reading the answer, with no sample point: it divides by 0.
@@ -496,6 +499,7 @@ func preExactRefuteParsedLimits(aAST, iAST ast.Expr, variable string, hint []str
 func preExactRefuteParsedReport(aAST, iAST ast.Expr, variable string, hint []string, limits preExactRefuteLimits) preExactRefuterReport {
 	var rep preExactRefuterReport
 	bigBudget := limits.bigSamples
+	freeNoisy := limits.bigSamples // how many samples that show only rounding noise are not charged
 	names := radicalTransportParams(variable, iAST, aAST)
 	have := map[string]bool{}
 	for _, n := range names {
@@ -550,11 +554,22 @@ func preExactRefuteParsedReport(aAST, iAST ast.Expr, variable string, hint []str
 			if bigBudget > 0 {
 				bigBudget--
 			}
-			rb, ok := preExactBigRel(aAST, iAST, variable, binding, x)
+			sample, ok := preExactBigCompare(aAST, iAST, variable, binding, x)
+			if !ok {
+				continue
+			}
+			rb, ok := sample.rel()
 			if !ok || rb <= preExactRefuterBigTol {
 				continue // the 256-bit evaluator could not decide, or the float64 gap was conditioning
 			}
-			if sens, okS := preExactBigSensitivity(aAST, iAST, variable, binding, x); !okS ||
+			if sample.isRoundingNoise() {
+				if bigBudget >= 0 && freeNoisy > 0 {
+					freeNoisy--
+					bigBudget++
+				}
+				continue // rounding noise of the 256-bit evaluator: the sample says nothing
+			}
+			if sens, okS := sample.liftSensitivity(); !okS ||
 				rb <= sens*rsLiftErrBound/rsLiftJitter {
 				continue // explainable by the lifted transcendental values: ambiguous, not a refutation
 			}
@@ -810,39 +825,86 @@ func preExactSampleNearCut(aAST, iAST ast.Expr, variable string, binding map[str
 	return aEnv.minCut < rsCutTol || iEnv.minCut < rsCutTol
 }
 
-// preExactBigRel is the 256-bit relative disagreement at one sample, with the extended function set.
-func preExactBigRel(aAST, iAST ast.Expr, variable string, binding map[string]complex128, x complex128) (float64, bool) {
+// preExactBigSample is one sample compared at 256 bits with the extended function set.
+type preExactBigSample struct {
+	answer, integrand ast.Expr
+	variable          string
+	binding           map[string]complex128
+	x                 complex128
+	diff              rsBigComplex // D(answer) - integrand
+	den               *big.Float   // |integrand|
+}
+
+// preExactBigCompare evaluates both sides at x. ok=false when either has no value there, or the integrand is 0.
+func preExactBigCompare(aAST, iAST ast.Expr, variable string, binding map[string]complex128, x complex128) (preExactBigSample, bool) {
 	diff, den, ok := rsBigDiffExt(aAST, iAST, nil, nil, binding, variable, x, 0, 0, true)
 	if !ok {
-		return 0, false
+		return preExactBigSample{}, false
 	}
-	rel, _ := rsBFloat().Quo(rsBigAbs(diff), den).Float64()
+	return preExactBigSample{answer: aAST, integrand: iAST, variable: variable, binding: binding, x: x, diff: diff, den: den}, true
+}
+
+// rel is the relative disagreement |D(answer) - integrand| / |integrand|.
+func (s preExactBigSample) rel() (float64, bool) {
+	rel, _ := rsBFloat().Quo(rsBigAbs(s.diff), s.den).Float64()
 	if math.IsNaN(rel) || math.IsInf(rel, 0) {
 		return 0, false
 	}
 	return rel, true
 }
 
-// preExactBigSensitivity is rsBigLiftSensitivity with the extended function set: how far the 256-bit
-// relative disagreement moves when every lifted transcendental value is perturbed by 1e-13.
-func preExactBigSensitivity(aAST, iAST ast.Expr, variable string, binding map[string]complex128, x complex128) (float64, bool) {
-	base, den, ok := rsBigDiffExt(aAST, iAST, nil, nil, binding, variable, x, 0, 0, true)
-	if !ok {
-		return 0, false
-	}
+// liftSensitivity is rsBigLiftSensitivity with the extended function set: how far the 256-bit relative
+// disagreement moves when every lifted transcendental value is perturbed by 1e-13 (the larger response of
+// two weight patterns).
+func (s preExactBigSample) liftSensitivity() (float64, bool) {
 	worst := 0.0
 	for pattern := 0; pattern < 2; pattern++ {
-		pert, _, ok := rsBigDiffExt(aAST, iAST, nil, nil, binding, variable, x, rsLiftJitter, pattern, true)
+		pert, _, ok := rsBigDiffExt(s.answer, s.integrand, nil, nil, s.binding, s.variable, s.x, rsLiftJitter, pattern, true)
 		if !ok {
 			return 0, false
 		}
-		move, _ := rsBFloat().Quo(rsBigAbs(rsBigSub(pert, base)), den).Float64()
+		move, _ := rsBFloat().Quo(rsBigAbs(rsBigSub(pert, s.diff)), s.den).Float64()
 		if math.IsNaN(move) {
 			return 0, false
 		}
 		worst = math.Max(worst, move)
 	}
 	return worst, true
+}
+
+// isRoundingNoise reports whether the roundings of the 256-bit evaluator can explain the disagreement: a
+// rounding pass of the size of the rounding errors moves it by its own size or more, and a wider pass moves
+// it further (rsRoundErrBoundExp, rsRoundWideExp). liftSensitivity perturbs the lifted values only, so it is 0
+// for exp(3*x)*exp(2*x) - exp(5*x): all its values are exact kernels. That integrand is 0, its 256-bit value
+// is the rounding noise of its terms, and |0 - noise|/|noise| is 1 at every precision, which refuted the
+// correct answer 0 (Ferratica-n07sz). A disagreement that is not noise is larger than the movement
+// unless it is below about 2^-240 of the terms that cancel: the answer 0 for the same integrand plus x/10^30
+// is still refuted. When a perturbed evaluation fails, nothing is excused.
+func (s preExactBigSample) isRoundingNoise() bool {
+	near, ok := s.roundingMovement(rsRoundErrBoundExp)
+	if !ok || near.Cmp(rsBigAbs(s.diff)) < 0 {
+		return false
+	}
+	wide, ok := s.roundingMovement(rsRoundWideExp)
+	return ok && wide.Cmp(near.SetMantExp(near, rsRoundGrowthExp)) >= 0
+}
+
+// roundingMovement is how far D(answer) - integrand moves in a rounding pass of size 2^jitterExp.
+func (s preExactBigSample) roundingMovement(jitterExp int) (*big.Float, bool) {
+	pert, _, ok := rsBigDiffRounding(s.answer, s.integrand, s.binding, s.variable, s.x, jitterExp)
+	if !ok {
+		return nil, false
+	}
+	return rsBigAbs(rsBigSub(pert, s.diff)), true
+}
+
+// preExactBigRel is the 256-bit relative disagreement at one sample, with the extended function set.
+func preExactBigRel(aAST, iAST ast.Expr, variable string, binding map[string]complex128, x complex128) (float64, bool) {
+	s, ok := preExactBigCompare(aAST, iAST, variable, binding, x)
+	if !ok {
+		return 0, false
+	}
+	return s.rel()
 }
 
 func formatPreExactBinding(binding map[string]complex128, names []string) string {

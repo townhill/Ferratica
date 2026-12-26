@@ -348,7 +348,7 @@ func TestProgramErrors(t *testing.T) {
 		vars   []string
 		target any
 	}{
-		{"BesselJ(0, x)", []string{"x"}, &unsupported},
+		{"HankelH1(0, x)", []string{"x"}, &unsupported},
 		{"gamma(1/2, x)", []string{"x"}, &unsupported},
 		{"x + i", []string{"x"}, &unsupported},
 		{"sin(x, y)", []string{"x", "y"}, &unsupported},

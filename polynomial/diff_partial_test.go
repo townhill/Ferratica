@@ -115,7 +115,7 @@ func TestDiffPartialAgainstRepeatedFirstDerivative(t *testing.T) {
 // With one variable and nothing new in the expression, the text is that of the older path.
 func TestDiffPartialOneVariableUnchanged(t *testing.T) {
 	for _, tc := range [][2]string{
-		{"sgn(x)", "2*delta(x)"}, {"abs(x)", "x/abs(x)"}, {"i^2*x", "i^2"}, {"polylog(2,x)", "-log(1 - x)/x"},
+		{"sgn(x)", "2*dirac(x)"}, {"abs(x)", "x/abs(x)"}, {"i^2*x", "i^2"}, {"polylog(2,x)", "-log(1 - x)/x"},
 		{"e^x", "e^x"}, {"a_1*x", "a_1"}, {"exp(x*y)*sin(y)", "y*exp(x*y)*sin(y)"},
 		{"besselj(n,x)", "(1/2)*(BesselJ(n - 1, x) - BesselJ(n + 1, x))"},
 	} {

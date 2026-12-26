@@ -3,6 +3,7 @@ package polynomial
 import (
 	"fmt"
 	"math/big"
+	"sort"
 	"strings"
 
 	"ferratica/ast"
@@ -46,6 +47,12 @@ func hyperbolicDefinitionAST(funcName string, u ast.Expr) (ast.Expr, bool) {
 	em := func() ast.Expr {
 		return ast.NewCall("exp", &ast.UnaryExpr{Op: ast.UnaryMinus, Expr: cloneExprAST(u)})
 	}
+	return hyperbolicFromExponentials(funcName, ep, em)
+}
+
+// hyperbolicFromExponentials writes a hyperbolic function of w through ep() = e^w and em() = e^-w
+// (NIST Handbook 4.28.1-4.28.7). Each call of ep or em makes a fresh tree.
+func hyperbolicFromExponentials(funcName string, ep, em func() ast.Expr) (ast.Expr, bool) {
 	two := ast.NewNumberLiteral(big.NewRat(2, 1))
 	switch funcName {
 	case "sinh":
@@ -90,11 +97,24 @@ func hyperbolicDefinitionAST(funcName string, u ast.Expr) (ast.Expr, bool) {
 // and the core answered x*exp(n*cosh(x)) with x^2*exp(n*cosh(x))/2, a wrong success only the final
 // refutation veto withheld. The inverse trigonometric builders apply it (inverseTrigExpandedCall).
 //
+// buildCall applies it to the arguments of every function that does not deal with them itself
+// (buildsItsOwnHyperbolicArguments, Ferratica-ouwe9). Each special-function builder mints
+// a constant for an argument with derivative 0, or stores a derivative with the factor D(argument)
+// in it: LambertW(cosh(x)) had become the constant cW1 and x*LambertW(cosh(x)) was answered
+// (1/2)*x^2*LambertW(cosh(x)), verified, and FresnelC(tanh(x)) was a generator with derivative 0.
+//
+// ensureTanExtension applies it to the argument of the tangent generator, on which sin, cos, tan,
+// sec, csc and cot are all built (Ferratica-ouwe9): tan(cosh(x)) had been adjoined as the
+// tangent of a constant, and sinh(x)*tan(cosh(x)) was not integrated by the core.
+//
 // NOT YET COVERED (CLAUDE.md section 7: partial by design). The radical builders still take the
-// placeholder: sqrt(cosh(x)) and cosh(x)^(1/3) are algebraic generators whose derivative the core
-// reads as 0, so x*sqrt(cosh(x)) gets the core candidate x^2*sqrt(cosh(x))/2, again withheld only by
-// the final veto. Expanding there makes the radicand a function of E = exp(x), an algebraic
-// extension of a transcendental tower, which is a separate change (Ferratica-z8gxg).
+// placeholder: sqrt(cosh(x)) and cosh(x)^(1/3) are algebraic generators whose derivative is read
+// as 0. Integrate declines in a field where such a symbol is left after its hyperbolic phase
+// (hyperbolicPlaceholderDecline, Ferratica-ouwe9), so the exact core returns neither a
+// candidate nor a proof there; the routes after it still answer (sqrt(a+b*sinh(x)^2) in elliptic
+// integrals). Expanding in the radical builders makes the radicand a function of E = exp(x), an
+// algebraic extension of a transcendental tower, which is a separate change
+// (Ferratica-z8gxg).
 func (fb *FieldBuilder) expandBaseVarHyperbolicCalls(expr ast.Expr) (ast.Expr, bool) {
 	if fb == nil || fb.baseVar == "" || expr == nil {
 		return expr, false
@@ -137,6 +157,257 @@ func (fb *FieldBuilder) expandBaseVarHyperbolicCalls(expr ast.Expr) (ast.Expr, b
 	default:
 		return expr, false
 	}
+}
+
+// buildsItsOwnHyperbolicArguments lists the functions whose builders deal with a hyperbolic call
+// of the base variable in their argument themselves. buildCall builds every other function over
+// arguments with those calls written through exp (expandBaseVarHyperbolicCalls), so a function
+// added to the dispatch is safe without being listed anywhere.
+//
+//   - exp, log and the inverse trigonometric and hyperbolic functions expand the argument
+//     themselves, after their own canonicalizations and with their own display.
+//   - sinh, cosh, ... make the placeholder (an argument k*x) or build from the exp definitions.
+//   - sin, cos, tan, sec, csc and cot are built on a tangent generator, and ensureTanExtension
+//     expands its argument.
+//   - sqrt keeps the placeholder under the radical; it stays in sight there and Integrate declines
+//     (hyperbolicPlaceholderDecline). Expanding under a radical is Ferratica-z8gxg.
+//   - rootof takes a polynomial, not a function of the variable.
+var buildsItsOwnHyperbolicArguments = map[string]bool{
+	"exp": true, "log": true, "ln": true,
+	"sinh": true, "cosh": true, "tanh": true, "coth": true, "sech": true, "csch": true,
+	"asinh": true, "arcsinh": true, "arsinh": true,
+	"acosh": true, "arccosh": true, "arcosh": true,
+	"atanh": true, "arctanh": true, "artanh": true,
+	"acoth": true, "arccoth": true, "arcoth": true,
+	"asech": true, "arcsech": true, "arsech": true,
+	"acsch": true, "arccsch": true, "arcsch": true,
+	"arctan": true, "atan": true, "arcsin": true, "asin": true, "arccos": true, "acos": true,
+	"arcsec": true, "asec": true, "arccsc": true, "acsc": true, "arccot": true, "acot": true,
+	"sqrt": true,
+	"sin":  true, "cos": true, "tan": true, "sec": true, "csc": true, "cot": true,
+	"rootof": true,
+}
+
+// visitExpandedHyperbolicArguments calls visit on every argument, with a hyperbolic call of variable
+// in it, of a function that is built over the expanded argument: sin, cos, tan, sec, csc and cot
+// through ensureTanExtension, and the functions buildCall expands itself. exp, log and the inverse
+// functions expand their own argument and are only searched for such functions inside.
+func visitExpandedHyperbolicArguments(expr ast.Expr, variable string, visit func(arg ast.Expr)) {
+	switch e := expr.(type) {
+	case *ast.UnaryExpr:
+		visitExpandedHyperbolicArguments(e.Expr, variable, visit)
+	case *ast.BinaryExpr:
+		visitExpandedHyperbolicArguments(e.Left, variable, visit)
+		visitExpandedHyperbolicArguments(e.Right, variable, visit)
+	case *ast.CallExpr:
+		name := ""
+		if e.Callee != nil {
+			name = strings.ToLower(strings.TrimSpace(e.Callee.Name))
+		}
+		expands := isCircularTrigName(name) || !buildsItsOwnHyperbolicArguments[name]
+		for _, arg := range e.Args {
+			if expands && exprHasVariableHyperbolicCall(arg, variable) {
+				visit(arg)
+				continue
+			}
+			visitExpandedHyperbolicArguments(arg, variable, visit)
+		}
+	}
+}
+
+// exprHasFunctionOfHyperbolicCall reports whether expr applies one of the functions of
+// visitExpandedHyperbolicArguments to an argument with a hyperbolic call of variable in it.
+func exprHasFunctionOfHyperbolicCall(expr ast.Expr, variable string) bool {
+	found := false
+	visitExpandedHyperbolicArguments(expr, variable, func(ast.Expr) { found = true })
+	return found
+}
+
+// visitHyperbolicCalls calls visit on every hyperbolic call of variable in expr, with its definition
+// through exp (hyperbolicDefinitionAST).
+func visitHyperbolicCalls(expr ast.Expr, variable string, visit func(definition ast.Expr)) {
+	switch e := expr.(type) {
+	case *ast.UnaryExpr:
+		visitHyperbolicCalls(e.Expr, variable, visit)
+	case *ast.BinaryExpr:
+		visitHyperbolicCalls(e.Left, variable, visit)
+		visitHyperbolicCalls(e.Right, variable, visit)
+	case *ast.CallExpr:
+		if e.Callee != nil && len(e.Args) == 1 && containsVariable(e.Args[0], variable) {
+			if def, ok := hyperbolicDefinitionAST(strings.ToLower(strings.TrimSpace(e.Callee.Name)), e.Args[0]); ok {
+				visit(def)
+			}
+		}
+		for _, arg := range e.Args {
+			visitHyperbolicCalls(arg, variable, visit)
+		}
+	}
+}
+
+// rewriteExpWithHyperbolicArguments is rewriteExpToPrimitiveGenerator for an expression in which
+// tan(cosh(x)) will adjoin exp(x) when it is built. The exponentials that its hyperbolic calls stand
+// for join the families of the written ones, and their generators are adjoined here, before anything
+// else (Ferratica-ouwe9). Three things went wrong without it:
+//
+//   - tan(cosh(x))*exp(x/2) adjoined exp(x), over which exp(x/2) is algebraic, and the request ended
+//     with an error;
+//   - so did sin(cosh(x))*cosh(x/2), where the hyperbolic phase adjoins exp(x/2) for the call that
+//     stands outside a function;
+//   - log(x)*cos(tanh(x)) adjoined log(x) below exp(x), an order in which the integrator does not
+//     decide what it decides for the exponential spelling.
+//
+// The same error met a written exponential beside a finer hyperbolic call, sin(exp(x))*cosh(x/2)*exp(x).
+// Otherwise the hyperbolic phase chooses the one exponential itself (RewriteHyperbolicToExponential),
+// and expr is treated as if it had no hyperbolic call.
+func (fb *FieldBuilder) rewriteExpWithHyperbolicArguments(expr ast.Expr) (ast.Expr, error) {
+	// exp(x+1) and cosh(x+1) are first written over exp(1), exp(x) and exp(-x)
+	// (hyperbolic_constant_offsets.go).
+	expr = fb.splitConstantOffsetsBesideHyperbolicCalls(expr)
+	var definitions ast.Expr
+	visitHyperbolicCalls(expr, fb.baseVar, func(definition ast.Expr) {
+		if definitions == nil {
+			definitions = definition
+			return
+		}
+		definitions = ast.NewAdd(definitions, definition)
+	})
+	if definitions == nil {
+		return fb.rewriteExpToPrimitiveGenerator(expr), nil
+	}
+	refinesWritten := fb.hyperbolicCallsRefineExponentials(expr, definitions)
+	if !refinesWritten && !exprHasFunctionOfHyperbolicCall(expr, fb.baseVar) {
+		return fb.rewriteExpToPrimitiveGenerator(expr), nil
+	}
+	joint, ok := fb.rewriteExpToPrimitiveGenerator(ast.NewAdd(definitions, expr)).(*ast.BinaryExpr)
+	if !ok || joint.Op != ast.BinaryAdd {
+		return nil, fmt.Errorf("the rewrite over exponential generators changed the sum it was given")
+	}
+	// Look at the powers introduced on the definition side and at changes
+	// to the written generators. A power already in the input, such as
+	// exp(x^2)^2 next to tan(sinh(x)), says nothing about refinement.
+	if refinesWritten || hasProperPowerOfExp(joint.Left) {
+		fb.refinedHyperbolicExponentials = true
+	}
+	// The values built here are dropped, so they do not count as returned: a returned value forbids
+	// re-basing a tangent (rebaseTangentGenerator), which tan(cosh(2*x)) beside tan(cosh(x)^2) needs.
+	returned := fb.topLevelBuildsReturned
+	defer func() { fb.topLevelBuildsReturned = returned }()
+	var err error
+	collectExpArguments(joint.Left, func(arg ast.Expr) {
+		if err == nil && containsVariable(arg, fb.baseVar) {
+			_, err = fb.Build(ast.NewCall("exp", cloneExprAST(arg)))
+		}
+	})
+	if err != nil {
+		return nil, fmt.Errorf("exponential of a hyperbolic call: %w", err)
+	}
+	return joint.Right, nil
+}
+
+// hyperbolicCallsRefineExponentials reports whether an exponential generator of expr is no longer one
+// once the exponentials in definitions, those of expr's hyperbolic calls, join its family: exp(x)
+// beside cosh(x/2) is exp(x/2)^2. exp(-x) beside sinh(x) is exp(x)^(-1), the same generator, and expr
+// keeps its spelling. It asks a builder of its own, so nothing is recorded in fb.
+func (fb *FieldBuilder) hyperbolicCallsRefineExponentials(expr, definitions ast.Expr) bool {
+	params := make([]string, 0, len(fb.Parameters))
+	for p := range fb.Parameters {
+		params = append(params, p)
+	}
+	sort.Strings(params)
+	probe := NewFieldBuilderWithParams(fb.baseVar, params)
+
+	var generators ast.Expr
+	written := map[string]bool{}
+	collectExpArguments(probe.rewriteExpToPrimitiveGenerator(expr), func(arg ast.Expr) {
+		key := formatExprKey(arg)
+		if written[key] || !containsVariable(arg, fb.baseVar) {
+			return
+		}
+		written[key] = true
+		generator := ast.NewCall("exp", cloneExprAST(arg))
+		if generators == nil {
+			generators = generator
+			return
+		}
+		generators = ast.NewAdd(generators, generator)
+	})
+	if generators == nil {
+		return false
+	}
+	// The written generators come first: the rewrite leaves a family alone when its members are
+	// multiples of the first one.
+	joint, ok := probe.rewriteExpToPrimitiveGenerator(ast.NewAdd(generators, definitions)).(*ast.BinaryExpr)
+	if !ok {
+		return false
+	}
+	factors := 0
+	collectExpArguments(joint.Left, func(arg ast.Expr) {
+		if containsVariable(arg, fb.baseVar) {
+			factors++
+		}
+	})
+	return factors != len(written) || hasProperPowerOfExp(joint.Left)
+}
+
+// hasProperPowerOfExp reports whether exp(u)^n with a rational n other than 1 and -1 occurs in a sum
+// or product e.
+func hasProperPowerOfExp(e ast.Expr) bool {
+	b, ok := e.(*ast.BinaryExpr)
+	if !ok {
+		return false
+	}
+	if b.Op == ast.BinaryPow {
+		_, isExp := expCallArgument(b.Left)
+		n, rational := evalNumericRationalConstant(b.Right)
+		return isExp && rational && new(big.Rat).Abs(n).Cmp(big.NewRat(1, 1)) != 0
+	}
+	return hasProperPowerOfExp(b.Left) || hasProperPowerOfExp(b.Right)
+}
+
+// callWithExpandedHyperbolicArguments returns c with expandBaseVarHyperbolicCalls applied to every
+// argument, and reports whether anything changed.
+func (fb *FieldBuilder) callWithExpandedHyperbolicArguments(c *ast.CallExpr) (*ast.CallExpr, bool) {
+	args := make([]ast.Expr, len(c.Args))
+	changed := false
+	for i, arg := range c.Args {
+		expanded, argChanged := fb.expandBaseVarHyperbolicCalls(arg)
+		args[i] = expanded
+		changed = changed || argChanged
+	}
+	if !changed {
+		return c, false
+	}
+	return &ast.CallExpr{Callee: c.Callee, Args: args}, true
+}
+
+// showGeneratorWithWrittenArgument displays the generator built for a one-argument call from an
+// expanded argument under the argument as written: FresnelS(cosh(x)) rather than
+// FresnelS((exp(2*x) + 1)/(2*exp(x))). The two arguments are the same function (NIST Handbook
+// 4.28.1-4.28.7). Only a bare generator whose label is exactly the expanded argument is relabelled:
+// a function built from other generators (erfc as 1 - erf), or labelled in its own form, keeps its
+// label.
+func (fb *FieldBuilder) showGeneratorWithWrittenArgument(res *RationalFunc, written, expanded *ast.CallExpr) {
+	if fb == nil || written == nil || expanded == nil || len(written.Args) != 1 || len(expanded.Args) != 1 {
+		return
+	}
+	v, ok := rationalFuncAsSingleGeneratorVar(res)
+	if !ok {
+		return
+	}
+	info, ok := fb.VarToExpr[v]
+	if !ok {
+		return
+	}
+	argRat, err := fb.Build(expanded.Args[0])
+	if err != nil || argRat == nil || info.ArgStr != fb.FormatWithSubstitution(argRat.String()) {
+		return
+	}
+	text := strings.TrimSpace(formatExpr(written.Args[0]))
+	if text == "" {
+		return
+	}
+	info.ArgStr = text
+	fb.VarToExpr[v] = info
 }
 
 // showExpGeneratorWithWrittenOperand displays the exp generator buildExp made from an expanded

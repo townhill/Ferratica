@@ -152,8 +152,12 @@ func TestLaurentCoefficientsInVar(t *testing.T) {
 // TestRadicalBelowExponentialProvedNonElementary: exp(±x²)·R(x, e^x, y) with y a square root over
 // Q(x, e^x). Over K = Q(x)(e^x)(y) the generator exp(x²) is a hyperexponential monomial, and
 // Theorem 5.9.1 reduces the integral to Dv ± 2x·v = a over K, which splits by powers of y into
-// Risch equations over Q(x)(e^x) with certified negatives. Before the route these rows ended in an
-// algebraic-core error or "Undecided".
+// Risch equations over Q(x)(e^x) with certified negatives.
+//
+// The exponential mixed case (Bronstein 1990) also proves these rows, over the certified lower
+// tower Q(x)(exp(x²)) (Ferratica-fk3ju), and it runs first in the pipeline. So the verdict
+// is checked end to end with a certificate from either, and the route on its own, on the tower the
+// builder makes, with its own certificate.
 func TestRadicalBelowExponentialProvedNonElementary(t *testing.T) {
 	for _, expr := range []string{
 		"exp(x^2)*sqrt(x^2+exp(x))",
@@ -172,15 +176,35 @@ func TestRadicalBelowExponentialProvedNonElementary(t *testing.T) {
 			if o.Status != IntegrationStatusNonElementary {
 				t.Fatalf("status = %v (%q), want proved non-elementary", o.Status, o.Formatted)
 			}
-			if o.ExactResult == nil || !strings.HasPrefix(o.ExactResult.NonElementaryReason, radicalBelowMonomialProofPrefix) {
-				t.Fatalf("the proof did not come from the re-presented tower: %+v", o.ExactResult)
+			const mixedCase = "certified non-elementary (exponential mixed case, Bronstein 1990)"
+			if o.ExactResult == nil || !strings.HasPrefix(o.ExactResult.NonElementaryReason, mixedCase) &&
+				!strings.HasPrefix(o.ExactResult.NonElementaryReason, radicalBelowMonomialProofPrefix) {
+				t.Fatalf("the proof came from neither the exponential mixed case nor the re-presented tower: %+v", o.ExactResult)
 			}
-			cert := o.ExactResult.NonElementaryCertificate
-			if cert == nil || cert.Inner == nil {
-				t.Fatalf("no certified Risch-equation negative behind the verdict: %v", cert)
+
+			res, handled := radicalBelowRouteAlone(t, expr)
+			if !handled || res == nil || res.IsElementary {
+				t.Fatalf("the re-presented tower gave no proof: handled = %v, result = %+v", handled, res)
+			}
+			if !strings.HasPrefix(res.NonElementaryReason, radicalBelowMonomialProofPrefix) {
+				t.Fatalf("the proof did not come from the re-presented tower: %q", res.NonElementaryReason)
+			}
+			if cert := res.NonElementaryCertificate; cert == nil || cert.Inner == nil {
+				t.Fatalf("no certified Risch-equation negative behind the route's proof: %v", cert)
 			}
 		})
 	}
+}
+
+// radicalBelowRouteAlone builds the tower of expr as the pipeline does and runs only the route.
+func radicalBelowRouteAlone(t *testing.T, expr string) (*IntegrationResult, bool) {
+	t.Helper()
+	builder := NewFieldBuilder("x")
+	num, den, err := builder.BuildFraction(mustParseExpr(t, expr))
+	if err != nil {
+		t.Fatalf("BuildFraction: %v", err)
+	}
+	return integrateRadicalBelowTopMonomial(num, den, builder.Field, nil)
 }
 
 // TestRadicalBelowExponentialElementarySiblings: the same towers with integrands that ARE exact

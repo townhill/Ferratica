@@ -34,7 +34,7 @@ type algebraJSON struct {
 	Arguments []string `json:"arguments,omitempty"`
 	Value     any      `json:"value,omitempty"`
 	// NumericValue is the value of an iterated integral as a number, for call, whose Value is the
-	// exact result.
+	// exact result. For minimize and maximize it is Value as a number, absent when that is infinite or holds a symbol.
 	NumericValue any             `json:"numeric_value,omitempty"`
 	Trace        []catalogueStep `json:"trace,omitempty"`
 	Input        any             `json:"input"`
@@ -55,7 +55,8 @@ type algebraJSON struct {
 	// absent for none.
 	Conditions any `json:"conditions,omitempty"`
 	// Excluded is that of diff: the points, as equations ("x = 3"), where a function by cases has a
-	// value and the result says nothing about its derivative.
+	// value and the result says nothing about its derivative. For critical --interval it holds the points
+	// where the function has a value and no derivative.
 	Excluded  []string `json:"excluded,omitempty"`
 	Constants any      `json:"constants,omitempty"`
 	Family    string   `json:"family,omitempty"`
@@ -65,6 +66,9 @@ type algebraJSON struct {
 	// lists what the solution needs ("t != 0").
 	Order             *int     `json:"order,omitempty"`
 	SingularSolutions []string `json:"singular_solutions,omitempty"`
+	// Implicit is that of dsolve: an equation in the function and its variable, given when it could
+	// not be solved for the function. Result is then the same equation, and Solutions is empty.
+	Implicit string `json:"implicit,omitempty"`
 	// Matrix to Variables are those of the matrix commands and of solve --vars (linalg_cli.go);
 	// there Conditions is a list of conditions on the symbols under which the whole result holds.
 	Matrix      [][]string `json:"matrix,omitempty"`
@@ -78,7 +82,17 @@ type algebraJSON struct {
 	Free               [][]string `json:"free,omitempty"`
 	SolutionConditions [][]string `json:"solution_conditions,omitempty"`
 	Eigenspaces        any        `json:"eigenspaces,omitempty"`
-	// Points are the critical points of critical (vector_calculus_cli.go).
+	// Orthogonal and DependentRows are those of orthogonalize, Q and R of qr, and S, J and Blocks of
+	// jordan (matrix_forms_cli.go).
+	Orthogonal    [][]string        `json:"orthogonal,omitempty"`
+	DependentRows []int             `json:"dependent_rows,omitempty"`
+	Q             [][]string        `json:"q,omitempty"`
+	R             [][]string        `json:"r,omitempty"`
+	S             [][]string        `json:"s,omitempty"`
+	J             [][]string        `json:"j,omitempty"`
+	Blocks        []jordanBlockJSON `json:"blocks,omitempty"`
+	// Points are the critical points of critical (vector_calculus_cli.go), and the places of the value of
+	// minimize and maximize (optimize_cli.go).
 	Points       any      `json:"points,omitempty"`
 	Variable     string   `json:"variable,omitempty"`
 	Coefficients []string `json:"coefficients,omitempty"`
@@ -93,6 +107,8 @@ type algebraJSON struct {
 	// The fields of nsolve and nintegrate (nsolve_cli.go). Their method is Method, above.
 	*numericJSON
 	*fitJSON // fit_cli.go; its parameters are Parameters, and its iterations those of numericJSON
+	// The fields of minimize and maximize (optimize_cli.go). Their value, numeric_value, points, variables and method are above.
+	*optimizeJSON
 	// The fields of ndsolve (ndsolve_cli.go). Its steps, order, method and error estimate, by component,
 	// are in the fields above, and its values, a list for each component, in Values.
 	*ndsolveJSON
@@ -108,6 +124,8 @@ type algebraJSON struct {
 	// Text, when set, is what text output prints for status "ok" in place of Result; it is not in
 	// the JSON object.
 	Text string `json:"-"`
+	// listsCalculated are the operations on lists that were calculated in the input (list_args.go).
+	listsCalculated []*polynomial.ListCalculation
 }
 
 type factorJSON struct {
@@ -215,6 +233,9 @@ func runAlgebraCommand(cmd *cobra.Command, args []string, minArgs, maxArgs int, 
 		runErr = errAlgebraInput{runErr}
 	}
 	started := time.Now()
+	if runErr == nil {
+		args, runErr = calculateListArgs(cmd, args, &out) // list_args.go
+	}
 	if runErr == nil && cmd.Flags().Changed("assume") {
 		defer polynomial.ClearAssumptions()
 		if out.Assumptions, runErr = readAssumptions(cmd); runErr == nil {
@@ -228,6 +249,9 @@ func runAlgebraCommand(cmd *cobra.Command, args []string, minArgs, maxArgs int, 
 		if runErr = guardedAlgebraOp(op, cmd, args, &out); runErr == nil && len(out.Assumptions) > 0 {
 			resultsAssuming(cmd, &out)
 		}
+	}
+	if runErr == nil {
+		reportCalculatedLists(cmd, &out)
 	}
 	out.ElapsedSeconds = time.Since(started).Seconds()
 
@@ -404,6 +428,7 @@ rational numbers:
 Each entry of a list or matrix is simplified on its own:
   ferratica simplify "[x+x, y*y]"
   [2*x, y^2]
+`+listArithmeticHelp+`
 Every answer is the same function as the input, on principal branches and for complex values of the
 symbols; --assume says what may be used beyond that:
   ferratica simplify "sqrt(x^2)" --assume "x > 0"
@@ -414,7 +439,11 @@ symbols; --assume says what may be used beyond that:
 			if err := needExpr(args[0]); err != nil {
 				return err
 			}
-			res, err := overListEntries(args[0], polynomial.SimplifyExactString)
+			simplify := polynomial.SimplifyExactString
+			if len(out.listsCalculated) > 0 {
+				simplify = polynomial.SimplifyListEntryString
+			}
+			res, err := overListEntries(args[0], simplify)
 			out.Result = res
 			return err
 		})
@@ -453,6 +482,10 @@ Members that are not real are left out the same way, "sqrt(4*n*pi + pi)/2 (n >= 
 A solution that is not real for any value of the parameter, or that is written with i, is listed
 as a complex solution: exp(x) = 1 gives 2*i*n*pi.
 An expression without "=" is solved as expression = 0.
+An equation between two lists or matrices of the same size is one equation for each entry, and more
+than one of them is a system, with the unknowns in --vars:
+  ferratica solve "[[1,2],[3,4]]*[x,y] = [5,6]" --vars x,y
+  x = -4, y = 9/2
 `+solveSystemHelp,
 		1, -1, func(cmd *cobra.Command, args []string, out *algebraJSON) error {
 			if cmd.Flags().Changed("vars") {
@@ -483,6 +516,18 @@ An expression without "=" is solved as expression = 0.
 				res.Assume(args[1], out.Assumptions)
 			}
 			out.Solutions, out.Parameters = res.Solutions, res.Parameters
+			if needed := takeListConditions(out); len(needed) > 0 && len(res.Solutions) > 0 {
+				// What the lists in the equation needed belongs to every solution.
+				own := res.Conditions
+				res.Conditions = make([]string, len(res.Solutions))
+				for j := range res.Solutions {
+					all := needed
+					if j < len(own) && own[j] != "" {
+						all = append([]string{own[j]}, needed...)
+					}
+					res.Conditions[j] = strings.Join(all, " and ")
+				}
+			}
 			// An excluded member is printed beside its family: "2*n*pi (n != 0)"
 			// (Ferratica-dh7bu).
 			shown, conditional := make([]string, len(res.Solutions)), false
@@ -513,7 +558,9 @@ that satisfy the assumptions, and when there are at most 12 they are listed one 
 	})
 
 	laplaceCmd := newAlgebraCommand("laplace [expression] [t] [s]", "Laplace transform",
-		`  ferratica laplace "exp(-2*t)*sin(3*t)" t s`,
+		`  ferratica laplace "exp(-2*t)*sin(3*t)" t s
+  ferratica laplace "dirac(t - 2*pi)" t s
+dirac is the unit impulse; delta and impulse are read as well. One at t = 0 counts in full.`,
 		3, 3, func(cmd *cobra.Command, args []string, out *algebraJSON) (err error) {
 			if err := errors.Join(needExpr(args[0]), needVar(args[1], args[2])); err != nil {
 				return errAlgebraInput{err}
@@ -666,12 +713,27 @@ remaining constants in the result, redundant conditions are accepted, and condit
 solution satisfies, or that are given where the equation is not defined, are declined.
 For a Bernoulli equation "singular_solutions" lists y = 0, which no member of the family
 equals, and "conditions" says where the family is valid (t != 0 when the equation was divided
-by t). A separable or exact equation is solved for y from its implicit solution; when that
-fails, or the equation is outside these classes, the status is "unsupported".
+by t). For a separable equation, y' = g(t)*h(y), it lists the zeros of h, those of one period when h
+is periodic. A separable or exact equation is solved for y from its implicit solution; when that
+fails, "implicit" and "result" are the equation in y and t, and "solutions" is empty:
+  ferratica dsolve "y' = t^2/(1+y^4)" y t
+  1/5*y^5 + y = 1/3*t^3 + C1
+A linear first-order equation may have functions that are only named; its solution then has
+integrals that are not evaluated:
+  ferratica dsolve "y' + p(t)*y = q(t)" y t
+The right side of a linear equation may have impulses, dirac(t - p):
+  ferratica dsolve "y'' + y = dirac(t - 1)" y t --ic "y(0) = 0" --ic "y'(0) = 0"
+  y(t) = heaviside(t - 1)*sin(t - 1)
+Conditions at the very moment of an impulse hold just before it, and "conditions" says so.
+When the equation is outside these classes, the status is "unsupported".
 Euler-Cauchy equations of any order, a_n*t^n*y^(n) + ... + a_1*t*y' + a_0*y = f(t), are solved
 for t > 0 through the roots of their auxiliary polynomial:
   ferratica dsolve "t^2*y'' - 5*t*y' + 9*y = 0" y t
   y(t) = C1*t^3 + C2*t^3*log(t)
+Bessel's equation, the modified one, their multiples and the equations that a power of t in the argument or
+in front turns into them are solved for t > 0, with besselj and bessely or besseli and besselk:
+  ferratica dsolve "t^2*y'' + t*y' + (t^2-n^2)*y = 0" y t
+  y(t) = C1*besselj(n, t) + C2*bessely(n, t)
 --known gives one solution of the homogeneous equation of a linear equation with variable
 coefficients, which is then solved by reduction of order:
   ferratica dsolve "(t^2 - t)*y'' - t*y' + y = 0" y t --known t
@@ -730,12 +792,18 @@ numerically at several points.`,
 			if len(res.ValidWhere) > 0 {
 				out.Conditions = res.ValidWhere
 			}
-			if len(res.Solutions) == 1 {
+			switch {
+			case res.Implicit != "":
+				out.Implicit, out.Result, out.Solutions = res.Implicit, res.Implicit, []string{}
+			case len(res.Solutions) == 1:
 				out.Result = res.Solutions[0]
-			} else {
+			default:
 				out.Result = "[" + strings.Join(res.Solutions, ", ") + "]"
 			}
 			out.Text = dsolveSolutionLines(dependent, variable, append(append([]string(nil), res.Solutions...), res.Singular...))
+			if res.Implicit != "" {
+				out.Text = strings.TrimSuffix(res.Implicit+"\n"+out.Text, "\n")
+			}
 			return nil
 		})
 	acceptAssumptions(dsolveCmd, `They decide whether characteristic roots are real: the solutions of y'' - a*y = 0 are exponential
@@ -768,8 +836,9 @@ conditions that they decide. Those about the function and its variable are not u
 
 	seriesCmd := newAlgebraCommand("series [expression] [x] [point] [order]", "Truncated series expansion",
 		`The result is the series up to and including (x - point)^order, without an order term.
-  ferratica series "exp(x)" x 0 6`,
-		4, 4, func(cmd *cobra.Command, args []string, out *algebraJSON) (err error) {
+  ferratica series "exp(x)" x 0 6`+entryByEntryHelp+`
+  ferratica series "[exp(x),x]" x 0 2`,
+		4, 4, entryByEntry(func(cmd *cobra.Command, args []string, out *algebraJSON) (err error) {
 			if err := errors.Join(needExpr(args[0], args[2]), needVar(args[1])); err != nil {
 				return errAlgebraInput{err}
 			}
@@ -778,7 +847,7 @@ conditions that they decide. Those about the function and its variable are not u
 			}
 			out.Result, err = polynomial.SeriesExprString(args[0], args[1], args[2], args[3])
 			return err
-		})
+		}))
 
 	acceptAssumptions(seriesCmd, `Those about the symbols other than the variable of the expansion simplify the expression, the point
 and the coefficients.`, commandAssumptions{bound: argumentAt(1), inputs: inputAt(0, 2), results: true, terms: true})
@@ -833,8 +902,11 @@ in that variable over the field of the other symbols.
 	subsCmd := newAlgebraCommand(`subs [expression] ["a=value"]...`, "Substitute expressions for symbols",
 		`All substitutions are made at once. Operations on numbers are then carried out, and what holds a
 symbol is left as it is written: x^2*y at x = 1, y = 2 is 2, and x*y at x = 1 is 1*y. An operation
-without a value (1/0) is left as well. Substitution reaches every entry of a list or matrix. The
-text of the result is read back by every command, evalf included, however long it is.
+without a value (1/0) is left as well. Substitution reaches every entry of a list or matrix, and
+operations on lists are calculated and their entries simplified (see simplify):
+  ferratica subs "2*v+w" "v=[1,2]" "w=[3,4]"
+  [5, 8]
+The text of the result is read back by every command, evalf included, however long it is.
   ferratica subs "x^2+a" "a=2*sin(b)"
   ferratica subs @tree.txt "a=2*sin(b)" "c=@value.txt" > result.txt
 A rule may name a file for its value (a=@path), or the whole rule may come from one (@path).`,
@@ -857,7 +929,12 @@ A rule may name a file for its value (a=@path), or the whole rule may come from 
 				}
 				bindings[name] = value
 			}
-			out.Result, err = polynomial.SubsArithmeticString(args[0], bindings)
+			text, calculated, err := polynomial.SubsListsString(args[0], bindings)
+			if calculated != nil {
+				out.listsCalculated = append(out.listsCalculated, calculated)
+				text, err = overListEntries(text, polynomial.SimplifyListEntryString)
+			}
+			out.Result = text
 			return err
 		})
 	acceptAssumptions(subsCmd, `The result is simplified under them: sqrt(x^2) with x = a is a for a > 0.`, commandAssumptions{results: true})
@@ -970,7 +1047,7 @@ The lex order and moduli of 2^31 and above always use Buchberger's algorithm.`,
 	groebnerCmd.Flags().String("modulus", "", "Compute over GF(p) for this prime p")
 	groebnerCmd.Flags().String("method", polynomial.GroebnerMethodF4, "Algorithm: f4 (modular over Q, checked probabilistically) | buchberger (exact)")
 
-	sumCmd := newAlgebraCommand("sum [expression] [k] [lo] [hi]", "Closed form of a sum", sumLongHelp, 4, 4, runSum)
+	sumCmd := newAlgebraCommand("sum [expression] [k] [lo] [hi]", "Closed form of a sum", sumLongHelp, 4, 4, entryByEntry(runSum)) // entry_by_entry.go
 	acceptAssumptions(sumCmd, `Conditions that follow from them are left out: r^k from 0 to oo needs no condition for 0 < r < 1. A
 sum that was found only under a condition they contradict is declined. Those about the summation
 index are not used.`, commandAssumptions{bound: argumentAt(1), inputs: inputAt(0, 2, 3)})
@@ -1049,18 +1126,22 @@ the order of the arguments, and --points names a JSON file with a list of points
 numbers in that order:
   ferratica compile @tree.txt --vars x,y,z,a,b,c --points points.json --output json
   points.json: [[0.37, 0.83, 1.21, 0.9, 1.3, 0.7], [0.1, 0.2, 0.3, 0.4, 0.5, 0.6]]
+The functions of lists whose value is a number, dot, norm, det, trace and rank, are written out before
+the expression is compiled: norm(cross([1,2*t,3*t^2],[0,2,6*t])). A point where a condition of that
+fails has null, as x = 0 for rank([[x]]).
 "values" holds one value per point, printed with 17 significant digits so that it reads back as
 the same float64, or null where the value is not finite. "compile_seconds" is the time to read
 and compile the expression, once, and "eval_seconds" that of the calls alone. "result" is the
 list of values, which text output prints.
 The arithmetic is IEEE double, operation by operation in the order the expression is written: the
 value of a plain double-precision evaluation of the tree, not the certain digits of evalf. The
-functions are those of evalf, with its conventions, other than binomial, atan2, zeta(s) and the
-Bessel functions, and round, trunc, frac and mod:
+functions are those of evalf, with its conventions, other than binomial, atan2 and zeta(s), and
+round, trunc, frac and mod:
   `+strings.Join(append(f64eval.Functions(), f64eval.FurtherNames()...), ", ")+`
 The constants are pi, e and EulerGamma. Each function takes its principal value, as in evalf; a point
 where some value is not real on that branch (sqrt or log of a negative number, cbrt of a negative
 number, which is the principal z^(1/3), a negative number to a non-integer power, arcsin(2),
+bessely(n,x) and besselk(n,x) for x < 0, and besselj(n,x) and besseli(n,x) there unless n is an integer,
 polylog(2,x) for x > 1, and Ei(x), Ci(x), Chi(x) and loggamma(x) for x < 0 and li(x) for
 0 < x < 1, whose definitions contain a logarithm) or not finite (a pole) gets null.
 The special functions agree with evalf to a relative error below 1e-12, usually 1e-15, except next to
@@ -1074,6 +1155,8 @@ Functions of several arguments: GammaInc(s,x), GAMMA(s,x) and Gamma(s,x) are the
 gamma function (gamma(s,x) is declined), Ei(n,x) is E_n(x), psi(n,x) and polygamma(n,x) the n-th
 derivative of digamma, zeta(s,x) the Hurwitz zeta function, polylog(n,x), EllipticF(phi,m),
 EllipticE(phi,m) and EllipticPi(n,phi,m) with the parameter m = k^2, Hypergeometric1F1(a,b,x),
+besselj(n,x), bessely(n,x), besseli(n,x) and besselk(n,x) of any real order n,
+besselj_zero(n,k) and bessely_zero(n,k), the k-th positive zeros of J_n and Y_n, for numbers n and k,
 Hypergeometric2F1(a,b,c,x), HypergeometricPFQ([a,...],[b,...],x), AppellF1(a,b1,b2,a+1,x,y).
 round(x) is the nearest integer, and the even one for a half: round(5/2) is 2. trunc(x) goes
 towards 0, and frac(x) is x - trunc(x), with the sign of x. mod(x,m) is x - m*floor(x/m), with the
@@ -1108,6 +1191,10 @@ unit i, is declined with status "unsupported". A symbol that is not in
 
 			started := time.Now()
 			prog, err := f64eval.CompileStringWith(args[0], vars, compileElsewhere)
+			var needs compiledNeeds
+			if err == nil {
+				needs, err = compileListNeeds(out.listsCalculated, vars) // evalf_lists.go
+			}
 			compileSeconds := time.Since(started).Seconds()
 			var syntaxErr *f64eval.SyntaxError
 			var unboundErr *f64eval.UnboundError
@@ -1123,7 +1210,9 @@ unit i, is declined with status "unsupported". A symbol that is not in
 			values := make([]float64, len(points))
 			started = time.Now()
 			for i, p := range points {
-				values[i] = prog.Eval(p)
+				if values[i] = prog.Eval(p); !needs.hold(p) {
+					values[i] = math.NaN()
+				}
 			}
 			evalSeconds := time.Since(started).Seconds()
 
@@ -1230,6 +1319,7 @@ func expandedOr(s string) string {
 	return s
 }
 
+// matrixFlag is the matrix of --matrix, which may be an expression whose value is one.
 func matrixFlag(cmd *cobra.Command, out *algebraJSON) (string, error) {
 	given, _ := cmd.Flags().GetString("matrix")
 	out.Input = given
@@ -1240,6 +1330,11 @@ func matrixFlag(cmd *cobra.Command, out *algebraJSON) (string, error) {
 	if err := casesDeclinedBy(cmd.Name(), matrix); err != nil {
 		return "", err
 	}
+	calculated, err := calculateLists([]string{matrix}, out)
+	if err != nil {
+		return "", err
+	}
+	matrix = calculated[0]
 	if !strings.HasPrefix(strings.TrimSpace(matrix), "[[") {
 		return "", badInput(`--matrix takes rows such as "[[a,b],[c,d]]", got %q`, matrix)
 	}

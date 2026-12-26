@@ -65,6 +65,11 @@ type FieldBuilder struct {
 	buildDepth             int
 	topLevelBuildsReturned int
 
+	// refinedHyperbolicExponentials is set when rewriteExpWithHyperbolicArguments wrote an exponential
+	// as a proper power of a finer generator, exp(x/3) = exp(x/6)^2 beside sinh(x/2) (builder_hyperbolic.go,
+	// Ferratica-ouwe9). Without that rewrite the field was not built at all.
+	refinedHyperbolicExponentials bool
+
 	// dependentLogConstants classifies the locally constant symbols c = log(a) − Σ r_i t_i
 	// created by dependentLogWithConstant by the values c can take (Ferratica-0y53q.1).
 	dependentLogConstants map[string]dependentLogConstantClass
@@ -302,8 +307,12 @@ func (fb *FieldBuilder) BuildNormalized(expr ast.Expr) (*RationalFunc, error) {
 
 	// Rewrite commensurable exponentials over their primitive generator BEFORE building. The
 	// dependency rejection happens during construction, so normalizeExpTanTower below -- which runs
-	// after -- cannot reach it. See exp_primitive_generator.go.
-	expr = fb.rewriteExpToPrimitiveGenerator(expr)
+	// after -- cannot reach it. See exp_primitive_generator.go. The exponentials that a hyperbolic
+	// call in a function's argument expands to belong to the same families (builder_hyperbolic.go).
+	expr, err := fb.rewriteExpWithHyperbolicArguments(expr)
+	if err != nil {
+		return nil, err
+	}
 	// Likewise for powers with constant non-rational exponents, which become exp(e*log(B)):
 	// see power_exponent_lattice.go.
 	expr = fb.rewriteSymbolicPowersOverLattice(expr)
@@ -803,6 +812,17 @@ func (fb *FieldBuilder) buildCall(c *ast.CallExpr) (*RationalFunc, error) {
 
 	name := strings.ToLower(c.Callee.Name)
 
+	if !buildsItsOwnHyperbolicArguments[name] {
+		if expanded, changed := fb.callWithExpandedHyperbolicArguments(c); changed {
+			res, err := fb.buildCall(expanded)
+			if err != nil {
+				return nil, err
+			}
+			fb.showGeneratorWithWrittenArgument(res, c, expanded)
+			return res, nil
+		}
+	}
+
 	switch name {
 	case "sqrt":
 		return fb.buildSqrt(c)
@@ -1055,8 +1075,13 @@ func (fb *FieldBuilder) ensureTanExtension(callExpr *ast.CallExpr) (*RationalFun
 		return cached, "", nil
 	}
 
-	// Build the inner argument
-	innerArgRat, innerErr := fb.Build(callExpr.Args[0])
+	// Build the inner argument, with a hyperbolic call of the base variable in it written through
+	// exp (expandBaseVarHyperbolicCalls). Built over the placeholder, whose derivative is read as
+	// 0, tan(cosh(x)) was adjoined as the tangent of a constant, and every trigonometric function
+	// of a hyperbolic call with it: sin, cos, sec, csc and cot are built from this generator
+	// (Ferratica-ouwe9).
+	innerArgExpr, expandedArg := fb.expandBaseVarHyperbolicCalls(callExpr.Args[0])
+	innerArgRat, innerErr := fb.Build(innerArgExpr)
 	if innerErr != nil {
 		return nil, "", fmt.Errorf("tan argument: %w", innerErr)
 	}
@@ -1098,6 +1123,12 @@ func (fb *FieldBuilder) ensureTanExtension(callExpr *ast.CallExpr) (*RationalFun
 	// Normal case - extension was created with extVar
 	// Cache mappings for formatting and deduplication
 	innerArgStr := fb.FormatWithSubstitution(innerArgRat.String())
+	if expandedArg {
+		// Shown with the argument as it was written: tan(cosh(x)), not tan((exp(2*x) + 1)/(2*exp(x))).
+		if written := strings.TrimSpace(formatExpr(callExpr.Args[0])); written != "" {
+			innerArgStr = written
+		}
+	}
 	fb.VarToExpr[extVar] = ExtensionInfo{
 		FuncName: "tan",
 		ArgStr:   innerArgStr,

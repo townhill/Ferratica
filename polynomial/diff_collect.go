@@ -754,7 +754,7 @@ func (c *dcCollector) knownPartial(a *dcAtom, i int) *dcSum {
 	}
 	switch strings.ToLower(a.name) {
 	case "abs", "modulus", "sgn", "sign", "heaviside":
-		// Their rules, u/abs(u), 2*delta(u) and delta(u), are those of a real argument.
+		// Their rules, u/abs(u), 2*dirac(u) and dirac(u), are those of a real argument.
 		if a.args[i].hasUnit() {
 			dcFail("the derivative of %s is only supported for a real argument", a.name)
 		}

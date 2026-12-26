@@ -203,8 +203,8 @@ func TestCasesDerivative(t *testing.T) {
 		{bookCases, "piecewise(2*x+1, x < 0, -1, 0 < x < 3, 4*x-15, 3 < x < 5, -2, x > 5)", []string{"x = 3", "x = 5"}},
 		{"piecewise(-x,x<0,x)", "piecewise(-1, x < 0, 1, x > 0)", []string{"x = 0"}},
 		{"max(x,0)", "piecewise(0, x < 0, 1, x > 0)", []string{"x = 0"}},
-		{"heaviside(x)", "delta(x)", nil},
-		{"sign(x)", "2*delta(x)", nil},
+		{"heaviside(x)", "dirac(x)", nil},
+		{"sign(x)", "2*dirac(x)", nil},
 	} {
 		got, err := DiffPartialString(tc.expr, []string{"x"})
 		if err != nil || got.Text != tc.want || !slices.Equal(got.Excluded, tc.excluded) {

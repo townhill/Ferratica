@@ -36,7 +36,10 @@ With integer limits and no closed form, up to 5000 terms are added one by one.
   ferratica sum "a*r^k" k 0 n
   ferratica sum "9*(1/10)^k" k 1 oo
   ferratica sum "k*factorial(k)" k 1 n
-  ferratica sum "r^k" k 0 oo --output json`
+  ferratica sum "r^k" k 0 oo --output json` + entryByEntryHelp + `
+"convergence" is then that of the first entry that does not converge.
+  ferratica sum "[k,k^2]" k 1 3
+  [6, 14]`
 
 // runSum is the sum command. The text output is the result, then a note when the result needs
 // one: the conditions it holds under, or what a divergent series does.

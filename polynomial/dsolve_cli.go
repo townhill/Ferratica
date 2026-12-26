@@ -6,6 +6,7 @@ import (
 	"math/big"
 	"math/cmplx"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -36,6 +37,9 @@ type DSolveSolution struct {
 	// ValidWhere lists what the solution needs, such as "t != 0" when the equation was divided
 	// by t to solve it.
 	ValidWhere []string
+	// Implicit is an equation in y and the variable that the solutions satisfy, given when it
+	// could not be solved for y; Solutions is then empty.
+	Implicit string
 }
 
 // ODECondition is y^(Order)(Point) = Value.
@@ -166,11 +170,17 @@ func dsolveExplicitString(ode, dependent, variable string, conditions []ODECondi
 			}
 		}
 	}
+	if holdsImpulse(residual, variable) {
+		return dsolveWithImpulses(residual, depName, variable, conditions)
+	}
 	if holdsCases(residual) {
 		return dsolveByCases(residual, depName, variable, conditions)
 	}
 	out, err := dsolveExplicitWhole(ode, dependent, variable, residual, depName, conditions)
 	if err != nil {
+		if withIntegrals, linear, unknownErr := dsolveUnknownFunctions(residual, depName, variable, conditions); linear {
+			return withIntegrals, unknownErr
+		}
 		if _, steps := stepsAsCases(residual, "abs", "sign", "max", "min", "heaviside"); steps {
 			if byCases, casesErr := dsolveByCases(residual, depName, variable, conditions); casesErr == nil {
 				return byCases, nil
@@ -191,7 +201,7 @@ func dsolveExplicitWhole(ode, dependent, variable string, residual ast.Expr, dep
 // dsolveLinearFamily reports a class whose solutions are affine in their constants.
 func dsolveLinearFamily(class string) bool {
 	return class == "constant_coefficient_linear" || class == "first_order_linear" ||
-		class == "euler_cauchy_linear" || class == "reduction_of_order"
+		class == "euler_cauchy_linear" || class == "bessel_linear" || class == "reduction_of_order"
 }
 
 // dsolveExplicitFromFields turns the fields of a solver report into explicit solutions: it reads
@@ -203,17 +213,30 @@ func dsolveExplicitFromFields(residual ast.Expr, depName, variable string, field
 		out.Order = int(order.Num().Int64())
 	}
 	if where, ok := fields["valid_where"]; ok {
-		out.ValidWhere = []string{where}
+		out.ValidWhere = strings.Split(where, " and ")
 	}
 	// The solutions of these families are affine in their constants.
 	linearFamily := dsolveLinearFamily(out.Type)
 
-	general, err := dsolveExplicitBranches(fields, depName, variable)
-	if err != nil {
-		return nil, err
+	general, branchErr := dsolveExplicitBranches(fields, depName, variable)
+	if branchErr != nil && fields["implicit_solution"] == "" {
+		return nil, branchErr
+	}
+	var lost []string // the constant solutions that separating the variables divides away
+	inverted := false // the constant comes from undoing the solution step by step, not from solve
+	if g, h, ok := dsolveSeparatedFactors(fields); ok {
+		lost = dsolveConstantSolutions(h, depName)
+		if dsolveFactorsWereHidden(g, h, depName, variable) {
+			inverted = true
+			for i := range general {
+				general[i] = dsolveRenamedConstant(general[i], variable)
+			}
+		}
+		inverted = inverted || dsolveIsGudermannian(general)
 	}
 
-	var lastErr error
+	lastErr := branchErr
+	var err error
 	seen := map[string]bool{}
 	for _, branch := range general {
 		constants := dsolveConstantsOf(branch)
@@ -224,15 +247,37 @@ func dsolveExplicitFromFields(residual ast.Expr, depName, variable string, field
 				if err = dsolveConditionPointDefined(residual, depName, variable, branch, c); err != nil {
 					break
 				}
+				if p, ok := dsolveParseRat(c.Point); ok && out.Type == "bessel_linear" && p.Sign() <= 0 {
+					err = fmt.Errorf("the solution holds for %s > 0, so a condition at %s = %s cannot be applied", variable, variable, c.Point)
+					break
+				}
+			}
+			fromWronskian, byWronskian := "", false
+			if err == nil && out.Type == "bessel_linear" {
+				fromWronskian, byWronskian = dsolveBesselInitialValues(branch, fields["wronskian"], variable, conditions)
 			}
 			switch {
 			case err != nil:
+			case byWronskian:
+				candidates = []string{fromWronskian}
 			case linearFamily && (len(constants) != 1 || len(conditions) != 1):
 				candidates, err = dsolveApplyLinearConditions(branch, constants, conditions, depName, variable)
 			case len(conditions) != len(constants):
 				err = fmt.Errorf("the general solution has %d arbitrary constant(s) and %d condition(s) were given", len(constants), len(conditions))
 			default:
-				candidates, err = dsolveApplyConditions(branch, constants, conditions, variable)
+				candidates, err = dsolveApplyConditions(branch, constants, conditions, variable, inverted)
+				if err != nil && len(constants) == 1 && conditions[0].Order == 0 && dsolveHasSymbols(conditions[0]) {
+					var text string
+					var needs []string
+					if text, needs, err = dsolveSymbolicCondition(residual, branch, constants[0], conditions[0], depName, variable); err == nil {
+						if !seen[text] {
+							seen[text] = true
+							out.Solutions = append(out.Solutions, text)
+							out.ValidWhere = append(out.ValidWhere, needs...)
+						}
+						continue
+					}
+				}
 			}
 			if err != nil {
 				lastErr = err
@@ -243,7 +288,7 @@ func dsolveExplicitFromFields(residual ast.Expr, depName, variable string, field
 			// The forms are produced in batches, and a later batch is computed only when no form
 			// of an earlier one passed: simplifying a solution of order six takes seconds.
 			batches := []func() []string{func() []string { return dsolveDisplayForms(candidate, variable) }}
-			if out.Type == "euler_cauchy_linear" && len(conditions) == 0 {
+			if (out.Type == "euler_cauchy_linear" && len(conditions) == 0) || out.Type == "bessel_linear" {
 				// The sum as the solver built it, one term per basis function.
 				written := candidate
 				batches = append([]func() []string{func() []string { return []string{written} }}, batches...)
@@ -280,19 +325,35 @@ func dsolveExplicitFromFields(residual ast.Expr, depName, variable string, field
 			}
 		}
 	}
-	if singular, ok := fields["singular_solution"]; ok {
-		if _, rhs, found := strings.Cut(singular, " = "); found {
-			// The same check as for the family, conditions included.
-			if dsolveCheckSolution(residual, depName, variable, rhs, conditions) == nil && !seen[rhs] {
-				if len(conditions) > 0 {
-					out.Solutions = append(out.Solutions, rhs)
-				} else if len(out.Solutions) > 0 {
-					out.Singular = append(out.Singular, rhs)
-				}
-			}
+	if implicit := fields["implicit_solution"]; implicit != "" && len(out.Solutions) == 0 {
+		if out.Implicit, err = dsolveImplicitSolution(residual, depName, variable, implicit, conditions); err != nil && branchErr != nil {
+			lastErr = fmt.Errorf("%v; %w", branchErr, err)
 		}
 	}
-	if len(out.Solutions) == 0 {
+	if _, rhs, found := strings.Cut(fields["singular_solution"], " = "); found {
+		lost = append(lost, rhs)
+	}
+	for _, singular := range lost {
+		// The same check as for the family, conditions included.
+		if dsolveCheckSolution(residual, depName, variable, singular, conditions) != nil || seen[singular] {
+			continue
+		}
+		if len(conditions) > 0 {
+			// 2*arctan(0*exp(-cos(t))) is the constant solution 0, not a second one.
+			out.Solutions = append(slices.DeleteFunc(out.Solutions, func(s string) bool {
+				return dsolveExprIsZero("("+s+")-("+singular+")", variable)
+			}), singular)
+		} else if len(out.Solutions) > 0 || out.Implicit != "" {
+			out.Singular = append(out.Singular, singular)
+		}
+	}
+	if len(out.Solutions) > 0 {
+		out.Implicit = ""
+	}
+	if out.Implicit != "" && countSymbolText(out.Implicit, dsolveConst) > 0 {
+		out.Constants = []string{dsolveConst}
+	}
+	if len(out.Solutions) == 0 && out.Implicit == "" {
 		if lastErr == nil {
 			lastErr = fmt.Errorf("no explicit solution found")
 		}
@@ -335,16 +396,18 @@ func dsolveMentionsDerivative(e ast.Expr, depName, variable string) bool {
 	return false
 }
 
+// dsolveEvaluable reports a solution of the report without parts that were not computed.
+func dsolveEvaluable(s string) bool {
+	return !strings.Contains(s, "int(") && !strings.Contains(s, "y_p") && !strings.Contains(s, "unsupported") &&
+		!strings.Contains(s, dsolveAuxVar) && !strings.Contains(s, dsolveConvVar)
+}
+
 // dsolveExplicitBranches turns the report into expressions for y: the general solution when the
 // solver printed one, otherwise its implicit solution solved for y.
 func dsolveExplicitBranches(fields map[string]string, depName, variable string) ([]string, error) {
-	evaluable := func(s string) bool {
-		return !strings.Contains(s, "int(") && !strings.Contains(s, "y_p") && !strings.Contains(s, "unsupported") &&
-			!strings.Contains(s, dsolveAuxVar) && !strings.Contains(s, dsolveConvVar)
-	}
 	if general, ok := fields["general_solution"]; ok {
 		_, rhs, found := strings.Cut(general, " = ")
-		if !found || !evaluable(rhs) {
+		if !found || !dsolveEvaluable(rhs) {
 			return nil, fmt.Errorf("the %s equation has no closed-form solution here: %s", fields["type"], oneLineText(general))
 		}
 		if _, err := parseStandaloneExpr(rhs); err != nil {
@@ -352,7 +415,7 @@ func dsolveExplicitBranches(fields map[string]string, depName, variable string) 
 		}
 		return []string{rhs}, nil
 	}
-	if implicit, ok := fields["implicit_solution"]; ok && evaluable(implicit) && !strings.Contains(implicit, " with ") {
+	if implicit, ok := fields["implicit_solution"]; ok && dsolveEvaluable(implicit) && !strings.Contains(implicit, " with ") {
 		if branches, ok := dsolveInvertImplicit(implicit, depName); ok {
 			return branches, nil
 		}
@@ -389,7 +452,9 @@ var dsolveFunctionName = regexp.MustCompile(`[A-Za-z_][A-Za-z0-9_]*\(`)
 // simplifier's and the trigonometric simplifier's, the shorter the better. A form that brings in
 // tan, cot, sec or csc where the solver's text has none comes last: the simplifier rewrites
 // cos(t) and sin(t) in tan(t/2), which is equal as a function but has poles the solution does
-// not. The caller prints the first form that passes the check.
+// not. So does the form that stands in for such a one (simplifyAuto): the text of an answer does not
+// depend on whether the simplifier's half angles were written out. The caller prints the first form
+// that passes the check.
 func dsolveDisplayForms(solution, variable string, extra ...string) []string {
 	functions := func(s string) map[string]bool {
 		set := map[string]bool{}
@@ -400,8 +465,12 @@ func dsolveDisplayForms(solution, variable string, extra ...string) []string {
 	}
 	have := functions(solution)
 	halfAngle := map[string]bool{"tan(": true, "cot(": true, "sec(": true, "csc(": true}
+	standIn := ""
 	score := func(s string) int {
 		n := len(s)
+		if s == standIn {
+			n += 1 << 20
+		}
 		// Two signs in a row, as in 32*exp(t)+-32, read badly; a form without them is preferred.
 		compact := strings.ReplaceAll(s, " ", "")
 		for _, glitch := range []string{"+-", "--", "*-"} {
@@ -423,7 +492,11 @@ func dsolveDisplayForms(solution, variable string, extra ...string) []string {
 			forms = append(forms, s)
 		}
 	}
-	add(SimplifyAutoString(solution))
+	simple, replaced, err := simplifyAuto(solution)
+	add(simple, err)
+	if replaced && !containsString(forms[:1], simple) {
+		standIn = simple
+	}
 	add(TrigSimplifyString(solution, variable))
 	for _, form := range extra {
 		add(form, nil)
@@ -573,6 +646,13 @@ func dsolveInvertImplicit(implicit, depName string) ([]string, bool) {
 				return nil, false
 			}
 			name := n.Callee.Name
+			if u, ok := gudermannianArgument(n.Args[0]); ok && name == "log" {
+				mapRights(func(r ast.Expr) ast.Expr {
+					return bin(ast.BinaryMul, num(2), ast.NewCall("arctan", ast.NewCall("tanh", bin(ast.BinaryDiv, r, num(2)))))
+				})
+				lhs = u
+				continue
+			}
 			if name == "sqrt" {
 				// sqrt(u) = r: u = r^2 where r is a value of sqrt; the check decides.
 				mapRights(func(r ast.Expr) ast.Expr { return bin(ast.BinaryPow, r, num(2)) })
@@ -603,8 +683,9 @@ func dsolveIntegerLiteral(e ast.Expr) (int64, bool) {
 }
 
 // dsolveApplyConditions determines the constants of general from the conditions and returns the
-// resulting solutions (several when one constant has several admissible values).
-func dsolveApplyConditions(general string, constants []string, conditions []ODECondition, variable string) ([]string, error) {
+// resulting solutions (several when one constant has several admissible values). With inverted, a single
+// constant is found by undoing the operations around it (dsolveInvertImplicit) when that is possible.
+func dsolveApplyConditions(general string, constants []string, conditions []ODECondition, variable string, inverted bool) ([]string, error) {
 	// e_i(C) = y^(k_i)(x_i) - v_i
 	equations := make([]string, len(conditions))
 	for i, c := range conditions {
@@ -623,7 +704,13 @@ func dsolveApplyConditions(general string, constants []string, conditions []ODEC
 	}
 
 	var values [][]string // one assignment of the constants per entry
-	if len(constants) == 1 {
+	if inverted && len(constants) == 1 {
+		for _, value := range dsolveInvertedConstant(equations[0], constants[0]) {
+			values = append(values, []string{value})
+		}
+	}
+	if len(values) > 0 {
+	} else if len(constants) == 1 {
 		solved, err := SolveEquationString(equations[0]+" = 0", constants[0])
 		if err != nil {
 			return nil, fmt.Errorf("the condition could not be solved for %s: %v", constants[0], err)

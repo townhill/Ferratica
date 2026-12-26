@@ -1,10 +1,13 @@
 package polynomial
 
 import (
+	"ferratica/ast"
 	"errors"
+	"fmt"
 	"math"
 	"math/big"
 	"math/cmplx"
+	"math/rand"
 	"sort"
 	"strings"
 	"testing"
@@ -186,6 +189,141 @@ func TestFactorGaussian(t *testing.T) {
 		t.Fatalf("x^2+1 over Q(i): %+v %v", res, err)
 	}
 	cliSameValue(t, res.Text, "x^2+1")
+}
+
+func TestFactorGaussianUnit(t *testing.T) {
+	cases := []struct{ expr, unit, text string }{
+		{"4*k^2+1", "4", "4*(k + (-1/2)*i)*(k + (1/2)*i)"},
+		{"-x^2-1", "-1", "-(x + i)*(x - i)"},
+		{"2*k-4", "2", "2*(k - 2)"},
+		{"6*x^2+5*x+1", "6", "6*(x + 1/2)*(x + 1/3)"},
+		{"x^2/4+1", "1/4", "1/4*(x + 2*i)*(x - 2*i)"},
+		{"16*k^2+8*k+145", "16", "16*(k + 3*i + 1/4)*(k - 3*i + 1/4)"},
+		{"-2/3*x^2", "-2/3", "-2/3*x^2"},
+		{"x^2+1", "1", "(x + i)*(x - i)"},
+		{"x-x+3", "3", "3"},
+	}
+	for _, tc := range cases {
+		res, err := FactorGaussianString(tc.expr)
+		if err != nil {
+			t.Fatalf("%s: %v", tc.expr, err)
+		}
+		if res.Unit != tc.unit || res.Text != tc.text {
+			t.Errorf("%s: unit %s, %s; want %s, %s", tc.expr, res.Unit, res.Text, tc.unit, tc.text)
+		}
+	}
+}
+
+// TestFactorGaussianProduct expands the unit times the factors, and the printed text, with
+// arithmetic over Q(i) written here, and compares both with the coefficients of the input.
+func TestFactorGaussianProduct(t *testing.T) {
+	type gauss = [2]*big.Rat
+	mul := func(p, q []gauss) []gauss {
+		out := make([]gauss, len(p)+len(q)-1)
+		for i := range out {
+			out[i] = gauss{new(big.Rat), new(big.Rat)}
+		}
+		add := func(to, a, b *big.Rat, sign int64) {
+			term := new(big.Rat).Mul(a, b)
+			to.Add(to, term.Mul(term, big.NewRat(sign, 1)))
+		}
+		for i, a := range p {
+			for j, b := range q {
+				add(out[i+j][0], a[0], b[0], 1)
+				add(out[i+j][0], a[1], b[1], -1)
+				add(out[i+j][1], a[0], b[1], 1)
+				add(out[i+j][1], a[1], b[0], 1)
+			}
+		}
+		return out
+	}
+	var expand func(e ast.Expr) []gauss
+	expand = func(e ast.Expr) []gauss {
+		minus := []gauss{{big.NewRat(-1, 1), new(big.Rat)}}
+		switch n := e.(type) {
+		case *ast.NumberLiteral:
+			return []gauss{{new(big.Rat).Set(n.Value), new(big.Rat)}}
+		case *ast.Symbol:
+			if n.Name == "x" {
+				return []gauss{{new(big.Rat), new(big.Rat)}, {big.NewRat(1, 1), new(big.Rat)}}
+			}
+			return []gauss{{new(big.Rat), big.NewRat(1, 1)}}
+		case *ast.ComplexLiteral:
+			re, _ := n.Real.Rat(nil)
+			im, _ := n.Imag.Rat(nil)
+			return []gauss{{re, im}}
+		case *ast.UnaryExpr:
+			return mul(minus, expand(n.Expr))
+		case *ast.BinaryExpr:
+			left, right := expand(n.Left), expand(n.Right)
+			switch n.Op {
+			case ast.BinaryMul:
+				return mul(left, right)
+			case ast.BinaryDiv:
+				return mul(left, []gauss{{new(big.Rat).Inv(right[0][0]), new(big.Rat)}})
+			case ast.BinaryPow:
+				out := []gauss{{big.NewRat(1, 1), new(big.Rat)}}
+				for k := right[0][0].Num().Int64(); k > 0; k-- {
+					out = mul(out, left)
+				}
+				return out
+			case ast.BinarySub:
+				right = mul(minus, right)
+			}
+			if len(left) < len(right) {
+				left, right = right, left
+			}
+			for i := range right {
+				left[i][0].Add(left[i][0], right[i][0])
+				left[i][1].Add(left[i][1], right[i][1])
+			}
+			return left
+		}
+		t.Fatalf("cannot expand %s", ast.Format(e))
+		return nil
+	}
+	parse := func(text string) []gauss {
+		e, err := parseStandaloneExpr(text)
+		if err != nil {
+			t.Fatalf("%s: %v", text, err)
+		}
+		return expand(e)
+	}
+	check := func(input, output string) {
+		want, got := parse(input), parse(output)
+		same := len(want) == len(got)
+		for i := 0; same && i < len(want); i++ {
+			same = want[i][0].Cmp(got[i][0]) == 0 && want[i][1].Cmp(got[i][1]) == 0
+		}
+		if !same {
+			t.Errorf("%s is not %s", output, input)
+		}
+	}
+	rng := rand.New(rand.NewSource(21))
+	for trial := 0; trial < 120; trial++ {
+		// A rational content of either sign times linear and quadratic pieces, some repeated.
+		input := fmt.Sprintf("(%d/%d)", (1+rng.Intn(12))*(1-2*rng.Intn(2)), 1+rng.Intn(6))
+		for pieces := 1 + rng.Intn(2); pieces > 0; pieces-- {
+			piece := fmt.Sprintf("(%d*x + %d)", 1+rng.Intn(4), rng.Intn(11)-5)
+			if rng.Intn(3) > 0 {
+				piece = fmt.Sprintf("(%d*x^2 + %d*x + %d)", (1+rng.Intn(4))*(1-2*rng.Intn(2)), rng.Intn(9)-4, rng.Intn(11)-5)
+			}
+			input += "*" + piece
+			if rng.Intn(4) == 0 {
+				input += "*" + piece
+			}
+		}
+		res, err := FactorGaussianString(input)
+		if err != nil {
+			t.Fatalf("%s: %v", input, err)
+		}
+		product := "(" + res.Unit + ")"
+		for _, f := range res.Factors {
+			product += fmt.Sprintf("*(%s)^%d", f.Factor, f.Multiplicity)
+		}
+		check(input, product)
+		check(input, res.Text)
+	}
 }
 
 func TestGCDExpr(t *testing.T) {

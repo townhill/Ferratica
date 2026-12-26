@@ -1059,6 +1059,18 @@ func (env *rsBigEnv) evalValueKernel(n *ast.CallExpr) (out rsBigDual, handled, o
 			}
 			return result(bigMod(x, m))
 		}
+		if f := besselValueFunction(name); f != nil {
+			nu, okNu := constant(n.Args[0])
+			z, okZ := constant(n.Args[1])
+			if !okNu || !okZ {
+				return rsBigDual{}, true, false
+			}
+			v, reason := besselValue(name, f, nu, z)
+			if reason != "" && env.liftErr == "" {
+				env.liftErr = reason
+			}
+			return result(v, reason == "")
+		}
 		if name != "gammainc" && !isUpperGammaSpelling(n.Callee.Name) {
 			return rsBigDual{}, false, false
 		}

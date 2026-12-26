@@ -59,6 +59,8 @@ type AnswerEvaluator struct {
 	memo  bigAppellMemo
 	// steps: see EvaluateSteps. settled: the expression is what casesAt has left at the point.
 	steps, settled bool
+	// shared, when not nil, holds the values that this evaluator has in common with others (shareValues).
+	shared *sharedValues
 	// rootsUseVariable: a root polynomial mentions the variable, so the roots are recovered at each point.
 	rootsUseVariable bool
 }
@@ -102,6 +104,14 @@ func NewAnswerEvaluator(answer, variable string) (*AnswerEvaluator, error) {
 		}
 	}
 	return ev, nil
+}
+
+// shareValues makes the evaluator share the values of equal parts with the others that share s. All of them have the same
+// variables. An answer with root sums is left as it is.
+func (ev *AnswerEvaluator) shareValues(s *sharedValues) {
+	if len(ev.blocks) == 0 {
+		ev.expr, ev.shared = s.share(ev.expr), s
+	}
 }
 
 // answerBindingKey identifies the parameter values of a point: every coordinate except the variable.
@@ -220,6 +230,10 @@ func (ev *AnswerEvaluator) evalWith(point map[string]complex128, exact map[strin
 	}
 	env.extended, env.hyp2f1, env.liftCalls, env.cutValues, env.realAxis = true, true, true, true, realAxis
 	env.valueKernels = true
+	if ev.shared != nil && exact == nil && !ev.settled {
+		ev.shared.at(point)
+		env.shared = ev.shared
+	}
 	env.blocks = ev.blocks
 	env.roots = make([][]rsBigComplex, len(roots))
 	for i := range roots {

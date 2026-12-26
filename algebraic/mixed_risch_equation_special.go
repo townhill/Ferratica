@@ -147,6 +147,34 @@ func mrSpecialPower(a *polynomial.RationalFunc, x string, d int) (int, *polynomi
 	}
 	h = h.Simplify()
 	c := a.Div(powRationalFunc(h, d)).Simplify()
-	_, rational := mxRFRat(c)
-	return d, h, c, rational && !c.IsZero()
+	if _, rational := mxRFRat(c); rational {
+		return d, h, c, !c.IsZero()
+	}
+	// The monic squarefree layers account for every prime involving x.
+	// Their unit may still depend on earlier generators. Descend through
+	// that unit, taking the gcd with the exponent found so far.
+	if d == 1 {
+		return 1, polynomial.NewRationalOne(), nil, true
+	}
+	vars := map[string]bool{}
+	polyMVVariablesInto(c.Num, vars)
+	polyMVVariablesInto(c.Den, vars)
+	if len(vars) == 0 || vars[x] {
+		return 0, nil, nil, false
+	}
+	next := ""
+	for v := range vars {
+		if next == "" || v < next {
+			next = v
+		}
+	}
+	e, b, unit, ok := mrSpecialPower(c, next, d)
+	if !ok {
+		return 0, nil, nil, false
+	}
+	if e == 1 {
+		return 1, polynomial.NewRationalOne(), nil, true
+	}
+	root := powRationalFunc(h, d/e).Mul(b).Simplify()
+	return e, root, unit, unit.Mul(powRationalFunc(root, e)).Sub(a).Simplify().IsZero()
 }

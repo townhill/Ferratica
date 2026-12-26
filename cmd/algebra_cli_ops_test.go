@@ -427,7 +427,7 @@ func TestAlgebraCLIDSolveDeclinesAndErrors(t *testing.T) {
 	// Outside the solver's classes.
 	requireUnsupported(t, "dsolve", "y' = sin(x*y)", "y", "x")
 	requireUnsupported(t, "dsolve", "y''''' - y' - y = 0", "y", "x")
-	requireUnsupported(t, "dsolve", "x^2*y'' + x*y' + (x^2 - 1)*y = 0", "y", "x")
+	requireUnsupported(t, "dsolve", "x^2*y'' + x*y' + (x^2 + x - 1)*y = 0", "y", "x")
 	requireUnsupported(t, "dsolve", "y = 2*t", "y", "t")
 	// More conditions than constants, and no solution satisfies both.
 	requireUnsupported(t, "dsolve", "y' = -2*y", "y", "t", "--ic", "y(0) = 1", "--ic", "y'(0) = 5")

@@ -236,6 +236,12 @@ func matchDerivativeWithFieldCoeff(expr ast.Expr, derivStr, variable string) (*R
 	if err != nil || coeff == nil || coeff.IsZero() {
 		return nil, nil, false
 	}
+	// A coefficient over a hyperbolic placeholder has derivative 0 in this field and is not a
+	// constant: with coeff = cosh(x) the chain rule below would integrate
+	// cosh(x)*sin(pi*x^2/2)*FresnelS(x) to (1/2)*cosh(x)*FresnelS(x)^2 (Ferratica-ouwe9).
+	if writtenOverHyperbolicPlaceholder(coeff, builder.Field) {
+		return nil, nil, false
+	}
 	if !builder.Field.IsInConstantField(coeff) && !IsConstantWithDerivation(coeff, builder.Field.DerivOp) {
 		return nil, nil, false
 	}

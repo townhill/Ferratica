@@ -43,7 +43,7 @@ func TestInverseLaplaceWithSymbols(t *testing.T) {
 		{"1/(s*(s^2+s+1))", "", "1 - exp(-t/2)*(cos(sqrt(3)*t/2) + sin(sqrt(3)*t/2)/sqrt(3))", nil},
 		// Multiplicities, impulses and other shapes.
 		{"1/(s+a)^2", "", "t*exp(-a*t)", nil},
-		{"s^2/(s+a)", "", "diff(delta(t), t, 1) - a*delta(t) + a^2*exp(-a*t)", nil},
+		{"s^2/(s+a)", "", "diff(dirac(t), t, 1) - a*dirac(t) + a^2*exp(-a*t)", nil},
 		{"1/(s^2+1)^2", "", "sin(t)/2 - t*cos(t)/2", nil},
 		{"1/(s^2+2)", "", "sin(sqrt(2)*t)/sqrt(2)", nil},
 		{"1/(s+pi)", "", "exp(-pi*t)", nil},

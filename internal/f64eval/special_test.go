@@ -279,7 +279,7 @@ func TestRoundTruncFracMod(t *testing.T) {
 func TestSeveralArgumentErrors(t *testing.T) {
 	for _, expr := range []string{
 		"zeta(x)", "GammaInc(x)", "polylog(x)", "gamma(1/2,x)", "gamma(1,2,x)", "EllipticF(x)", "round(x,2)", "mod(x)",
-		"Hypergeometric1F1(1,x)", "HypergeometricPFQ(1,2,x)", "EllipticPi(1/2,x,1/3)", "GammaInc(BesselJ(0,x),x)",
+		"Hypergeometric1F1(1,x)", "HypergeometricPFQ(1,2,x)", "EllipticPi(1/2,x,1/3)", "GammaInc(HankelH1(0,x),x)",
 	} {
 		var unsupported *UnsupportedError
 		if _, err := CompileString(expr, []string{"x"}); !errors.As(err, &unsupported) {

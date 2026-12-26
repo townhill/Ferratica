@@ -2328,6 +2328,35 @@ func specialFunctionByPartsFallbackOutcome(expr, variable string, failed *Integr
 	return sfbpOutcome(expr, variable, opts, user, answer, ver, "special-function-by-parts", "Special-Function Integration by Parts", reason), true
 }
 
+// specialAnswerInWrittenCalls returns the by-parts answer to an integrand with a named function of a hyperbolic call
+// when outcome is a special-function answer of the core and the other one is certified and shorter: the core works over exp(x) and prints
+// sinh(x)*erf(cosh(x)) in exponentials, by parts gives cosh(x)*erf(cosh(x)) + 1/sqrt(pi)*exp(-(cosh(x)^2))
+// (Ferratica-ouwe9). It runs after the core, so an elementary answer, (erf(cosh(x))+erfc(cosh(x)))*sinh(x), is
+// never replaced.
+func specialAnswerInWrittenCalls(expr, variable string, outcome *IntegrationOutcome, opts *IntegrateOptions, tracers []Tracer) (*IntegrationOutcome, bool) {
+	if opts == nil || !opts.AllowHeuristics || opts.nestedWork || opts.integrationDeadlineExpired() || outcomeHasNoAntiderivative(outcome) ||
+		!containsNamedSpecialFunction(outcome.Formatted) {
+		return nil, false
+	}
+	parsed, ok := sfbpParse(expr)
+	if !ok {
+		return nil, false
+	}
+	hyperbolic := false
+	for _, a := range sfbpAtomsOf(parsed, variable) {
+		visitHyperbolicCalls(a.arg, variable, func(ast.Expr) { hyperbolic = true })
+	}
+	if !hyperbolic {
+		return nil, false
+	}
+	var user Tracer
+	if len(tracers) > 0 {
+		user = tracers[0]
+	}
+	byParts, ok := specialFunctionByPartsFallbackOutcome(expr, variable, nil, opts, user)
+	return byParts, ok && byParts.Certificate.Verified && len(byParts.Formatted) < len(outcome.Formatted)
+}
+
 // sfbpOutcome assembles the outcome of a checked answer of this file and integrate_lambert_w_substitution.go.
 func sfbpOutcome(expr, variable string, opts *IntegrateOptions, user Tracer, answer string, ver *VerificationResult, method, title, reason string) *IntegrationOutcome {
 	var structured *StructuredTracer

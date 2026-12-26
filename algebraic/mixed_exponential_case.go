@@ -33,89 +33,10 @@ func mixedExponentialBase(ext *AlgebraicExtension, D *polynomial.DiffOperator, f
 	return !etaPrime.IsZero() && dt.Sub(theta.Mul(etaPrime)).Simplify().IsZero()
 }
 
-// For the normal-place criterion we only need θ to be an exponential
-// monomial. In K(s), s primitive or exponential, every Dv/v is regular
-// at s = infinity (D preserves polynomial degree). A pole of Dη there
-// excludes every rational multiple of such a derivative, including the
-// logarithmic derivative of a radical (Bronstein Thm 5.1.2). This does
-// not enlarge the Q(x) oracles used at special places or in Part 3.
+// The rational-operand shortcut certifies the subfield Q(x)(θ).
+// For a larger coefficient field the full prefix must be certified.
 func mixedExponentialMonomial(ext *AlgebraicExtension, D *polynomial.DiffOperator, field *polynomial.DifferentialField) bool {
-	if mixedExponentialBase(ext, D, field) {
-		return true
-	}
-	if ext == nil || field == nil || D == nil || field.HasAlgebraicConstants() {
-		return false
-	}
-	base := field.GetExtension(ext.BaseVar)
-	if base == nil || base.Type != polynomial.ExtensionExp || base.Operand == nil {
-		return false
-	}
-	dt := D.VarDeriv[ext.BaseVar]
-	if dt == nil || rationalFuncHasVar(base.Operand, ext.BaseVar) || rationalFuncHasVar(base.Operand, ext.ExtVar) {
-		return false
-	}
-	var s string
-	for _, e := range field.Extensions {
-		if e == nil {
-			return false
-		}
-		if e == base {
-			break
-		}
-		if e.Type != polynomial.ExtensionExp && e.Type != polynomial.ExtensionLog {
-			return false
-		}
-		s = e.Var
-	}
-	if s == "" {
-		return false
-	}
-	vars, closed := splitFibreLowerFieldVars([]*polynomial.RationalFunc{base.Operand}, "", "", D)
-	if !closed {
-		return false
-	}
-	for _, v := range vars {
-		if v == field.BaseVar {
-			continue
-		}
-		lower := field.GetExtension(v)
-		if lower == nil || (lower.Type != polynomial.ExtensionExp && lower.Type != polynomial.ExtensionLog) {
-			return false
-		}
-	}
-	d := D.DerivRationalFunc(base.Operand)
-	if d == nil || !dt.Sub(mxVarRF(ext.BaseVar).Mul(d)).Simplify().IsZero() {
-		return false
-	}
-	deg, _, ok := thetaDegree(d.Simplify(), s)
-	if ok && deg > 0 {
-		return true
-	}
-	// At a finite normal prime, Dv/v has at most a simple pole.
-	// Dη having a pole of higher order excludes every rational
-	// multiple of Dv/v. At a special prime Dv/v is regular, so
-	// even a simple pole of Dη suffices. Remove cancellations first.
-	num, den, ok := thetaFraction(d, s)
-	if !ok || den.Degree() < 1 {
-		return false
-	}
-	gcd, ok := mrGCD(num, den)
-	if !ok {
-		return false
-	}
-	reduced, err := polynomial.PolyDivideExact(den, gcd)
-	if err != nil || reduced == nil || reduced.Degree() < 1 {
-		return false
-	}
-	deriv, err := D.DerivPolyOverField(reduced)
-	if err != nil || deriv == nil {
-		return false
-	}
-	if deriv.IsZero() {
-		return true
-	}
-	repeatedOrSpecial, ok := mrGCD(reduced, deriv)
-	return ok && repeatedOrSpecial.Degree() > 0
+	return mixedExpCoefficientField(ext, D, field) != nil
 }
 
 // mixedExponentialExtension reports that θ is adjoined as exp(η), with η free of θ and y and
@@ -387,7 +308,7 @@ func mixedExponentialIntegrandCriterion(f *AlgebraicFunction, D *polynomial.Diff
 }
 
 // mixedExponentialGeneralCase is the driver of the exponential case (Bronstein 1990, pp.148–155;
-// docs/bronstein_1990_mixed_case.md §5.4) for y^n = a(θ) over k = Q(x):
+// docs/bronstein_1990_mixed_case.md §5.4) for y^n = a(θ) over a certified log/exp tower k:
 //
 //  1. remove the poles over θ = 0 by (S_exp2) (mixed_exponential_special_poles.go), so that the
 //     special factor θ is not a repeated pole for step 2;

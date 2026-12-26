@@ -20,6 +20,21 @@ type parallelRischPipelineResult struct {
 	Builder  *FieldBuilder
 	AntiRF   *RationalFunc
 	LogTerms []parallelLogTerm
+
+	// requestConstants is the request's constant field before the heuristic ran on it; nil when
+	// the answer came from a builder of its own. See discard.
+	requestConstants *fieldConstantsSnapshot
+}
+
+// discard is called when the caller rejects this result and goes on with the request's field: it
+// takes out the algebraic constants the heuristic adjoined to that field for the rejected answer
+// (Ferratica-11w7i). The result must not be formatted afterwards.
+func (r *parallelRischPipelineResult) discard() {
+	if r == nil {
+		return
+	}
+	r.requestConstants.restore()
+	r.requestConstants = nil
 }
 
 // normalizeExpMonomialDenForHyperbolic rescales r by a nonzero constant factor so that
@@ -187,15 +202,28 @@ func tryParallelRischPipeline(parsed ast.Expr, variable string, builder *FieldBu
 
 	// 1) Try the tower-based heuristic (Phases 1–4). Skip pure-rational towers: the
 	// dedicated rational pipeline tends to produce nicer/canonical output.
-	if len(builder.Field.Extensions) > 0 {
+	//
+	// A field that exists only because the exponentials of hyperbolic calls were joined over a finer
+	// generator (refinedHyperbolicExponentials, Ferratica-ouwe9) is searched once every other
+	// route has declined (hyperbolic_tower_search_route.go). Before, the build failed and this search
+	// never ran; on cos(coth(x/3))*(-csch(x/3)^2/3) + (1 + tan(sinh(x/2) + x)^2)*(cosh(x/2)/2 + 1),
+	// over exp(x/6), phase 4 spent 70 s on what the summands' requests answer in 0.3 s.
+	if len(builder.Field.Extensions) > 0 && !builder.refinedHyperbolicExponentials {
+		// The heuristic adjoins the roots it splits denominators with to builder.Field, which is the
+		// request's field. An attempt that returns nothing takes them out again; one that returns
+		// an answer keeps them, because the answer names them, until the caller rejects it
+		// (discard). Ferratica-11w7i, field_constants_snapshot.go.
+		constants := snapshotFieldConstants(builder.Field)
 		if antiRF, logTerms, ok := tryParallelRischHeuristic(rf, builder.Field, deadline); ok && antiRF != nil {
 			return &parallelRischPipelineResult{
-				Method:   parallelRischPipelineHeuristic,
-				Builder:  builder,
-				AntiRF:   antiRF,
-				LogTerms: logTerms,
+				Method:           parallelRischPipelineHeuristic,
+				Builder:          builder,
+				AntiRF:           antiRF,
+				LogTerms:         logTerms,
+				requestConstants: constants,
 			}, true
 		}
+		constants.restore()
 	}
 
 	// 2) Optional Step C pass: build candidates from the AST, map them into a field tower,
@@ -225,6 +253,47 @@ func tryParallelRischPipeline(parsed ast.Expr, variable string, builder *FieldBu
 	}
 
 	return nil, false
+}
+
+// tryParallelRischOverHyperbolicRewrite is the tower search of tryParallelRischPipeline for an integrand
+// with a function of a hyperbolic call in it, such as
+// (1 - tanh(x)^2)*exp(x/2)*cos(tanh(x)) + exp(x/2)*sin(tanh(x))/2. The search declines an integrand
+// written over a hyperbolic placeholder. Here the exponentials are in the field already
+// (rewriteExpWithHyperbolicArguments), so the calls that stand outside the function are written through
+// them, and the search runs as it does for the exponential spelling (Ferratica-ouwe9). builder
+// is not changed by the rewrite, which returns a field of its own. An integrand with no call outside
+// the function, cos(coth(x/3))*csch(x/3)^2 written through exp(x/6), is searched on builder's field,
+// where the search may adjoin constants as it does in tryParallelRischPipeline.
+func tryParallelRischOverHyperbolicRewrite(parsed ast.Expr, variable string, builder *FieldBuilder, rf *RationalFunc, deadline time.Time, elementaryObstructed bool) (*parallelRischPipelineResult, bool) {
+	if elementaryObstructed || builder == nil || builder.Field == nil || rf == nil ||
+		!exprHasFunctionOfHyperbolicCall(parsed, variable) || integrationDeadlinePassed(deadline) ||
+		tangentCertificateProvesNonElementary(parsed, variable, builder) ||
+		fieldHasExtensionType(builder.Field, ExtensionAlgebraic) || fieldHasNestedCircularTrigTower(builder.Field) {
+		return nil, false
+	}
+	rewritten, field := rf, builder.Field
+	if fieldHasHyperbolicPlaceholder(rf) {
+		var ok bool
+		rewritten, field, ok = rewriteHyperbolicForStepC(rf, builder.Field)
+		if !ok || rewritten == nil || field == nil || len(field.Extensions) != len(builder.Field.Extensions) {
+			return nil, false
+		}
+	}
+	over := *builder
+	over.Field = field
+	constants := snapshotFieldConstants(field)
+	antiRF, logTerms, ok := tryParallelRischHeuristic(rewritten.Simplify(), field, deadline)
+	if !ok || antiRF == nil {
+		constants.restore()
+		return nil, false
+	}
+	return &parallelRischPipelineResult{
+		Method:           parallelRischPipelineHeuristic,
+		Builder:          &over,
+		AntiRF:           antiRF,
+		LogTerms:         logTerms,
+		requestConstants: constants,
+	}, true
 }
 
 // parametricPolynomialRadicalTower reports whether any expr contains a fractional power of a
@@ -312,4 +381,12 @@ func fieldHasInverseTrigAlgebraicTower(field *DifferentialField) bool {
 		}
 	}
 	return hasInverseTrig && hasNonConstantAlg
+}
+
+// fieldHasHyperbolicPlaceholder reports whether r is written over a hyperbolic placeholder, a call such as
+// cosh(x) standing in the field as a symbol of its own.
+func fieldHasHyperbolicPlaceholder(r *RationalFunc) bool {
+	hyp := make(map[HyperbolicFunction]string)
+	collectHyperbolicVarsFromRF(r, hyp)
+	return len(hyp) > 0
 }

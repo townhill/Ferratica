@@ -257,6 +257,15 @@ func BigInt(n *big.Int) Real { return Real{mid: new(big.Float).SetInt(n)} }
 // Float is the float64 exactly.
 func Float(f float64) Real { return Real{mid: new(big.Float).SetFloat64(f)} }
 
+// Between is a ball that holds the numbers from lo to hi, which are finite.
+func Between(lo, hi float64) Real {
+	if lo == hi {
+		return Float(lo)
+	}
+	mid := lo/2 + hi/2
+	return Real{mid: new(big.Float).SetFloat64(mid), rad: magFloat(math.Max(hi-mid, mid-lo))}
+}
+
 // Rat is the rational number q, exactly where the working precision holds it.
 func (c Ctx) Rat(q *big.Rat) Real {
 	if q.IsInt() {

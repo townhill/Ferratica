@@ -135,6 +135,17 @@ func tryParallelRischFromASTCandidatesInBuilder(builder *FieldBuilder, expr ast.
 			builder.Field = newField
 			seedExpDisplaySubstitutions(builder, newField)
 		}
+		// A candidate still written over a hyperbolic placeholder (the rewrite refused, or the
+		// placeholder is under a radical it does not reach) has no derivative in this field: D
+		// reads cosh(x) as a constant, and exp(x)*sqrt(cosh(x)) was answered with itself
+		// (Ferratica-ouwe9). Every column kept then has its true derivative, so the
+		// identity f = sum c_i*D(phi_i) the solve finds is one between functions, whatever f is
+		// written over. It stays true if a later candidate makes the rewrite replace the field:
+		// the rewrite changes only generators defined over a placeholder, and the test follows
+		// the definitions of phi's generators.
+		if writtenOverHyperbolicPlaceholder(phi, field) {
+			continue
+		}
 
 		key := phi.String()
 		if seenPhi[key] {
