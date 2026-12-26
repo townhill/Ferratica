@@ -195,9 +195,7 @@ func TestSumDeclined(t *testing.T) {
 		// Convergent, but the value has no closed form here.
 		{"1/k^3", "k", "1", "oo", "converges, but no closed form"},
 		{"1/(k^2+1)", "k", "0", "oo", "converges, but no closed form"},
-		{"(-1)^k/k", "k", "1", "oo", "converges, but no closed form"},
-		{"1/factorial(k)", "k", "0", "oo", "converges, but no closed form"},
-		{"x^k/factorial(k)", "k", "0", "oo", "convergence is not established"},
+		{"x^k/k^2", "k", "1", "oo", "convergence depends on the parameters"},
 		// Singular summands.
 		{"1/k^2", "k", "0", "oo", "singular at k = 0"},
 		{"1/((k-3)*(k-2))", "k", "1", "10", "no value at k = 2"},

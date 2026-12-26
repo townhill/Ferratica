@@ -101,6 +101,15 @@ func limitStringInternalWithOptions(expr, variable, pointExpr string, tracer Tra
 				if result, partsErr := limitOfRealParts(expr, variable, pointExpr, dir, opts); partsErr == nil {
 					return result, nil
 				}
+				if kind, _, pointErr := parseLimitPoint(pointExpr, variable); pointErr == nil && kind != limitPointFinite {
+					result, growthErr := limitByGrowth(expr, variable, kind == limitPointNegInf)
+					if growthErr == nil {
+						return result, nil
+					}
+					if errors.Is(growthErr, errLimitCondition) {
+						err = growthErr
+					}
+				}
 			}
 			return "", err
 		}

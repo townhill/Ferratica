@@ -183,8 +183,8 @@ Commands:
   quadratic_normal_form(a, b, c[, z]) - Conjugate a quadratic az^2+bz+c to w^2+lambda
   quadratic_conjugacy(a, b, c[, z]) - Alias for quadratic_normal_form
   escape_radius(c) - Escape-radius certificate for z^2+c
-  orbit(expr, z0, n[, z]) - Forward orbit through n iterates
-  iterate(expr, z0, n[, z]) - nth iterate value f^n(z0)
+  orbit(expr, z0, n[, z[, digits]]) - Forward orbit through n iterates
+  iterate(expr, z0, n[, z[, digits]]) - nth iterate value f^n(z0)
   fixed_points(expr[, z]) - Fixed points of a supported quadratic map
   periodic_points(expr[, z], p) - Exact period-1/2 points of a supported quadratic map
   cycle_multiplier(expr, z0, p[, z]) - Multiplier of a marked orbit/cycle
@@ -201,6 +201,7 @@ Commands:
   zeta_trivial_zeros() - Negative even zeros of zeta
   zeta_even_value(n) - Exact Bernoulli/pi formula for positive even zeta values
   legendre_p(n[, x]) - Exact Legendre polynomial P_n(x)
+  hermite_h(n[, x]) - Exact Hermite polynomial H_n(x)
   associated_legendre(n, m[, x]) - Exact associated Legendre P_n^m(x)
   laguerre_l(n[, x]) - Exact Laguerre polynomial L_n(x)
   besselj_series(nu, x, N) - Truncated power series for BesselJ(nu, x)
@@ -229,7 +230,7 @@ Commands:
   ifourier(expr[, w[, t[, method]]]) - Alias for inverse_fourier
   inverse_fourier(expr[, w[, t[, method]]]) - Supported inverse full-line Fourier transform
   hilbert(expr[, t[, x]]) - Hilbert transform of a rational function
-  fourier_series(expr, t, N) - 2*pi-periodic Fourier coefficients and partial sum
+  fourier_series(expr, t, N[, L]) - Fourier coefficients and partial sum on [-pi, pi], or on [-L, L]
   fourier_conv(f, g, t[, tau]) - Full-line convolution plus transform product
   pde_solve_fourier(kind, a, data, x, t[, extra]) - Whole-line heat/wave formulas
   abel_integral(expr, t[, alpha[, tau]]) - Abel/fractional Volterra integral operator
@@ -269,6 +270,7 @@ Commands:
   is_polygonal(k, n)    - k-gonal membership test
   primes_upto(n)        - Enumerate primes <= n
   primes_in_range(a, b) - Enumerate primes in [a,b]
+  nth_prime(n) - The n-th prime
   sieve(n)              - Alias for primes_upto(n)
   legendre_symbol(a, p) - Legendre symbol (a/p) for an odd prime p
   jacobi_symbol(a, n)   - Jacobi symbol (a/n) for a positive odd n
@@ -6882,6 +6884,16 @@ func dispatchStandalone(name string, args []string, outputSyntax polynomial.Outp
 		}
 		return handledAssignmentRepl("primes_in_range("+args[0]+", "+args[1]+")", res, outputSyntax)
 
+	case "nth_prime":
+		if len(args) != 1 {
+			return "", true, fmt.Errorf("usage: nth_prime(n)")
+		}
+		res, err := polynomial.NthPrimeString(args[0])
+		if err != nil {
+			return "", true, err
+		}
+		return handledAssignmentRepl("nth_prime("+args[0]+")", res, outputSyntax)
+
 	case "prime_pi":
 		if len(args) != 1 {
 			return "", true, fmt.Errorf("usage: prime_pi(n)")
@@ -11262,46 +11274,46 @@ func dispatchStandalone(name string, args []string, outputSyntax polynomial.Outp
 		return handledAssignmentRepl("escape_radius("+strings.Join(args, ", ")+")", res, outputSyntax)
 
 	case "orbit":
-		if len(args) != 3 && len(args) != 4 {
-			return "", true, fmt.Errorf("usage: orbit(expr, z0, n[, z])")
+		if len(args) < 3 || len(args) > 5 {
+			return "", true, fmt.Errorf("usage: orbit(expr, z0, n[, z[, digits]])")
 		}
 		varName := "z"
-		if len(args) == 4 {
+		if len(args) >= 4 {
 			parsedVar, err := parseStandaloneVariableRepl(args[3], "orbit")
 			if err != nil {
 				return "", true, err
 			}
 			varName = parsedVar
 		}
-		res, err := polynomial.OrbitString(args[0], args[1], args[2], varName)
+		res, err := polynomial.OrbitString(args[0], args[1], args[2], varName, args[min(4, len(args)):]...)
 		if err != nil {
 			return "", true, err
 		}
 		callArgs := []string{args[0], args[1], args[2]}
-		if len(args) == 4 {
-			callArgs = append(callArgs, varName)
+		if len(args) >= 4 {
+			callArgs = append(append(callArgs, varName), args[4:]...)
 		}
 		return handledAssignmentRepl("orbit("+strings.Join(callArgs, ", ")+")", res, outputSyntax)
 
 	case "iterate":
-		if len(args) != 3 && len(args) != 4 {
-			return "", true, fmt.Errorf("usage: iterate(expr, z0, n[, z])")
+		if len(args) < 3 || len(args) > 5 {
+			return "", true, fmt.Errorf("usage: iterate(expr, z0, n[, z[, digits]])")
 		}
 		varName := "z"
-		if len(args) == 4 {
+		if len(args) >= 4 {
 			parsedVar, err := parseStandaloneVariableRepl(args[3], "iterate")
 			if err != nil {
 				return "", true, err
 			}
 			varName = parsedVar
 		}
-		res, err := polynomial.IterateString(args[0], args[1], args[2], varName)
+		res, err := polynomial.IterateString(args[0], args[1], args[2], varName, args[min(4, len(args)):]...)
 		if err != nil {
 			return "", true, err
 		}
 		callArgs := []string{args[0], args[1], args[2]}
-		if len(args) == 4 {
-			callArgs = append(callArgs, varName)
+		if len(args) >= 4 {
+			callArgs = append(append(callArgs, varName), args[4:]...)
 		}
 		return handledAssignmentRepl("iterate("+strings.Join(callArgs, ", ")+")", res, outputSyntax)
 
@@ -12073,6 +12085,24 @@ func dispatchStandalone(name string, args []string, outputSyntax polynomial.Outp
 			return "", true, err
 		}
 		return handledAssignmentRepl("residue_sum_alt("+strings.Join([]string{args[0], varName}, ", ")+")", res, outputSyntax)
+
+	case "hermite_h":
+		if len(args) != 1 && len(args) != 2 {
+			return "", true, fmt.Errorf("usage: hermite_h(n[, x])")
+		}
+		varName := "x"
+		if len(args) == 2 {
+			var err error
+			varName, err = parseStandaloneVariableRepl(args[1], "hermite_h")
+			if err != nil {
+				return "", true, err
+			}
+		}
+		res, err := polynomial.HermiteHString(args[0], varName)
+		if err != nil {
+			return "", true, err
+		}
+		return handledAssignmentRepl("hermite_h("+strings.Join(args, ", ")+")", res, outputSyntax)
 
 	case "legendre_p":
 		if len(args) != 1 && len(args) != 2 {
@@ -13498,18 +13528,18 @@ func dispatchStandalone(name string, args []string, outputSyntax polynomial.Outp
 		return handledAssignmentRepl(name+"("+strings.Join(renderArgs, ", ")+")", res, outputSyntax)
 
 	case "fourier_series":
-		if len(args) != 3 {
-			return "", true, fmt.Errorf("usage: fourier_series(expr, t, N)")
+		if len(args) != 3 && len(args) != 4 {
+			return "", true, fmt.Errorf("usage: fourier_series(expr, t, N[, L])")
 		}
 		timeVar, err := parseStandaloneVariableRepl(args[1], "fourier_series")
 		if err != nil {
 			return "", true, err
 		}
-		res, err := polynomial.FourierSeriesString(args[0], timeVar, args[2])
+		res, err := polynomial.FourierSeriesString(args[0], timeVar, args[2], args[3:]...)
 		if err != nil {
 			return "", true, err
 		}
-		return handledAssignmentRepl("fourier_series("+strings.Join([]string{args[0], timeVar, args[2]}, ", ")+")", res, outputSyntax)
+		return handledAssignmentRepl("fourier_series("+strings.Join(append([]string{args[0], timeVar}, args[2:]...), ", ")+")", res, outputSyntax)
 
 	case "fourier_conv":
 		if len(args) < 3 || len(args) > 4 {
@@ -14376,6 +14406,7 @@ var replStandaloneCommands = map[string]bool{
 	"continued_fraction_sqrt":                 true,
 	"pell":                                    true,
 	"prime_pi":                                true,
+	"nth_prime":                               true,
 	"mobius_mu":                               true,
 	"moebius_mu":                              true,
 	"liouville_lambda":                        true,
@@ -14665,6 +14696,7 @@ var replStandaloneCommands = map[string]bool{
 	"zero_order":                                     true,
 	"vanishing_order":                                true,
 	"legendre_p":                                     true,
+	"hermite_h":                                      true,
 	"associated_legendre":                            true,
 	"harmonic_dimension":                             true,
 	"harmonic_polynomial_data":                       true,
@@ -15312,6 +15344,7 @@ var replCommandTopics = map[string]string{
 	"continued_fraction_sqrt":       "number",
 	"pell":                          "number",
 	"prime_pi":                      "number",
+	"nth_prime":                     "number",
 	"mobius_mu":                     "number",
 	"moebius_mu":                    "number",
 	"liouville_lambda":              "number",
@@ -15330,7 +15363,7 @@ var replCommandTopics = map[string]string{
 	"finite_field_selberg_data":     "number",
 	"probability_complement":        "probability", "probability_union": "probability", "probability_rules_data": "probability", "conditional_probability": "probability", "joint_probability": "probability", "bayes_probability": "probability", "bayes_data": "probability", "independent_events": "probability", "total_probability": "probability", "total_probability_data": "probability", "joint_discrete_data": "probability", "joint_marginal_x": "probability", "joint_marginal_y": "probability", "conditional_y_given_x": "probability", "conditional_x_given_y": "probability", "conditional_expectation_y_given_x": "probability", "conditional_expectation_x_given_y": "probability", "joint_independent": "probability", "joint_expectation_data": "probability", "total_expectation": "probability", "total_expectation_data": "probability", "bivariate_continuous_formulas": "probability", "markov_chain_data": "probability", "markov_path_probability": "probability", "markov_n_step_matrix": "probability", "markov_n_step_probability": "probability", "markov_absolute_distribution": "probability", "markov_stationary_distribution": "probability", "markov_classify": "probability", "markov_limiting_distribution": "probability", "gambler_ruin_probability": "probability", "gambler_win_probability": "probability", "gambler_duration": "probability", "casino_ruin_probability": "probability", "casino_duration": "probability", "simple_random_walk_data": "probability", "simple_random_walk_pmf": "probability", "simple_random_walk_return_probability": "probability", "simple_random_walk_return_probability_n": "probability", "simple_random_walk_first_return_probability": "probability", "reflecting_walk_limiting_distribution": "probability", "branching_offspring_data": "probability", "branching_random_sum_pgf": "probability", "branching_generation_pgf": "probability", "branching_generation_distribution": "probability", "branching_generation_moments": "probability", "branching_extinction": "probability", "branching_eventual_extinction": "probability", "discrete_uniform_data": "probability", "bernoulli_data": "probability", "binomial_data": "probability", "geometric_g1_data": "probability", "geometric_g0_data": "probability", "negative_binomial_g1_data": "probability", "negative_binomial_g0_data": "probability", "poisson_data": "probability", "poisson_rare_event_data": "probability", "discrete_uniform_pmf": "probability", "bernoulli_pmf": "probability", "binomial_pmf": "probability", "geometric_g1_pmf": "probability", "geometric_g0_pmf": "probability", "negative_binomial_g1_pmf": "probability", "negative_binomial_g0_pmf": "probability", "poisson_pmf": "probability", "pgf_from_pmf": "probability", "pgf_coeff": "probability", "pgf_mean_variance": "probability", "pgf_sum_independent": "probability", "pgf_scale": "probability", "pgf_identify": "probability", "simple_epidemic_rate": "probability", "simple_epidemic_waiting_moments": "probability", "simple_epidemic_duration": "probability", "simple_epidemic_deterministic": "probability", "simple_epidemic_state_pmf": "probability", "general_epidemic_parameter": "probability", "general_epidemic_deterministic": "probability", "general_epidemic_transition": "probability", "general_epidemic_path_probability": "probability", "general_epidemic_survivor_distribution": "probability", "general_epidemic_outbreak_approx": "probability", "continuous_uniform_data": "probability", "continuous_uniform_quantile": "probability", "exponential_data": "probability", "exponential_quantile": "probability", "gamma_integer_data": "probability", "normal_data": "probability", "standard_normal_data": "probability", "brownian_data": "probability", "brownian_path": "probability", "brownian_interval_probability": "probability", "brownian_markov_interval_probability": "probability", "brownian_bridge_data": "probability", "brownian_bridge_interval_probability": "probability", "brownian_hitting_data": "probability", "brownian_hitting_cdf": "probability", "brownian_hitting_survival": "probability", "brownian_hitting_pdf": "probability", "brownian_maximum_data": "probability", "brownian_maximum_cdf": "probability", "drifted_brownian_data": "probability", "drifted_brownian_path": "probability", "drifted_brownian_interval_probability": "probability", "drifted_brownian_markov_interval_probability": "probability", "drifted_brownian_bridge_interval_probability": "probability", "geometric_brownian_data": "probability", "geometric_brownian_path": "probability", "geometric_brownian_interval_probability": "probability", "geometric_brownian_markov_interval_probability": "probability", "geometric_brownian_bridge_interval_probability": "probability", "geometric_brownian_hitting_cdf": "probability", "geometric_brownian_hitting_survival": "probability", "chi_square_data": "probability", "clt_data": "probability", "exponential_memoryless_data": "probability", "exponential_minimum_data": "probability", "probability_integral_transform": "probability", "normal_simulation_transform": "probability", "exponential_table_transform": "probability", "discrete_inverse_cdf": "probability", "binomial_inverse_cdf": "probability", "survival_from_pdf": "probability", "life_expectancy_from_survival": "probability", "mortality_from_survival": "probability", "survival_from_mortality": "probability", "life_table_expectation": "probability", "life_table_interval_mortality": "probability", "stationary_age_density": "probability", "stable_age_density": "probability", "population_pyramid_bins": "probability", "spatial_dispersion_statistic": "probability", "spatial_dispersion_test": "probability", "hopkins_statistic": "probability", "hopkins_test": "probability", "spatial_poisson_count_data": "probability", "spatial_poisson_count_pmf": "probability", "spatial_poisson_count_cdf": "probability", "spatial_poisson_count_at_least": "probability", "spatial_rectangle_points": "probability", "rayleigh_nearest_data": "probability", "rayleigh_nearest_cdf": "probability", "rayleigh_nearest_survival": "probability", "rayleigh_nearest_between": "probability", "nearest_neighbor_1d_data": "probability", "nearest_neighbor_3d_data": "probability", "event_size_moments": "probability", "compound_poisson_data": "probability", "compound_poisson_from_table": "probability", "compound_poisson_index": "probability", "point_process_dispersion": "probability", "compound_poisson_geometric_g1_data": "probability", "compound_poisson_geometric_g0_data": "probability", "compound_poisson_bernoulli_data": "probability", "compound_poisson_poisson_size_data": "probability", "poisson_process_count_data": "probability", "poisson_process_interval_data": "probability", "poisson_process_count_pmf": "probability", "poisson_process_count_cdf": "probability", "poisson_process_count_at_least": "probability", "poisson_process_interval_pmf": "probability", "poisson_waiting_time_data": "probability", "poisson_waiting_survival": "probability", "poisson_waiting_cdf": "probability", "poisson_nth_arrival_data": "probability", "poisson_simulation_scale": "probability", "poisson_rate_from_mean_interval": "probability", "poisson_mean_interval": "probability", "multivariate_poisson_split": "probability", "multivariate_poisson_superpose": "probability", "multivariate_poisson_type_probabilities": "probability", "multivariate_poisson_type_pmf": "probability", "multivariate_poisson_joint_pmf": "probability", "nhpp_intensity": "probability", "nhpp_interval_intensity": "probability", "nhpp_count_data": "probability", "nhpp_interval_count_data": "probability", "nhpp_count_pmf": "probability", "nhpp_count_cdf": "probability", "nhpp_first_event_data": "probability", "nhpp_next_event_data": "probability", "nhpp_simulation_recurrence": "probability",
 	"linkage_gametes": "probability", "linkage_backcross_expected": "probability", "linkage_recombinant_fraction": "probability", "linkage_backcross_compare": "probability",
-	"assume": "calculus", "assumptions": "calculus", "clear_assumptions": "calculus", "int": "calculus", "diff": "calculus", "partial": "calculus", "gradient": "calculus", "divergence": "calculus", "curl": "calculus", "hessian": "calculus", "jacobian": "calculus", "laplacian": "calculus", "conservative_field": "calculus", "is_conservative_field": "calculus", "iterated_integral": "calculus", "double_integral": "calculus", "triple_integral": "calculus", "volume_integral": "calculus", "line_integral_scalar": "calculus", "line_integral_vector": "calculus", "apart": "calculus", "defint": "calculus", "verify": "calculus", "series": "calculus", "series_coeff": "calculus", "inverse_series": "calculus", "local_inverse": "calculus", "legendre_p": "calculus", "associated_legendre": "calculus", "harmonic_dimension": "calculus", "harmonic_polynomial_data": "calculus", "is_harmonic_polynomial": "calculus", "spherical_harmonic": "calculus", "spherical_harmonic_data": "calculus", "spherical_orthogonality": "calculus", "spherical_orthogonal_action": "calculus", "spherical_addition_theorem": "calculus", "funk_hecke_formula": "calculus", "spherical_poisson_kernel": "calculus", "spherical_dirichlet_formula": "calculus", "spherical_fourier_transform": "calculus", "spherical_gaussian_fourier_eigen": "calculus", "su2_representation_data": "calculus", "dirichlet_beta_integral": "calculus", "selberg_integral": "calculus", "selberg_recurrence_data": "calculus", "selberg_anderson_data": "calculus", "aomoto_integral": "calculus", "aomoto_extension": "calculus", "laguerre_selberg_integral": "calculus", "mehta_dyson_integral": "calculus", "selberg_simplex_integral": "calculus", "stieltjes_jacobi_equilibrium": "calculus", "jacobi_discriminant": "calculus", "laguerre_discriminant": "calculus", "hermite_discriminant": "calculus", "laguerre_l": "calculus", "besselj_series": "calculus", "bessely_series": "calculus", "bessel_data": "calculus", "parabolic_cylinder_data": "calculus", "struve_data": "calculus", "lommel_data": "calculus", "anger_weber_data": "calculus", "bessel_asymptotic": "calculus", "bessel_zero_data": "calculus", "spherical_bessel_data": "calculus", "kelvin_data": "calculus", "hankel_transform_data": "calculus", "special_function_registry": "calculus", "special_function_data": "calculus", "special_function_identity": "calculus", "special_function_aliases": "calculus", "special_function_strategy": "calculus", "special_function_strategies": "calculus", "elliptic_integral_data": "calculus", "carlson_integral_data": "calculus", "theta_function_data": "calculus", "jacobi_elliptic_data": "calculus", "jacobi_elliptic_identity": "calculus", "weierstrass_data": "calculus", "weierstrass_invariants": "calculus", "modular_function_data": "calculus", "elliptic_curve_weierstrass_link": "calculus", "frobenius_solve": "calculus", "ode_series": "calculus", "greens_function": "calculus", "sturm_liouville_solve": "calculus", "orthogonal_expand": "calculus", "fourier_legendre": "calculus", "fourier_bessel": "calculus", "limit": "calculus", "abel_sum": "calculus", "abel_mean": "calculus", "cesaro_mean": "calculus", "fractional_integral": "calculus", "lagrange_inversion": "calculus", "infinite_product_data": "calculus", "euler_maclaurin": "calculus", "stirling": "calculus", "asymptotic": "calculus", "steepest_descent": "calculus", "stationary_phase": "calculus", "besselj_stationary_phase": "calculus", "stationary_phase_bessel": "calculus", "laplace": "calculus", "ilaplace": "calculus", "inverse_laplace": "calculus", "laplace_solve_ode": "calculus", "transfer_function": "calculus", "laplace_periodic": "calculus", "laplace_transform_derivative": "calculus", "laplace_transform_integral": "calculus", "fourier": "calculus", "hilbert": "calculus", "ifourier": "calculus", "inverse_fourier": "calculus", "fourier_series": "calculus", "fourier_conv": "calculus", "pde_solve_fourier": "calculus", "abel_integral": "calculus", "inverse_abel": "calculus", "volterra_convolution": "calculus", "volterra_solve": "calculus", "abel_solve": "calculus", "wiener_hopf": "calculus", "series_radius": "calculus", "series_radius_coeffs": "calculus", "kummer_route_corpus": "calculus", "kummer_corpus": "calculus", "cauchy_principal_value": "complex", "cauchy_jump": "complex", "cauchy_singular_solve": "complex", "poincare_bertrand": "complex", "cauchy_linear_solve": "complex", "double_layer_jump": "complex", "double_layer_dirichlet": "complex",
+	"hermite_h": "calculus", "assume": "calculus", "assumptions": "calculus", "clear_assumptions": "calculus", "int": "calculus", "diff": "calculus", "partial": "calculus", "gradient": "calculus", "divergence": "calculus", "curl": "calculus", "hessian": "calculus", "jacobian": "calculus", "laplacian": "calculus", "conservative_field": "calculus", "is_conservative_field": "calculus", "iterated_integral": "calculus", "double_integral": "calculus", "triple_integral": "calculus", "volume_integral": "calculus", "line_integral_scalar": "calculus", "line_integral_vector": "calculus", "apart": "calculus", "defint": "calculus", "verify": "calculus", "series": "calculus", "series_coeff": "calculus", "inverse_series": "calculus", "local_inverse": "calculus", "legendre_p": "calculus", "associated_legendre": "calculus", "harmonic_dimension": "calculus", "harmonic_polynomial_data": "calculus", "is_harmonic_polynomial": "calculus", "spherical_harmonic": "calculus", "spherical_harmonic_data": "calculus", "spherical_orthogonality": "calculus", "spherical_orthogonal_action": "calculus", "spherical_addition_theorem": "calculus", "funk_hecke_formula": "calculus", "spherical_poisson_kernel": "calculus", "spherical_dirichlet_formula": "calculus", "spherical_fourier_transform": "calculus", "spherical_gaussian_fourier_eigen": "calculus", "su2_representation_data": "calculus", "dirichlet_beta_integral": "calculus", "selberg_integral": "calculus", "selberg_recurrence_data": "calculus", "selberg_anderson_data": "calculus", "aomoto_integral": "calculus", "aomoto_extension": "calculus", "laguerre_selberg_integral": "calculus", "mehta_dyson_integral": "calculus", "selberg_simplex_integral": "calculus", "stieltjes_jacobi_equilibrium": "calculus", "jacobi_discriminant": "calculus", "laguerre_discriminant": "calculus", "hermite_discriminant": "calculus", "laguerre_l": "calculus", "besselj_series": "calculus", "bessely_series": "calculus", "bessel_data": "calculus", "parabolic_cylinder_data": "calculus", "struve_data": "calculus", "lommel_data": "calculus", "anger_weber_data": "calculus", "bessel_asymptotic": "calculus", "bessel_zero_data": "calculus", "spherical_bessel_data": "calculus", "kelvin_data": "calculus", "hankel_transform_data": "calculus", "special_function_registry": "calculus", "special_function_data": "calculus", "special_function_identity": "calculus", "special_function_aliases": "calculus", "special_function_strategy": "calculus", "special_function_strategies": "calculus", "elliptic_integral_data": "calculus", "carlson_integral_data": "calculus", "theta_function_data": "calculus", "jacobi_elliptic_data": "calculus", "jacobi_elliptic_identity": "calculus", "weierstrass_data": "calculus", "weierstrass_invariants": "calculus", "modular_function_data": "calculus", "elliptic_curve_weierstrass_link": "calculus", "frobenius_solve": "calculus", "ode_series": "calculus", "greens_function": "calculus", "sturm_liouville_solve": "calculus", "orthogonal_expand": "calculus", "fourier_legendre": "calculus", "fourier_bessel": "calculus", "limit": "calculus", "abel_sum": "calculus", "abel_mean": "calculus", "cesaro_mean": "calculus", "fractional_integral": "calculus", "lagrange_inversion": "calculus", "infinite_product_data": "calculus", "euler_maclaurin": "calculus", "stirling": "calculus", "asymptotic": "calculus", "steepest_descent": "calculus", "stationary_phase": "calculus", "besselj_stationary_phase": "calculus", "stationary_phase_bessel": "calculus", "laplace": "calculus", "ilaplace": "calculus", "inverse_laplace": "calculus", "laplace_solve_ode": "calculus", "transfer_function": "calculus", "laplace_periodic": "calculus", "laplace_transform_derivative": "calculus", "laplace_transform_integral": "calculus", "fourier": "calculus", "hilbert": "calculus", "ifourier": "calculus", "inverse_fourier": "calculus", "fourier_series": "calculus", "fourier_conv": "calculus", "pde_solve_fourier": "calculus", "abel_integral": "calculus", "inverse_abel": "calculus", "volterra_convolution": "calculus", "volterra_solve": "calculus", "abel_solve": "calculus", "wiener_hopf": "calculus", "series_radius": "calculus", "series_radius_coeffs": "calculus", "kummer_route_corpus": "calculus", "kummer_corpus": "calculus", "cauchy_principal_value": "complex", "cauchy_jump": "complex", "cauchy_singular_solve": "complex", "poincare_bertrand": "complex", "cauchy_linear_solve": "complex", "double_layer_jump": "complex", "double_layer_dirichlet": "complex",
 	"poisson_kernel_disk": "complex", "poisson_integral": "complex", "dirichlet_disk_solve": "complex", "dirichlet_conformal_disk": "complex", "greens_function_disk": "complex", "dirichlet_semidisk_example": "complex",
 	"matrix_det": "algebra", "matrix_trace": "algebra", "matrix_transpose": "algebra", "matrix_inverse": "algebra", "matrix_rref": "algebra", "matrix_rank": "algebra", "matrix_nullspace": "algebra", "matrix_rowspace": "algebra", "matrix_colspace": "algebra", "matrix_charpoly": "algebra", "matrix_diagonalization": "algebra", "matrix_diagonalize": "algebra", "matrix_jordan_diagnostics": "algebra", "smith_normal_form": "algebra", "smith_form": "algebra", "integer_smith_normal_form": "algebra", "abelian_group_decomposition": "algebra", "fg_abelian_group": "algebra", "chain_complex_homology": "algebra", "cubical_homology": "algebra", "cubical_boundary": "algebra", "abelian_tensor": "algebra", "abelian_tor": "algebra", "abelian_ext": "algebra", "abelian_hom": "algebra", "abelian_derived_data": "algebra", "simplicial_homology": "algebra", "simplicial_boundary": "algebra", "relative_homology": "algebra", "relative_chain_homology": "algebra", "relative_simplicial_homology": "algebra", "simplicial_relative_homology": "algebra", "mayer_vietoris_simplicial": "algebra", "simplicial_mayer_vietoris": "algebra", "mayer_vietoris_homology": "algebra", "chain_map_validate": "algebra", "induced_homology_map": "algebra", "chain_homotopy_validate": "algebra", "lie_algebra_cohomology": "algebra", "chevalley_eilenberg_cohomology": "algebra", "lie_algebra_structure": "algebra", "lie_algebra_data": "algebra", "lie_algebra_validate": "algebra", "lie_algebra_bracket": "algebra", "lie_bracket_table": "algebra", "lie_center": "algebra", "lie_commutator_ideal": "algebra", "lie_derived_series": "algebra", "lie_lower_central_series": "algebra", "lie_adjoint_matrices": "algebra", "lie_killing_form": "algebra", "lie_group_membership": "algebra", "lie_standard_representation": "algebra", "lie_compact_group_data": "algebra", "young_diagram": "algebra", "algebraic_integral_classification": "calculus", "hook_length_dimension": "algebra", "symmetric_group_character_table": "algebra", "symmetric_group_branching": "algebra", "symmetric_group_character": "algebra", "symmetric_group_character_inner_product": "algebra", "schur_functor_dimension": "algebra", "lie_maximal_torus": "algebra", "lie_weyl_group_order": "algebra", "lie_weyl_integral_formula": "algebra", "lie_fundamental_group": "algebra", "lie_analytic_integrality": "algebra", "lie_character_orthogonality": "algebra", "lie_exterior_power": "algebra", "lie_symmetric_power": "algebra", "lie_dual_representation": "algebra", "lie_spin_representation": "algebra", "lie_small_rank_isomorphism": "algebra", "lie_tensor_product": "algebra", "lie_algebra_membership": "algebra", "lie_tangent_algebra": "algebra", "lie_matrix_adjoint": "algebra", "lie_matrix_bracket": "algebra", "lie_matrix_exp_metadata": "algebra", "lie_one_parameter_subgroup": "algebra", "lie_homomorphism_check": "algebra", "bch_expansion": "algebra", "lie_low_dimensional_classification": "algebra", "group_cohomology": "algebra", "finite_group_cohomology": "algebra", "spectral_sequence_page": "algebra", "spectral_sequence_advance": "algebra", "hochschild_homology": "algebra", "cyclic_operator_data": "algebra", "cyclic_homology": "algebra",
 	"gcd": "polynomial", "xgcd": "polynomial", "poly_div": "polynomial", "poly_gcd": "polynomial", "poly_xgcd": "polynomial", "poly_coprime": "polynomial", "lcm": "polynomial", "sqf": "polynomial", "factor": "polynomial", "cyclotomic": "polynomial", "groebner": "polynomial", "solve": "polynomial", "expand": "polynomial", "collect": "polynomial", "queue_notation": "probability", "mm1_queue": "probability", "mmn_queue": "probability", "mminf_queue": "probability", "markov_queue_equilibrium": "probability", "mg1_pollaczek": "probability", "normal": "polynomial", "rationalize": "polynomial", "substitute": "polynomial", "subs": "polynomial", "decompose": "polynomial", "resultant": "polynomial", "disc": "polynomial", "galois_group": "polynomial", "is_solvable_by_radicals": "polynomial", "polynomial_automorphism_group": "polynomial", "cfeas": "polynomial", "rfeas": "polynomial", "feasibility": "polynomial", "nullstellensatz": "polynomial",
@@ -15693,8 +15726,8 @@ var replCommandHelpEntries = map[string]replCommandHelp{
 	"quadratic_normal_form":                       {Name: "quadratic_normal_form", Usage: "quadratic_normal_form(a,b,c[,z])", Description: "Conjugate az^2+bz+c to the centered family w^2+lambda.", Example: "quadratic_normal_form(1,0,c,z)", Topic: "complex"},
 	"quadratic_conjugacy":                         {Name: "quadratic_conjugacy", Usage: "quadratic_conjugacy(a,b,c[,z])", Description: "Alias for quadratic_normal_form with the same conjugacy data.", Example: "quadratic_conjugacy(2,4,1,z)", Topic: "complex"},
 	"escape_radius":                               {Name: "escape_radius", Usage: "escape_radius(c)", Description: "Return a certified escape radius for the quadratic family z^2+c.", Example: "escape_radius(c)", Topic: "complex"},
-	"orbit":                                       {Name: "orbit", Usage: "orbit(expr,z0,n[,z])", Description: "Forward orbit [z0, f(z0), ..., f^n(z0)] for a supported self-map.", Example: "orbit(z^2-1,0,4,z)", Topic: "complex"},
-	"iterate":                                     {Name: "iterate", Usage: "iterate(expr,z0,n[,z])", Description: "Return the nth iterate value f^n(z0) for a supported self-map.", Example: "iterate(z^2-1,0,3,z)", Topic: "complex"},
+	"orbit":                                       {Name: "orbit", Usage: "orbit(expr,z0,n[,z[,digits]])", Description: "Forward orbit [z0, f(z0), ..., f^n(z0)] for a supported self-map.", Example: "orbit(z^2-1,0,4,z)", Topic: "complex"},
+	"iterate":                                     {Name: "iterate", Usage: "iterate(expr,z0,n[,z[,digits]])", Description: "Return the nth iterate value f^n(z0) for a supported self-map.", Example: "iterate(z^2-1,0,3,z)", Topic: "complex"},
 	"fixed_points":                                {Name: "fixed_points", Usage: "fixed_points(expr[,z])", Description: "Solve f(z)=z for a supported quadratic polynomial.", Example: "fixed_points(z^2-1,z)", Topic: "complex"},
 	"periodic_points":                             {Name: "periodic_points", Usage: "periodic_points(expr[,z],p)", Description: "Return exact period-1 or period-2 points for a supported quadratic family.", Example: "periodic_points(z^2-1,z,2)", Topic: "complex"},
 	"cycle_multiplier":                            {Name: "cycle_multiplier", Usage: "cycle_multiplier(expr,z0,p[,z])", Description: "Multiplier product over the marked orbit segment of length p.", Example: "cycle_multiplier(z^2-1,0,2,z)", Topic: "complex"},

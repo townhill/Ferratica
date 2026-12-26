@@ -590,7 +590,7 @@ func (f *exFunctions) spaces(A [][]exElem) ([]exSpace, error) {
 			unknown := f.c.freshName("eigenvalueUnknown")
 			polynomial := exPolynomialText(texts, unknown)
 			shown := strings.ReplaceAll(polynomial, unknown, "x")
-			roots, err := SolveEquationString(polynomial, unknown)
+			roots, err := solveEquationRoots(polynomial, unknown)
 			if err != nil {
 				return nil, fmt.Errorf("the eigenvalues that are roots of %s have no exact expression here (%v)", shown, err)
 			}

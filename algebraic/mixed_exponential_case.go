@@ -244,7 +244,8 @@ func mixedConstantInField(c *polynomial.RationalFunc, ext *AlgebraicExtension, D
 // algebraic curve over k(θ), θ = exp(η). Two direct routes come first: the special-fibre
 // construction, which supplies a verified logarithm, and the resultant criterion at the normal
 // places (Prop 2.9), which can prove that no elementary integral exists. Both concern f itself.
-// Then the general driver (mixedExponentialGeneralCase) runs.
+// Then the general driver (mixedExponentialGeneralCase) runs. Over a k with algebraic generators only
+// verified answers are possible (mixedExponentialAlgebraicBaseCase).
 //
 // On a curve that is not a radical the criterion is not applied to f here: the residues are read
 // once, from the reduced remainder, by the step that also builds the log part from them
@@ -255,9 +256,29 @@ func mixedExponentialCaseOutcome(f *AlgebraicFunction, basis *IntegralBasis, D *
 		return nil, false
 	}
 	monomial := mixedExponentialMonomial(f.Extension, D, field)
-	if !monomial && (!mixedExponentFreeOfLogarithms(f.Extension, D, field) ||
-		!mixedExponentialExtension(f.Extension, D, field) ||
-		!mixedConstantsAreIndeterminates(f.Extension, D, field, polyOverFieldCoefficients(f.Rep)...)) {
+	if res, ok := mixedExponentialFibreLogs(f, basis, D, field, monomial, tracer); ok {
+		return res, true
+	}
+	if !monomial {
+		return mixedExponentialAlgebraicBaseCase(f, basis, D, field, tracer)
+	}
+	if !isRadicalMinimalPoly(f.Extension) {
+		return mixedExponentialGeneralCurve(f, basis, D, field, tracer)
+	}
+	if res, ok := mixedExponentialIntegrandCriterion(f, D, field, tracer); ok {
+		return res, true
+	}
+	return mixedExponentialGeneralCase(f, basis, D, field, tracer)
+}
+
+// mixedExponentialFibreLogs runs the two logarithm constructions on f, and nothing else: it returns
+// an answer verified exactly against f or declines, and it never proves non-elementarity. θ need not
+// be a certified monomial over a log/exp tower: an exponent free of logarithms over any field of
+// constants is in scope, and so is a certified prefix with algebraic generators, whose exponent may
+// contain logarithms (mixedAlgebraicPrefix).
+func mixedExponentialFibreLogs(f *AlgebraicFunction, basis *IntegralBasis, D *polynomial.DiffOperator,
+	field *polynomial.DifferentialField, monomial bool, tracer polynomial.Tracer) (*IntegrationResult, bool) {
+	if !monomial && !mixedExponentialFibreScope(f, D, field) {
 		return nil, false
 	}
 	if res, ok := mixedZeroFibreLog(f, basis, D, field); ok {
@@ -267,19 +288,25 @@ func mixedExponentialCaseOutcome(f *AlgebraicFunction, basis *IntegralBasis, D *
 		}
 		return res, true
 	}
-	if res, ok := mixedNormalFibreLog(f, basis, D, field); ok {
-		return res, true
+	return mixedNormalFibreLog(f, basis, D, field)
+}
+
+func mixedExponentialFibreScope(f *AlgebraicFunction, D *polynomial.DiffOperator, field *polynomial.DifferentialField) bool {
+	if mixedExponentFreeOfLogarithms(f.Extension, D, field) {
+		return mixedExponentialExtension(f.Extension, D, field) &&
+			mixedConstantsAreIndeterminates(f.Extension, D, field, polyOverFieldCoefficients(f.Rep)...)
 	}
-	if !monomial {
-		return nil, false
+	lower, known, ok := mixedAlgebraicPrefix(f.Extension, D, field)
+	if !ok {
+		return false
 	}
-	if !isRadicalMinimalPoly(f.Extension) {
-		return mixedExponentialGeneralCurve(f, basis, D, field, tracer)
+	known[f.Extension.BaseVar] = true
+	for _, c := range append(polyOverFieldCoefficients(f.Rep), polyOverFieldCoefficients(f.Extension.MinimalPoly)...) {
+		if !mixedPrefixDefined(c, known, lower) {
+			return false
+		}
 	}
-	if res, ok := mixedExponentialIntegrandCriterion(f, D, field, tracer); ok {
-		return res, true
-	}
-	return mixedExponentialGeneralCase(f, basis, D, field, tracer)
+	return true
 }
 
 // mixedExponentialIntegrandCriterion applies the resultant criterion of Prop 2.9 (Bronstein 1990,
@@ -396,6 +423,60 @@ func mixedExponentialNonElementary(g, h *AlgebraicFunction, basis *IntegralBasis
 	return res, true
 }
 
+// mixedFibreUnit uses the fact that for monic P, Res(P,p) is the determinant of multiplication by p.
+// Iterating norms tests invertibility even for reducible presentations.
+// Denominators of each P are checked before adjoining its generator.
+func mixedFibreUnit(p *polynomial.PolyMV, lower []*polynomial.Extension) bool {
+	for i := len(lower) - 1; i >= 0; i-- {
+		e := lower[i]
+		q, err := polyMVToPolyOverField(p, e.Var)
+		if err != nil || q == nil || q.IsZero() {
+			return false
+		}
+		if q.Degree() == 0 {
+			continue
+		}
+		norm, why := mixedResultantStep(e.MinimalPoly, q)
+		if why != "" || norm == nil || norm.IsZero() {
+			return false
+		}
+		p = norm.Num
+	}
+	return p != nil && !p.IsZero()
+}
+
+// mixedAlgebraicFibreDefined checks the domain of the special-fibre construction over a prefix with
+// algebraic generators (mixedAlgebraicPrefix). When every generator below θ is algebraic, a
+// nonconstant η has a pole on each component, so exp(η) is transcendental there (its logarithmic
+// derivative dη has a pole of order > 1), and no independence of the algebraic generators is
+// assumed. With logarithms or exponentials below θ the prefix certificate supplies it. Either way θ
+// may be treated as an indeterminate in the norm checks.
+func mixedAlgebraicFibreDefined(ext *AlgebraicExtension, D *polynomial.DiffOperator,
+	field *polynomial.DifferentialField, g, g0 *polynomial.RationalFunc, coeff []*polynomial.RationalFunc) bool {
+	lower, known, ok := mixedAlgebraicPrefix(ext, D, field)
+	if !ok {
+		return false
+	}
+	invertible := func(a *polynomial.RationalFunc) bool {
+		return mixedPrefixDefined(a, known, lower) && mixedFibreUnit(a.Num, lower)
+	}
+	if !invertible(D.DerivRationalFunc(field.GetExtension(ext.BaseVar).Operand)) {
+		return false
+	}
+	known[ext.BaseVar] = true
+	for _, a := range coeff {
+		if !mixedPrefixDefined(a, known, lower) {
+			return false
+		}
+	}
+	// y^n = g and the product of the sheet factors is g-g0.
+	// The weights divide by Dg - g Dg0/g0 (or its multiple by b).
+	if !invertible(g) || !invertible(g0) || !invertible(g.Sub(g0)) {
+		return false
+	}
+	return invertible(D.DerivRationalFunc(g).Sub(g.Mul(D.DerivRationalFunc(g0)).Div(g0)))
+}
+
 // mixedZeroFibreLog constructs a generator from a split special fibre. On y² = g
 // with g(0) = b² ≠ 0, y−b and y+b separate the two unramified places over θ = 0. Their ratio W
 // gives a principal multiple of the difference of the two sheets when g−b² is a monomial in θ. This is a
@@ -420,11 +501,6 @@ func mixedZeroFibreLog(f *AlgebraicFunction, basis *IntegralBasis, D *polynomial
 	if !closed {
 		return nil, false
 	}
-	for _, v := range vars {
-		if mixedResultantLowerVarKnown(v, D, field) != "" {
-			return nil, false
-		}
-	}
 	if field.HasAlgebraicConstants() && !mixedExponentFreeOfLogarithms(ext, D, field) {
 		return nil, false
 	}
@@ -433,6 +509,17 @@ func mixedZeroFibreLog(f *AlgebraicFunction, basis *IntegralBasis, D *polynomial
 		return nil, false
 	}
 	g0 := coeffsFromPoly(gPoly, 1)[0]
+	for _, v := range vars {
+		if mixedResultantLowerVarKnown(v, D, field) != "" {
+			// A constructive identity can also be checked over an algebraic
+			// coefficient field. Keep the resultant obstruction's hypotheses
+			// unchanged: this certificate is only for the logarithms below.
+			if !mixedAlgebraicFibreDefined(ext, D, field, g, g0, coeff) {
+				return nil, false
+			}
+			break
+		}
+	}
 	if F.Degree() > 2 {
 		if res, ok := mixedConjugateFibreLog(f, basis, D, field, g, g0, coeff, nil); ok {
 			return res, true
@@ -471,6 +558,9 @@ func mixedZeroFibreLog(f *AlgebraicFunction, basis *IntegralBasis, D *polynomial
 		return nil, false
 	}
 	c := a.Mul(g).Mul(g.Sub(g0)).Div(num).Simplify()
+	if c, ok = mixedReduceLower(c, ext, D, field); !ok {
+		return nil, false
+	}
 	c, ok = mixedConstantInField(c, ext, D, field)
 	if !ok || c.IsZero() || !squarefreeInMainVar(gPoly) {
 		return nil, false
@@ -696,20 +786,30 @@ func mixedFibreTerms(ext *AlgebraicExtension, D *polynomial.DiffOperator, field 
 		}
 		e := gcdInt(n, k)
 		m, h := n/e, (n-k)/e
-		q := powRationalFunc(d, m).Div(powRationalFunc(g0, h)).Simplify()
-		q, ok := mixedConstantInField(q, ext, D, field)
+		q, ok := mixedReduceLower(powRationalFunc(d, m).Div(powRationalFunc(g0, h)).Simplify(), ext, D, field)
+		if !ok {
+			return nil, false
+		}
+		q, ok = mixedConstantInField(q, ext, D, field)
 		if !ok || q.IsZero() {
 			return nil, false
 		}
 		if n == 2 {
-			terms = append(terms, mixedQuadraticTrace(ext, field, q, mxVarRF(ext.ExtVar), g0.Div(d).Neg()))
+			b, ok := mixedReduceLower(g0.Div(d).Neg(), ext, D, field)
+			if !ok {
+				return nil, false
+			}
+			terms = append(terms, mixedQuadraticTrace(ext, field, q, mxVarRF(ext.ExtVar), b))
 			continue
 		}
 		j := 1
 		for (1+h*j)%m != 0 {
 			j++
 		}
-		B := powRationalFunc(g0, (1+h*j)/m).Div(powRationalFunc(d, j)).Simplify()
+		B, ok := mixedReduceLower(powRationalFunc(g0, (1+h*j)/m).Div(powRationalFunc(d, j)).Simplify(), ext, D, field)
+		if !ok {
+			return nil, false
+		}
 		z := "z"
 		for z == field.BaseVar || z == ext.ExtVar || field.GetExtension(z) != nil || rationalFuncHasVar(g, z) || rationalFuncHasVar(B, z) {
 			z += "z"

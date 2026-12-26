@@ -281,6 +281,9 @@ func (cv *mrCurve) rationalSystem(A, B []mxPoly) ([]mrSystemSolution, bool) {
 		}
 		dens[i] = den
 		start[i+1] = start[i] + deg + 1
+		if cv.maxUnknowns > 0 && start[i+1] > cv.maxUnknowns {
+			return nil, false
+		}
 		for j := 0; j <= deg; j++ {
 			basis := hzToRF(hzShiftUp(hzInt(1), j), den, cv.x)
 			for l := range rows {

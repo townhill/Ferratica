@@ -1,6 +1,7 @@
 package polynomial
 
 import (
+	"errors"
 	"fmt"
 	"math/big"
 	"sort"
@@ -225,13 +226,14 @@ func hyperbolicAsExponentials(e ast.Expr) (ast.Expr, bool) {
 // every point the assumptions allow, and the certificate compares with the rewritten input
 // (assumption_rewrite.go).
 func SimplifyAutoString(expr string) (string, error) {
-	text, _, err := simplifyAuto(expr)
+	text, _, err := simplifyAuto(expr, nil)
 	return text, err
 }
 
 // simplifyAuto is SimplifyAutoString; replaced reports that the simplifier answered in half angles
 // that expr does not have, and that a form without them was given instead (simplify_half_angle.go).
-func simplifyAuto(expr string) (text string, replaced bool, err error) {
+// found, which may be nil, is called with each certified form that is the shortest so far.
+func simplifyAuto(expr string, found func(string)) (text string, replaced bool, err error) {
 	parsed, err := parseStandaloneExpr(expr)
 	if err != nil {
 		return "", false, err
@@ -258,7 +260,7 @@ func simplifyAuto(expr string) (text string, replaced bool, err error) {
 		}
 		return complexLiteralPublicNotation(best), false, nil
 	}
-	best, replaced, err := simplifyCertifiedForm(expr, parsed)
+	best, replaced, err := simplifyCertifiedForm(expr, parsed, found)
 	if err != nil {
 		return "", false, err
 	}
@@ -268,12 +270,12 @@ func simplifyAuto(expr string) (text string, replaced bool, err error) {
 // simplifyCertifiedText is the shortest certified simplification of parsed, with no assumption in
 // force, or parsed as it was read. expr is the text of parsed.
 func simplifyCertifiedText(expr string, parsed ast.Expr) (string, error) {
-	text, _, err := simplifyCertifiedForm(expr, parsed)
+	text, _, err := simplifyCertifiedForm(expr, parsed, nil)
 	return text, err
 }
 
-// simplifyCertifiedForm is simplifyCertifiedText; replaced is that of simplifyAuto.
-func simplifyCertifiedForm(expr string, parsed ast.Expr) (text string, replaced bool, err error) {
+// simplifyCertifiedForm is simplifyCertifiedText; replaced and report are those of simplifyAuto.
+func simplifyCertifiedForm(expr string, parsed ast.Expr, report func(string)) (text string, replaced bool, err error) {
 	all, inside, err := ExprSymbolsString(expr)
 	if err != nil {
 		return "", false, err
@@ -313,21 +315,47 @@ func simplifyCertifiedForm(expr string, parsed ast.Expr) (text string, replaced 
 	if alt, altErr := SimplifyString(expr, parameterOnly); altErr == nil {
 		candidates = append(candidates, alt)
 	}
-	best := ast.Format(parsed)
+	input := ast.Format(parsed)
+	best := input
 	found := false
+	longHalf := "" // the shortest candidate in half angles that is longer than the input
 	for _, c := range candidates {
 		if found && len(c) >= len(best) {
 			continue
 		}
 		candidate, err := parseStandaloneExpr(c)
-		if err != nil || !simplifyCertified(parsed, candidate) {
+		if err != nil {
+			continue
+		}
+		// Such a candidate is not the answer, and its certificate can take minutes: it expands
+		// sin(x+t)-sin(x)*cos(t)+sin(3*x) in half angles into fractions of ten thousand terms. The
+		// forms without half angles that are tried in its place are certified one by one.
+		if len(c) > len(input) && introducesHalfAngles(parsed, candidate) {
+			if longHalf == "" || len(c) < len(longHalf) {
+				longHalf = c
+			}
+			continue
+		}
+		if !simplifyCertified(parsed, candidate) {
 			continue
 		}
 		best, found = c, true
+		if report != nil && !introducesHalfAngles(parsed, candidate) {
+			report(best)
+		}
 	}
+	if !found && longHalf == "" {
+		return best, false, nil
+	}
+	certified := func(candidate ast.Expr) bool { return simplifyCertified(parsed, candidate) }
 	if found {
-		plain := preferPlainAngles(parsed, best, func(candidate ast.Expr) bool { return simplifyCertified(parsed, candidate) })
+		plain := preferPlainAngles(parsed, best, certified)
 		best, replaced = plain, plain != best
+	}
+	if longHalf != "" && (!found || len(longHalf) < len(best)) {
+		if plain := preferPlainAngles(parsed, longHalf, certified); plain != longHalf && (!found || len(plain) < len(best)) {
+			best, replaced = plain, true
+		}
 	}
 	return best, replaced, nil
 }
@@ -346,4 +374,20 @@ func anyAssumptionInForce() bool {
 	assumptionRegistry.RLock()
 	defer assumptionRegistry.RUnlock()
 	return len(assumptionRegistry.bySymbol)+len(assumptionRegistry.relations) > 0
+}
+
+// declinedError is the answer of a command of the shell that its input can be read and the engine has no
+// result for it. The call command reports it as "unsupported", and any other error of a command as "error".
+type declinedError struct{ why string }
+
+func (e *declinedError) Error() string { return e.why }
+
+func declineCommand(format string, args ...any) error {
+	return &declinedError{fmt.Sprintf(format, args...)}
+}
+
+// IsDeclined reports whether a command of the shell declined its input.
+func IsDeclined(err error) bool {
+	var declined *declinedError
+	return errors.As(err, &declined)
 }

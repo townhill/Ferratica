@@ -38,8 +38,6 @@ type optimizeJSON struct {
 	Global *bool `json:"global,omitempty"`
 	// Bound is that of a numeric search: it is proved that no value is beyond it. Absent when nothing is proved.
 	Bound *float64 `json:"bound,omitempty"`
-	// TimeLimitReached is true when --time-limit ended the numeric search.
-	TimeLimitReached bool `json:"time_limit_reached,omitempty"`
 	// numeric says that the numbers are decimal ones, which have no LaTeX.
 	numeric bool
 }

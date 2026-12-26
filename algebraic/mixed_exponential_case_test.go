@@ -21,6 +21,11 @@ func TestMixedExponentialSpecialFibreElementary(t *testing.T) {
 		"(x-2)/sqrt(3*x^2+exp(x))",
 		"2*(x^2-1)/sqrt(2*x^2+exp(x^2))",
 		"(x*exp(x)-2)/sqrt(x^2+exp(exp(x)))",
+		// D log((y-b)/(y+b)) = (b Dη - 2 Db)/y, y² = b² + exp(η),
+		// with η algebraic over Q(x). Vary both the sheet and the scale.
+		"(x^2/sqrt(x^2+1)-2)/sqrt(x^2+exp(sqrt(x^2+1)))",
+		"3*((x+1)*x/sqrt(x^2+2)-2)/sqrt((x+1)^2+exp(sqrt(x^2+2)))",
+		"(x*(3*x^2+1)/(2*sqrt(x^3+x))-2)/sqrt(x^2+exp(sqrt(x^3+x)))",
 		"(-1/log(x)^2-2)/sqrt(x^2+exp(1/log(x)))",
 		"(x*log(x)+x-2)/sqrt(x^2+exp(x*log(x)))",
 		"2*(x^2-1)/sqrt(x^2+exp(x^2))",
@@ -105,6 +110,60 @@ func TestMixedExponentialResultantChecksNormality(t *testing.T) {
 				t.Fatalf("got %v (%s), want a decline mentioning %q", cert, why, tc.why)
 			}
 		})
+	}
+}
+
+func TestMixedExponentialAlgebraicLowerFibre(t *testing.T) {
+	x, s, theta := sfVar("x"), sfVar("s"), sfVar("theta")
+	one := polynomial.NewRationalOne()
+	x2 := x.Mul(x)
+	g := x2.Add(theta)
+	ext := sfQuadraticExtension(g, "theta", "y")
+	tower := func(r *polynomial.RationalFunc) *polynomial.DifferentialField {
+		field := polynomial.NewDifferentialField("x")
+		if err := field.AddAlgebraicExtension(sfQuadraticExtension(r, "x", "s").MinimalPoly, "s"); err != nil {
+			t.Fatal(err)
+		}
+		if err := field.AddExpExtension(s, "theta"); err != nil {
+			t.Fatal(err)
+		}
+		if err := field.AddAlgebraicExtension(ext.MinimalPoly, ext.ExtVar); err != nil {
+			t.Fatal(err)
+		}
+		return field
+	}
+	field := tower(x2.Add(one))
+	D := field.DerivOp
+	if mixedExponentialMonomial(ext, D, field) {
+		t.Fatal("a construction must not enable the resultant obstruction")
+	}
+	// The same differential in two presentations: 1/s = s/(x²+1).
+	for _, inv := range []*polynomial.RationalFunc{one.Div(s), s.Div(x2.Add(one))} {
+		a := x2.Mul(inv).Sub(sfConst(2, 1)).Div(g)
+		f := sfCoeffTimesY(a, ext)
+		res, ok := mixedZeroFibreLog(f, mirBasis(ext), D, field)
+		if !ok || !res.VerifiedExactly || len(res.LogTerms) != 2 {
+			t.Errorf("missed the certified logarithm with 1/s = %s", inv)
+		}
+		if _, ok := mixedZeroFibreLog(f.Scale(s), mirBasis(ext), D, field); ok {
+			t.Error("accepted a nonconstant logarithmic weight")
+		}
+	}
+	// A polynomial nonzero in the presentation may vanish on one component.
+	split := tower(x2)
+	for _, den := range []*polynomial.RationalFunc{s.Sub(x), s.Add(x), s.Mul(s).Sub(x2)} {
+		if mixedAlgebraicFibreDefined(ext, split.DerivOp, split, g, x2, []*polynomial.RationalFunc{one.Div(den)}) {
+			t.Errorf("accepted division by %s on s²=x²", den)
+		}
+	}
+	// A second relation can turn a nonzero first norm into zero.
+	u := sfVar("u")
+	lower := []*polynomial.Extension{
+		field.GetExtension("s"),
+		{Var: "u", Type: polynomial.ExtensionAlgebraic, MinimalPoly: sfQuadraticExtension(x2.Add(one), "x", "u").MinimalPoly},
+	}
+	if mixedFibreUnit(u.Sub(s).Num, lower) || !mixedFibreUnit(u.Sub(x).Num, lower) {
+		t.Fatal("wrong unit test for u² = s² = x²+1")
 	}
 }
 

@@ -7,33 +7,63 @@ import (
 	"strings"
 )
 
-// FourierSeriesString builds the classical 2*pi-periodic Fourier series data
-// on [-pi, pi], returning coefficient formulas, exact coefficient values when
-// the existing definite-integral layer can certify them, and the truncated
-// partial sum through order N.
-func FourierSeriesString(expr, variable, orderExpr string) (string, error) {
+// FourierSeriesString builds the Fourier series data of a function given on
+// [-L, L] and continued with period 2*L: coefficient formulas, exact coefficient
+// values when the definite-integral layer finds them (expansionIntegrals), and the
+// truncated partial sum through order N. L is halfPeriod, or pi without it. A line
+// "conditions = ..." names what the values need of the symbols.
+func FourierSeriesString(expr, variable, orderExpr string, halfPeriod ...string) (string, error) {
 	variable = normalizeStandaloneVariable(variable, "t")
 	order, err := parseNonNegativeIntExpr(orderExpr, "series order")
 	if err != nil {
 		return "", err
 	}
-	decomp, _ := decomposeFourierSeriesExpr(expr, variable)
-
-	lines := []string{
-		"period = 2*pi",
-		"interval = [-pi, pi]",
-		"series_form = a_0/2 + sum_{k>=1}(a_k*cos(k*" + variable + ") + b_k*sin(k*" + variable + "))",
-		"a_k_formula = (1/pi)*int(f(" + variable + ")*cos(k*" + variable + "), " + variable + ", -pi, pi)",
-		"b_k_formula = (1/pi)*int(f(" + variable + ")*sin(k*" + variable + "), " + variable + ", -pi, pi)",
+	half, err := fourierHalfPeriod(halfPeriod, variable)
+	if err != nil {
+		return "", err
+	}
+	var decomp *fourierSeriesDecomposition
+	harmonic := "k*" + variable
+	if half == "pi" {
+		decomp, _ = decomposeFourierSeriesExpr(expr, variable)
+	} else if harmonic = "k*pi*" + variable; half != "1" {
+		harmonic += "/" + standaloneFactorText(half)
+	}
+	factor := "1/" + standaloneFactorText(half)
+	lower := "-" + standaloneFactorText(half)
+	limits := ", " + variable + ", " + lower + ", " + half + ")"
+	integrals := newExpansionIntegrals(variable, lower, half)
+	// coefficient is the value of an integral, or its formula when it is not found. missing says that a
+	// formula was needed, or that the integrals were not.
+	missing := decomp != nil
+	coefficient := func(integrand, formula string) (string, error) {
+		value, err := integrals.value(integrand, factor)
+		if err == nil && value == "" {
+			missing = true
+			if value = formula; HoldsCasesString(expr) {
+				err = declineCommand("no exact value was found for the coefficient %s", formula)
+			}
+		}
+		return value, err
 	}
 
-	a0Formula := "(1/pi)*defint((" + expr + "), " + variable + ", -pi, pi)"
-	a0Value := a0Formula
+	lines := []string{
+		"period = " + fourierPeriod(half),
+		"interval = [" + lower + ", " + half + "]",
+		"series_form = a_0/2 + sum_{k>=1}(a_k*cos(" + harmonic + ") + b_k*sin(" + harmonic + "))",
+		"a_k_formula = (" + factor + ")*int(f(" + variable + ")*cos(" + harmonic + ")" + limits,
+		"b_k_formula = (" + factor + ")*int(f(" + variable + ")*sin(" + harmonic + ")" + limits,
+	}
+
+	a0Formula := "(" + factor + ")*defint((" + expr + ")" + limits
+	a0Value := ""
 	if decomp != nil {
 		a0Value = ratToFourierText(new(big.Rat).Mul(decomp.constant, big.NewRat(2, 1)))
 		if a0Value == "" {
 			a0Value = "0"
 		}
+	} else if a0Value, err = coefficient(expr, a0Formula); err != nil {
+		return "", err
 	}
 	lines = append(lines,
 		"a_0_formula = "+a0Formula,
@@ -44,28 +74,34 @@ func FourierSeriesString(expr, variable, orderExpr string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	halfMean, _ := SimplifyExactString("(" + a0Value + ")/2")
+	terms := []string{halfMean, ""}
 	for n := 1; n <= order; n++ {
-		cosBasis := fmt.Sprintf("cos(%d*%s)", n, variable)
-		sinBasis := fmt.Sprintf("sin(%d*%s)", n, variable)
+		cosBasis := "cos(" + fourierHarmonic(n, variable, half) + ")"
+		sinBasis := "sin(" + fourierHarmonic(n, variable, half) + ")"
 
-		aFormula := fmt.Sprintf("(1/pi)*defint((%s)*(%s), %s, -pi, pi)", expr, cosBasis, variable)
-		aValue := aFormula
+		aFormula := fmt.Sprintf("(%s)*defint((%s)*(%s)%s", factor, expr, cosBasis, limits)
+		aValue := ""
 		if decomp != nil {
 			if coeff, ok := decomp.cos[n]; ok {
 				aValue = ratToFourierText(coeff)
 			} else {
 				aValue = "0"
 			}
+		} else if aValue, err = coefficient("("+expr+")*"+cosBasis, aFormula); err != nil {
+			return "", err
 		}
 
-		bFormula := fmt.Sprintf("(1/pi)*defint((%s)*(%s), %s, -pi, pi)", expr, sinBasis, variable)
-		bValue := bFormula
+		bFormula := fmt.Sprintf("(%s)*defint((%s)*(%s)%s", factor, expr, sinBasis, limits)
+		bValue := ""
 		if decomp != nil {
 			if coeff, ok := decomp.sin[n]; ok {
 				bValue = ratToFourierText(coeff)
 			} else {
 				bValue = "0"
 			}
+		} else if bValue, err = coefficient("("+expr+")*"+sinBasis, bFormula); err != nil {
+			return "", err
 		}
 
 		lines = append(lines,
@@ -75,6 +111,7 @@ func FourierSeriesString(expr, variable, orderExpr string) (string, error) {
 			fmt.Sprintf("b_%d = %s", n, bValue),
 		)
 
+		terms = append(terms, aValue, cosBasis, bValue, sinBasis)
 		if strings.TrimSpace(aValue) != "0" {
 			coeffAST, err := parseStandaloneExpr(aValue)
 			if err != nil {
@@ -99,7 +136,16 @@ func FourierSeriesString(expr, variable, orderExpr string) (string, error) {
 		}
 	}
 
-	lines = append(lines, fmt.Sprintf("partial_sum_%d = %s", order, formatTimeDomainOutputAST(partialSumAST, variable)))
+	if len(integrals.conditions) > 0 {
+		lines = append(lines, "conditions = "+strings.Join(integrals.conditions, ", "))
+	}
+	partialSum := ""
+	if missing || halfMean == "" {
+		partialSum = formatTimeDomainOutputAST(partialSumAST, variable)
+	} else {
+		partialSum = strings.NewReplacer("(1*", "(").Replace(signedSum(terms))
+	}
+	lines = append(lines, fmt.Sprintf("partial_sum_%d = %s", order, partialSum))
 	return strings.Join(lines, "\n"), nil
 }
 

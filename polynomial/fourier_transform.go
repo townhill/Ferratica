@@ -752,7 +752,7 @@ func inverseFourierCausalPole(expr ast.Expr, freqVar, timeVar string) (string, b
 	if !ok || a == nil || a.Sign() <= 0 {
 		return "", false
 	}
-	return "u(" + timeVar + ")*exp(-(" + a.RatString() + ")*" + timeVar + ")", true
+	return "heaviside(" + timeVar + ")*exp(-(" + a.RatString() + ")*" + timeVar + ")", true
 }
 
 func isImaginaryUnitTimesOne(expr ast.Expr) bool {

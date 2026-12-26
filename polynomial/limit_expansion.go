@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math/big"
 	"strings"
+	"time"
 
 	"ferratica/ast"
 )
@@ -48,6 +49,54 @@ func limitByExpansion(expr, point ast.Expr, variable, dir string, negInfinity bo
 	if !limitIsAlgebraicIn(expr, variable, &roots) || !roots {
 		return "", errLimitUndetermined
 	}
+	return limitExpanded(expr, point, variable, dir, negInfinity, newDfEnv)
+}
+
+// limitGrowthBudget is the time for limitByGrowth.
+const limitGrowthBudget = 5 * time.Second
+
+// limitByGrowth is the limit at +oo, or at -oo, of any function that the expansion reads: products and
+// quotients of powers, logarithms, exponentials and factorials are compared by their size. The limit
+// command asks for it last. With an exponent that is not a number, b^u is exp(u*log(b)), and a factorial
+// or Gamma(u) grows by Stirling's formula (dsEnv.callAtInfinity). The variable is a positive real number,
+// or a negative one for -oo.
+func limitByGrowth(expr, variable string, negInfinity bool) (string, error) {
+	parsed, err := parseStandaloneExpr(expr)
+	if err != nil {
+		return "", errLimitUndetermined
+	}
+	parsed = mapExprAST(parsed, func(n ast.Expr) ast.Expr {
+		call, ok := n.(*ast.CallExpr)
+		if !ok || !containsVariable(n, variable) {
+			return n
+		}
+		factorial := func(u ast.Expr) ast.Expr {
+			return ast.NewCall("gamma", ast.NewAdd(u, ast.NewNumberLiteral(big.NewRat(1, 1))))
+		}
+		switch {
+		case call.Callee.Name == "factorial" && len(call.Args) == 1:
+			return factorial(call.Args[0])
+		case call.Callee.Name == "binomial" && len(call.Args) == 2:
+			top, bottom := call.Args[0], call.Args[1]
+			return ast.NewDiv(factorial(top), ast.NewMul(factorial(bottom), factorial(ast.NewSub(top, bottom))))
+		}
+		return n
+	})
+	return limitExpanded(parsed, nil, variable, "", negInfinity, func() *dfEnv {
+		v := newDfEnv()
+		v.until = time.Now().Add(limitGrowthBudget)
+		v.keepAbs = true
+		x := dfSymbolForm(dfVariableName)
+		if negInfinity {
+			x = v.neg(x)
+		}
+		v.know(x, dfPos)
+		return v
+	})
+}
+
+// limitExpanded is the work of limitByExpansion and limitByGrowth; newEnv gives the facts.
+func limitExpanded(expr, point ast.Expr, variable, dir string, negInfinity bool, newEnv func() *dfEnv) (string, error) {
 	if point != nil && (!isProvablyRealValuedExpr(point) || containsVariable(point, variable)) {
 		return "", errLimitUndetermined
 	}
@@ -77,7 +126,8 @@ func limitByExpansion(expr, point ast.Expr, variable, dir string, negInfinity bo
 
 	expr = substituteSymbolAST(cloneExprAST(expr), variable, &ast.Symbol{Name: dfVariableName})
 	side := func(direction int64) (*dfEnv, dsLimit, error) {
-		v := newDfEnv()
+		v := newEnv()
+		known := len(v.facts.assumed)
 		var out dsLimit
 		_, ok := dfTry(func() {
 			var at *dfForm
@@ -89,7 +139,7 @@ func limitByExpansion(expr, point ast.Expr, variable, dir string, negInfinity bo
 		switch {
 		case !ok:
 			return nil, dsLimit{}, errLimitUndetermined
-		case len(v.facts.assumed) > 0:
+		case len(v.facts.assumed) > known:
 			return nil, dsLimit{}, limitConditionError(v, restore)
 		case out.value == nil && out.sign == 0:
 			return nil, dsLimit{}, errLimitNotReal

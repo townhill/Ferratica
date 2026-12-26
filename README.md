@@ -421,6 +421,7 @@ Declining says nothing about the integral: it may converge or diverge. `--output
 | `ftc_jump_corrected` | `F` may jump inside the interval. Every jump was located and subtracted with one-sided limits, and the value agreed with a numerical quadrature |
 | `ftc_entire` | `F(b) - F(a)` with symbolic parameters, for an integrand and antiderivative that are entire in the variable (polynomials, `exp`, `sin`, `cos`, `sinh`, `cosh`). The formula then holds for every value of the bounds |
 | `ftc_limits` | The integrals the other methods decline. The interval is cut where the integrand or `F` is not continuous, and each piece is the difference of the one-sided limits of `F` at its ends. Numerical checks of the derivative of `F` and of the value can only reject it |
+| `terms` | The sum of the integrals of the terms of the integrand, each by one of these methods, for a sum with functions of unrelated arguments such as `sin(sqrt(x)) - sin(x^2)` |
 | `impulses` | The integrand has impulses, `dirac(x - p)`. Each one between the bounds adds the value of its factor at `p`; one at a bound is declined |
 
 For `ftc_limits` the points where the integrand or `F` may not be continuous are the zeros of the quantities they divide by, of the arguments of `log`, of the radicands, of the cosine for `tan` and `sec`, of the sine for `cot` and `csc`, of `1 - u` and `1 + u` for `arcsin`, `arccos` and `arctanh` of `u`, and of the arguments of `abs`, `sign`, `Ei`, `Ci`, `Chi`, `coth` and `csch`. With a symbol, a condition is stated under which there is no such zero between the bounds.
@@ -767,15 +768,21 @@ unsupported: the points do not determine a and b: they can be changed together w
 
 ```console
 $ ferratica ndsolve "x' = y" "y' = -x - 2/3*(x^2-1)*y" t 0 30 --vars x,y --ic "x(0) = 1" --ic "y(0) = 0" --at 1
-x(1) = 0.5128476554, y(1) = -0.96920431671
+x(1) = 0.512847655, y(1) = -0.96920432
 $ ferratica ndsolve "y'' + y = 0" y t 0 pi/2 --ic "y(0) = 0" --ic "y(pi/2) = 1" --at 1
-y(1) = 0.84147098481, y'(1) = 0.54030230587
+y(1) = 0.841470985, y'(1) = 0.540302306
 $ ferratica ndsolve "y' = y^2" y t 0 2 --ic "y(0) = 1" --at 1/3
 y(0.3333333333333333) = 1.5
-stopped at t = 0.9999999403456252: the solution grows without bound: y
+stopped at t = 0.9999999403456258: the solution grows without bound: y
+$ ferratica ndsolve "y' = -y" y t 3 5 --ic "y(0) = 1"
+y(5) = 0.006737947
+$ ferratica ndsolve "x' = -7*x+7*y" "y' = 28*x-y-x*z" "z' = x*y-3*z" t 0 40 --vars x,y,z --ic "x(0) = 3" --ic "y(0) = 4" --ic "z(0) = 2" --at 25,40
+x(25) = 0.6, y(25) = -5.7, z(25) = 23
+x(40): no digit is certain, y(40): no digit is certain, z(40): no digit is certain
+the solution is certain up to t = 29.3
 ```
 
-`ndsolve` solves initial and boundary value problems for one equation or a system, of any order. The equations, `--vars` and `--ic` are written as for `dsolve`, and the two bounds of the interval follow the variable. With `--output json`, `values` has the solution at `--points` evenly spaced places (401 by default), listed in `t`, and `at` at the places of `--at`. `error_estimate` is an estimate of the largest error of the whole solution, from a second solution with another tolerance; it is not a bound. A stiff problem is solved by an implicit method, and `method` says so. Where the solution stops before the upper bound, `reached` is the last place and `stopped` the reason. Conditions at different places are boundary values: one solution is then found, starting from `--start` if it is given, and a problem for which none is found is declined, which does not prove that there is none. `ferratica ndsolve --help` has the details.
+`ndsolve` solves initial and boundary value problems for one equation or a system, of any order. The equations, `--vars` and `--ic` are written as for `dsolve`, and the two bounds of the interval follow the variable. The conditions may be outside the interval. With `--output json`, `values` has the solution at `--points` evenly spaced places (401 by default), listed in `t`, and `at` at the places of `--at`. `error_estimate` is an estimate of the largest error of the whole solution, from a second solution with another tolerance; it is not a bound. `errors`, beside the `values` in `at`, has the largest between the conditions and that place. Text output prints the digits that the error leaves. When a value has none, the problem is solved again with the tolerance `1e-12`, unless `--tolerance` is given; a value that still has none is not printed. `certain_to` is then the last place up to which the solution is known. A stiff problem is solved by an implicit method, and `method` says so. Where the solution stops before the upper bound, `reached` is the last place and `stopped` the reason. Conditions at different places are boundary values: one solution is then found, starting from `--start` if it is given, and a problem for which none is found is declined, which does not prove that there is none. `ferratica ndsolve --help` has the details.
 
 ### Matrices and systems of equations
 
@@ -925,7 +932,7 @@ Without an assumption, a symbol in `simplify` is any complex number. A compariso
 
 An answer holds at every point that the assumptions allow, and an expression that nothing can be said about is returned as it is. What each command does:
 
-- `simplify` and `trigsimp` use the assumptions for `abs`, `sgn`, roots, logarithms, powers and multiples of `pi`.
+- `simplify` (which has a `--time-limit`, 20s unless given: the result is then the best form found so far, or the input, and JSON has `"time_limit_reached": true`) and `trigsimp` use the assumptions for `abs`, `sgn`, roots, logarithms, powers and multiples of `pi`.
 - `defint` and `multint` use them for the signs of the other symbols and for integers, and `sum` for its conditions. A condition that follows from the assumptions is not repeated.
 - `limit` uses them for the signs that decide the limit.
 - `dsolve` uses them to choose between exponentials and `sin` and `cos`, also for a system (`--vars`).
@@ -1296,7 +1303,7 @@ Note: the series diverges; its partial sums have no limit.
 
 A divergent series is never given a finite value: `sum "2^k" k 0 oo` is `oo`, not the `-1` that the formula `1/(1 - r)` would give at `r = 2`. Every closed form is checked before it is printed, exactly, against the terms added one by one.
 
-Ferratica declines a sum (`unsupported`, with the reason) rather than guess. That covers a summand that is not hypergeometric (`sin(k)`, `k^k`), a sum with no hypergeometric closed form (`sum "1/k" k 1 n`: there is no harmonic-number function), a convergent series whose value has no closed form here (`sum "1/k^3" k 1 oo`), a series whose convergence depends on a parameter in a way it cannot state (`sum "x^k/factorial(k)" k 0 oo`), and a summand with no value somewhere in the range. With two integer limits and no closed form, up to 5000 terms are added one by one: `sum "1/k" k 1 10` is `7381/2520`.
+Ferratica declines a sum (`unsupported`, with the reason) rather than guess. That covers a summand that is not hypergeometric (`sin(k)`, `k^k`), a sum with no hypergeometric closed form (`sum "1/k" k 1 n`: there is no harmonic-number function), a convergent series whose value has no closed form here (`sum "1/k^3" k 1 oo`), a series whose convergence depends on a parameter in a way it cannot state (`sum "x^k/factorial(3*k)" k 0 oo`), and a summand with no value somewhere in the range. With two integer limits and no closed form, up to 5000 terms are added one by one: `sum "1/k" k 1 10` is `7381/2520`. Terms that are not rational numbers are added the same way, up to 100 of them, whatever the summand is: `sum "sin(n*x)/n" n 1 3` is `sin(x) + sin(2*x)/2 + sin(3*x)/3`. Known power series have their values, with the radius of convergence in `conditions`: `sum "x^k/factorial(k)" k 0 oo` is `exp(x)`, and `sum "x^k/k" k 1 oo` is `-log(1-x)` for `abs(x) < 1`.
 
 **Differential equations.** Write the equation as an expression equal to zero:
 

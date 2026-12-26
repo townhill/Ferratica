@@ -87,7 +87,7 @@ func evaluateCatalogue(input string, out *algebraJSON) error {
 		return catalogueIterated(name, args, out)
 	}
 	rendered, handled, err := dispatchStandalone(name, args, polynomial.OutputSyntaxText, trace)
-	if errors.As(err, new(errListDeclined)) {
+	if errors.As(err, new(errListDeclined)) || polynomial.IsDeclined(err) {
 		return err
 	}
 	if err != nil {

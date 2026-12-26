@@ -1,8 +1,11 @@
 package polynomial
 
 import (
+	"fmt"
 	"math/big"
 	"strings"
+	"sync"
+	"time"
 
 	"ferratica/ast"
 )
@@ -39,11 +42,56 @@ var exactInverses = map[string]bool{
 // result that holds neither is the text of SimplifyAutoString, unchanged. abs, sign, max, min,
 // floor, ceiling and heaviside of numbers and exact constants have their values (foldStepValues), and
 // a function by cases is simplified case by case (simplifyCases).
-func SimplifyExactString(expr string) (string, error) {
+func SimplifyExactString(expr string) (string, error) { return simplifyExact(expr, nil) }
+
+// SimplifyExactWithin is SimplifyExactString, stopped after limit (0: never). A simplification that is
+// stopped gives the shortest form certified until then, or expr itself, and its calculation goes on until the
+// process ends.
+func SimplifyExactWithin(expr string, limit time.Duration) (result string, stopped bool, err error) {
+	if limit <= 0 {
+		result, err = SimplifyExactString(expr)
+		return result, false, err
+	}
+	var mu sync.Mutex
+	best := ""
+	type answer struct {
+		text string
+		err  error
+	}
+	done := make(chan answer, 1)
+	go func() {
+		defer func() {
+			if r := recover(); r != nil {
+				done <- answer{err: fmt.Errorf("internal error: %v", r)}
+			}
+		}()
+		text, err := simplifyExact(expr, func(form string) {
+			mu.Lock()
+			defer mu.Unlock()
+			best = form
+		})
+		done <- answer{text, err}
+	}()
+	timer := time.NewTimer(limit)
+	defer timer.Stop()
+	select {
+	case a := <-done:
+		return a.text, false, a.err
+	case <-timer.C:
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if best == "" {
+		return TidyDisplayString(expr), true, nil
+	}
+	return complexLiteralPublicNotation(best), true, nil
+}
+
+func simplifyExact(expr string, found func(string)) (string, error) {
 	if parsed, ok := readCases(expr); ok {
 		return simplifyCases(parsed)
 	}
-	result, err := SimplifyAutoString(expr)
+	result, err := simplifyAutoReporting(expr, found)
 	for round := 0; err == nil && round < exactConstantRounds; round++ {
 		parsed, errParse := parseStandaloneExpr(result)
 		if errParse != nil {
@@ -66,13 +114,21 @@ func SimplifyExactString(expr string) (string, error) {
 		// The constants can combine with the rest (arcsin(1)*2 is pi), so the result is simplified
 		// again, unless that only makes it longer.
 		plain := TidyDisplayString(ast.Format(folded))
-		again, errAgain := SimplifyAutoString(plain)
+		if found != nil {
+			found(plain)
+		}
+		again, errAgain := simplifyAutoReporting(plain, found)
 		if errAgain != nil || len(again) > len(plain) {
 			return plain, nil
 		}
 		result = again
 	}
 	return result, err
+}
+
+func simplifyAutoReporting(expr string, found func(string)) (string, error) {
+	text, _, err := simplifyAuto(expr, found)
+	return text, err
 }
 
 // foldExactConstants replaces the inverse trigonometric functions at table arguments and the

@@ -29,9 +29,16 @@ For hi = oo the result is the limit of the partial sums, and JSON adds "converge
   oscillating  the partial sums have no limit; the result is undefined
 A divergent series is never given a finite value. A series whose convergence cannot be
 established, or that converges to a value with no closed form here, is declined ("unsupported").
-The even zeta values are known: sum "1/k^2" k 1 oo is pi^2/6.
+The even zeta values are known: sum "1/k^2" k 1 oo is pi^2/6. So are the power series of exp, sinh,
+cosh, sin, cos, log(1-x), arctanh and arctan, and those with binomial(2*k,k) or its inverse, times a
+polynomial or over linear factors of k; with a symbol, "conditions" gives the radius of convergence:
+  ferratica sum "x^k/factorial(k)" k 0 oo         exp(x)
+  ferratica sum "x^k/k" k 1 oo                    -log(1-x) for abs(x) < 1
+  ferratica sum "1/factorial(k)" k 0 oo           e
 
-With integer limits and no closed form, up to 5000 terms are added one by one.
+With integer limits and no closed form, the terms are added one by one: up to 5000 when they are
+rational numbers, and up to 100 of any other kind.
+  ferratica sum "sin(n*x)/n" n 1 3
   ferratica sum "k^2" k 1 n
   ferratica sum "a*r^k" k 0 n
   ferratica sum "9*(1/10)^k" k 1 oo

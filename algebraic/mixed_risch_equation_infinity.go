@@ -76,6 +76,8 @@ type mrCurve struct {
 	etaPrime  *polynomial.RationalFunc // η' (exponential) or θ' (logarithm)
 	D         *polynomial.DiffOperator
 	baseField *polynomial.DifferentialField // k, restricted to Q(x) for Part 3
+	// maxUnknowns bounds the linear system of rationalSystem; 0 is no bound. Above it the solver declines.
+	maxUnknowns int
 }
 
 func (c *mrCurve) zero() mrElem {

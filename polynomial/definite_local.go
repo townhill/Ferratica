@@ -832,6 +832,11 @@ func (d *dsEnv) callAt(a *dfAtom, u *dfForm, s *dsSeries) *dsSeries {
 		if !s.real {
 			v.fail("the absolute value of a complex quantity stands at a singular point")
 		}
+		if v.keepAbs { // abs is continuous, and abs(c + w) - abs(c) is at most abs(w)
+			if at, small, finite := d.valueAt(s); finite && !at.isZero() && v.sign(at) == 0 {
+				return d.sum(d.constant(v.call("abs", []*dfForm{at})), d.boundedBy(small))
+			}
+		}
 		return d.scaled(s, dfIntForm(d.leadSign(s)))
 	case "sign":
 		return d.constant(dfIntForm(d.leadSign(s)))
@@ -1142,6 +1147,23 @@ func (d *dsEnv) callAtInfinity(a *dfAtom, s *dsSeries) *dsSeries {
 			tail = d.scaled(d.times(d.exp(s), d.formPower(s, v.sub(p, q))), c)
 		}
 		return d.sum(tail, d.boundedBy(d.times(tail, inverse(s))))
+	case "Gamma": // exp((s - 1/2)*log(s) - s + log(2*pi)/2 + 1/(12*s) - ...), NIST Handbook 5.11.1
+		if sign < 0 {
+			return fail()
+		}
+		log, reciprocal := d.log(s), inverse(s)
+		exponent := []*dsSeries{d.times(d.sum(s, d.rational(big.NewRat(-1, 2))), log), d.negated(s),
+			d.constant(v.scale(v.log(v.scale(dfPiForm, big.NewRat(2, 1))), dfHalfRat))}
+		power, square := reciprocal, d.times(reciprocal, reciprocal)
+		for k := int64(1); k <= int64(d.keep); k++ {
+			b, err := BernoulliNumber(int(2 * k))
+			if err != nil {
+				return fail()
+			}
+			exponent = append(exponent, d.scaled(power, dfRatForm(new(big.Rat).Quo(b, big.NewRat(2*k*(2*k-1), 1)))))
+			power = d.times(power, square)
+		}
+		return d.exp(d.sum(append(exponent, d.boundedBy(power))...))
 	case "polylog":
 		n, ok := a.args[0].rat()
 		if !ok || !n.IsInt() || sign > 0 {

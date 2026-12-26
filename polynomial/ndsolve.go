@@ -44,6 +44,9 @@ type NDSolveOptions struct {
 	Points int
 	// Tolerance is relative and absolute.
 	Tolerance float64
+	// Smaller, if it is not 0, is a tolerance to solve the problem with again when at one of the places that
+	// the result is printed for no digit is certain.
+	Smaller float64
 	// Start is a first guess for boundary values: one value, or "y'=1,y''=0".
 	Start string
 	// Elsewhere evaluates the calls without a float64 kernel, as for compile. It may be nil.
@@ -61,8 +64,33 @@ const (
 type NDSolvePoint struct {
 	Time   float64
 	Values []float64
-	// Errors are the differences of the two runs here, which say how many digits of Values to print.
+	// Errors are the largest differences of the two runs between the conditions and this place, which say how many
+	// digits of Values to print. The difference at the place alone would not do: two solutions that parted long
+	// ago can be close there by chance.
 	Errors []float64
+}
+
+// Digits is the number of digits of component i that its error leaves, 0 if none is certain. The error is less than
+// one unit of the last.
+func (p NDSolvePoint) Digits(i int) int {
+	v, e := math.Abs(p.Values[i]), p.Errors[i]
+	if v == 0 && e > 0 {
+		return 0
+	}
+	if !(e > 0) {
+		return 17
+	}
+	return max(0, min(17, int(math.Floor(math.Log10(v))-math.Ceil(math.Log10(e)))+1))
+}
+
+// certain reports whether every component has a digit.
+func (p NDSolvePoint) certain() bool {
+	for i := range p.Values {
+		if p.Digits(i) == 0 {
+			return false
+		}
+	}
+	return true
 }
 
 // NDSolveResult is a numeric solution.
@@ -84,6 +112,31 @@ type NDSolveResult struct {
 	Steps                int
 	// ErrorEstimate is that of the largest error of each component, anywhere.
 	ErrorEstimate []float64
+	// Tolerance is that of the solution, which is NDSolveOptions.Smaller when that was used.
+	Tolerance float64
+	// CertainTo is the last place before which the error is below a tenth of the largest value so far, for each
+	// component, and CertainFrom the same to the left of the conditions. They are Reached and ReachedLeft when
+	// that holds everywhere.
+	CertainTo, CertainFrom float64
+}
+
+// shown are the places that the result is printed for.
+func (r *NDSolveResult) shown() []NDSolvePoint {
+	if len(r.At) == 0 {
+		return []NDSolvePoint{r.Last}
+	}
+	return r.At
+}
+
+// uncertain counts the places shown at which some component has no digit.
+func (r *NDSolveResult) uncertain() int {
+	count := 0
+	for _, p := range r.shown() {
+		if p.Values != nil && !p.certain() {
+			count++
+		}
+	}
+	return count
 }
 
 // ndTop is a component: the derivative of the order given of a function.
@@ -176,7 +229,7 @@ func NDSolveStrings(equations, functions []string, variable, from, to string, op
 	if _, err := p.system(); err != nil {
 		return nil, err
 	}
-	conditions, err := p.readConditions(opts.Conditions, low, high)
+	conditions, err := p.readConditions(opts.Conditions)
 	if err != nil {
 		return nil, err
 	}
@@ -184,7 +237,15 @@ func NDSolveStrings(equations, functions []string, variable, from, to string, op
 	if err != nil {
 		return nil, err
 	}
-	if p.breaks, err = p.findBreaks(low, high); err != nil {
+	// The solution starts at the conditions, which may be outside the interval asked for.
+	first, last := low, high
+	for _, c := range conditions {
+		first, last = math.Min(first, c.Time), math.Max(last, c.Time)
+	}
+	if math.IsInf(last-first, 0) {
+		return nil, errors.New("the distance from the conditions to the interval is beyond the largest float64 number")
+	}
+	if p.breaks, err = p.findBreaks(first, last); err != nil {
 		return nil, err
 	}
 	derivativeOf := make([]int, len(p.names))
@@ -194,17 +255,29 @@ func NDSolveStrings(equations, functions []string, variable, from, to string, op
 	for _, first := range p.first {
 		derivativeOf[first] = -1
 	}
-	solution, err := (&odesolve.Problem{
-		System: func() *odesolve.System {
-			s, _ := p.system() // compiled once already
-			return s
-		},
-		A: low, B: high, Conditions: conditions, Tolerance: opts.Tolerance, DerivativeOf: derivativeOf, Guess: guess,
-	}).Solve()
-	if err != nil {
-		return nil, p.explain(err, conditions)
+	solve := func(tolerance float64) (*NDSolveResult, error) {
+		solution, err := (&odesolve.Problem{
+			System: func() *odesolve.System {
+				s, _ := p.system() // compiled once already
+				return s
+			},
+			A: first, B: last, Conditions: conditions, Tolerance: tolerance, DerivativeOf: derivativeOf, Guess: guess,
+		}).Solve()
+		if err != nil {
+			return nil, p.explain(err, conditions)
+		}
+		return p.result(solution, conditions, low, high, tolerance, opts.Points, at)
 	}
-	return p.result(solution, opts.Points, at), nil
+	out, err := solve(opts.Tolerance)
+	if err != nil || opts.Smaller == 0 || out.uncertain() == 0 {
+		return out, err
+	}
+	// The second result is taken only when it says more.
+	if again, err := solve(opts.Smaller); err == nil && again.Reached >= out.Reached && again.ReachedLeft <= out.ReachedLeft &&
+		(again.uncertain() < out.uncertain() || again.CertainTo > out.CertainTo || again.CertainFrom < out.CertainFrom) {
+		return again, nil
+	}
+	return out, nil
 }
 
 // explain words the failures of odesolve.
@@ -857,7 +930,7 @@ func (p *ndProblem) singularAt(t float64, conditions []odesolve.Condition) bool 
 var ndConditionHead = regexp.MustCompile(`^\s*([A-Za-z_][A-Za-z0-9_]*)\s*'*\s*\(`)
 
 // readConditions reads the conditions and checks that there is one for each component.
-func (p *ndProblem) readConditions(texts []string, low, high float64) ([]odesolve.Condition, error) {
+func (p *ndProblem) readConditions(texts []string) ([]odesolve.Condition, error) {
 	var out []odesolve.Condition
 	example := p.functions[0]
 	for _, text := range texts {
@@ -883,9 +956,6 @@ func (p *ndProblem) readConditions(texts []string, low, high float64) ([]odesolv
 		}
 		if c.Order >= p.orders[function] {
 			return nil, fmt.Errorf("the condition %s is on a derivative that the equations give: conditions are on %s below the order %d", strings.TrimSpace(text), p.functions[function], p.orders[function])
-		}
-		if time < low || time > high {
-			return nil, fmt.Errorf("the condition %s is outside the interval from %s to %s", strings.TrimSpace(text), nsolveNumber(low), nsolveNumber(high))
 		}
 		condition := odesolve.Condition{Component: p.first[function] + c.Order, Time: time, Value: value}
 		known := slices.IndexFunc(out, func(o odesolve.Condition) bool {
@@ -954,26 +1024,50 @@ func (p *ndProblem) readStart(text string, conditions []odesolve.Condition) (map
 // ndErrorSamples is the number of places, beside those of the result, at which the two runs are compared.
 const ndErrorSamples = 1000
 
-func (p *ndProblem) result(s *odesolve.Solution, points int, at []float64) *NDSolveResult {
+// ndErrorPlaces is the number of places on each side of the conditions, closer to each other the closer they are to the
+// conditions, at which they are compared too, and of those that look more closely for the end of the certain part.
+const ndErrorPlaces = 200
+
+func (p *ndProblem) result(s *odesolve.Solution, conditions []odesolve.Condition, low, high, tolerance float64, points int, at []float64) (*NDSolveResult, error) {
 	n := len(p.names)
+	firstCondition, lastCondition := conditions[0].Time, conditions[0].Time
+	for _, c := range conditions {
+		firstCondition, lastCondition = math.Min(firstCondition, c.Time), math.Max(lastCondition, c.Time)
+	}
+	before := func(end float64, stop *odesolve.Stop) error {
+		return fmt.Errorf("the solution from the conditions stops at %s = %s, before the interval from %s to %s: %s",
+			p.variable, nsolveNumber(end), nsolveNumber(low), nsolveNumber(high), p.reason(stop))
+	}
+	if s.To <= low && s.StopTo != nil {
+		return nil, before(s.To, s.StopTo)
+	}
+	if s.From >= high && s.StopFrom != nil {
+		return nil, before(s.From, s.StopFrom)
+	}
+	from, to := math.Max(low, s.From), math.Min(high, s.To)
 	out := &NDSolveResult{
 		Functions: p.functions, Names: p.names, Order: slices.Max(p.orders),
-		Reached: s.To, ReachedLeft: s.From, Stopped: p.reason(s.StopTo), StoppedLeft: p.reason(s.StopFrom),
-		Steps: s.Steps, Method: s.Method,
+		Reached: to, ReachedLeft: from, Steps: s.Steps, Method: s.Method, Tolerance: tolerance,
+	}
+	if to < high {
+		out.Stopped = p.reason(s.StopTo)
+	}
+	if from > low {
+		out.StoppedLeft = p.reason(s.StopFrom)
 	}
 	if s.Boundary != "" {
 		out.Method = s.Boundary + " with " + s.Method
 	}
-	even := func(count int) []float64 {
+	even := func(from, to float64, count int) []float64 {
 		times := make([]float64, count)
 		for i := range times {
 			f := float64(i) / float64(count-1)
-			times[i] = s.From*(1-f) + s.To*f
+			times[i] = from*(1-f) + to*f
 		}
-		times[0], times[count-1] = s.From, s.To
+		times[0], times[count-1] = from, to
 		return times
 	}
-	out.Times = even(points)
+	out.Times = even(from, to, points)
 	out.Values = make([][]float64, n)
 	for i := range out.Values {
 		out.Values[i] = make([]float64, points)
@@ -985,21 +1079,105 @@ func (p *ndProblem) result(s *odesolve.Solution, points int, at []float64) *NDSo
 			out.Values[i][k] = v
 		}
 	}
-	samples := append(even(ndErrorSamples+1), out.Times...)
+	samples := append(even(s.From, s.To, ndErrorSamples+1), out.Times...)
 	for _, t := range at {
-		point := NDSolvePoint{Time: t}
-		if s.From <= t && t <= s.To {
-			point.Values = make([]float64, n)
-			s.Eval(t, point.Values)
-			point.Errors = s.ErrorEstimate([]float64{t})
+		if from <= t && t <= to {
 			samples = append(samples, t)
 		}
-		out.At = append(out.At, point)
 	}
-	out.Last = NDSolvePoint{Time: s.To, Values: make([]float64, n), Errors: s.ErrorEstimate([]float64{s.To})}
-	s.Eval(s.To, out.Last.Values)
+	samples = append(samples, firstCondition, lastCondition)
+	for k, f := 0, 0.875; k < ndErrorPlaces; k, f = k+1, f*0.875 {
+		samples = append(samples, firstCondition-f*(firstCondition-s.From), lastCondition+f*(s.To-lastCondition))
+	}
+	slices.Sort(samples)
+	samples = slices.Compact(samples)
+	// errorsAt has for each sample the largest differences between the conditions and it.
+	errorsAt := make([][]float64, len(samples))
+	for k, t := range samples {
+		errorsAt[k] = s.ErrorEstimate([]float64{t})
+	}
+	larger := func(k, than int) {
+		for i, e := range errorsAt[than] {
+			errorsAt[k][i] = math.Max(errorsAt[k][i], e)
+		}
+	}
+	start, _ := slices.BinarySearch(samples, firstCondition)
+	end, _ := slices.BinarySearch(samples, lastCondition)
+	for k := start + 1; k <= end; k++ {
+		larger(k, k-1)
+	}
+	for k := end - 1; k >= start; k-- {
+		larger(k, k+1)
+	}
+	for k := end + 1; k < len(samples); k++ {
+		larger(k, k-1)
+	}
+	for k := start - 1; k >= 0; k-- {
+		larger(k, k+1)
+	}
+	point := func(t float64) NDSolvePoint {
+		q := NDSolvePoint{Time: t, Values: make([]float64, n)}
+		s.Eval(t, q.Values)
+		k, _ := slices.BinarySearch(samples, t)
+		q.Errors = slices.Clone(errorsAt[k])
+		for i, v := range q.Values {
+			q.Errors[i] = math.Max(q.Errors[i], tolerance*math.Abs(v))
+		}
+		return q
+	}
+	for _, t := range at {
+		if from <= t && t <= to {
+			out.At = append(out.At, point(t))
+		} else {
+			out.At = append(out.At, NDSolvePoint{Time: t})
+		}
+	}
+	out.Last = point(to)
 	out.ErrorEstimate = s.ErrorEstimate(samples)
-	return out
+	backwards := slices.Clone(samples)
+	slices.Reverse(backwards)
+	// The two samples between which an error becomes too large are looked at again more closely.
+	closely := func(places []float64, start, end float64) float64 {
+		last, next := p.certainUntil(s, places, start, end, tolerance)
+		if last == next {
+			return last
+		}
+		i := slices.Index(places, next)
+		last, _ = p.certainUntil(s, slices.Insert(slices.Clone(places), i, even(last, next, ndErrorPlaces)...), start, end, tolerance)
+		return last
+	}
+	out.CertainTo = math.Min(to, closely(samples, firstCondition, lastCondition))
+	out.CertainFrom = math.Max(from, closely(backwards, lastCondition, firstCondition))
+	return out, nil
+}
+
+// certainUntil goes through the places, which are in order, from start on, and gives the last before the error of a
+// component exceeds a tenth of its largest value so far, and the one after it (the same when there is none). Errors below the tolerance, which is absolute too, do not
+// count. Between start and end, the places of the conditions, the solution is held on both sides.
+func (p *ndProblem) certainUntil(s *odesolve.Solution, places []float64, start, end, tolerance float64) (last, next float64) {
+	n := len(p.names)
+	direction := 1.0
+	if places[0] > places[len(places)-1] {
+		direction = -1
+	}
+	y, size := make([]float64, n), make([]float64, n)
+	last = end
+	for _, t := range places {
+		if (t-start)*direction < 0 {
+			continue
+		}
+		s.Eval(t, y)
+		for i, e := range s.ErrorEstimate([]float64{t}) {
+			size[i] = math.Max(size[i], math.Abs(y[i]))
+			if e > math.Max(size[i]/10, tolerance) {
+				return last, t
+			}
+		}
+		if (t-end)*direction > 0 {
+			last = t
+		}
+	}
+	return last, last
 }
 
 // reason words a stop.

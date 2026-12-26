@@ -4,7 +4,9 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"math/big"
 	"math/rand"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -208,7 +210,8 @@ func TestNDSolveDeclines(t *testing.T) {
 		{[]string{"y' = y"}, "y", []string{"y(0) = 1", "y(1) = 2"}, "", false, "given: 2"},
 		{[]string{"y' = y"}, "y", []string{"y(0) = 1", "y(0) = 2"}, "", false, "different values"},
 		{[]string{"y' = y"}, "y", []string{"y'(0) = 1"}, "", false, "derivative that the equations give"},
-		{[]string{"y' = y"}, "y", []string{"y(2) = 1"}, "", false, "outside the interval"},
+		{[]string{"y' = y^2"}, "y", []string{"y(-3) = 1"}, "", false, "before the interval from 0 to 1: the solution grows without bound: y"},
+		{[]string{"y' = -y^2"}, "y", []string{"y(3) = 1"}, "", false, "before the interval from 0 to 1: the solution grows without bound: y"},
 		{[]string{"y'' + pi^2*y = 0"}, "y", []string{"y(0) = 0", "y(1) = 1"}, "", false, "there may be none, or infinitely many"},
 		{[]string{"y'' = -5*exp(y)"}, "y", []string{"y(0) = 0", "y(1) = 0"}, "", false, "there may be one, or several"},
 		{[]string{"y' = i*y"}, "y", []string{"y(0) = 1"}, "", false, ""},
@@ -400,5 +403,113 @@ func TestNDSolveExtremeBounds(t *testing.T) {
 		if y, want := res.Values[0][1], (1-math.Cos(x))/1000; res.Stopped != "" || math.Abs(y-want) > 1e-11 {
 			t.Errorf("to %s: %g, not %g; %q", to, y, want, res.Stopped)
 		}
+	}
+}
+
+// lorenz are the equations of the book's 6.33. lorenzTaylor gives reference values.
+var lorenz = []string{"x'=-7*x+7*y", "y'=28*x-y-x*z", "z'=x*y-3*z"}
+
+// lorenzTaylor solves them from (3, 4, 2) at 0 by Taylor series of the order 40 in 300 bits.
+func lorenzTaylor(until int) [3]float64 {
+	const order, prec, parts = 40, 300, 64
+	number := func(v float64) *big.Float { return new(big.Float).SetPrec(prec).SetFloat64(v) }
+	zero := func() *big.Float { return new(big.Float).SetPrec(prec) }
+	state := [3]*big.Float{number(3), number(4), number(2)}
+	h := number(1.0 / parts)
+	for range until * parts {
+		var c [3][]*big.Float
+		for i := range c {
+			c[i] = []*big.Float{state[i]}
+		}
+		for k := 0; k < order; k++ {
+			xz, xy := zero(), zero()
+			for j := 0; j <= k; j++ {
+				xz.Add(xz, zero().Mul(c[0][j], c[2][k-j]))
+				xy.Add(xy, zero().Mul(c[0][j], c[1][k-j]))
+			}
+			next := [3]*big.Float{
+				zero().Mul(number(7), zero().Sub(c[1][k], c[0][k])),
+				zero().Sub(zero().Sub(zero().Mul(number(28), c[0][k]), c[1][k]), xz),
+				zero().Sub(xy, zero().Mul(number(3), c[2][k])),
+			}
+			for i := range c {
+				c[i] = append(c[i], next[i].Quo(next[i], number(float64(k+1))))
+			}
+		}
+		for i := range c {
+			sum := zero()
+			for k := order; k >= 0; k-- {
+				sum.Add(sum.Mul(sum, h), c[i][k])
+			}
+			state[i] = sum
+		}
+	}
+	var out [3]float64
+	for i := range out {
+		out[i], _ = state[i].Float64()
+	}
+	return out
+}
+
+// TestNDSolveDigits: the digits that Digits leaves of a chaotic solution are right up to one unit of the last.
+func TestNDSolveDigits(t *testing.T) {
+	conditions := []string{"x(0)=3", "y(0)=4", "z(0)=2"}
+	for _, until := range []int{5, 10, 15, 20, 25} {
+		want := lorenzTaylor(until)
+		res := ndsolved(t, lorenz, "x,y,z", "t", "0", "25", NDSolveOptions{Conditions: conditions, At: []string{strconv.Itoa(until)}, Smaller: NDSolveMinTolerance})
+		p := res.At[0]
+		for i, v := range p.Values {
+			digits := p.Digits(i)
+			unit := math.Pow(10, math.Floor(math.Log10(math.Abs(v)))-float64(digits-1))
+			if digits < 1 || math.Abs(v-want[i]) > unit {
+				t.Errorf("%s(%d) = %g with %d digits, want %g", res.Names[i], until, v, digits, want[i])
+			}
+		}
+		if smaller := res.Tolerance == NDSolveMinTolerance; smaller != (until == 25) || res.CertainTo < float64(until) {
+			t.Errorf("at %d: tolerance %g, certain to %g", until, res.Tolerance, res.CertainTo)
+		}
+	}
+	// Two solutions that parted are close at some places by chance: no error decreases.
+	places := make([]string, 0, 60)
+	for k := 41; k < 101; k++ {
+		places = append(places, strconv.Itoa(k))
+	}
+	res := ndsolved(t, lorenz, "x,y,z", "t", "0", "100", NDSolveOptions{Conditions: conditions, At: places, Smaller: NDSolveMinTolerance})
+	for k, p := range res.At {
+		for i := range p.Values {
+			if p.Digits(i) != 0 || k > 0 && p.Errors[i] < res.At[k-1].Errors[i] {
+				t.Errorf("%s(%g) = %g with the error %g has %d digits", res.Names[i], p.Time, p.Values[i], p.Errors[i], p.Digits(i))
+			}
+		}
+	}
+	if res.CertainTo < 25 || res.CertainTo > 40 || res.CertainFrom != 0 {
+		t.Errorf("certain from %g to %g", res.CertainFrom, res.CertainTo)
+	}
+}
+
+// TestNDSolveConditionsOutside: the solution starts at the conditions, and the interval asked for is given back.
+func TestNDSolveConditionsOutside(t *testing.T) {
+	for _, c := range []struct{ from, to, condition string }{{"3", "5", "y(0) = 1"}, {"-2", "-1", "y(0) = 1"}, {"0", "1", "y(-2) = exp(2)"}} {
+		res := ndsolved(t, []string{"y'=-y"}, "y", "t", c.from, c.to, NDSolveOptions{Conditions: []string{c.condition}, Points: 11})
+		from, _ := strconv.ParseFloat(c.from, 64)
+		to, _ := strconv.ParseFloat(c.to, 64)
+		if res.Times[0] != from || res.Times[10] != to || res.Reached != to || res.ReachedLeft != from || res.CertainTo != to || res.CertainFrom != from {
+			t.Errorf("%v: from %g to %g, reached %g and %g, certain %g to %g", c, res.Times[0], res.Times[10], res.ReachedLeft, res.Reached, res.CertainFrom, res.CertainTo)
+		}
+		for i, x := range res.Times {
+			if math.Abs(res.Values[0][i]-math.Exp(-x)) > 1e-8 {
+				t.Errorf("%v: y(%g) = %g", c, x, res.Values[0][i])
+			}
+		}
+	}
+	// Boundary values on both sides of the interval.
+	res := ndsolved(t, []string{"y''=-y"}, "y", "t", "1/2", "1", NDSolveOptions{Conditions: []string{"y(0) = 0", "y(pi/2) = 1"}, Points: 3})
+	if math.Abs(res.Values[0][1]-math.Sin(0.75)) > 1e-8 {
+		t.Errorf("y(0.75) = %g", res.Values[0][1])
+	}
+	// A solution that stops inside the interval, coming from the right.
+	res = ndsolved(t, []string{"y'=y^2"}, "y", "t", "-3", "0", NDSolveOptions{Conditions: []string{"y(1) = -1/3"}, Points: 3})
+	if math.Abs(res.ReachedLeft+2) > 1e-5 || res.StoppedLeft == "" || res.Reached != 0 || res.Stopped != "" {
+		t.Errorf("reached %g %q and %g %q", res.ReachedLeft, res.StoppedLeft, res.Reached, res.Stopped)
 	}
 }

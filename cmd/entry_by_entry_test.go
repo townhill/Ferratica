@@ -52,6 +52,7 @@ func TestCalculusOnLists(t *testing.T) {
 		{[]string{"solve", "inverse([[a,0],[0,1]])*[x,y]=[1,2]", "--vars", "x,y"}, []string{`"solutions":[{"x":"a","y":"2"}]`, `"conditions":["a != 0"]`}},
 		{[]string{"solve", "det(inverse([[x]])) = 2", "x"}, []string{`"status":"unsupported"`, `a condition on x itself`}},
 		{[]string{"solve", "[x,2] = [1,2]", "x"}, []string{`"status":"unsupported"`, `--vars`}},
+		{[]string{"solve", "det(inverse([[a]]))*x = 1/b", "x"}, []string{`"conditions":["a != 0 and b != 0"]`}},
 		{[]string{"solve", "[x,y] = [1,2,3]", "--vars", "x,y"}, []string{`"status":"unsupported"`, `length 2 and a list of length 3`}},
 		{[]string{"solve", "[x,y] = 1", "--vars", "x,y"}, []string{`"status":"unsupported"`, `length 2 and a number`}},
 		{[]string{"solve", "[[1],[1,2]] = [[x,y],[1]]", "--vars", "x,y"}, []string{`"status":"unsupported"`}},

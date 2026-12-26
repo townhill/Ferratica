@@ -2,7 +2,7 @@ package cmd
 
 import (
 	"encoding/json"
-	"math"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -24,12 +24,20 @@ type ndsolveJSON struct {
 	// ReachedLeft and StoppedLeft are present when the solution stops above the lower bound.
 	ReachedLeft *float64 `json:"reached_left,omitempty"`
 	StoppedLeft string   `json:"stopped_left,omitempty"`
+	// CertainTo is the last place up to which the digits of the solution are certain, and CertainFrom the
+	// first one. They are present when that is not the whole solution.
+	CertainTo   *float64 `json:"certain_to,omitempty"`
+	CertainFrom *float64 `json:"certain_from,omitempty"`
+	// Tolerance is present when the problem was solved again with a smaller one than the default.
+	Tolerance *float64 `json:"tolerance,omitempty"`
 }
 
 // ndsolveAtJSON is the solution at one place. Values is null beyond the place where the solution stops.
 type ndsolveAtJSON struct {
 	T      float64 `json:"t"`
 	Values any     `json:"values"`
+	// Errors has the estimate for each of Values.
+	Errors any `json:"errors,omitempty"`
 }
 
 // orderedNumbers is a JSON object of numbers or lists of numbers whose keys keep their order.
@@ -87,8 +95,16 @@ output prints the values at the places of --at, or at the upper bound.
 is about the whole solution: the problem is solved a second time with a tenth of the tolerance, that
 solution is printed, and the estimate is the largest difference between the two at any place. It is an
 estimate and not a bound. For a chaotic system it grows with the time, up to the size of the solution.
+"errors" in "at" has the largest difference between the conditions and that place.
 
-The conditions may be anywhere in the interval; the solution goes both ways from there. Where it stops
+Text output prints the digits that these errors leave. When there is a value without any, the problem is
+solved again with the tolerance 1e-12, unless --tolerance is given, and "tolerance" says so. A value that
+still has none is not printed. "certain_to" is then the last place up to which the error of every function is
+below a tenth of its size ("certain_from" to the left of the conditions); "values" beyond it show the shape of
+the solution, and not its values.
+
+The conditions may be anywhere; the solution goes both ways from there. With conditions outside the
+interval it starts at them, and only the interval is given back. Where it stops
 before the upper bound, "reached" is the last place, "t" and "values" end there, and "stopped" says why:
   the solution grows without bound: y
   the right side has no real value beyond this place
@@ -170,6 +186,9 @@ func ndsolveOp(cmd *cobra.Command, args []string, out *algebraJSON) error {
 		!(opts.Tolerance >= polynomial.NDSolveMinTolerance && opts.Tolerance <= polynomial.NDSolveMaxTolerance) {
 		return badInput("--tolerance takes a number from %g to %g, got %q", polynomial.NDSolveMinTolerance, polynomial.NDSolveMaxTolerance, tolerance)
 	}
+	if !cmd.Flags().Changed("tolerance") {
+		opts.Smaller = polynomial.NDSolveMinTolerance
+	}
 	res, err := polynomial.NDSolveStrings(equations, functions, variable, from, to, opts)
 	if err != nil {
 		return numericOpError(err)
@@ -185,23 +204,35 @@ func ndsolveOp(cmd *cobra.Command, args []string, out *algebraJSON) error {
 	if res.StoppedLeft != "" {
 		extra.ReachedLeft = &res.ReachedLeft
 	}
+	if res.CertainTo < res.Reached {
+		extra.CertainTo = &res.CertainTo
+	}
+	if res.CertainFrom > res.ReachedLeft {
+		extra.CertainFrom = &res.CertainFrom
+	}
+	if res.Tolerance != opts.Tolerance {
+		extra.Tolerance = &res.Tolerance
+	}
 	out.ndsolveJSON = extra
 	shown := res.At
 	if len(shown) == 0 {
 		shown = []polynomial.NDSolvePoint{res.Last}
 	}
-	var lines []string
+	var lines, notes []string
 	for _, p := range shown {
 		entry, parts := ndsolveAtJSON{T: p.Time}, make([]string, len(res.Names))
 		for i, name := range res.Names {
-			if parts[i] = name + "(" + float64Text(p.Time) + ") = "; p.Values == nil {
-				parts[i] += "none"
+			if parts[i] = name + "(" + float64Text(p.Time) + ")"; p.Values == nil {
+				parts[i] += " = none"
+			} else if digits := p.Digits(i); digits > 0 {
+				parts[i] += " = " + strconv.FormatFloat(p.Values[i], 'g', digits, 64)
 			} else {
-				parts[i] += ndsolveText(p.Values[i], math.Max(p.Errors[i], opts.Tolerance*math.Abs(p.Values[i])))
+				parts[i] += ": no digit is certain"
+				notes = append(notes, ndsolveUncertain(res, variable, p, i))
 			}
 		}
 		if p.Values != nil {
-			entry.Values = orderedNumbers[float64]{res.Names, p.Values}
+			entry.Values, entry.Errors = orderedNumbers[float64]{res.Names, p.Values}, orderedNumbers[float64]{res.Names, p.Errors}
 		}
 		if len(res.At) > 0 {
 			extra.At = append(extra.At, entry)
@@ -209,6 +240,7 @@ func ndsolveOp(cmd *cobra.Command, args []string, out *algebraJSON) error {
 		lines = append(lines, strings.Join(parts, ", "))
 	}
 	out.Result = "[" + strings.Join(lines, ", ") + "]"
+	lines = append(lines, slices.Compact(notes)...)
 	if res.StoppedLeft != "" {
 		lines = append(lines, "stopped at "+variable+" = "+float64Text(res.ReachedLeft)+": "+res.StoppedLeft)
 	}
@@ -219,11 +251,17 @@ func ndsolveOp(cmd *cobra.Command, args []string, out *algebraJSON) error {
 	return nil
 }
 
-// ndsolveText prints a value with the digits that its error leaves, and one more.
-func ndsolveText(v, estimate float64) string {
-	digits := 17
-	if v != 0 && estimate > 0 {
-		digits = int(math.Floor(math.Log10(math.Abs(v)))-math.Floor(math.Log10(estimate))) + 2
+// ndsolveUncertain says why component i has no certain digit at p: the place is beyond those where the solution is
+// known, or the value is smaller than its error.
+func ndsolveUncertain(res *polynomial.NDSolveResult, variable string, p polynomial.NDSolvePoint, i int) string {
+	if p.Time > res.CertainTo {
+		return "the solution is certain up to " + variable + " = " + ndsolvePlace(res.CertainTo)
 	}
-	return strconv.FormatFloat(v, 'g', max(1, min(digits, 17)), 64)
+	if p.Time < res.CertainFrom {
+		return "the solution is certain down to " + variable + " = " + ndsolvePlace(res.CertainFrom)
+	}
+	return res.Names[i] + "(" + float64Text(p.Time) + ") is smaller than its error, " + strconv.FormatFloat(p.Errors[i], 'g', 1, 64)
 }
+
+// ndsolvePlace is a place found by samples, for which a few digits do.
+func ndsolvePlace(t float64) string { return strconv.FormatFloat(t, 'g', 4, 64) }

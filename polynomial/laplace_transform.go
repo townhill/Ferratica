@@ -30,6 +30,9 @@ func LaplaceString(expr, timeVar, transformVar string) (string, error) {
 	parsed = normalizeStandaloneExpr(parsed, timeVar)
 	out, err := laplaceExprString(parsed, timeVar, transformVar)
 	if err != nil {
+		if sum, ok := laplaceTermByTerm(raw, timeVar, transformVar); ok {
+			return sum, nil
+		}
 		if e, ok := stepsAsCases(raw, "abs", "sign", "max", "min", "heaviside"); ok {
 			if byCases, casesErr := laplaceByCases(e, timeVar, transformVar); casesErr == nil {
 				return byCases, nil
@@ -43,6 +46,32 @@ func LaplaceString(expr, timeVar, transformVar string) (string, error) {
 		return "", err
 	}
 	return out, nil
+}
+
+// laplaceTermByTerm adds the transforms of the terms of a sum, each with every route: an impulse has no
+// transform by cases, and a step at 2*pi no other.
+func laplaceTermByTerm(e ast.Expr, timeVar, transformVar string) (string, bool) {
+	terms := dsolveAdditiveTermsAST(e)
+	if len(terms) < 2 {
+		return "", false
+	}
+	signed := make([]dsSigned, len(terms))
+	for i, term := range terms {
+		if minus, ok := term.(*ast.UnaryExpr); ok && minus.Op == ast.UnaryMinus {
+			signed[i].negative, term = true, minus.Expr
+		}
+		text, err := LaplaceString(ast.Format(term), timeVar, transformVar)
+		if err != nil {
+			return "", false
+		}
+		if e, err := parseStandaloneExpr(text); err != nil {
+			return "", false
+		} else if len(dsolveAdditiveTermsAST(e)) > 1 && signed[i].negative || strings.HasPrefix(text, "-") {
+			text = "(" + text + ")"
+		}
+		signed[i].body = text
+	}
+	return dsSignedSum(signed), true
 }
 
 // InverseLaplaceString computes a supported symbolic inverse one-sided Laplace transform.
@@ -358,7 +387,7 @@ func inverseLaplaceTimeShift(expr ast.Expr, transformVar, timeVar string) (strin
 	if err != nil {
 		return "", true, err
 	}
-	step := "u(" + timeVar + " - " + shiftText + ")"
+	step := "heaviside(" + timeVar + " - " + shiftText + ")"
 	out, err := multiplyTimeDomainOutputStrings(step, shiftedTime, timeVar)
 	return out, true, err
 }
@@ -756,7 +785,35 @@ func inverseLaplaceQuadratic(expr ast.Expr, transformVar, timeVar string) (strin
 		return pieces[0], true, nil
 	}
 	out, err := addStandaloneStrings(pieces[0], pieces[1], timeVar)
+	if root, square := exactSqrtRat(delta); err == nil && square && root.Sign() > 0 && definiteHalfAngle(out, pieces[0]) {
+		out = dampedOscillationText(m, new(big.Rat).Quo(bTerm, root), root, shift, timeVar)
+	}
 	return out, true, err
+}
+
+// dampedOscillationText is exp(shift*t)*(c*cos(w*t) + s*sin(w*t)), written so. Adding the
+// two parts in the field of tan(w*t/2) would give a quotient of half angles.
+func dampedOscillationText(c, s, w, shift *big.Rat, timeVar string) string {
+	term := func(coefficient *big.Rat, name string) dsSigned {
+		body := name + "(" + dsolveProductText(w.RatString(), timeVar) + ")"
+		size := new(big.Rat).Abs(coefficient)
+		if size.Cmp(big.NewRat(1, 1)) != 0 {
+			body = size.RatString() + "*" + body
+		}
+		return dsSigned{negative: coefficient.Sign() < 0, body: body}
+	}
+	sum := dsSignedSum([]dsSigned{term(c, "cos"), term(s, "sin")})
+	if shift.Sign() == 0 {
+		return sum
+	}
+	rate := shift.RatString() + "*" + timeVar
+	switch shift.RatString() {
+	case "1":
+		rate = timeVar
+	case "-1":
+		rate = "-" + timeVar
+	}
+	return "exp(" + rate + ")*(" + sum + ")"
 }
 
 func trigOrHyperbolicCarrier(delta, shift *big.Rat, timeVar string, cosine bool) string {

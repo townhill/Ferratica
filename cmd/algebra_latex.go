@@ -91,6 +91,9 @@ func attachLaTeX(command string, out *algebraJSON) {
 	l.ResultLaTeX = resultLaTeX(out)
 	l.UnitLaTeX = latexString(out.Unit)
 	l.SolutionsLaTeX = latexLike(out.Solutions, polynomial.ResultLaTeX)
+	if out.intervals {
+		attachIntervalLaTeX(out) // solve_inequality_cli.go
+	}
 	l.ParametersLaTeX = latexLike(out.Parameters, polynomial.ResultLaTeX)
 	l.ConditionsLaTeX = latexLike(out.Conditions, conditionOrNone)
 	l.ExcludedLaTeX, _ = latexStrings(out.Excluded, polynomial.ConditionLaTeX)

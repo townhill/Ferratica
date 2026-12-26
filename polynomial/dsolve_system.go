@@ -988,7 +988,9 @@ func dsolveRationalSystem(system *dsSystemEquations, variable string, conditions
 		if err != nil {
 			return nil, err
 		}
-		if normal, ok := dsolveLinearNormalForm(text, variable); ok {
+		if sum, ok := dsolveSurdSum(text); ok {
+			text = sum
+		} else if normal, ok := dsolveLinearNormalForm(text, variable); ok {
 			text = normal
 		} else if parsed, err := parseStandaloneExpr(text); err == nil {
 			if tidy, ok := dsolveTidySum(ast.Format(dsolveFoldConstants(parsed)), variable); ok {

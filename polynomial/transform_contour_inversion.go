@@ -128,7 +128,7 @@ func inverseLaplaceResidueTimeShift(expr ast.Expr, transformVar, timeVar string)
 		return "", true, err
 	}
 	shiftText := simplifyStandaloneFormattedExpr(shift, transformVar)
-	return "u(" + timeVar + " - " + shiftText + ")*(" + shifted + ")", true, nil
+	return "heaviside(" + timeVar + " - " + shiftText + ")*(" + shifted + ")", true, nil
 }
 
 func inverseFourierResidueTimeShift(expr ast.Expr, freqVar, timeVar string) (string, bool, error) {

@@ -111,6 +111,18 @@ y(x) = -1/2*pi*bessely(1, 1)*besselj(0, x) + 1/2*pi*besselj(1, 1)*bessely(0, x)
 
 The equation must be homogeneous, and one with an imaginary order ($x^2 y'' + x y' + (x^2+4)y = 0$) is `unsupported`. So is a condition at a point that is not positive.
 
+### 2.4b Equations with a Polynomial Solution
+A homogeneous linear equation of the second order whose coefficients are polynomials (or quotients of polynomials) in `x` with rational coefficients is solved when a polynomial of degree at most 100 solves it: the equations of Legendre, Hermite, Laguerre and Chebyshev, for example. The second solution is $y_1 \int e^{-\int p}/y_1^2$:
+
+```bash
+$ ferratica dsolve "y''-2*x*y'+6*y=0" y x
+y(x) = C1*(2*x^3 - 3*x) + C2*((1 - x^2)*exp(x^2) + sqrt(pi)/2*(2*x^3 - 3*x)*erfi(x))
+$ ferratica dsolve "(1-x^2)*y''-2*x*y'+6*y=0" y x
+y(x) = C1*(3*x^2 - 1) + C2*((3*x^2 - 1)*log((x + 1)/(1 - x)) - 6*x)
+```
+
+The JSON field `type` is `polynomial_solution_linear`, and `conditions` holds the interval on which a logarithm or a root in the second solution is real, here `x > -1` and `x < 1`. When the second integral has no closed form, the equation is `unsupported` and the reason names the polynomial.
+
 ### 2.5 Euler-Cauchy Equations, Reduction of Order and Linear Systems
 **Euler-Cauchy equations** $a_n t^n y^{(n)} + \cdots + a_1 t y' + a_0 y = f(t)$ are solved at any order for $t > 0$. The roots $m$ of the auxiliary polynomial $\sum a_k\, m(m-1)\cdots(m-k+1)$ give $t^m \ln^j t$, and a complex pair $a \pm bi$ gives $t^a\cos(b\ln t)$ and $t^a\sin(b\ln t)$. A right-hand side that is a sum of powers of $t$ times powers of $\ln t$ is solved by undetermined coefficients.
 
@@ -381,6 +393,17 @@ For ordinary solving, repeated roots usually appear once in the solution set. If
 *   `solve` is intended for exact algebraic systems. For approximate roots of general functions, use `nsolve`; for all numerical roots of one polynomial, use `all_roots`. From the command line, the `nsolve` subcommand does both ([6.4](#64-numeric-roots-from-the-command-line-nsolve)).
 
 
+**Inequalities.** `solve` also takes inequalities (`<`, `<=`, `>`, `>=`, `!=`) in one real unknown between polynomials, or quotients of polynomials, with rational coefficients. Several arguments must all hold; one argument may contain `and`, `or` and a chain such as `0 < x < 1`, and an equation may stand beside them. Write `x != 6` with a space: `x!=6` alone is the equation `x! = 6`.
+
+```bash
+$ ferratica solve "s-11*s^2/10 > 0" "(9-11*s)*s/(10*(s-1)) > 0" s
+9/11 < s < 10/11
+$ ferratica solve "x^2 >= 2" x
+x <= -sqrt(2) or x >= sqrt(2)
+```
+
+The solution is exact. The JSON field `solutions` lists its intervals and points; it is empty, and the result `no solution`, when there is none, and `x real` means every real number. A point where a denominator is 0 is never a solution, also when the factor cancels. Other functions, symbols besides the unknown, more than one unknown, `--assume`, and bounds that cannot be written with roots are `unsupported`.
+
 ### 6.2 Single-Variable Root Finding: `nsolve`
 For numerical root finding of arbitrary (non-polynomial) functions, you can use `nsolve` (which aliases to `find_root` and `newton`). It uses the Newton-Raphson method to find a local root.
 
@@ -637,23 +660,31 @@ unsupported: the points do not determine a and b: they can be changed together w
 
 ```console
 $ ferratica ndsolve "x' = y" "y' = -x - 2/3*(x^2-1)*y" t 0 30 --vars x,y --ic "x(0) = 1" --ic "y(0) = 0" --at 1
-x(1) = 0.5128476554, y(1) = -0.96920431671
+x(1) = 0.512847655, y(1) = -0.96920432
 $ ferratica ndsolve "y'' + y = 0" y t 0 pi/2 --ic "y(0) = 0" --ic "y(pi/2) = 1" --at 1
-y(1) = 0.84147098481, y'(1) = 0.54030230587
+y(1) = 0.841470985, y'(1) = 0.540302306
 $ ferratica ndsolve "y' = y^2" y t 0 2 --ic "y(0) = 1" --at 1/3
 y(0.3333333333333333) = 1.5
-stopped at t = 0.9999999403456252: the solution grows without bound: y
+stopped at t = 0.9999999403456258: the solution grows without bound: y
+$ ferratica ndsolve "y' = -y" y t 3 5 --ic "y(0) = 1"
+y(5) = 0.006737947
+$ ferratica ndsolve "x' = -7*x+7*y" "y' = 28*x-y-x*z" "z' = x*y-3*z" t 0 40 --vars x,y,z --ic "x(0) = 3" --ic "y(0) = 4" --ic "z(0) = 2" --at 25,40
+x(25) = 0.6, y(25) = -5.7, z(25) = 23
+x(40): no digit is certain, y(40): no digit is certain, z(40): no digit is certain
+the solution is certain up to t = 29.3
 ```
 
 `ndsolve` solves initial and boundary value problems for one equation or a system, of any order. The equations, `--vars` and `--ic` are written as for `dsolve`, and the two bounds of the interval follow the variable. Every symbol needs a value. The result is an approximation with an estimate of its error; for an exact solution use `dsolve`.
 
+Text output prints the digits that the error leaves. When a value has none, the problem is solved again with the tolerance `1e-12`, unless `--tolerance` is given; a value that still has none is not printed.
+
 | Flag | Meaning |
 | --- | --- |
 | `--vars x,y` | The functions of a system. The arguments before the variable are then all equations. |
-| `--ic "y'(0) = 1"` | A condition, repeated. It may be anywhere in the interval; at different places they are boundary values. |
+| `--ic "y'(0) = 1"` | A condition, repeated. It may be anywhere, outside the interval too; at different places they are boundary values. |
 | `--at 1,pi` | Places to give the solution at. |
 | `--points 401` | The number of evenly spaced places in `values`. |
-| `--tolerance 1e-9` | The error allowed in a step, relative and absolute, from `1e-12` to `1e-2`. |
+| `--tolerance 1e-9` | The error allowed in a step, relative and absolute, from `1e-12` to `1e-2`. Without it the problem is solved again with `1e-12` when a value has no certain digit. |
 | `--start "y'=1"` | A first guess for boundary values, for what has no condition at the first place. One value needs no name. |
 
 Bounds, places and values are exact expressions, such as `pi/2` or `1e-9`. With a negative bound put the flags first, then `--`, then the arguments.
@@ -662,7 +693,9 @@ Bounds, places and values are exact expressions, such as `pi/2` or `1e-9`. With 
 | --- | --- |
 | `variables`, `order` | The functions, and the highest order of the equations. |
 | `t`, `values` | The evenly spaced places, and a list of values for each function and each derivative below its order: `"y"`, `"y'"`. |
-| `at` | An object `{"t": ..., "values": {...}}` for each place of `--at`. `values` is `null` beyond the end of the solution. |
+| `at` | An object `{"t": ..., "values": {...}, "errors": {...}}` for each place of `--at`. `values` is `null` beyond the end of the solution. `errors` has the largest difference of the two runs between the conditions and the place. |
+| `certain_to`, `certain_from` | The last place up to which the error of every function is below a tenth of its size, and the same to the left of the conditions. Present when that is not the whole solution; `values` beyond it show its shape only. |
+| `tolerance` | `1e-12` when the problem was solved again with it. |
 | `reached`, `stopped` | The last place, and the reason when it is not the upper bound. `t` and `values` end there. |
 | `reached_left`, `stopped_left` | The same for the lower bound, present only when it is not reached. |
 | `method` | `dormand-prince-5(4)`, or `radau-iia-5` for a stiff problem. For boundary values `shooting with ...` or `multiple-shooting with ...`. |
@@ -911,7 +944,7 @@ Note: this holds for x > -1.
 | `convergence` | `convergent` or `divergent` for an improper integral. Absent for a proper one. |
 | `value` | Its numeric value `{"re": "...", "im": "..."}`, 25 significant digits, in 256-bit arithmetic and the principal branches of `evalf`. Absent when the result has a free symbol or a function `evalf` does not evaluate, and for a divergent integral. |
 | `antiderivative` | The antiderivative the value was computed from. Absent for `curated_family`, and when the pieces of the interval have different ones. |
-| `method` | `curated_family`, `ftc`, `ftc_jump_corrected`, `ftc_entire`, `ftc_limits`, `cases` or `impulses`. |
+| `method` | `curated_family`, `ftc`, `ftc_jump_corrected`, `ftc_entire`, `ftc_limits`, `cases`, `terms` or `impulses`. |
 
 **Methods.**
 - `curated_family`: the integrand and bounds matched a definite-integral family of the exact library (gamma and beta integrals, Frullani integrals and the like). No antiderivative is used. `Gamma` of an integer or a half-integer is written as a number: `exp(-x)` on `[0, oo)` gives `1`.
@@ -919,6 +952,7 @@ Note: this holds for x > -1.
 - `ftc_jump_corrected`: one of those constructs occurs in `F`. Its possible jumps (rational zeros of polynomial divisors and of `sign` arguments, for rational bounds) are all located, and the value is `F(b-) - F(a+)` minus the jumps, from one-sided limits. A numerical quadrature that disagrees rejects it.
 - `ftc_entire`: the integrand or a bound has a symbolic parameter, and both the integrand and `F` are entire functions of the variable by structure: sums, products and non-negative integer powers of numbers, symbols, `exp`, `sin`, `cos`, `sinh` and `cosh`, with division by a nonzero rational number only. `F(b) - F(a)` then holds for every value of the bounds.
 - `ftc_limits`: what the other methods decline. The points where the integrand or `F` may not be continuous are the zeros of a few quantities read off both (below). They cut the interval into pieces, and the value is the sum of `F(end-) - F(start+)` over the pieces, by substitution where `F` is continuous and by a one-sided limit elsewhere. With a symbol, a condition is stated under which such a quantity has no zero between the bounds. A sum whose antiderivative is written with `tan` of a half angle, or is not found, is integrated term by term. The derivative of `F` and the value are then compared with the integrand numerically, at sample values of the symbols, which can only reject the value.
+- `terms`: the sum of the integrals of the terms of the integrand, each by one of the methods above. It is tried first for a sum with functions of unrelated arguments, as `sin(sqrt(x)) - sin(x^2)`, and used when every term has a finite integral.
 - `impulses`: the integrand is linear in impulses `dirac(x - p)`. Each one between the bounds adds the value of its factor at `p`, and the rest is integrated by one of the methods above. An impulse at a bound is `unsupported`.
 
 **Impulses.** `dirac` is the unit impulse in `dsolve`, `laplace`, `ilaplace`, `integrate`, `defint` and `diff`; `delta` and `impulse` are read as well. `dsolve` takes conditions at the moment of an impulse as holding just before it, and says so in `conditions`:
@@ -1165,6 +1199,8 @@ Simplify rational expressions by cancelling common factors.
 > simplify((x^2 - 1)/(x - 1), x)
 simplify((x^2 - 1)/(x - 1)) = x + 1
 ```
+
+On the command line `--time-limit` stops a search that has not finished (20s unless given; `0` is no limit), for all entries of a list together. The result is then the shortest form found so far that is known to equal the input, or the input itself, and `--output json` has `"time_limit_reached": true`.
 
 ### Lists in expressions
 
@@ -1476,18 +1512,32 @@ pi^2/6
 
 Convergence is decided from the ratio of consecutive terms, which is a rational function of `k` for every supported summand. A finite value is given only when convergence is established. A divergent series is never given the value a formula would have by analytic continuation: `sum "2^k" k 0 oo` is `oo`, not `-1`. When the ratio depends on a parameter, the value is returned with the condition `abs(r) < 1`. The even zeta values are known, so `1/k^2`, `1/k^4`, and so on have closed forms in `pi`.
 
+**Known power series.** The series of `exp`, `sinh`, `cosh`, `sin`, `cos`, `log(1-x)`, `arctanh` and `arctan` are recognised, and so are those with `binomial(2*k,k)` or its inverse, also times a polynomial in `k` or over linear factors of `k`. With a symbol, `conditions` gives the radius of convergence. Such a value is compared numerically with the terms before it is printed.
+
+```text
+$ ferratica sum "x^k/factorial(k)" k 0 oo
+exp(x)
+$ ferratica sum "x^k/k" k 1 oo
+-log(1-x)
+Note: this holds for abs(x) < 1.
+$ ferratica sum "(-1)^k/(2*k+1)" k 0 oo
+1/4*pi
+$ ferratica sum "factorial(k)^2/factorial(2*k)" k 1 oo
+1/3+2/27*sqrt(3)*pi
+```
+
 **Checks.** Every closed form is checked before it is printed. The antidifference found by Gosper's algorithm must satisfy its defining equation exactly, and the printed result must agree exactly, in rational arithmetic, with the terms added one by one at several sample values. An infinite sum must also be approached by its partial sums. A result that fails a check is not printed.
 
 **Declined sums.** `sum` answers `unsupported`, with the reason, in these cases:
 
 - The summand is not hypergeometric in the index: `sin(k)`, `log(k)`, `sqrt(k)`, `k^k`, `r^(k^2)`.
 - No hypergeometric closed form exists: `sum "1/k" k 1 n` and `sum "factorial(k)" k 0 n`. There is no harmonic-number function.
-- The series converges, but its value has no closed form here: `sum "1/k^3" k 1 oo`, `sum "1/factorial(k)" k 0 oo`.
-- Convergence cannot be established or stated: `sum "x^k/factorial(k)" k 0 oo`.
+- The series converges, but its value has no closed form here: `sum "1/k^3" k 1 oo`, `sum "1/factorial(3*k)" k 0 oo`.
+- Convergence cannot be established or stated: `sum "x^k/factorial(3*k)" k 0 oo`.
 - The summand has no value somewhere in the range: `sum "1/k^2" k 0 oo`.
 - The lower limit is infinite.
 
-With two integer limits and no closed form, up to 5000 terms are added one by one: `sum "1/k" k 1 10` is `7381/2520`.
+With two integer limits and no closed form, up to 5000 terms are added one by one: `sum "1/k" k 1 10` is `7381/2520`. Terms that are not rational numbers are added the same way, up to 100 of them, whatever the summand is: `sum "sin(n*x)/n" n 1 3` is `sin(x) + sin(2*x)/2 + sin(3*x)/3`.
 
 **Limitations.** Binomial sums over the whole row, such as `sum "binomial(n,k)" k 0 n`, have no hypergeometric antidifference in `k`, so Gosper's algorithm does not sum them and `sum` declines; the REPL command `zeilberger` finds a recurrence for such a sum. For a rational summand, the old convention for an upper limit below the lower one still holds: `sum "k" k 5 3` is `-4`.
 
@@ -1691,6 +1741,21 @@ $ ferratica solve "tan(x^2) = 1" x
 
 A solution that is written with `i`, or that is real for no value of the parameter, is listed as a complex solution without such a condition: `exp(x) = 1` gives `2*i*n*pi`.
 
+With other symbols in an equation, the conditions also say what a solution needs of them: no divisor of the equation, and none of the solution, is 0. A candidate that makes a divisor 0 for all values of the symbols is left out. A sum of logarithms is combined for real symbols, which the condition says, and each solution is checked on the principal branch:
+
+```console
+$ ferratica solve "1/x = a" x
+[1/a (a != 0)]
+$ ferratica solve "(x^2-a^2)/(x-a) = 0" x
+[-a (a != 0)]
+$ ferratica solve "log(y)-log(y-1) = t" y
+[exp(t)/(exp(t) - 1) (t real and t != 0)]
+$ ferratica solve "cos(2*x) = sin(x)" x
+[2*n*pi - 1/2*pi, 2*n*pi + 1/6*pi, 2*n*pi + 5/6*pi]
+$ ferratica solve "a*cos(2)+b = 1" "a-b = 0" --vars a,b
+a = 1/(cos(2)+1), b = 1/(cos(2)+1)
+```
+
 | Subcommand | Result |
 |---|---|
 | `inverse` | The inverse and the determinant. A singular matrix gives status `unsupported` with the reason `singular` |
@@ -1833,6 +1898,9 @@ true (deterministic; deterministic_miller_rabin_u64)
 
 > factorint(360)
 2^3 * 3^2 * 5
+
+> nth_prime(25000)
+287117
 ```
 
 ### Euler's Totient and Fibonacci
@@ -1917,6 +1985,13 @@ $ ferratica ilaplace "1/((s+a)*(s+b))" s t
 Note: this holds for a != b.
 $ ferratica ilaplace "exp(-a*s)/s" s t --assume "a > 0"
 heaviside(t - a)
+```
+
+The unit step is written `heaviside(t - a)`; `u(t - a)` and `step(t - a)` are read as well. `laplace_periodic(f, t, s, p)` is the transform of a function of period `p`, which may have steps or cases:
+
+```console
+$ ferratica call "laplace_periodic(piecewise(1, t < 1, -1), t, s, 2)"
+laplace_periodic(piecewise(1, t < 1, -1), t, s, 2) = (1 - exp(-s))/(s*(1 + exp(-s)))
 ```
 
 A factor `exp(-a*s)` is a delay only when `a` is not negative. When its sign is not known, the transform is declined and the reason names the assumption to add.
@@ -2010,7 +2085,42 @@ sqrt(pi/(1))*exp(-(w^2)/(4*(1)))
 ### Fourier Series: `fourier_series`
 Compute Fourier coefficients and partial sums for periodic functions.
 
-**Syntax:** `fourier_series(expr, var, N)` — computes up to the `N`th harmonic.
+**Syntax:** `fourier_series(expr, var, N[, L])` — computes up to the `N`th harmonic. The function is given on `[-L, L]` and continued with period `2*L`; `L` is `pi` when it is left out. It may have cases.
+
+```text
+> fourier_series(piecewise(-x, x < 0, 1), x, 3, 1)
+...
+a_0 = 3/2
+...
+a_1 = -2/pi^2
+...
+b_1 = 1/pi
+...
+partial_sum_3 = 3/4 - 2/pi^2*cos(pi*x) + 1/pi*sin(pi*x) + 1/(2*pi)*sin(2*pi*x) - 2/(9*pi^2)*cos(3*pi*x) + 1/(3*pi)*sin(3*pi*x)
+```
+
+The coefficients are exact values of `defint`. One without an exact value is printed as its integral, and a function whose integral diverges is declined. A line `conditions = ...` names what the values need of the symbols (`a != 0`).
+
+### Fourier-Bessel Series: `fourier_bessel`
+**Syntax:** `fourier_bessel(f, x, N[, alpha])` — the first `N` coefficients of `f` on `[0, 1]` in the functions `BesselJ(alpha, besselj_zero(alpha, n)*x)`.
+
+A coefficient is exact when `defint` finds its integral: `coeff_1` of the function `1` is `2/(BesselJ(1, besselj_zero(0, 1))*besselj_zero(0, 1))`. Otherwise it is a number from `nintegrate`, and the line `coeff_1_method = numeric` says so: `fourier_bessel(r*(r-1), r, 2)` gives `coeff_1 = -0.3235028389` and `coeff_2 = 0.2084663618`.
+
+### Iteration: `iterate` and `orbit`
+**Syntax:** `iterate(f, z0, n[, z[, digits]])` is the value after `n` steps of `z -> f(z)` from `z0`, and `orbit(...)` the list of all of them. The variable is `z` when it is left out.
+
+Without `digits` the values are exact, and an iteration whose numbers would grow too long (more than 1,500,000 digits, or 4,000,000 characters with symbols) is declined. With `digits`, from 1 to 1000, they are decimals with that many significant digits:
+
+```text
+> iterate(x^2+1/4, 0, 3, x)
+89/256
+> iterate(x+2.5*x*(1-x), 1.201, 200, x, 10)
+1.224996169
+> iterate(3.9*x*(1-x), 0.5, 100, x, 10)
+0.2264275257
+```
+
+The steps are computed in interval arithmetic, and the precision is raised until every digit printed is certain, also for a chaotic map. An iteration that needs more than 20 seconds for that is declined. Complex numbers work for maps made of `+ - * /` and whole powers.
 
 ### Hilbert transform: `hilbert`
 `hilbert` is a command-line subcommand: one problem per process, with `--output json` as for the other algebra subcommands.
@@ -2089,6 +2199,9 @@ The tests also compare answers with Debnath and Bhatta's Table B-7, with Erdély
 
 > chebyshev_t(5, x)
 16*x^5 - 20*x^3 + 5*x
+
+> hermite_h(3, x)
+8*x^3 - 12*x
 ```
 
 Other families: `associated_legendre`, `laguerre_l`, `bernoulli_poly`, `besselj_series`.

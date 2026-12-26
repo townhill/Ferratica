@@ -6,6 +6,7 @@ import (
 	"math/big"
 	"slices"
 	"strings"
+	"time"
 
 	"ferratica/ast"
 )
@@ -135,15 +136,21 @@ func mayLackValue(e ast.Expr) bool {
 // or only has the letters of the entry in another order, is no simplification: the entry then stays as
 // calculated, d/(a*d - b*c) as inverse writes it.
 func SimplifyListEntryString(entry string) (string, error) {
-	result, err := SimplifyExactString(entry)
+	result, _, err := SimplifyListEntryWithin(entry, 0)
+	return result, err
+}
+
+// SimplifyListEntryWithin is SimplifyListEntryString with the time limit of SimplifyExactWithin.
+func SimplifyListEntryWithin(entry string, limit time.Duration) (string, bool, error) {
+	result, stopped, err := SimplifyExactWithin(entry, limit)
 	if err != nil {
-		return result, err
+		return result, stopped, err
 	}
 	was, is := sortedLetters(entry), sortedLetters(result)
 	if len(is) > len(was) || is == was {
-		return TidyDisplayString(entry), nil
+		return TidyDisplayString(entry), stopped, nil
 	}
-	return result, nil
+	return result, stopped, nil
 }
 
 func sortedLetters(text string) string {

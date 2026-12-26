@@ -124,8 +124,16 @@ func (c *exCtx) factorOverK(coef []*RationalFunc, unknown string, candidates ...
 		if err != nil {
 			return nil, err
 		}
-		if factors, err = exFactorize(num, c.g, exRootFactorBudget); err != nil {
-			return nil, fmt.Errorf("a polynomial of degree %d could not be factored over the field of the parameters (%v)", len(rest)-1, err)
+		irreducible, budget := len(rest) == 3 && irreducibleQuadratic(num, gi), exRootFactorBudget
+		if irreducible && c.quadraticsByProof {
+			factors = []spPolyFactor{{poly: num, mult: 1}}
+		} else {
+			if irreducible {
+				budget = exProvedFactorBudget
+			}
+			if factors, err = exFactorize(num, c.g, budget); err != nil {
+				return nil, &factorOverKDeclined{len(rest) - 1, err}
+			}
 		}
 	}
 	for _, f := range factors {
@@ -256,7 +264,7 @@ func MatrixEigenvectorsExact(matrixRaw string) (*ExactEigen, error) {
 			continue
 		}
 		shown := strings.ReplaceAll(f.text, unknown, "x")
-		roots, err := SolveEquationString(f.text, unknown)
+		roots, err := solveEquationRoots(f.text, unknown)
 		if err != nil {
 			return nil, fmt.Errorf("the eigenvalues that are roots of %s have no exact expression here (%v)", shown, err)
 		}
@@ -281,4 +289,42 @@ func MatrixEigenvectorsExact(matrixRaw string) (*ExactEigen, error) {
 	}
 	res.Conditions = c.conditions()
 	return res, nil
+}
+
+// irreducibleQuadratic reports a proof that p, of degree 2 in the generator gi, has no root in the field of
+// its other generators. The discriminant would be the square of a rational function then, and its value at
+// integers the square of a rational number.
+func irreducibleQuadratic(p *spPoly, gi int) bool {
+	parts, degree := spCoefficientsIn(p, gi)
+	if degree != 2 {
+		return false
+	}
+	for start := int64(2); start < 6; start++ {
+		at := func(c *spPoly) *big.Rat {
+			sum := new(big.Rat)
+			if c == nil {
+				return sum
+			}
+			for k, n := range c.terms {
+				term := new(big.Int).Set(n)
+				idx, exp := spKeyPairs(k)
+				for j, g := range idx {
+					value := big.NewInt(start + int64(g*g)%23)
+					term.Mul(term, value.Exp(value, big.NewInt(int64(exp[j])), nil))
+				}
+				sum.Add(sum, new(big.Rat).SetFrac(term, c.den))
+			}
+			return sum
+		}
+		a, b, c := at(parts[2]), at(parts[1]), at(parts[0])
+		discriminant := new(big.Rat).Mul(b, b)
+		discriminant.Sub(discriminant, a.Mul(a, c).Mul(a, big.NewRat(4, 1)))
+		if discriminant.Sign() == 0 {
+			continue
+		}
+		if _, square := exactSqrtRat(discriminant); !square {
+			return true
+		}
+	}
+	return false
 }

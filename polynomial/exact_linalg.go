@@ -71,6 +71,9 @@ type exCtx struct {
 	splits  []*spPoly
 	// fieldWork, when not nil, is the work left for the arithmetic in K (mulK).
 	fieldWork *int64
+	// quadraticsByProof: a quadratic that irreducibleQuadratic proves irreducible is not given to the
+	// factorizer (solve_system_retries.go).
+	quadraticsByProof bool
 }
 
 func newExCtx() *exCtx {
@@ -189,6 +192,9 @@ func (c *exCtx) splitsAt(gens []int) bool {
 const (
 	exConditionFactorBudget = 2 * time.Second
 	exRootFactorBudget      = 20 * time.Second
+	// exProvedFactorBudget is for a quadratic proved irreducible: the solver has another way for it
+	// (solve_system_retries.go).
+	exProvedFactorBudget = 5 * time.Second
 )
 
 var errExFactorBudget = errors.New("the factorization did not finish within its time budget")

@@ -119,6 +119,9 @@ func SumClosedFormString(term, k, lo, hi string) (*SumReport, error) {
 				return byCases, nil
 			}
 		}
+		if sumIsInfinity(lo) == 0 && sumIsInfinity(hi) == 0 {
+			return sumListed(term, k, lo, hi, err)
+		}
 	}
 	return report, err
 }

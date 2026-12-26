@@ -19,7 +19,7 @@ func TestFourierString_Gaussian(t *testing.T) {
 }
 
 func TestFourierString_CausalExponential(t *testing.T) {
-	got, err := FourierString("u(t)*exp(-2*t)", "t", "w")
+	got, err := FourierString("heaviside(t)*exp(-2*t)", "t", "w")
 	if err != nil {
 		t.Fatalf("FourierString causal exponential returned error: %v", err)
 	}
@@ -95,8 +95,8 @@ func TestInverseFourierString_CausalPole(t *testing.T) {
 	if err != nil {
 		t.Fatalf("InverseFourierString causal pole returned error: %v", err)
 	}
-	if got != "u(t)*exp(-(2)*t)" {
-		t.Fatalf("InverseFourierString causal pole = %q, want %q", got, "u(t)*exp(-(2)*t)")
+	if got != "heaviside(t)*exp(-(2)*t)" {
+		t.Fatalf("InverseFourierString causal pole = %q, want %q", got, "heaviside(t)*exp(-(2)*t)")
 	}
 }
 
@@ -147,8 +147,8 @@ func TestInverseFourierMethodString_ResidueCausalPole(t *testing.T) {
 	if err != nil {
 		t.Fatalf("InverseFourierMethodString causal pole returned error: %v", err)
 	}
-	if got != "u(t)*exp(-(2)*t)" {
-		t.Fatalf("InverseFourierMethodString causal pole = %q, want %q", got, "u(t)*exp(-(2)*t)")
+	if got != "heaviside(t)*exp(-(2)*t)" {
+		t.Fatalf("InverseFourierMethodString causal pole = %q, want %q", got, "heaviside(t)*exp(-(2)*t)")
 	}
 }
 
@@ -192,12 +192,12 @@ func TestFourierString_ParameterNamedLikeTheFrequencyVariable(t *testing.T) {
 	}
 }
 
-// atPositiveTime rewrites abs(x) to (x) and the unit step u(x) to 1 for a variable x. The test
+// atPositiveTime rewrites abs(x) to (x) and the unit step heaviside(x) to 1 for a variable x. The test
 // evaluator knows neither function, and both rewrites are exact at the positive test points of
 // sameValueUnderRenaming.
 func atPositiveTime(answer string) string {
 	answer = regexp.MustCompile(`\babs\(`).ReplaceAllString(answer, "(")
-	return regexp.MustCompile(`\bu\(\w+\)`).ReplaceAllString(answer, "1")
+	return regexp.MustCompile(`\bheaviside\(\w+\)`).ReplaceAllString(answer, "1")
 }
 
 // inverse_fourier(t*exp(-w^2)) read t as a parameter and answered in the same t.

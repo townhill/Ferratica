@@ -147,25 +147,33 @@ func dsolveTryLinear(ctx dsolveContext, classifyOnly bool) (string, bool) {
 		if out, ok := dsolveSolveBessel(ctx, part, classifyOnly); ok {
 			return out, true
 		}
+		out, known, reason, ok := dsolveSolvePolynomial(ctx, part, classifyOnly)
+		if ok {
+			return out, true
+		}
 		a2 := dsolveComponentCoeffText(part, 2, ctx.Variable)
 		a1 := dsolveComponentCoeffText(part, 1, ctx.Variable)
 		a0 := dsolveComponentCoeffText(part, 0, ctx.Variable)
 		free := dsolveFreeText(part, ctx.Variable)
 		seriesCommand := dsolveSeriesCommand(part, ctx.DepName, ctx.Variable)
 		homogeneousSeriesCommand := dsolveHomogeneousSeriesCommand(part, ctx.DepName, ctx.Variable)
-		return formatBlumFields(
+		fields := []string{
 			"type = second_order_linear_variable_coefficients",
 			"order = 2",
 			"linear = true",
-			"a2 = "+a2,
-			"a1 = "+a1,
-			"a0 = "+a0,
-			"forcing = "+dsolveNegText(free, ctx.Variable),
+			"a2 = " + a2,
+			"a1 = " + a1,
+			"a0 = " + a0,
+			"forcing = " + dsolveNegText(free, ctx.Variable),
 			"solution = unsupported_by_dsolve",
 			"fallback = ode_series can compute local series for supported second-order linear equations; inhomogeneous ordinary-point forcing is supported",
-			"suggested_series_command = "+seriesCommand,
-			"suggested_homogeneous_series_command = "+homogeneousSeriesCommand,
-		), true
+			"suggested_series_command = " + seriesCommand,
+			"suggested_homogeneous_series_command = " + homogeneousSeriesCommand,
+		}
+		if known != "" {
+			fields = append(fields, "known_solution = "+known, "reason = "+reason)
+		}
+		return formatBlumFields(fields...), true
 	}
 
 	return formatBlumFields(

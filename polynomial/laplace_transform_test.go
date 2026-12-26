@@ -105,7 +105,7 @@ func TestInverseLaplaceString_ShiftedPole(t *testing.T) {
 	if err != nil {
 		t.Fatalf("InverseLaplaceString shifted pole returned error: %v", err)
 	}
-	for _, want := range []string{"u(t-3)", "exp(2*(t-3))"} {
+	for _, want := range []string{"heaviside(t-3)", "exp(2*(t-3))"} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("expected shifted inverse Laplace transform to contain %q, got %q", want, got)
 		}
@@ -141,7 +141,7 @@ func TestInverseLaplaceString_ShiftedDistributionAndRegularPart(t *testing.T) {
 	if err != nil {
 		t.Fatalf("InverseLaplaceString shifted mixed term returned error: %v", err)
 	}
-	for _, want := range []string{"dirac(t - 3)", "u(t - 3)", "exp(-2*(t-3))"} {
+	for _, want := range []string{"dirac(t - 3)", "heaviside(t - 3)", "exp(-2*(t-3))"} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("expected shifted mixed inverse Laplace transform to contain %q, got %q", want, got)
 		}
@@ -292,8 +292,8 @@ func TestInverseLaplaceString_TranscendentalIsNotRational(t *testing.T) {
 	// The rational and shifted cases still work.
 	for expr, want := range map[string]string{
 		"exp(-s)":           "dirac(t - 1)",
-		"exp(-2*s)/s":       "u(t-2)",
-		"exp(-3*s)/(s^2+1)": "u(t-3)*sin(t-3)",
+		"exp(-2*s)/s":       "heaviside(t-2)",
+		"exp(-3*s)/(s^2+1)": "heaviside(t-3)*sin(t-3)",
 		"s^2":               "diff(dirac(t), t, 2)",
 		"(s+1)/(s^2+2*s+5)": "exp((-1)*t)*cos(2*t)",
 		"s*exp(-s)":         "diff(dirac(t - 1), t, 1)",
@@ -425,7 +425,7 @@ func TestInverseLaplaceString_ParameterNamedLikeTheTimeVariable(t *testing.T) {
 		}
 	}
 	for _, tc := range []struct{ expr, want string }{
-		{"t*exp(-2*s)*(1/s^2)", "u(t1 - 2)*t*(t1 - 2)"}, // was u(t - 2)*(t - 2)^2
+		{"t*exp(-2*s)*(1/s^2)", "heaviside(t1 - 2)*t*(t1 - 2)"}, // was u(t - 2)*(t - 2)^2
 		{"t*L_y(s)", "t*y(t1)"},
 	} {
 		if got, err := InverseLaplaceString(tc.expr, "s", ""); err != nil || TidyDisplayString(got) != tc.want {

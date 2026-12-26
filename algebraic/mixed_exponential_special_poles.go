@@ -13,6 +13,9 @@ import (
 // (S_exp2) (pp.150–152). Page numbers are journal pages; reading notes in
 // docs/bronstein_1990_mixed_case.md §5.4.
 //
+// Over an algebraic k (mixed_exponential_algebraic_base.go) the same steps run with another solver for
+// the equations, and the proofs below are not used: algebraicBase sets proofBlock.
+//
 // SETTING. k a log/exp tower over Q(x), θ = exp(η) certified by mixedExpCoefficientField, K = k(θ, y) with
 // y^n = a ∈ k[θ]. The special places are those over θ = 0 and θ = ∞ (Lemma 1.5, p.121). There
 // differentiation does not lower the order (Lemma 1.8(2), p.123), so Hermite reduction cannot
@@ -86,7 +89,7 @@ func (c *MixedExponentialCaseCertificate) String() string {
 const mixedExponentialProofPrefix = "certified non-elementary (exponential mixed case, Bronstein 1990)"
 
 // mixedExpProblem is the exponential setting on a radical: the shared radical-basis data plus
-// k = Q(x), η' and the orders of the basis at θ = ∞.
+// the coefficient field k, η' and the orders of the basis at θ = ∞.
 type mixedExpProblem struct {
 	*globalAlgebraicPartProblem
 	x         string
@@ -96,6 +99,9 @@ type mixedExpProblem struct {
 	kappa     []int                         // κ_i = ⌈(i·deg a − n·deg d_i)/n⌉
 	lamZero   []*polynomial.RationalFunc    // λ_i(0)
 	lamInf    []*polynomial.RationalFunc    // λ_i(∞)
+	// algebraicBase is set when k is an algebraic extension of Q(x) instead of a log/exp tower
+	// (mixed_exponential_algebraic_base.go). No step then proves anything.
+	algebraicBase *mixedAlgebraicBase
 }
 
 // newMixedExpProblem checks the setting and returns it, or nil and the reason it is out of scope.
@@ -107,11 +113,21 @@ func newMixedExpProblem(f *AlgebraicFunction, D *polynomial.DiffOperator, field 
 	if k == nil {
 		return nil, "θ is not a certified exponential monomial over the lower differential field"
 	}
+	return newMixedExpProblemOver(f, D, field, k, nil)
+}
+
+// newMixedExpProblemOver is newMixedExpProblem over a k the caller has certified. algebraicBase is k
+// when it is algebraic over Q(x), and nil for a log/exp tower.
+func newMixedExpProblemOver(f *AlgebraicFunction, D *polynomial.DiffOperator, field, k *polynomial.DifferentialField,
+	algebraicBase *mixedAlgebraicBase) (*mixedExpProblem, string) {
 	base, why := newRadicalMonomialProblem(f, D, field, polynomial.ExtensionExp)
 	if base == nil {
 		return nil, why
 	}
-	p := &mixedExpProblem{globalAlgebraicPartProblem: base, x: field.BaseVar}
+	p := &mixedExpProblem{globalAlgebraicPartProblem: base, x: field.BaseVar, algebraicBase: algebraicBase}
+	if algebraicBase != nil {
+		p.proofBlock = "k is an algebraic extension of Q(x), over which this case proves nothing"
+	}
 	inputs := append([]*polynomial.RationalFunc{}, polyOverFieldCoefficients(p.radicand)...)
 	inputs = append(inputs, polyOverFieldCoefficients(f.Rep)...)
 	vars, closed := splitFibreLowerFieldVars(inputs, p.theta, p.ext.ExtVar, D)
@@ -136,6 +152,10 @@ func newMixedExpProblem(f *AlgebraicFunction, D *polynomial.DiffOperator, field 
 			return nil, "a basis element has a zero at infinity of order above its index"
 		}
 		p.kappa[i] = (q + p.n - 1) / p.n
+		var ok bool
+		if p.logDerivs[i], ok = p.canonical(p.logDerivs[i]); !ok {
+			return nil, fmt.Sprintf("w_%d'/w_%d has no canonical form over k", i+1, i+1)
+		}
 		var ok0, okInf bool
 		if p.lamZero[i], ok0 = thetaValueAtZero(p.logDerivs[i], p.theta); !ok0 {
 			return nil, fmt.Sprintf("w_%d'/w_%d is not regular at θ = 0", i+1, i+1)
@@ -145,6 +165,15 @@ func newMixedExpProblem(f *AlgebraicFunction, D *polynomial.DiffOperator, field 
 		}
 	}
 	return p, ""
+}
+
+// canonical returns the representative of c ∈ k(θ) whose zero tests are decisions: c itself over a
+// log/exp tower, and the reduced form of mixedAlgebraicBase over an algebraic k.
+func (p *mixedExpProblem) canonical(c *polynomial.RationalFunc) (*polynomial.RationalFunc, bool) {
+	if p.algebraicBase == nil {
+		return c, true
+	}
+	return p.algebraicBase.canonical(c, p.theta)
 }
 
 // thetaFraction writes c ∈ k(θ) as num/den with num, den ∈ k[θ] coprime.
@@ -258,6 +287,12 @@ func (p *mixedExpProblem) solveOverBase(F, b *polynomial.RationalFunc) (gamma *p
 			return nil, false, false, "an equation over k has a coefficient outside k"
 		}
 	}
+	if p.algebraicBase != nil {
+		if gamma, solved = p.algebraicBase.solve(F, b); !solved {
+			return nil, false, false, "the differential system over Q(x) gave no solution, which proves nothing here"
+		}
+		return gamma, true, false, ""
+	}
 	kD := p.baseField.DerivOp
 	res, err := polynomial.RischDEGeneral(F, b, kD, p.baseField, p.baseField.GetTopVariable())
 	if err != nil || res == nil {
@@ -299,7 +334,10 @@ func (p *mixedExpProblem) reduceSpecialPoles(f *AlgebraicFunction, atInfinity bo
 	B := make([]*polynomial.RationalFunc, p.n)
 	for i := range comps {
 		B[i] = polynomial.NewRationalZero()
-		c := comps[i]
+		c, ok := p.canonical(comps[i])
+		if !ok {
+			return nil, "a coefficient has no canonical form over k"
+		}
 		for {
 			m, b, ok := thetaPoleAtZero(c, p.theta)
 			if !ok {
@@ -426,6 +464,9 @@ func (p *mixedExpProblem) removeLeadingTerm(i int, c, F, b *polynomial.RationalF
 		return nil, nil, nil, why
 	}
 	term = gamma.Mul(thetaPower(p.theta, j)).Simplify()
-	next = c.Sub(p.kD.DerivRationalFunc(term)).Sub(p.logDerivs[i].Mul(term)).Simplify()
+	next, ok := p.canonical(c.Sub(p.kD.DerivRationalFunc(term)).Sub(p.logDerivs[i].Mul(term)).Simplify())
+	if !ok {
+		return nil, nil, nil, "a coefficient has no canonical form over k"
+	}
 	return next, term, nil, ""
 }

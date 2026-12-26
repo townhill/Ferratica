@@ -3509,6 +3509,11 @@ func integrateAlgebraicWrapper(fNum, fDen *PolyOverField, ext *Extension, field 
 		if res, ok := decideNestedTowerAheadOfHangGuard(fNum, fDen, ext, field, numRadicals, model, tracer); ok {
 			return res, nil
 		}
+		// A radical over an exponential of an algebraic function, (x^3+exp(sqrt(x^2+1)))^(1/3)
+		// (Ferratica-dg5h2): the logarithm constructions need no work on the compositum.
+		if res, ok := decideFibreLogsAheadOfHangGuard(fNum, fDen, ext, field, tracer); ok {
+			return res, nil
+		}
 		// Decline by returning a reasonless NON-ELEMENTARY result (not a Go error): an error here
 		// propagates out of the exact core as an empty string and lets slower routes run into the
 		// hang this guard exists for, whereas IsElementary=false with no NonElementaryReason is

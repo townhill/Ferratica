@@ -109,6 +109,21 @@ func TestSumCLIConditions(t *testing.T) {
 	}
 }
 
+// The value of a known power series comes with its radius of convergence.
+func TestSumCLIKnownSeries(t *testing.T) {
+	for _, tc := range []struct{ term, from, to, result, conditions string }{
+		{"x^k/k", "1", "oo", "-log(1-x)", "abs(x) < 1"},
+		{"x^k/factorial(k)", "0", "oo", "exp(x)", ""},
+		{"1/factorial(k)", "0", "oo", "e", ""},
+		{"x^k/factorial(k)", "0", "3", "1 + x + x^2/2 + x^3/6", ""},
+	} {
+		obj, _ := runSumJSON(t, tc.term, "k", tc.from, tc.to)
+		if obj.Status != "ok" || obj.Result != tc.result || strings.Join(obj.Conditions, ", ") != tc.conditions {
+			t.Errorf("sum %s: %+v, want %s under %q", tc.term, obj, tc.result, tc.conditions)
+		}
+	}
+}
+
 // A declined sum is "unsupported" with an empty result, in JSON as before.
 func TestSumCLIDeclined(t *testing.T) {
 	for _, tc := range []struct {
@@ -119,7 +134,8 @@ func TestSumCLIDeclined(t *testing.T) {
 		{[]string{"1/k^3", "k", "1", "oo"}, "converges, but no closed form"},
 		{[]string{"sin(k)", "k", "1", "n"}, "not a hypergeometric term"},
 		{[]string{"1/k^2", "k", "0", "oo"}, "singular"},
-		{[]string{"x^k/factorial(k)", "k", "0", "oo"}, "convergence is not established"},
+		{[]string{"x^k/factorial(3*k)", "k", "0", "oo"}, "convergence is not established"},
+		{[]string{"x^k/factorial(k)", "k", "0", "150"}, "at most 100 terms"},
 	} {
 		obj, fields := runSumJSON(t, tc.args...)
 		if obj.Status != "unsupported" || obj.Result != "" || !strings.Contains(obj.Error, tc.reason) {

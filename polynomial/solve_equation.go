@@ -6,6 +6,7 @@ import (
 	"math"
 	"math/big"
 	"math/cmplx"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -24,6 +25,8 @@ import (
 //	one kernel K      the roots r of the polynomial in K, then K = r inverted (exp(g) = r gives
 //	                  g = log(r) + 2*pi*i*n, cos(g) = r gives g = ±arccos(r) + 2*pi*n, ...) and the
 //	                  equation g = value solved in turn;
+//	several logarithms, linearly    the exponential of the equation (solve_log_sum.go);
+//	sin, cos, tan of multiples of one argument   polynomials in sin and cos (solve_circular_multiples.go);
 //	sin, cos, tan of one argument   the substitution w = tan(g/2), plus the point g = pi it misses;
 //	exp of commensurable arguments  the substitution u = exp(g/D);
 //	one radical g^(1/q) beside x    elimination of the radical by a resultant.
@@ -37,8 +40,9 @@ import (
 // a candidate is kept only when the residual is below 1e-25 and dropped only when it is above
 // 1e-10, or proved different from zero (solve_principal_values.go), or the equation has no value
 // there. A residual in between declines the whole problem.
-// With free symbols in the equation no such check is possible, so a derivation that needs one is
-// declined. The check never adds a solution: every candidate comes from an exact derivation.
+// With free symbols in the equation no such check is possible. The divisors of the equation are then
+// written at the candidate, which gives the conditions of the solution (solve_symbol_conditions.go), a sum of
+// logarithms is checked by signs (solve_log_sum.go), and any other derivation that needs a check is declined. The check never adds a solution: every candidate comes from an exact derivation.
 
 // ErrSolveDeclined reports that the solver has no method for the equation.
 var ErrSolveDeclined = errors.New("solve declined")
@@ -61,6 +65,14 @@ type eqSolver struct {
 	param       string
 	needsVerify bool
 	symbolic    bool // the equation has symbols besides the variable, e and pi
+	symbols     []string
+	// clearedPole says that a denominator with the unknown in it was cleared. With numbers alone the
+	// candidates are then checked like all others; with symbols the divisors are (solve_symbol_conditions.go).
+	clearedPole bool
+	realSymbols bool                // the solutions hold for real symbols
+	known       map[string][]string // conditions of a candidate that its derivation needed
+	settled     map[string][]string // the guards that those conditions cover
+	also        []ast.Expr          // what a step divided by, beside the divisors of the equation
 	// guards are the subexpressions of the equation that must not vanish for it to be defined:
 	// divisors, bases of negative powers, arguments of log, and the cos or sin under tan, sec,
 	// cot, csc (and their hyperbolic forms).
@@ -87,7 +99,20 @@ func SolveEquationString(equation, variable string) (*SolveResult, error) {
 	if e, err := casesDifference(equation); err == nil {
 		return solveByCases(e, variable)
 	}
-	res, err := solveEquationGuarded(equation, variable, nil)
+	return solveOrBySteps(equation, variable, true)
+}
+
+// solveEquationRoots is SolveEquationString for a caller with conditions of its own on the symbols: what a
+// solution needs of them is not worked out, and an equation whose solutions have to be checked for it is declined.
+func solveEquationRoots(equation, variable string) (*SolveResult, error) {
+	if e, err := casesDifference(equation); err == nil {
+		return solveByCases(e, variable)
+	}
+	return solveOrBySteps(equation, variable, false)
+}
+
+func solveOrBySteps(equation, variable string, symbolConditions bool) (*SolveResult, error) {
+	res, err := solveEquationWith(equation, variable, nil, symbolConditions)
 	if err != nil {
 		bySteps, ok, stepsErr := solveWithSteps(equation, variable)
 		var region *solveRegionError
@@ -104,6 +129,10 @@ func SolveEquationString(equation, variable string) (*SolveResult, error) {
 // solveEquationGuarded is SolveEquationString for an equation that holds only where the
 // expressions guards, in variable alone, do not vanish: they are treated like its own divisors.
 func solveEquationGuarded(equation, variable string, guards []string) (*SolveResult, error) {
+	return solveEquationWith(equation, variable, guards, false)
+}
+
+func solveEquationWith(equation, variable string, guards []string, statesConditions bool) (*SolveResult, error) {
 	lhs, rhs, err := splitEquation(equation)
 	if err != nil {
 		return nil, err
@@ -122,7 +151,7 @@ func solveEquationGuarded(equation, variable string, guards []string) (*SolveRes
 	}
 	symbols := map[string]bool{}
 	collectSymbolNames(f, symbols)
-	s := &eqSolver{}
+	s := &eqSolver{known: map[string][]string{}, settled: map[string][]string{}}
 	for _, name := range solveIntegerNames {
 		if !symbols[name] {
 			s.param = name
@@ -133,9 +162,10 @@ func solveEquationGuarded(equation, variable string, guards []string) (*SolveRes
 		return nil, fmt.Errorf("%w: no free name for the integer parameter", ErrSolveDeclined)
 	}
 	s.guards = append(equationGuards(f, variable), guards...)
-	for name := range symbols {
+	for _, name := range sortedKeys(symbols) {
 		if name != variable && name != "e" && name != "pi" {
 			s.symbolic = true
+			s.symbols = append(s.symbols, name)
 		}
 	}
 	if s.symbolic {
@@ -173,13 +203,41 @@ func solveEquationGuarded(equation, variable string, guards []string) (*SolveRes
 
 	res := &SolveResult{Solutions: []string{}, Parameters: []string{}, Conditions: []string{}}
 	fText := "(" + lhs + ") - (" + rhs + ")"
+	s.needsVerify = s.needsVerify || s.clearedPole && !s.symbolic
 	for _, c := range unique {
 		families := []solveFamily{{text: c}}
+		var needed []string
 		if s.symbolic {
-			if s.needsVerify || len(guards) > 0 {
+			if s.needsVerify || len(guards) > 0 || !statesConditions && (s.clearedPole || s.realSymbols) {
 				return nil, fmt.Errorf("%w: the candidates cannot be checked with free symbols in the equation", ErrSolveDeclined)
 			}
-		} else if s.needsVerify || len(guards) > 0 {
+		}
+		if s.symbolic && statesConditions {
+			divisors, err := solveDivisors(f, s.guards, s.settled[c], variable)
+			if err != nil {
+				return nil, err
+			}
+			var signs *solveSigns
+			if s.realSymbols {
+				signs = newSolveSigns()
+			}
+			own, keep, err := symbolConditions(append(divisors, s.also...), variable, c, signs)
+			if err != nil {
+				return nil, err
+			}
+			if !keep {
+				continue
+			}
+			needed = slices.Clone(s.known[c])
+			for _, condition := range own {
+				if !slices.Contains(needed, condition) {
+					needed = append(needed, condition)
+				}
+			}
+			if s.clearedPole {
+				families[0].text = flipNegativeQuotient(c)
+			}
+		} else if !s.symbolic && s.needsVerify || len(guards) > 0 {
 			// A family may lose members, or split into residue classes (Ferratica-dh7bu).
 			if families, err = s.verifyFamilies(fText, variable, c); err != nil {
 				return nil, err
@@ -191,7 +249,7 @@ func solveEquationGuarded(equation, variable string, guards []string) (*SolveRes
 			}
 			res.members = append(res.members, f.firstMember())
 			res.Solutions = append(res.Solutions, f.text)
-			res.Conditions = append(res.Conditions, f.condition(s.param))
+			res.Conditions = append(res.Conditions, joinConditions(f.condition(s.param), strings.Join(needed, " and ")))
 		}
 	}
 	for _, c := range res.Solutions {
@@ -564,7 +622,7 @@ func (s *eqSolver) solve(f ast.Expr, x string, depth int) ([]string, error) {
 	// read before the cancellation below, which can remove it altogether ((x^2-1)/(x-1) = 2 has
 	// no solution, although x + 1 = 2 has x = 1).
 	if denX, denK := dependent(frac.den); denX || len(denK) > 0 {
-		s.needsVerify = true
+		s.clearedPole = true
 	}
 	// Lowest terms: a common factor of numerator and denominator contributes no solution, only
 	// poles (the half-tangent substitution always leaves a power of 1 + w^2).
@@ -575,13 +633,39 @@ func (s *eqSolver) solve(f ast.Expr, x string, depth int) ([]string, error) {
 		return nil, nil // a nonzero constant: no solution
 	case hasX && len(ks) == 0:
 		return s.polyRoots(num, xGen, g)
-	case !hasX && len(ks) == 1:
+	case !hasX && len(ks) == 1 && !(s.symbolic && spIsLogarithm(kernels[ks[0]])):
 		roots, err := s.polyRoots(num, ks[0], g)
 		if err != nil {
 			return nil, err
 		}
 		var out []string
 		for _, r := range roots {
+			var known, settled []string
+			if value, err := parseStandaloneExpr(r); s.symbolic && depth == 0 && err == nil {
+				key := ast.Format(kernels[ks[0]])
+				never := "" // where tan(u) has a value, cos(u) is not 0, and likewise for cot(u) and sin(u)
+				if call, ok := kernels[ks[0]].(*ast.CallExpr); ok {
+					if divisor := map[string]string{"tan": "cos", "cot": "sin"}[call.Callee.Name]; divisor != "" {
+						never = ast.Format(ast.NewCall(divisor, call.Args...))
+					}
+				}
+				conditions, guards, keep, err := s.kernelConditions(func(n ast.Expr) ast.Expr {
+					if ast.Format(n) == never {
+						return ast.NewNumberLiteral(big.NewRat(1, 1))
+					}
+					if ast.Format(n) == key {
+						return value
+					}
+					return n
+				}, x)
+				switch {
+				case err != nil: // the guards are tried at the solutions
+				case !keep:
+					continue
+				default:
+					known, settled = conditions, guards
+				}
+			}
 			inner, values, err := s.invert(kernels[ks[0]], r, x)
 			if err != nil {
 				return nil, err
@@ -591,10 +675,18 @@ func (s *eqSolver) solve(f ast.Expr, x string, depth int) ([]string, error) {
 				if err != nil {
 					return nil, err
 				}
+				for _, sol := range sols {
+					s.known[sol], s.settled[sol] = known, settled
+				}
 				out = append(out, sols...)
 			}
 		}
 		return out, nil
+	}
+	if !hasX {
+		if solutions, handled, err := s.solveLogSum(num, g, ks, kernels, x, depth); handled {
+			return solutions, err
+		}
 	}
 	return s.reduce(f, x, hasX, ks, kernels, depth)
 }
@@ -1259,6 +1351,9 @@ func (s *eqSolver) reduce(f ast.Expr, x string, hasX bool, ks []int, kernels map
 		argText := ast.Format(arg)
 		for _, gi := range ks {
 			if _, a := callName(kernels[gi]); ast.Format(a) != argText {
+				if solutions, handled, err := s.solveCircularMultiples(f, x, ks, kernels, depth); handled {
+					return solutions, err
+				}
 				return nil, fmt.Errorf("%w: circular functions of different arguments", ErrSolveDeclined)
 			}
 		}
@@ -1344,18 +1439,21 @@ func (s *eqSolver) reduce(f ast.Expr, x string, hasX bool, ks []int, kernels map
 			return nil, fmt.Errorf("%w: exponent denominators too large", ErrSolveDeclined)
 		}
 		u := s.freshSymbol("solveExponential")
-		inU := mapExprAST(f, func(n ast.Expr) ast.Expr {
-			name, a := callName(n)
-			if name != "exp" || a == nil {
-				return n
+		asPowerOf := func(base ast.Expr) func(ast.Expr) ast.Expr {
+			return func(n ast.Expr) ast.Expr {
+				name, a := callName(n)
+				if name != "exp" || a == nil {
+					return n
+				}
+				q, ok := ratios[ast.Format(a)]
+				if !ok {
+					return n
+				}
+				power := new(big.Rat).Mul(q, new(big.Rat).SetInt(lcm))
+				return ast.NewPower(base, ast.NewNumberLiteral(power))
 			}
-			q, ok := ratios[ast.Format(a)]
-			if !ok {
-				return n
-			}
-			power := new(big.Rat).Mul(q, new(big.Rat).SetInt(lcm))
-			return ast.NewPower(ast.NewVariable(u), ast.NewNumberLiteral(power))
-		})
+		}
+		inU := mapExprAST(f, asPowerOf(ast.NewVariable(u)))
 		uRoots, err := s.solve(inU, u, depth+1)
 		if err != nil {
 			return nil, err
@@ -1369,6 +1467,15 @@ func (s *eqSolver) reduce(f ast.Expr, x string, hasX bool, ks []int, kernels map
 			if err := s.singlePeriod(r); err != nil {
 				return nil, err
 			}
+			var known, settled []string
+			if at, err := parseStandaloneExpr(r); s.symbolic && depth == 0 && err == nil {
+				if conditions, guards, keep, err := s.kernelConditions(asPowerOf(at), x); err == nil {
+					if !keep {
+						continue
+					}
+					known, settled = conditions, guards
+				}
+			}
 			value := "log(" + r + ") + 2*pi*i*" + s.param
 			if r == "1" {
 				value = "2*pi*i*" + s.param
@@ -1376,6 +1483,9 @@ func (s *eqSolver) reduce(f ast.Expr, x string, hasX bool, ks []int, kernels map
 			sols, err := s.solveEqual(inner, value, x, depth)
 			if err != nil {
 				return nil, err
+			}
+			for _, sol := range sols {
+				s.known[sol], s.settled[sol] = known, settled
 			}
 			out = append(out, sols...)
 		}

@@ -140,16 +140,17 @@ func (s *exSystem) varTerms(p *spPoly) []exVarTerm {
 	return out
 }
 
-// SolveSystemStrings solves the equations ("lhs = rhs", or an expression meaning expression = 0)
-// for the unknowns vars. See the file comment for the method and what the result guarantees.
-func SolveSystemStrings(equations, vars []string) (*SystemSolution, error) {
+// solveSystemOnce solves the equations for the unknowns vars, found last first. See the file comment for the
+// method and what the result guarantees.
+func solveSystemOnce(equations, vars []string, options systemOptions) (*SystemSolution, error) {
 	if len(vars) == 0 {
 		return nil, exInputErr("no unknowns: name them with --vars x,y")
 	}
 	if len(equations) == 0 {
 		return nil, exInputErr("no equations")
 	}
-	s := &exSystem{c: newExCtx(), isVar: map[int]int{}}
+	s := &exSystem{c: newExCtx(), isVar: map[int]int{}, rootTexts: options.rootTexts}
+	s.c.quadraticsByProof = options.quadraticsByProof
 	for _, v := range vars {
 		v = strings.TrimSpace(v)
 		if !isStandaloneIdentifier(v) || exIsNumberSymbol(v) || v == "i" || v == "I" {
@@ -765,7 +766,7 @@ func (s *exSystem) emit(br exBranch) ([][]string, error) {
 		if flat, _, err := ExpandFlatString(shown); err == nil {
 			shown = flat
 		}
-		roots, err := SolveEquationString(equation, unknown)
+		roots, err := solveEquationRoots(equation, unknown)
 		if err != nil {
 			return fmt.Errorf("the solutions involve the roots of %s, which have no exact expression here (%v)", shown, err)
 		}

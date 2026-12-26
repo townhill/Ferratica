@@ -185,7 +185,7 @@ func TestReservedCommandHelpText_FourierCommands(t *testing.T) {
 		"fourier":           {"fourier(expr[, t[, w]])", "fourier(exp(-t^2), t, w)", "help calculus"},
 		"ifourier":          {"ifourier(expr[, w[, t[, method]]])", "ifourier(4/(w^2 + 4), w, t)", "help calculus"},
 		"inverse_fourier":   {"inverse_fourier(expr[, w[, t[, method]]])", "inverse_fourier(4/(w^2 + 4), w, t)", "help calculus"},
-		"fourier_series":    {"fourier_series(expr, t, N)", "fourier_series(cos(t), t, 2)", "help calculus"},
+		"fourier_series":    {"fourier_series(expr, t, N[, L])", "fourier_series(cos(t), t, 2)", "help calculus"},
 		"fourier_conv":      {"fourier_conv(f, g, t[, tau])", "fourier_conv(exp(-t^2), exp(-t^2), t)", "help calculus"},
 		"pde_solve_fourier": {"pde_solve_fourier(kind, a, data, x, t[, extra])", "pde_solve_fourier(wave, a, f(x), x, t, g(x))", "help calculus"},
 	} {
@@ -440,6 +440,7 @@ func TestReservedCommandHelpText_ComplexFlowCommands(t *testing.T) {
 
 func TestReservedCommandHelpText_ClassicalSpecialFunctionCommands(t *testing.T) {
 	for name, wants := range map[string][]string{
+		"hermite_h":                 {"hermite_h(n[, x])", "hermite_h(3, x)", "help calculus"},
 		"legendre_p":                {"legendre_p(n[, x])", "legendre_p(3, x)", "help calculus"},
 		"associated_legendre":       {"associated_legendre(n, m[, x])", "associated_legendre(2, 1, x)", "help calculus"},
 		"laguerre_l":                {"laguerre_l(n[, x])", "laguerre_l(3, x)", "help calculus"},
@@ -609,6 +610,7 @@ func TestReservedCommandHelpText_M303FigurateCommands(t *testing.T) {
 func TestReservedCommandHelpText_M303PrimeCommands(t *testing.T) {
 	for name, wants := range map[string][]string{
 		"primes_upto":     {"primes_upto(n)", "primes_upto(30)", "help number"},
+		"nth_prime":       {"nth_prime(n)", "nth_prime(100)", "help number"},
 		"primes_in_range": {"primes_in_range(a, b)", "primes_in_range(10, 30)", "help number"},
 		"sieve":           {"sieve(n)", "sieve(30)", "help number"},
 	} {
@@ -932,8 +934,8 @@ func TestReservedCommandHelpText_LaurentCommands(t *testing.T) {
 		"quadratic_normal_form":    {"quadratic_normal_form(a, b, c[, z])", "quadratic_normal_form(1, 0, c, z)", "help complex"},
 		"quadratic_conjugacy":      {"quadratic_conjugacy(a, b, c[, z])", "quadratic_conjugacy(2, 4, 1, z)", "help complex"},
 		"escape_radius":            {"escape_radius(c)", "escape_radius(c)", "help complex"},
-		"orbit":                    {"orbit(expr, z0, n[, z])", "orbit(z^2-1, 0, 4, z)", "help complex"},
-		"iterate":                  {"iterate(expr, z0, n[, z])", "iterate(z^2-1, 0, 3, z)", "help complex"},
+		"orbit":                    {"orbit(expr, z0, n[, z[, digits]])", "orbit(z^2-1, 0, 4, z)", "help complex"},
+		"iterate":                  {"iterate(expr, z0, n[, z[, digits]])", "iterate(z^2-1, 0, 3, z)", "help complex"},
 		"fixed_points":             {"fixed_points(expr[, z])", "fixed_points(z^2-1, z)", "help complex"},
 		"periodic_points":          {"periodic_points(expr[, z], p)", "periodic_points(z^2-1, z, 2)", "help complex"},
 		"cycle_multiplier":         {"cycle_multiplier(expr, z0, p[, z])", "cycle_multiplier(z^2-1, 0, 2, z)", "help complex"},

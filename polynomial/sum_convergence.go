@@ -301,7 +301,13 @@ func (p *sumProblem) infinite(allSummed bool) (*SumReport, error) {
 		}
 	}
 	if !allSummed {
-		return p.infiniteWithoutClosedForm()
+		rep, err := p.infiniteWithoutClosedForm()
+		if err != nil {
+			if known, knownErr := p.knownSeries(); knownErr == nil {
+				return known, nil
+			}
+		}
+		return rep, err
 	}
 	if err := p.admit(); err != nil {
 		return nil, err

@@ -25,7 +25,7 @@ var casesCommands = map[string]bool{
 // casesReplCommands are the standalone calls of the REPL that do. The settings and the text conversions
 // among them take the expression as it is.
 var casesReplCommands = map[string]bool{
-	"defint": true, "diff": true, "from_latex": true, "int": true, "latex": true, "limit": true,
+	"defint": true, "diff": true, "fourier_series": true, "from_latex": true, "int": true, "laplace_periodic": true, "latex": true, "limit": true,
 	"parse_latex": true, "simplify": true, "subs": true,
 }
 

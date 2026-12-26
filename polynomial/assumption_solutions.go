@@ -448,13 +448,23 @@ type solutionMember struct {
 	open []string
 }
 
+// conditionsNotAssumed leaves out the conditions that the assumptions imply, and keeps them all when one of
+// them contradicts the assumptions or cannot be read.
+func conditionsNotAssumed(conditions []string) []string {
+	open, err := OpenConditions(conditions)
+	if err != nil {
+		return conditions
+	}
+	return open
+}
+
 // checkSolution puts the values into the assumptions. own are the conditions that the solution has
 // already, and parameters the names that stand for integers in it. With list, a family with few members
 // is given by them.
 func checkSolution(assumptions []string, values map[string]ast.Expr, own, parameters []string, list bool) solutionCheck {
 	pending := solutionRequirements(assumptions, values)
 	if len(pending) == 0 {
-		return solutionCheck{open: own}
+		return solutionCheck{open: conditionsNotAssumed(own)}
 	}
 	before := assumptionsSnapshot()
 	defer before.restore()

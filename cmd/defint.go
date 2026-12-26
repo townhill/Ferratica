@@ -83,6 +83,8 @@ Beside the common fields, --output json has:
                                         The bounds must be comparable with the points where the
                                         cases change. max, min and heaviside are integrated so when
                                         nothing else applies.
+                    terms               the sum of the integrals of the terms of the integrand, each
+                                        by one of the methods above.
                     impulses            the integrand is linear in impulses dirac(x - p). Each one
                                         between the bounds adds the value of its factor at p; the
                                         rest is integrated by one of the methods above. An impulse

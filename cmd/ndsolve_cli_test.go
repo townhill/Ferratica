@@ -27,11 +27,15 @@ type ndsolveOutput struct {
 	Method        string               `json:"method"`
 	Steps         int                  `json:"steps"`
 	ErrorEstimate map[string]float64   `json:"error_estimate"`
+	CertainTo     *float64             `json:"certain_to"`
+	CertainFrom   *float64             `json:"certain_from"`
+	Tolerance     *float64             `json:"tolerance"`
 }
 
 type ndsolveAtOutput struct {
 	T      float64            `json:"t"`
 	Values map[string]float64 `json:"values"`
+	Errors map[string]float64 `json:"errors"`
 }
 
 func runNDSolve(t *testing.T, args ...string) (ndsolveOutput, algebraRun) {
@@ -139,5 +143,40 @@ func TestNDSolveCLIDeclines(t *testing.T) {
 		if out.Status != c.status || !strings.Contains(out.Error, c.reason) || out.T != nil || out.Values != nil || out.Reached != nil {
 			t.Errorf("%q: %s, %s", c.args, out.Status, out.Error)
 		}
+	}
+}
+
+// TestNDSolveCLIDigits: the text has the digits that the error leaves, and says so when there are none.
+func TestNDSolveCLIDigits(t *testing.T) {
+	lorenz := func(from, to string, more ...string) []string {
+		return append([]string{"x'=-7*x+7*y", "y'=28*x-y-x*z", "z'=x*y-3*z", "t", from, to, "--vars", "x,y,z",
+			"--ic", "x(0)=3", "--ic", "y(0)=4", "--ic", "z(0)=2"}, more...)
+	}
+	out, run := runNDSolve(t, lorenz("0", "25", "--at", "25")...)
+	if out.Tolerance == nil || *out.Tolerance != 1e-12 || out.CertainTo != nil || out.Result != "[x(25) = 0.6, y(25) = -5.7, z(25) = 23]" ||
+		!(out.At[0].Errors["x"] > 1e-3 && out.At[0].Errors["x"] < 0.1) {
+		t.Errorf("%s", run.raw)
+	}
+	// With --tolerance the problem is not solved again.
+	out, run = runNDSolve(t, lorenz("0", "40", "--at", "20,40", "--tolerance", "1e-9")...)
+	if out.Tolerance != nil || out.CertainTo == nil || *out.CertainTo < 20 || *out.CertainTo > 26 || len(out.Values["x"]) != 401 ||
+		!strings.HasSuffix(out.Result, "x(40): no digit is certain, y(40): no digit is certain, z(40): no digit is certain]") {
+		t.Errorf("%s", run.raw)
+	}
+	text := runNumericText(t, append([]string{"ndsolve"}, lorenz("50", "60")...)...)
+	if !strings.HasPrefix(text, "x(60): no digit is certain, y(60): no digit is certain, z(60): no digit is certain\nthe solution is certain up to t = ") {
+		t.Errorf("text:\n%s", text)
+	}
+	if text = runNumericText(t, "ndsolve", "y'=-y", "y", "t", "3", "5", "--ic", "y(0)=1"); strings.TrimSpace(text) != "y(5) = 0.006737947" {
+		t.Errorf("text:\n%s", text)
+	}
+	// A value that is 0 but for its error, where the solution is known.
+	out, run = runNDSolve(t, "y''=-y", "y", "t", "0", "pi", "--ic", "y(0)=0", "--ic", "y'(0)=1")
+	if out.CertainTo != nil || out.CertainFrom != nil || !strings.HasPrefix(out.Result, "[y(3.141592653589793): no digit is certain, y'(3.141592653589793) = -1") {
+		t.Errorf("%s", run.raw)
+	}
+	text = runNumericText(t, "ndsolve", "y''=-y", "y", "t", "0", "pi", "--ic", "y(0)=0", "--ic", "y'(0)=1")
+	if !strings.Contains(text, "\ny(3.141592653589793) is smaller than its error, ") {
+		t.Errorf("text:\n%s", text)
 	}
 }

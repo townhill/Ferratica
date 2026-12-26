@@ -271,37 +271,34 @@ func EscapeRadiusString(cExpr string) (string, error) {
 	return quadraticDynamicsFormatExpr(radius, "z"), nil
 }
 
-func OrbitString(exprText, z0Text, nText, variable string) (string, error) {
-	n, err := parseStandaloneNonNegativeInt(nText)
+// OrbitString is the list of the iterates z0, f(z0), ..., f^n(z0): exact, or decimals with as many
+// significant digits as the optional last argument says (iteration_numeric.go).
+func OrbitString(exprText, z0Text, nText, variable string, digits ...string) (string, error) {
+	orbit, err := iterates("orbit", exprText, z0Text, nText, variable, digits)
 	if err != nil {
 		return "", err
 	}
-	expr, err := parseQuadraticDynamicsExpr(exprText, variable)
-	if err != nil {
-		return "", err
-	}
-	start, err := parseQuadraticDynamicsExpr(z0Text, variable)
-	if err != nil {
-		return "", err
-	}
-	return quadraticDynamicsFormatList(iterateDynamicsAST(expr, variable, start, n), variable), nil
+	return "[" + strings.Join(orbit, ", ") + "]", nil
 }
 
-func IterateString(exprText, z0Text, nText, variable string) (string, error) {
+// IterateString is f^n(z0), exact or in decimals as for OrbitString.
+func IterateString(exprText, z0Text, nText, variable string, digits ...string) (string, error) {
+	orbit, err := iterates("iterate", exprText, z0Text, nText, variable, digits)
+	if err != nil {
+		return "", err
+	}
+	return orbit[len(orbit)-1], nil
+}
+
+func iterates(command, exprText, z0Text, nText, variable string, digits []string) ([]string, error) {
 	n, err := parseStandaloneNonNegativeInt(nText)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
-	expr, err := parseQuadraticDynamicsExpr(exprText, variable)
-	if err != nil {
-		return "", err
+	if len(digits) > 0 {
+		return iterateDecimals(command, exprText, z0Text, n, variable, digits[0], command == "orbit")
 	}
-	start, err := parseQuadraticDynamicsExpr(z0Text, variable)
-	if err != nil {
-		return "", err
-	}
-	orbit := iterateDynamicsAST(expr, variable, start, n)
-	return quadraticDynamicsFormatExpr(orbit[len(orbit)-1], variable), nil
+	return iterateExact(command, exprText, z0Text, n, variable)
 }
 
 func FixedPointsString(exprText, variable string) (string, error) {

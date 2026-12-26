@@ -55,6 +55,10 @@ func LaplacePeriodicString(expr, timeVar, transformVar, periodExpr string) (stri
 		}
 	}
 
+	if holdsCases(parsedExpr) {
+		return laplacePeriodicByIntegral(expr, timeVar, transformVar, periodAST)
+	}
+
 	integrand := "exp(-(" + transformVar + ")*" + timeVar + ")*(" + expr + ")"
 	intText := ""
 	primitive, intErr := integrateStringSentinel(integrand, timeVar)
@@ -66,6 +70,9 @@ func LaplacePeriodicString(expr, timeVar, transformVar, periodExpr string) (stri
 		}
 	}
 	if strings.TrimSpace(intText) == "" {
+		if out, err := laplacePeriodicByIntegral(expr, timeVar, transformVar, periodAST); err == nil {
+			return out, nil
+		}
 		intText = "int(" + integrand + ", " + timeVar + ", 0, " + periodText + ")"
 	}
 	return normalizeSeriesSigns("((" + intText + "))/((1 - exp(-(" + periodText + ")*" + transformVar + ")))"), nil
@@ -237,7 +244,7 @@ func inverseLaplaceDistributionShift(expr ast.Expr, transformVar, timeVar string
 		return "", true, err
 	}
 	shiftText := simplifyStandaloneFormattedExpr(shift, transformVar)
-	step := "u(" + timeVar + " - " + shiftText + ")"
+	step := "heaviside(" + timeVar + " - " + shiftText + ")"
 	shiftedOut := step + "*(" + shiftedTime + ")"
 	return addOutputTermsRaw(distOut, shiftedOut), true, nil
 }

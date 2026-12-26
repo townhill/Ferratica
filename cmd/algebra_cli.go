@@ -9,6 +9,7 @@ import (
 	"os"
 	"regexp"
 	"runtime/debug"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -109,9 +110,14 @@ type algebraJSON struct {
 	*fitJSON // fit_cli.go; its parameters are Parameters, and its iterations those of numericJSON
 	// The fields of minimize and maximize (optimize_cli.go). Their value, numeric_value, points, variables and method are above.
 	*optimizeJSON
+	// intervals is set when Solutions are intervals and points of an inequality (solve_inequality_cli.go).
+	intervals bool
 	// The fields of ndsolve (ndsolve_cli.go). Its steps, order, method and error estimate, by component,
 	// are in the fields above, and its values, a list for each component, in Values.
 	*ndsolveJSON
+	// TimeLimitReached is true when --time-limit ended the search of simplify, whose Result is then the best form
+	// found so far, or the numeric search of minimize and maximize.
+	TimeLimitReached bool `json:"time_limit_reached,omitempty"`
 	// Convergence is that of sum with an infinite upper limit (sum_cli.go) and of an improper integral
 	// (defint.go).
 	Convergence string `json:"convergence,omitempty"`
@@ -434,19 +440,35 @@ symbols; --assume says what may be used beyond that:
   ferratica simplify "sqrt(x^2)" --assume "x > 0"
   x
   ferratica simplify "cos(n*pi)" --assume "n integer"
-  (-1)^n`,
+  (-1)^n
+--time-limit stops a search that has not finished (20s unless given; 0 means no limit), for all entries
+of a list together. The result is then the shortest form found so far, or the input, and in JSON
+"time_limit_reached" is true.`,
 		1, 1, func(cmd *cobra.Command, args []string, out *algebraJSON) error {
 			if err := needExpr(args[0]); err != nil {
 				return err
 			}
-			simplify := polynomial.SimplifyExactString
+			simplify := polynomial.SimplifyExactWithin
 			if len(out.listsCalculated) > 0 {
-				simplify = polynomial.SimplifyListEntryString
+				simplify = polynomial.SimplifyListEntryWithin
 			}
-			res, err := overListEntries(args[0], simplify)
-			out.Result = res
+			limit, _ := cmd.Flags().GetDuration("time-limit")
+			end := time.Now().Add(limit)
+			res, err := overListEntries(args[0], func(entry string) (string, error) {
+				left := limit
+				if limit > 0 {
+					left = max(time.Until(end), time.Nanosecond)
+				}
+				text, stopped, err := simplify(entry, left)
+				out.TimeLimitReached = out.TimeLimitReached || stopped
+				return text, err
+			})
+			if out.Result = res; out.TimeLimitReached {
+				out.Text = res + "\nNote: stopped at the time limit of " + limit.String() + " (--time-limit). It equals the input, and may have a simpler form."
+			}
 			return err
 		})
+	simplifyCmd.Flags().Duration("time-limit", defaultIntegrateTimeLimit, "Stop the search after this long and give the best form so far (0: no limit)")
 	acceptAssumptions(simplifyCmd, `The answer agrees with the input wherever the assumptions hold. An expression that cannot be
 simplified under them is returned as it is.`, commandAssumptions{})
 
@@ -474,6 +496,10 @@ simplified under them is returned as it is.`, commandAssumptions{})
 		`"solutions" lists the solutions. An equation with infinitely many solutions gets its general
 solution, with the integer parameter named in "parameters":
   ferratica solve "cos(x) = 1/2" x
+With symbols in the equation, "conditions" says what each solution needs of them, for the divisors of the
+equation and its own not to be 0. A sum of logarithms is solved for real symbols:
+  ferratica solve "1/x = a" x                      [1/a (a != 0)]
+  ferratica solve "log(y)-log(y-1) = t" y          [exp(t)/(exp(t) - 1) (t real and t != 0)]
 A general solution that leaves out some values of the parameter prints them beside it,
 "2*n*pi (n != 0)", and "conditions" lists them, one entry per solution:
   ferratica solve "sin(x)/x = 0" x
@@ -482,12 +508,21 @@ Members that are not real are left out the same way, "sqrt(4*n*pi + pi)/2 (n >= 
 A solution that is not real for any value of the parameter, or that is written with i, is listed
 as a complex solution: exp(x) = 1 gives 2*i*n*pi.
 An expression without "=" is solved as expression = 0.
+Inequalities (<, <=, >, >=, !=) between polynomials or quotients of them in one real unknown, with rational
+coefficients, are solved exactly. Several mean "and"; one may hold "and", "or" and a chain as 0 < x < 1:
+  ferratica solve "s-11*s^2/10 > 0" "(9-11*s)*s/(10*(s-1)) > 0" s        9/11 < s < 10/11
+  ferratica solve "x^2 >= 2" x                     x <= -sqrt(2) or x >= sqrt(2)
+"solutions" lists the intervals and points, and is empty when there is no solution; "x real" is every number.
+Write "x != 6" with a space: "x!=6" alone is the equation x! = 6.
 An equation between two lists or matrices of the same size is one equation for each entry, and more
 than one of them is a system, with the unknowns in --vars:
   ferratica solve "[[1,2],[3,4]]*[x,y] = [5,6]" --vars x,y
   x = -4, y = 9/2
 `+solveSystemHelp,
 		1, -1, func(cmd *cobra.Command, args []string, out *algebraJSON) error {
+			if slices.ContainsFunc(args, polynomial.HasInequality) {
+				return solveInequalityOp(cmd, args, out) // solve_inequality_cli.go
+			}
 			if cmd.Flags().Changed("vars") {
 				return solveSystemOp(cmd, args, out) // linalg_cli.go
 			}
@@ -521,9 +556,14 @@ than one of them is a system, with the unknowns in --vars:
 				own := res.Conditions
 				res.Conditions = make([]string, len(res.Solutions))
 				for j := range res.Solutions {
-					all := needed
+					var all []string
 					if j < len(own) && own[j] != "" {
-						all = append([]string{own[j]}, needed...)
+						all = strings.Split(own[j], " and ")
+					}
+					for _, condition := range needed { // the equation without the lists may have asked for it too
+						if !slices.Contains(all, condition) {
+							all = append(all, condition)
+						}
 					}
 					res.Conditions[j] = strings.Join(all, " and ")
 				}

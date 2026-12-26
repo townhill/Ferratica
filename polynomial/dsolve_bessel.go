@@ -211,7 +211,7 @@ func dsolveBesselInitialValues(general, wronskian, variable string, conditions [
 			constants[i] = besselLowerCase(constants[i])
 		}
 	}
-	return dsolveCCLinearCombinationWith(constants[:], []string{ast.Format(f[0]), ast.Format(f[1])}), true
+	return dsolveCCLinearCombinationWith(constants[:], []string{dsolveWrapSumOnly(ast.Format(f[0])), dsolveWrapSumOnly(ast.Format(f[1]))}), true
 }
 
 // besselLowerCase spells the functions as the solver does.

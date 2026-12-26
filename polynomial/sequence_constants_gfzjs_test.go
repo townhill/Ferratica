@@ -467,9 +467,15 @@ func TestGfzjsSubsequenceLimitsInDifferentSpellings(t *testing.T) {
 	if err != nil || !packqObjectHasField(got, "converges", "false") || !strings.Contains(got, limitDoesNotExist) {
 		t.Errorf("sequence_convergence_data(%s) = %q, %v; want converges = false (no limit)", apart, got, err)
 	}
-	// even n: pi/4, odd n: atan(1): the same number that neither the field nor the enclosures
-	// can prove equal, so the sequence stays undecided, not "not convergent".
-	undecided := "cos(pi*n)/n + pi/4*(1+cos(pi*n))/2 + atan(1)*(1-cos(pi*n))/2"
+	// even n: pi/4, odd n: atan(1): the expansion at infinity knows atan(1).
+	quarter := "cos(pi*n)/n + pi/4*(1+cos(pi*n))/2 + atan(1)*(1-cos(pi*n))/2"
+	got, err = SequenceConvergenceDataString(quarter, "n")
+	if err != nil || !packqObjectHasField(got, "converges", "true") || !strings.Contains(got, "limit = (1/4)*pi") {
+		t.Errorf("sequence_convergence_data(%s) = %q, %v; want the limit pi/4", quarter, got, err)
+	}
+	// even n: pi/4, odd n: atan(1/2)+atan(1/3): the same number that neither the field nor the
+	// enclosures can prove equal, so the sequence stays undecided, not "not convergent".
+	undecided := "cos(pi*n)/n + pi/4*(1+cos(pi*n))/2 + (atan(1/2)+atan(1/3))*(1-cos(pi*n))/2"
 	got, err = SequenceConvergenceDataString(undecided, "n")
 	if err == nil || strings.Contains(got, "converges") {
 		t.Errorf("sequence_convergence_data(%s) = %q, %v; want an undecided error", undecided, got, err)

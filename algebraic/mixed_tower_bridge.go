@@ -60,6 +60,40 @@ import (
 
 func init() {
 	polynomial.RegisterMixedTowerIntegrator(integrateMixedTowerFromPolynomial)
+	polynomial.RegisterMixedFibreLogIntegrator(integrateMixedFibreLogsFromPolynomial)
+}
+
+// integrateMixedFibreLogsFromPolynomial is the polynomial.MixedFibreLogIntegrator: the two logarithm
+// constructions of the exponential mixed case on a radical curve y^n = g over θ = exp(η), without
+// residues or divisors. Over an algebraic k the algebraic part is removed first when they fail on the
+// integrand itself (mixedExponentialAlgebraicBaseCase). It returns only an answer verified exactly on the curve.
+func integrateMixedFibreLogsFromPolynomial(fNum, fDen, minimalPoly *polynomial.PolyOverField, theta, curveVar string,
+	D *polynomial.DiffOperator, field *polynomial.DifferentialField, tracer polynomial.Tracer) (*polynomial.IntegrationResult, bool) {
+	if fNum == nil || fDen == nil || minimalPoly == nil || D == nil || field == nil {
+		return nil, false
+	}
+	ext := NewAlgebraicExtension(minimalPoly, theta, curveVar)
+	if !isRadicalMinimalPoly(ext) || !mixedExponentialExtension(ext, D, field) {
+		return nil, false
+	}
+	f, err := mixedTowerIntegrand(fNum, fDen, ext)
+	if err != nil || f.Rep == nil {
+		return nil, false
+	}
+	basis, err := ComputeIntegralBasis(ext)
+	if err != nil || basis == nil {
+		return nil, false
+	}
+	monomial := mixedExponentialMonomial(ext, D, field)
+	res, ok := mixedExponentialFibreLogs(f, basis, D, field, monomial, tracer)
+	if !ok && !monomial {
+		res, ok = mixedExponentialAlgebraicBaseCase(f, basis, D, field, tracer)
+	}
+	if !ok || !res.VerifiedExactly || mixedTowerResultNotConvertedWhole(res) != "" {
+		return nil, false
+	}
+	out, err := algebraicResultToPolynomial(res, ext.BaseVar)
+	return out, err == nil && out != nil
 }
 
 const mixedTowerSection = "Mixed case on the re-presented tower (Bronstein 1990)"

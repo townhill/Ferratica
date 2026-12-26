@@ -87,6 +87,24 @@ func fieldHasNestedRadicand(field *DifferentialField, eliminated map[string]bool
 	return false
 }
 
+// RadicalTowerIsCertifiedField certifies that the algebraic generators of field generate a FIELD over
+// Q(x, t_1, …, t_m), with the logarithms and exponentials t_i of the tower taken as indeterminates.
+// Whether the t_i are independent as functions is a separate question for the caller. true is a
+// proof; false is a decline, given also for a generator that is not a radical y^n = a and for a
+// constant symbol in a radicand.
+func RadicalTowerIsCertifiedField(field *DifferentialField) bool {
+	if field == nil || field.HasAlgebraicConstants() {
+		return false
+	}
+	indeterminates := map[string]bool{field.BaseVar: true}
+	for _, ext := range field.Extensions {
+		if ext != nil && (ext.Type == ExtensionLog || ext.Type == ExtensionExp) {
+			indeterminates[ext.Var] = true
+		}
+	}
+	return nestedRadicalTowerIsField(field, indeterminates, nil)
+}
+
 // nestedRadicalTowerIsField certifies that the algebraic generators of field (those in eliminated
 // excepted) generate a field over K0 = Q(allowed). true is a proof by the criterion in the file
 // comment; false is a decline.

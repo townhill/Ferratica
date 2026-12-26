@@ -201,7 +201,7 @@ func dsolveExplicitWhole(ode, dependent, variable string, residual ast.Expr, dep
 // dsolveLinearFamily reports a class whose solutions are affine in their constants.
 func dsolveLinearFamily(class string) bool {
 	return class == "constant_coefficient_linear" || class == "first_order_linear" ||
-		class == "euler_cauchy_linear" || class == "bessel_linear" || class == "reduction_of_order"
+		class == "euler_cauchy_linear" || class == "bessel_linear" || class == "polynomial_solution_linear" || class == "reduction_of_order"
 }
 
 // dsolveExplicitFromFields turns the fields of a solver report into explicit solutions: it reads
@@ -241,6 +241,7 @@ func dsolveExplicitFromFields(residual ast.Expr, depName, variable string, field
 	for _, branch := range general {
 		constants := dsolveConstantsOf(branch)
 		candidates := []string{branch}
+		byWronskian := false
 		if len(conditions) > 0 {
 			err = nil
 			for _, c := range conditions {
@@ -252,8 +253,8 @@ func dsolveExplicitFromFields(residual ast.Expr, depName, variable string, field
 					break
 				}
 			}
-			fromWronskian, byWronskian := "", false
-			if err == nil && out.Type == "bessel_linear" {
+			fromWronskian := ""
+			if err == nil && fields["wronskian"] != "" && (out.Type == "bessel_linear" || out.Type == "polynomial_solution_linear") {
 				fromWronskian, byWronskian = dsolveBesselInitialValues(branch, fields["wronskian"], variable, conditions)
 			}
 			switch {
@@ -288,7 +289,8 @@ func dsolveExplicitFromFields(residual ast.Expr, depName, variable string, field
 			// The forms are produced in batches, and a later batch is computed only when no form
 			// of an earlier one passed: simplifying a solution of order six takes seconds.
 			batches := []func() []string{func() []string { return dsolveDisplayForms(candidate, variable) }}
-			if (out.Type == "euler_cauchy_linear" && len(conditions) == 0) || out.Type == "bessel_linear" {
+			if (out.Type == "euler_cauchy_linear" && len(conditions) == 0) || out.Type == "bessel_linear" ||
+				(out.Type == "polynomial_solution_linear" && (len(conditions) == 0 || byWronskian)) {
 				// The sum as the solver built it, one term per basis function.
 				written := candidate
 				batches = append([]func() []string{func() []string { return []string{written} }}, batches...)
@@ -419,7 +421,7 @@ func dsolveExplicitBranches(fields map[string]string, depName, variable string) 
 		if branches, ok := dsolveInvertImplicit(implicit, depName); ok {
 			return branches, nil
 		}
-		solved, err := SolveEquationString(implicit, depName)
+		solved, err := solveEquationRoots(implicit, depName)
 		if err != nil {
 			return nil, fmt.Errorf("the implicit solution %s could not be solved for %s: %v", implicit, depName, err)
 		}
@@ -492,7 +494,7 @@ func dsolveDisplayForms(solution, variable string, extra ...string) []string {
 			forms = append(forms, s)
 		}
 	}
-	simple, replaced, err := simplifyAuto(solution)
+	simple, replaced, err := simplifyAuto(solution, nil)
 	add(simple, err)
 	if replaced && !containsString(forms[:1], simple) {
 		standIn = simple
@@ -711,7 +713,7 @@ func dsolveApplyConditions(general string, constants []string, conditions []ODEC
 	}
 	if len(values) > 0 {
 	} else if len(constants) == 1 {
-		solved, err := SolveEquationString(equations[0]+" = 0", constants[0])
+		solved, err := solveEquationRoots(equations[0]+" = 0", constants[0])
 		if err != nil {
 			return nil, fmt.Errorf("the condition could not be solved for %s: %v", constants[0], err)
 		}
@@ -1153,7 +1155,7 @@ func dsolveFoldConstants(e ast.Expr) ast.Expr {
 			switch name := n.Callee.Name; {
 			case isValue(args[0], 0) && (name == "exp" || name == "cos" || name == "cosh" || name == "sec" || name == "sech"):
 				return literal(big.NewRat(1, 1))
-			case isValue(args[0], 0) && (name == "sin" || name == "tan" || name == "sinh" || name == "tanh" || name == "sqrt" || name == "cbrt"):
+			case isValue(args[0], 0) && (name == "sin" || name == "tan" || name == "sinh" || name == "tanh" || name == "sqrt" || name == "cbrt" || name == "erf" || name == "erfi"):
 				return literal(new(big.Rat))
 			case isValue(args[0], 1) && name == "log":
 				return literal(new(big.Rat))
@@ -1363,6 +1365,9 @@ func dsolveConditionRow(d string, constants []string, variable, point, value, la
 // constant that the equations determine, in terms of the others, and an error when the
 // equations are inconsistent.
 func dsolveSolveConditionRows(rows [][]dsEntry, constants []string, variable string) (map[string]string, error) {
+	if bind, done, err := dsolveSurdConditionRows(rows, constants); done {
+		return bind, err
+	}
 	n := len(constants)
 	pivotRow := make([]int, n) // the row that holds the pivot of each column, or -1
 	next := 0
@@ -1464,6 +1469,9 @@ func dsolveApplyLinearConditions(general string, constants []string, conditions 
 	particular, err := SubsExprString(general, bind)
 	if err != nil {
 		return nil, err
+	}
+	if text, ok := dsolveSurdSum(particular); ok {
+		particular = text
 	}
 	return []string{particular}, nil
 }

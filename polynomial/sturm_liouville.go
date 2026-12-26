@@ -266,7 +266,9 @@ func standaloneFactorText(text string) string {
 // orthogonalExpandBessel writes the Fourier-Bessel coefficients of f on [0, b],
 // c_n = int(x*f*J_nu(j_n*x/b), x, 0, b)/h_n with the squared norm of the basis function
 // h_n = int(x*J_nu(j_n*x/b)^2, x, 0, b) = (b^2/2)*J_{nu+1}(j_n)^2 (NIST Handbook 10.22.37 with
-// J_nu'(j_n) = -J_{nu+1}(j_n), scaled from [0, 1]).
+// J_nu'(j_n) = -J_{nu+1}(j_n), scaled from [0, 1]). The value of c_n is exact, or a number when the integral
+// has no closed form here: a line "coeff_n_method = numeric" then follows it, and the partial sum has the
+// decimals. Without either, the formula stands for it.
 func orthogonalExpandBessel(expr, variable string, lowerAST, upperAST ast.Expr, order int, besselOrder string) (string, error) {
 	if !isZeroStandaloneExpr(lowerAST) {
 		return "", fmt.Errorf("Fourier-Bessel expansion requires left endpoint 0")
@@ -283,30 +285,69 @@ func orthogonalExpandBessel(expr, variable string, lowerAST, upperAST ast.Expr, 
 		"normalization = (" + upperFactor + "^2/2)*BesselJ(" + nextOrder + ", besselj_zero(" + besselOrder + ", n))^2",
 	}
 
-	partialSum := "0"
+	integrals := newExpansionIntegrals(variable, "0", upperText)
+	numeric := false
+	var terms []string
 	for n := 1; n <= order; n++ {
 		zeroText := fmt.Sprintf("besselj_zero(%s, %d)", besselOrder, n)
 		basisText := fmt.Sprintf("BesselJ(%s, ((%s)/(%s))*%s)", besselOrder, zeroText, upperText, variable)
 		normText := fmt.Sprintf("(%s^2/2)*BesselJ(%s, %s)^2", upperFactor, nextOrder, zeroText)
 		numerator := fmt.Sprintf("defint(%s*(%s)*(%s), %s, 0, %s)", variable, expr, basisText, variable, upperText)
 		coeffFormula := fmt.Sprintf("(1/(%s))*%s", normText, numerator)
-		coeffValue := coeffFormula
+		integrand, factor := fmt.Sprintf("%s*(%s)*%s", variable, expr, basisText), "1/("+normText+")"
+		integrals.zero = fmt.Sprintf("besselj(%s, %s)", besselOrder, zeroText) // J_nu(j_n)
+		coeffValue, err := integrals.value(integrand, factor)
+		if err != nil {
+			return "", err
+		}
+		coeffValue = strings.ReplaceAll(coeffValue, "besselj(", "BesselJ(")
+		method := ""
+		if coeffValue == "" {
+			number, ok := integrals.number(integrand, factor)
+			if ok {
+				coeffValue, method, numeric = number, "numeric", true
+			} else {
+				coeffValue = coeffFormula
+			}
+		}
 		lines = append(lines,
 			fmt.Sprintf("basis_%d = %s", n, basisText),
 			fmt.Sprintf("coeff_%d_formula = %s", n, coeffFormula),
 			fmt.Sprintf("coeff_%d = %s", n, coeffValue),
 		)
-		term, err := multiplyStandaloneStrings(coeffValue, basisText, variable)
-		if err != nil {
-			return "", err
+		if method != "" {
+			lines = append(lines, fmt.Sprintf("coeff_%d_method = %s", n, method))
 		}
-		partialSum, err = addStandaloneStrings(partialSum, term, variable)
-		if err != nil {
-			return "", err
-		}
+		terms = append(terms, coeffValue, basisText)
+	}
+	partialSum, err := besselPartialSum(terms, variable, numeric)
+	if err != nil {
+		return "", err
+	}
+	if len(integrals.conditions) > 0 {
+		lines = append(lines, "conditions = "+strings.Join(integrals.conditions, ", "))
 	}
 	lines = append(lines, fmt.Sprintf("partial_sum_%d = %s", order, partialSum))
 	return strings.Join(lines, "\n"), nil
+}
+
+// besselPartialSum is the sum of the products of coefficients and basis functions, which come in turn. With
+// decimals among them it is written as it stands, so that they stay decimals.
+func besselPartialSum(terms []string, variable string, numeric bool) (string, error) {
+	if numeric {
+		return signedSum(terms), nil
+	}
+	sum := "0"
+	for i := 0; i < len(terms); i += 2 {
+		term, err := multiplyStandaloneStrings(terms[i], terms[i+1], variable)
+		if err != nil {
+			return "", err
+		}
+		if sum, err = addStandaloneStrings(sum, term, variable); err != nil {
+			return "", err
+		}
+	}
+	return sum, nil
 }
 
 func parseOrthogonalBasisSpec(raw, variable string) (*orthogonalBasisSpec, error) {

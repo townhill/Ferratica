@@ -90,6 +90,8 @@ type dfEnv struct {
 	realNames      map[string]bool
 	// integerNames holds the symbols that stand for an integer (definite_integers.go).
 	integerNames map[string]bool
+	// keepAbs: abs(c) of a constant with an undecided sign stays, where an integral states a condition.
+	keepAbs bool
 }
 
 // realSymbol reports whether the symbol stands for a real number.

@@ -88,7 +88,7 @@ func dsolveConstantSolutions(h ast.Expr, depName string) []string {
 			add("-(" + ast.Format(q) + ")/(" + ast.Format(p) + ")")
 			return
 		}
-		solved, err := SolveEquationString(ast.Format(e)+" = 0", depName)
+		solved, err := solveEquationRoots(ast.Format(e)+" = 0", depName)
 		if err != nil {
 			return
 		}

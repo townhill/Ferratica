@@ -253,7 +253,7 @@ func TestAlgebraLaTeXSolutions(t *testing.T) {
 	if got := stringList(obj["solutions"]); len(got) != 2 || got[0] != "(-b + sqrt(-4*a*c + b^2))/(2*a)" {
 		t.Errorf("solutions = %q changed", got)
 	}
-	if got, want := obj["result_latex"], `\left[`+want[0]+", "+want[1]+`\right]`; got != want {
+	if got, want := obj["result_latex"], `\left[`+want[0]+` \quad \left(a \neq 0\right), `+want[1]+` \quad \left(a \neq 0\right)\right]`; got != want {
 		t.Errorf("result_latex = %q, want %q", got, want)
 	}
 
@@ -587,7 +587,7 @@ func TestAlgebraLaTeXNotation(t *testing.T) {
 		{[]string{"diff", "gamma(x)", "x"}, `\Gamma\left(x\right) \cdot \psi\left(x\right)`},
 		{[]string{"diff", "erf(x)", "x"}, `\frac{2 \cdot e^{-(x^{2})}}{\sqrt{\pi}}`},
 		{[]string{"laplace", "erf(t)", "t", "s"}, `\frac{e^{\frac{s^{2}}{4}} \cdot \operatorname{erfc}\left(\frac{s}{2}\right)}{s}`},
-		{[]string{"ilaplace", "exp(-2*s)/s", "s", "t"}, `u\left(t - 2\right)`},
+		{[]string{"ilaplace", "exp(-2*s)/s", "s", "t"}, `\operatorname{heaviside}\left(t - 2\right)`},
 		{[]string{"sum", "k*factorial(k)", "k", "1", "n"}, `\left(n + 1\right)! - 1`},
 		{[]string{"sum", "1/k^2", "k", "1", "oo"}, `\frac{\pi^{2}}{6}`},
 		{[]string{"subs", "binomial(n,k)*factorial(n)^2*cbrt(x)", "x=y"}, `\binom{n}{k} \cdot (n!)^{2} \cdot \sqrt[3]{y}`},

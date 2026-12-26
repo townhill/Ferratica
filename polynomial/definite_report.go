@@ -135,11 +135,24 @@ func definiteIntegrateRoutes(expr, variable, lower, upper string, given []dfFact
 	if parsed, ok := readCases(expr); ok {
 		return definiteByCases(parsed, variable, lower, upper, given, tracer)
 	}
+	parsed, parseErr := parseStandaloneExpr(expr)
+	if parseErr == nil {
+		if terms := dsolveAdditiveTermsAST(parsed); definiteTakesTermsFirst(terms, variable) {
+			if report, ok := definiteByTerms(terms, variable, lower, upper, given, tracer); ok {
+				return report, nil
+			}
+		}
+	}
 	report, err := definiteIntegrateWhole(expr, variable, lower, upper, given, tracer)
 	if err != nil {
 		if cases, ok := stepsRoute(expr); ok {
 			if byCases, casesErr := definiteByCases(cases, variable, lower, upper, given, tracer); casesErr == nil {
 				return byCases, nil
+			}
+		}
+		if parseErr == nil {
+			if without, ok := definiteWithoutFactor(parsed, variable, lower, upper, given, tracer); ok {
+				return without, nil
 			}
 		}
 	}

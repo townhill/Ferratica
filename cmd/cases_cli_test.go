@@ -258,3 +258,16 @@ func TestCasesAssumeFlag(t *testing.T) {
 		}
 	}
 }
+
+func TestCallLaplacePeriodicWithCases(t *testing.T) {
+	registerCatalogue()
+	run := runAlgebraJSON(t, "call", "laplace_periodic(piecewise(1, t < 1, -1), t, s, 2)", "--output", "json")
+	if run.obj.Status != "ok" || run.obj.Result != "(1 - exp(-s))/(s*(1 + exp(-s)))" {
+		t.Errorf("square wave: %s", run.raw)
+	}
+	// An integral that has no value is declined; that is not an error of the input.
+	run = runAlgebraJSON(t, "call", "laplace_periodic(piecewise(1/t, t < 1, 0), t, s, 2)", "--output", "json")
+	if run.obj.Status != "unsupported" || !strings.Contains(run.obj.Error, "diverges") {
+		t.Errorf("1/t: %s", run.raw)
+	}
+}
