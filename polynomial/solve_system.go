@@ -92,6 +92,8 @@ type exSystem struct {
 	// rootTexts, when not nil, may name the roots of generator k of a branch itself
 	// (solve_system_functions.go); ok = false leaves them to the one-unknown solver.
 	rootTexts func(br exBranch, k int, constant string) (roots []string, ok bool)
+	// maxTerms is that of the exTower of a linear system.
+	maxTerms int
 }
 
 type exBranch struct {
@@ -140,16 +142,25 @@ func (s *exSystem) varTerms(p *spPoly) []exVarTerm {
 	return out
 }
 
-// solveSystemOnce solves the equations for the unknowns vars, found last first. See the file comment for the
-// method and what the result guarantees.
-func solveSystemOnce(equations, vars []string, options systemOptions) (*SystemSolution, error) {
+// systemReading is a system as readSystem reads it.
+type systemReading struct {
+	s     *exSystem
+	exprs []ast.Expr // the equations, as lhs - rhs
+	dens  []*spPoly  // the denominators of s.nums, without an unknown unless divided
+	// polynomial: every equation is a polynomial in the unknowns over the field of the other symbols. The
+	// equations that are not are missing in s.nums.
+	polynomial bool
+	divided    bool // some equation divides by an expression with an unknown
+}
+
+func readSystem(equations, vars []string, options systemOptions) (*systemReading, error) {
 	if len(vars) == 0 {
 		return nil, exInputErr("no unknowns: name them with --vars x,y")
 	}
 	if len(equations) == 0 {
 		return nil, exInputErr("no equations")
 	}
-	s := &exSystem{c: newExCtx(), isVar: map[int]int{}, rootTexts: options.rootTexts}
+	s := &exSystem{c: newExCtx(), isVar: map[int]int{}, rootTexts: options.rootTexts, maxTerms: options.maxTerms}
 	s.c.quadraticsByProof = options.quadraticsByProof
 	for _, v := range vars {
 		v = strings.TrimSpace(v)
@@ -183,30 +194,41 @@ func solveSystemOnce(equations, vars []string, options systemOptions) (*SystemSo
 		exprs[i] = ast.NewSub(left, right)
 		s.texts = append(s.texts, "("+lhs+") - ("+rhs+")")
 	}
-	wide := func() (*SystemSolution, error) {
-		return solveWideSystem(exprs, s.texts, s.vars, identifiersIn(append(append([]string(nil), equations...), s.vars...)...))
-	}
-	polynomial, divided := true, false
+	read := &systemReading{s: s, exprs: exprs, polynomial: true}
 	for i, e := range exprs {
 		frac, err := spFractionFromAST(e, spPolynomialLeaf(s.c.g))
 		if err != nil {
 			if strings.Contains(err.Error(), "division by zero") {
 				return nil, exInputErr("equation %d: division by zero", i+1)
 			}
-			polynomial = false
+			read.polynomial = false
 			continue
 		}
 		for _, d := range systemDivisors(e) {
 			names := map[string]bool{}
 			collectSymbolNames(d, names)
 			for _, v := range s.vars {
-				divided = divided || names[v]
+				read.divided = read.divided || names[v]
 			}
 		}
 		s.c.requireNonzeroSp(frac.den)
-		s.nums = append(s.nums, frac.num)
+		s.nums, read.dens = append(s.nums, frac.num), append(read.dens, frac.den)
 	}
-	if !polynomial {
+	return read, nil
+}
+
+// solveSystemOnce solves the equations for the unknowns vars, found last first. See the file comment for the
+// method and what the result guarantees.
+func solveSystemOnce(equations, vars []string, options systemOptions) (*SystemSolution, error) {
+	read, err := readSystem(equations, vars, options)
+	if err != nil {
+		return nil, err
+	}
+	s := read.s
+	wide := func() (*SystemSolution, error) {
+		return solveWideSystem(read.exprs, s.texts, s.vars, identifiersIn(append(append([]string(nil), equations...), s.vars...)...))
+	}
+	if !read.polynomial {
 		if single, ok := solveSingleFallback(equations, s.vars); ok {
 			if single.err == nil {
 				return single.res, nil
@@ -217,14 +239,13 @@ func solveSystemOnce(equations, vars []string, options systemOptions) (*SystemSo
 			return nil, single.err
 		}
 	}
-	if !polynomial || divided {
+	if !read.polynomial || read.divided {
 		return wide()
 	}
 	if err := s.c.checkConstants(); err != nil {
 		return nil, err
 	}
 	res := &SystemSolution{Variables: s.vars}
-	var err error
 	if s.isLinear() {
 		res.Method = "linear"
 		if err = s.solveLinear(res); err == nil {
@@ -303,7 +324,7 @@ func (s *exSystem) isLinear() bool {
 }
 
 func (s *exSystem) solveLinear(res *SystemSolution) error {
-	t := &exTower{c: s.c}
+	t := &exTower{c: s.c, maxTerms: s.maxTerms}
 	n := len(s.vars)
 	A := make([][]exElem, len(s.nums))
 	b := make([]exElem, len(s.nums))

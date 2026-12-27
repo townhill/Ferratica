@@ -24,10 +24,11 @@ package f64eval
 //	arccot, arcsec, arccsc        4.2e-16    AppellF1                          1.1e-14
 //	BesselJ                       4.2e-14    BesselI                           1.3e-14
 //	BesselY                       1.5e-14    BesselK                           4.8e-15
+//	IncompleteBeta                4.0e-15
 //
 // The larger entries are the sensitivity of the function to its argument, or evalf's own float64: the last bit
 // of x near a pole of psi(n, x) and zeta(s, x) or near pi/2 for EllipticF(x, 1), and that of x^2 in
-// 1F1(1/2, 3/2, x^2). E_n(x) is within 2.4e-15 of its continued fraction in 300 bits for -20 < n < 110
+// 1F1(1/2, 3/2, x^2). IncompleteBeta(1100, -1100, x), as sensitive to x, reaches 1.9e-13. E_n(x) is within 2.4e-15 of its continued fraction in 300 bits for -20 < n < 110
 // (TestExpIntegralAgainstBig). Gamma(n, x) and E_(1-n)(x) are within 8.3e-15 of (8.4.8) in big.Float for
 // integers 1 <= n <= 1500 and 0.1 < |x| < 740, where x^n, e^(-x) and Gamma(n) are out of the range of
 // float64 by themselves (TestIncompleteGammaAgainstBig): a value is lost only when it is out of the range itself.
@@ -55,6 +56,7 @@ package f64eval
 //	pFq with p = q + 1 >= 3 and |x| > 0.998                   100 to 2,000
 //	2F1 with a z or z/(z-1) in (0.998, 1), where c - a - b, or b - a,
 //	    is within 1/50 of an integer but is none              30,000
+//	IncompleteBeta where a factor is out of range             6,000 to 40,000
 //	AppellF1 with max(|X|, |Y|) > 0.998 both directly and
 //	    after X/(X-1), Y/(Y-1), or with cancelling terms      80,000
 //

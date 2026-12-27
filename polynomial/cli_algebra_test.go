@@ -369,6 +369,7 @@ func TestSolveEquation(t *testing.T) {
 		{"2^x = 8", "x", 1, true},
 		{"(x^2-1)/(x-1) = 0", "x", 1, false}, // x = 1 is a pole
 		{"sin(2*x+1) = 1/3", "x", 2, true},
+		{"sin(x) = cos(2*x+1)", "x", 2, true},
 		{"cosh(x) = 2", "x", 2, true},
 		{"x^3 - 6*x^2 + 11*x - 6", "x", 3, false},
 		{"1/x = 0", "x", 0, false},
@@ -430,7 +431,7 @@ func TestSolveEquation(t *testing.T) {
 		t.Errorf("sin(x) = n: %+v %v", res, err)
 	}
 	// Declined, not answered with an empty list.
-	for _, eq := range []string{"x + sin(x) = 1", "x = x", "x^5 - x - 1", "sin(x) = cos(2*x+1)", "a = b", "x^x = 2",
+	for _, eq := range []string{"x + sin(x) = 1", "x = x", "x^5 - x - 1", "sin(x) = 2*cos(2*x+1)", "a = b", "x^x = 2",
 		// Nested periodic functions need two independent integers (and k != 0 in the first case).
 		"exp(exp(x)) = 1", "sin(exp(x)) = 0", "cos(sin(x)) = 1/2", "tan(exp(2*x)) = 1", "exp(sin(x)) = 2",
 		"sin(sin(x)) + cos(sin(x)) = 1", "exp(2*exp(x)) - 3*exp(exp(x)) + 2 = 0", "x*log(x) = 0"} {

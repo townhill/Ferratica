@@ -43,7 +43,7 @@ func TestExecuteStandaloneCommandRepl_NumericalQuadrature(t *testing.T) {
 		{"endpoint_diff3(x*exp(x),2,0.1)", "endpoint_diff3(", "22.032304866"},
 		{"romberg(sin(x),0,pi,6)", "romberg(", "approximation = 2"},
 		{"gaussian_quadrature(exp(x)*cos(x),-1,1,3)", "gaussian_quadrature(", "1.933390469"},
-		{"gaussian_double_integral(exp(y/x),0.1,0.5,x^3,x^2,5,5)", "gaussian_double_integral(", "0.03330556611"},
+		{"gaussian_double_integral(exp(y/x),0.1,0.5,x^3,x^2,5,5)", "gaussian_double_integral(", "0.03330556612"}, // the rule gives 0.0333055661187
 		{"improper_endpoint(exp(x),0,1,1/2,4)", "improper_endpoint(", "approximation = 2.92531409"},
 		{"improper_infinite(x^(-3/2)*sin(1/x),1,1/2,16)", "improper_infinite(", "approximation = 0.6205366"},
 	}

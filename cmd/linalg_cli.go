@@ -316,7 +316,8 @@ each solution, with the value of every unknown: [{"x": "2", "y": "1"}]. This for
 whenever --vars is given, also with one unknown. The other symbols are parameters. The
 solutions are sought over the complex numbers, as for one equation: solve "x^2 + 1" x lists
 -sqrt(-1) and sqrt(-1), and so does a system.
-  Linear systems are solved by exact row reduction (as linsolve). "consistent" is false and
+  Linear systems are solved by exact row reduction (as linsolve), also with functions such as
+exp(-2) and cos(4) among the coefficients. "consistent" is false and
 "solutions" empty when there is no solution. When there are infinitely many, "solutions" is
 absent, "particular" is one solution and "basis" a basis of the solutions of the homogeneous
 system, both as objects by unknown; every solution is particular + c1*v1 + ... + ck*vk.
@@ -450,7 +451,10 @@ func solveSystemOp(cmd *cobra.Command, args []string, out *algebraJSON) error {
 	if err != nil {
 		return err
 	}
-	res, err := polynomial.SolveSystemStrings(args, vars)
+	limit, _ := cmd.Flags().GetDuration("time-limit")
+	res, err := withinTimeLimit(limit, func() (*polynomial.SystemSolution, error) {
+		return polynomial.SolveSystemStrings(args, vars)
+	})
 	if err != nil {
 		return exactErr(err)
 	}

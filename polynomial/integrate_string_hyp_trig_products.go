@@ -21,6 +21,8 @@ import (
 //	∫ sinh(ax)·cos(bx) dx = (a·cosh(ax)·cos(bx) + b·sinh(ax)·sin(bx)) / (a² + b²)
 //	∫ cosh(ax)·sin(bx) dx = (a·sinh(ax)·sin(bx) − b·cosh(ax)·cos(bx)) / (a² + b²)
 //	∫ cosh(ax)·cos(bx) dx = (a·sinh(ax)·cos(bx) + b·cosh(ax)·sin(bx)) / (a² + b²)
+//
+// When a or b is no rational number, as in cosh(x)*cos(pi*x), hypTrigProductOfConstants has the same formulas.
 func tryIntegrateHypTrigProduct(expr ast.Expr, variable string) (string, bool) {
 	coeffStr := "1"
 	f := expr
@@ -43,7 +45,13 @@ func tryIntegrateHypTrigProduct(expr ast.Expr, variable string) (string, bool) {
 
 	left, okL := mul.Left.(*ast.CallExpr)
 	right, okR := mul.Right.(*ast.CallExpr)
-	if !okL || !okR || left == nil || right == nil || left.Callee == nil || right.Callee == nil {
+	if !okL || !okR {
+		if product, ok := hypTrigProductOfConstants(expr, variable); ok {
+			return formatExpr(product), true
+		}
+		return "", false
+	}
+	if left == nil || right == nil || left.Callee == nil || right.Callee == nil {
 		return "", false
 	}
 	if len(left.Args) != 1 || len(right.Args) != 1 {
@@ -70,6 +78,9 @@ func tryIntegrateHypTrigProduct(expr ast.Expr, variable string) (string, bool) {
 	a, okA := extractLinearCoeff(hyperArg, variable)
 	b, okB := extractLinearCoeff(trigArg, variable)
 	if !okA || !okB {
+		if product, ok := hypTrigProductOfConstants(expr, variable); ok {
+			return formatExpr(product), true
+		}
 		return "", false
 	}
 
@@ -139,6 +150,88 @@ func tryIntegrateHypTrigProduct(expr ast.Expr, variable string) (string, bool) {
 		return "-(" + base + ")", true
 	}
 	return "(" + coeffStr + ")*(" + base + ")", true
+}
+
+// hypTrigProductOfConstants integrates C*H(a*x+c)*T(b*x+d), H one of sinh and cosh, T one of sin and cos, where
+// the constants are free of the variable and a and b are not both rational. The formulas are those of
+// tryIntegrateHypTrigProduct: a shift of an argument changes neither derivative. With a^2 + b^2 = 0, as in
+// cosh(x)*cos(i*x), they do not apply and the integral is declined here.
+func hypTrigProductOfConstants(expr ast.Expr, variable string) (ast.Expr, bool) {
+	numerator, denominator, sign := collectMulFactors(expr)
+	constants := []ast.Expr{ast.NewNumberLiteral(big.NewRat(int64(sign), 1))}
+	var hyperbolic, circular *ast.CallExpr
+	for _, factor := range numerator {
+		if !containsVariable(factor, variable) {
+			constants = append(constants, factor)
+			continue
+		}
+		call, ok := factor.(*ast.CallExpr)
+		if !ok || len(call.Args) != 1 {
+			return nil, false
+		}
+		switch strings.ToLower(call.Callee.Name) {
+		case "sinh", "cosh":
+			if hyperbolic != nil {
+				return nil, false
+			}
+			hyperbolic = call
+		case "sin", "cos":
+			if circular != nil {
+				return nil, false
+			}
+			circular = call
+		default:
+			return nil, false
+		}
+	}
+	if hyperbolic == nil || circular == nil {
+		return nil, false
+	}
+	for _, factor := range denominator {
+		if containsVariable(factor, variable) {
+			return nil, false
+		}
+	}
+	a, _, okA := affineInSymbol(hyperbolic.Args[0], variable)
+	b, _, okB := affineInSymbol(circular.Args[0], variable)
+	if !okA || !okB {
+		return nil, false
+	}
+	a, b = rewriteNeutralElements(a), rewriteNeutralElements(b)
+	_, rationalA := extractNumericConstant(a)
+	_, rationalB := extractNumericConstant(b)
+	if rationalA && rationalB {
+		return nil, false
+	}
+	var determinant ast.Expr = ast.NewAdd(squareConstantExpr(a), squareConstantExpr(b))
+	if zero, err := dsEntryOf(formatExpr(determinant)).isZero(""); err != nil || zero {
+		return nil, false
+	}
+	if exact, err := SimplifyExactString(formatExpr(determinant)); err == nil {
+		if number, err := parseStandaloneExpr(exact); err == nil {
+			if _, rational := extractNumericConstant(number); rational {
+				determinant = number // 1 + sqrt(2)^2
+			}
+		}
+	}
+	if formatExpr(a) == formatExpr(b) { // a/(a^2 + a^2) = 1/(2*a)
+		determinant = ast.NewMul(ast.NewNumberLiteral(big.NewRat(2, 1)), a)
+		one := ast.NewNumberLiteral(big.NewRat(1, 1))
+		a, b = one, one
+	}
+	times := func(factors ...ast.Expr) ast.Expr {
+		return buildMulFromFactors(factors)
+	}
+	dual := map[string]string{"sinh": "cosh", "cosh": "sinh", "sin": "cos", "cos": "sin"}
+	h, t := strings.ToLower(hyperbolic.Callee.Name), strings.ToLower(circular.Callee.Name)
+	first := times(a, ast.NewCall(dual[h], hyperbolic.Args[0]), ast.NewCall(t, circular.Args[0]))
+	second := times(b, ast.NewCall(h, hyperbolic.Args[0]), ast.NewCall(dual[t], circular.Args[0]))
+	combined := ast.NewAdd(first, second)
+	if t == "sin" {
+		combined = ast.NewSub(first, second)
+	}
+	result := ast.NewDiv(times(append(constants, combined)...), times(append(denominator, determinant)...))
+	return rewriteNeutralElements(simplifyKnownConstantCallsAST(result)), true
 }
 
 // formatAffineArg formats a*variable as a string, e.g. "2*x", "x", "-3*x".

@@ -97,8 +97,12 @@ func TestDefiniteNumericalVetoes(t *testing.T) {
 	if definiteQuadratureRefutes("sqrt(x^2)", "x", upper, lower, "-5/2") || !definiteQuadratureRefutes("sqrt(x^2)", "x", upper, lower, "5/2") {
 		t.Error("the quadrature mishandles reversed bounds")
 	}
-	// The evaluator has no abs (it evaluates analytic functions): nothing is concluded.
-	if definiteQuadratureRefutes("abs(x)", "x", lower, upper, "3/2") {
+	// Functions with steps have their values here.
+	if definiteQuadratureRefutes("abs(x)", "x", lower, upper, "5/2") || !definiteQuadratureRefutes("abs(x)", "x", lower, upper, "3/2") {
+		t.Error("the quadrature mishandles abs(x) on [-1, 2]")
+	}
+	// A function the evaluator does not know: nothing is concluded.
+	if definiteQuadratureRefutes("f(x)", "x", lower, upper, "3/2") {
 		t.Error("the quadrature concludes something about an integrand it cannot evaluate")
 	}
 	// A principal cube root across 0: the real-root value 0 is rejected, the complex one accepted.

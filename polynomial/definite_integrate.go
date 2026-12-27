@@ -96,8 +96,33 @@ func definiteIntegrateValue(expr, variable, lower, upper string) (value string, 
 	variable = normalizeStandaloneVariable(variable, "x")
 	withoutAssumptions([]string{variable}, func() {
 		value, err = definiteIntegrateDirect(expr, variable, lower, upper, NoOpTracer{}, nil)
+		if beta, ok := definiteIncompleteBetaReport(expr, variable, lower, upper); ok && (err != nil || definiteNamesNonElementary(value)) {
+			value, err = beta.Value, nil
+		}
 	})
 	return value, err
+}
+
+// definiteIncompleteBetaReport is an integral of x^a*(1-x)^b from 0 in terms of the incomplete Beta
+// function, for exponents with an elementary antiderivative. definiteIntegrateDirect leaves it to the
+// ordinary route, and this is the answer when that route has none without such a function.
+func definiteIncompleteBetaReport(expr, variable, lower, upper string) (*DefiniteIntegralReport, bool) {
+	parsed, errs := parser.Parse(expr)
+	upperExpr, err := parseStandaloneExpr(upper)
+	if len(errs) > 0 || err != nil {
+		return nil, false
+	}
+	parsed = normalizeDefiniteIntegrand(parsed)
+	if !definiteBetaIsElementary(parsed, variable) {
+		return nil, false
+	}
+	value, ok, err := definiteIntegrateSpecialCasesStringParsed(parsed, variable, lower, upper, upperExpr)
+	if !ok || err != nil || !strings.Contains(value, "IncompleteBeta(") {
+		return nil, false
+	}
+	report := &DefiniteIntegralReport{Value: value, Method: DefiniteMethodCuratedFamily}
+	report.Conditions, _ = definiteFamilyConditions(parsed, variable, upperExpr)
+	return report, true
 }
 
 // definiteNotDirect is the outcome, in a trace, of an integral that endpoint subtraction cannot do.
@@ -151,7 +176,7 @@ func definiteIntegrateDirect(expr, variable, lower, upper string, tracer Tracer,
 	if direct, ok, err := definiteIntegrateSpecialCasesStringParsed(parsed, variable, lower, upper, upperExpr); err != nil {
 		tracer.PopSection()
 		return "", err
-	} else if ok {
+	} else if ok && !(strings.Contains(direct, "IncompleteBeta(") && definiteBetaIsElementary(parsed, variable)) {
 		tracer.AddStep("Strategy", "Matched a direct definite-integral family from the curated exact library.", direct)
 		tracer.PopSection()
 		if report != nil {
@@ -203,11 +228,16 @@ func definiteIntegrateDirect(expr, variable, lower, upper string, tracer Tracer,
 		tracer.PopSection()
 		return "", fmt.Errorf("definite integration unsupported for this integrand")
 	}
-	tracer.AddStep("Antiderivative", "Verified symbolic antiderivative selected for endpoint evaluation.", outcome.Formatted)
+	verified := outcome.Certificate != nil && outcome.Certificate.Verified
+	if verified {
+		tracer.AddStep("Antiderivative", "Verified symbolic antiderivative selected for endpoint evaluation.", outcome.Formatted)
+	} else {
+		tracer.AddStep("Antiderivative", "Symbolic antiderivative that is not verified: the value is compared with a numerical quadrature of the integrand.", outcome.Formatted)
+	}
 	tracer.PopSection()
 	if report != nil {
 		report.Antiderivative = outcome.Formatted
-		report.primitive = definitePrimitiveAnswer{outcome.Formatted, outcome.Certificate != nil && outcome.Certificate.Verified, true}
+		report.primitive = definitePrimitiveAnswer{outcome.Formatted, verified, true}
 	}
 	if entireRoute {
 		if primitive, perr := parseStandaloneExpr(outcome.Formatted); perr != nil || !definiteExprEntireByStructure(primitive) {
@@ -255,6 +285,9 @@ func definiteIntegrateDirect(expr, variable, lower, upper string, tracer Tracer,
 	}
 	tracer.AddStep("Difference", "Applied the Fundamental Theorem of Calculus: F(upper) - F(lower).", result)
 	tracer.PopSection()
+	if !verified && definiteUnverifiedRefuted(expr, variable, lowerExpr, upperExpr, result) {
+		return "", fmt.Errorf("definite integration declined: the value F(upper) - F(lower) of an antiderivative that is not verified disagrees with a numerical quadrature of the integrand")
+	}
 	if report != nil {
 		report.Method = DefiniteMethodFTC
 		if entireRoute {
@@ -3217,32 +3250,71 @@ func reciprocalSquareExprString(expr ast.Expr) string {
 	return "(1/((" + s + ")^2))"
 }
 
-func tryDefiniteBetaFamily(expr ast.Expr, variable, upper string) (string, bool) {
-	factors := flattenMulFactorsWithDivisionDefinite(expr)
-	if len(factors) == 0 {
-		return "", false
-	}
-
-	// Each is the sum over all factors: x*x is x^2 (Ferratica-f77gt).
-	var xExponent, oneMinusXExponent ast.Expr
-	coeffTerms := make([]string, 0, 2)
-
-	for _, f := range factors {
+// definiteBetaExponents reads coefficient*x^a*(1-x)^b, where the coefficient does not hold the variable.
+// An exponent is nil when there is no factor of its base.
+func definiteBetaExponents(expr ast.Expr, variable string) (a, b ast.Expr, coefficient []string, ok bool) {
+	// Each exponent is the sum over all factors: x*x is x^2 (Ferratica-f77gt).
+	for _, f := range flattenMulFactorsWithDivisionDefinite(expr) {
 		if e, ok := variablePowerExponent(f, variable); ok {
-			xExponent = addExprDefinite(xExponent, e)
+			a = addExprDefinite(a, e)
 			continue
 		}
 		if e, ok := constantExponentOf(f, variable, func(base ast.Expr) bool { return isOneMinusVariable(base, variable) }); ok {
-			oneMinusXExponent = addExprDefinite(oneMinusXExponent, e)
+			b = addExprDefinite(b, e)
 			continue
 		}
 		if containsSymbolName(f, variable) {
-			return "", false
+			return nil, nil, nil, false
 		}
-		coeffTerms = append(coeffTerms, definiteFactorText(f))
+		coefficient = append(coefficient, definiteFactorText(f))
 	}
+	return a, b, coefficient, a != nil || b != nil
+}
 
-	if xExponent == nil && oneMinusXExponent == nil {
+const definiteBetaMaxExponent = 1000
+
+// definiteBetaIsElementary reports whether x^a*(1-x)^b has an elementary antiderivative: one of a and b
+// is a whole number from 0 on, or one of a, b and a+b is an integer. For rational exponents there are no
+// other cases (Chebyshev's theorem on binomial differentials). An exponent beyond definiteBetaMaxExponent
+// is not reported: the value would be a fraction with that many digits.
+func definiteBetaIsElementary(expr ast.Expr, variable string) bool {
+	a, b, _, ok := definiteBetaExponents(expr, variable)
+	if !ok {
+		return false
+	}
+	var exponents []*big.Rat
+	for _, e := range []ast.Expr{a, b} {
+		if e == nil {
+			e = ast.NewNumberLiteral(new(big.Rat)) // no such factor
+		}
+		q, ok := asRatDefinite(e)
+		if !ok {
+			continue
+		}
+		if new(big.Rat).Abs(q).Cmp(big.NewRat(definiteBetaMaxExponent, 1)) > 0 {
+			return false
+		}
+		exponents = append(exponents, q)
+	}
+	for _, q := range exponents {
+		if q.IsInt() && q.Sign() >= 0 {
+			return true
+		}
+	}
+	if len(exponents) < 2 {
+		return false
+	}
+	return exponents[0].IsInt() || exponents[1].IsInt() || new(big.Rat).Add(exponents[0], exponents[1]).IsInt()
+}
+
+// definiteNamesNonElementary reports a value written with IncompleteBeta or a hypergeometric function.
+func definiteNamesNonElementary(value string) bool {
+	return strings.Contains(value, "IncompleteBeta(") || strings.Contains(value, "Hypergeometric")
+}
+
+func tryDefiniteBetaFamily(expr ast.Expr, variable, upper string) (string, bool) {
+	xExponent, oneMinusXExponent, coeffTerms, ok := definiteBetaExponents(expr, variable)
+	if !ok {
 		return "", false
 	}
 	alpha := addOneToExprString(xExponent)        // x^(alpha-1)

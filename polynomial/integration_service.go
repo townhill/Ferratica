@@ -861,6 +861,17 @@ func integrateExprPipeline(expr, variable string, opts *IntegrateOptions, tracer
 	if signOutcome, handled := integrateOverReciprocalRadicalSign(expr, variable, opts, tracers...); handled {
 		return signOutcome, nil
 	}
+	// A polynomial in sin and cos of linear arguments with a constant factor, or of multiples of x that are far apart
+	// (integrate_trig_polynomial_precore.go).
+	if opts.AllowHeuristics {
+		var user Tracer
+		if len(tracers) > 0 {
+			user = tracers[0]
+		}
+		if outcome, ok := trigPolynomialPreCoreOutcome(expr, variable, opts, user); ok {
+			return outcome, nil
+		}
+	}
 	if opts.AllowHeuristics && sfbpRunsBeforeCore(expr, variable) {
 		var user Tracer
 		if len(tracers) > 0 {

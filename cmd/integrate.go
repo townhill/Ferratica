@@ -149,6 +149,8 @@ Conventions of the evaluator, the ones the integrator's answers are written in:
                       principal branch, cut [1, oo) in each argument; ON the cut polylog and these
                       three take the limit from below (Im z -> 0-). AppellF1(a, b, b', c, x, y) is
                       evaluated only for c = a + 1, the form the integrator prints
+  IncompleteBeta(a, b, z)
+                      z^a/a*Hypergeometric2F1(a, 1 - b, a + 1, z), with the principal power
   floor, ceiling      of the real part of the argument
   abs(z)              the modulus; sign, max, min and heaviside take real arguments, and
                       heaviside(0) has no value

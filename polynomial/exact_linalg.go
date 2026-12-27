@@ -55,6 +55,9 @@ func exInputErr(format string, a ...any) error {
 // errExNotUnit: an element of the tower that is neither zero nor invertible.
 var errExNotUnit = errors.New("an algebraic number in the computation is zero for some of its conjugates and not for others")
 
+// errExEntriesTooLarge stops an elimination at exTower.maxTerms.
+var errExEntriesTooLarge = errors.New("the entries of the matrix grow too large in the elimination")
+
 type exCtx struct {
 	g      *spGens
 	conds  []string
@@ -316,6 +319,19 @@ type exTower struct {
 	// record, when not nil, takes the place of c.requireNonzero for an element that was inverted
 	// (exact_functions.go).
 	record func(t *exTower, u exElem, norm *PolyMV)
+	// maxTerms, when not 0, stops rref with errExEntriesTooLarge once an entry left of the last column,
+	// which is the right-hand side of a system, has more terms in its numerator or denominator.
+	maxTerms int
+}
+
+// tooLarge reports whether u has more terms than t.maxTerms allows.
+func (t *exTower) tooLarge(u exElem) bool {
+	for _, r := range u {
+		if polyMVTermCount(r.Num) > t.maxTerms || polyMVTermCount(r.Den) > t.maxTerms {
+			return true
+		}
+	}
+	return false
 }
 
 func (t *exTower) inverted(u exElem, norm *PolyMV) {
@@ -598,6 +614,9 @@ func (t *exTower) rref(M [][]exElem) ([]int, error) {
 			f := M[i][c]
 			for j := c; j < cols; j++ {
 				M[i][j] = t.add(M[i][j], t.mul(f, M[r][j]), -1)
+				if t.maxTerms > 0 && j < cols-1 && t.tooLarge(M[i][j]) {
+					return nil, errExEntriesTooLarge
+				}
 			}
 		}
 		pivots = append(pivots, c)

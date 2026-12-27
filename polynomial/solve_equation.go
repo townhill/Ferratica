@@ -73,6 +73,7 @@ type eqSolver struct {
 	known       map[string][]string // conditions of a candidate that its derivation needed
 	settled     map[string][]string // the guards that those conditions cover
 	also        []ast.Expr          // what a step divided by, beside the divisors of the equation
+	conditional bool                // known has conditions that no divisor shows (solveEqualSines)
 	// guards are the subexpressions of the equation that must not vanish for it to be defined:
 	// divisors, bases of negative powers, arguments of log, and the cos or sin under tan, sec,
 	// cot, csc (and their hyperbolic forms).
@@ -208,7 +209,7 @@ func solveEquationWith(equation, variable string, guards []string, statesConditi
 		families := []solveFamily{{text: c}}
 		var needed []string
 		if s.symbolic {
-			if s.needsVerify || len(guards) > 0 || !statesConditions && (s.clearedPole || s.realSymbols) {
+			if s.needsVerify || len(guards) > 0 || !statesConditions && (s.clearedPole || s.realSymbols || s.conditional) {
 				return nil, fmt.Errorf("%w: the candidates cannot be checked with free symbols in the equation", ErrSolveDeclined)
 			}
 		}
@@ -688,7 +689,7 @@ func (s *eqSolver) solve(f ast.Expr, x string, depth int) ([]string, error) {
 			return solutions, err
 		}
 	}
-	return s.reduce(f, x, hasX, ks, kernels, depth)
+	return s.reduceOrEqualSines(f, x, hasX, num, g, ks, kernels, depth)
 }
 
 // spCancelCommonFactor divides num and den by their gcd. The gcd is a candidate until both exact

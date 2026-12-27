@@ -3,6 +3,7 @@ package polynomial
 import (
 	"fmt"
 	"math"
+	"math/big"
 	"math/cmplx"
 	"strings"
 
@@ -110,7 +111,8 @@ func DefiniteIntegrateReportWithTrace(expr, variable, lower, upper string, trace
 // variable are set aside by the caller.
 //
 // A function by cases is integrated case by case (piecewise_calculus.go), and so is max, min and
-// heaviside when everything else has declined.
+// heaviside when everything else has declined. ceiling, round, trunc, frac and mod are then written with
+// floor (definite_floor.go), which the pieces between the singular points know.
 func definiteIntegrateGiven(expr, variable, lower, upper string, given []dfFact, tracer Tracer) (*DefiniteIntegralReport, error) {
 	report, err := definiteIntegrateRoutes(expr, variable, lower, upper, given, tracer)
 	if err == nil && report.Convergence != DefiniteDivergent && definiteHoldsInteger(report.Value) {
@@ -154,12 +156,37 @@ func definiteIntegrateRoutes(expr, variable, lower, upper string, given []dfFact
 			if without, ok := definiteWithoutFactor(parsed, variable, lower, upper, given, tracer); ok {
 				return without, nil
 			}
+			if floors, ok := stepsAsFloor(parsed, variable); ok {
+				tracer.PushSection("Step Functions Written With floor")
+				defer tracer.PopSection()
+				tracer.AddStep("Integrand", "ceiling(u) = -floor(-u), trunc(u) = sign(u)*floor(abs(u)), frac(u) = u - trunc(u), "+
+					"mod(u, m) = u - m*floor(u/m), and round(u) = floor(u + 1/2) except where u + 1/2 is an integer, at separate points.", ast.Format(floors))
+				if byFloor, floorErr := definiteIntegrateRoutes(ast.Format(floors), variable, lower, upper, given, tracer); floorErr == nil {
+					return byFloor, nil
+				}
+			}
 		}
 	}
 	return report, err
 }
 
+// definiteIntegrateWhole is the integral of the integrand as a whole.
 func definiteIntegrateWhole(expr, variable, lower, upper string, given []dfFact, tracer Tracer) (*DefiniteIntegralReport, error) {
+	report, err := definiteIntegrateOrdinary(expr, variable, lower, upper, given, tracer)
+	if err != nil || definiteNamesNonElementary(report.Value) {
+		if beta, ok := definiteIncompleteBetaReport(expr, variable, lower, upper); ok {
+			beta.polish(variable, lower, upper)
+			if definiteUnboundedAtEnd(expr, variable, lower, upper) {
+				beta.Convergence = DefiniteConvergent
+			}
+			tracer.AddStep("Incomplete Beta function", "No simpler value was found.", beta.Value)
+			return beta, nil
+		}
+	}
+	return report, err
+}
+
+func definiteIntegrateOrdinary(expr, variable, lower, upper string, given []dfFact, tracer Tracer) (*DefiniteIntegralReport, error) {
 	report := &DefiniteIntegralReport{}
 	parsed, err := parseStandaloneExpr(expr)
 	var value string
@@ -474,6 +501,7 @@ func definiteQuadratureRefutes(integrand, variable string, lowerExpr, upperExpr 
 		if err != nil {
 			return 0, false
 		}
+		ev.EvaluateSteps()
 		return definiteFiniteValue(ev.Eval(map[string]complex128{}))
 	}
 	realConstant := func(text string) (float64, bool) {
@@ -497,6 +525,7 @@ func definiteQuadratureRefutes(integrand, variable string, lowerExpr, upperExpr 
 	if err != nil {
 		return false
 	}
+	ev.EvaluateSteps()
 	approx, ok := definiteAdaptiveGauss(func(t float64) (complex128, bool) {
 		return definiteFiniteValue(ev.Eval(map[string]complex128{variable: complex(t, 0)}))
 	}, lo, hi)
@@ -505,6 +534,40 @@ func definiteQuadratureRefutes(integrand, variable string, lowerExpr, upperExpr 
 	}
 	approx *= flip
 	return cmplx.Abs(exact-approx) > 1e-4*(1+cmplx.Abs(approx))
+}
+
+// definiteUnverifiedRefuted is definiteQuadratureRefutes for a value that comes from an antiderivative
+// which the engine has not verified, at a few values of the symbols if there are any.
+func definiteUnverifiedRefuted(integrand, variable string, lowerExpr, upperExpr ast.Expr, value string) bool {
+	f, errF := parseStandaloneExpr(integrand)
+	F, errV := parseStandaloneExpr(value)
+	if errF != nil || errV != nil {
+		return false
+	}
+	names := map[string]bool{}
+	for _, e := range []ast.Expr{f, F, lowerExpr, upperExpr} {
+		collectSymbolNames(e, names)
+	}
+	for _, known := range []string{variable, "pi", "π", "e", "i"} {
+		delete(names, known)
+	}
+	if len(names) == 0 {
+		return definiteQuadratureRefutes(integrand, variable, lowerExpr, upperExpr, value)
+	}
+	for _, point := range newDfEnv().samplePoints(dfSortedNames(names), 3) {
+		at := func(e ast.Expr) ast.Expr {
+			return mapExprAST(e, func(n ast.Expr) ast.Expr {
+				if s, ok := n.(*ast.Symbol); ok && names[s.Name] {
+					return ast.NewNumberLiteral(new(big.Rat).SetFloat64(point[s.Name]))
+				}
+				return n
+			})
+		}
+		if definiteQuadratureRefutes(ast.Format(at(f)), variable, at(lowerExpr), at(upperExpr), ast.Format(at(F))) {
+			return true
+		}
+	}
+	return false
 }
 
 // definiteEndpointValuesRefute reports whether value clearly differs from F(upper) - F(lower)
@@ -519,6 +582,7 @@ func definiteEndpointValuesRefute(primitive, variable string, lowerExpr, upperEx
 		if err != nil {
 			return 0, false
 		}
+		ev.EvaluateSteps()
 		return definiteFiniteValue(ev.Eval(map[string]complex128{}))
 	}
 	lo, okLo := constant(ast.Format(lowerExpr))
@@ -528,6 +592,7 @@ func definiteEndpointValuesRefute(primitive, variable string, lowerExpr, upperEx
 	if !okLo || !okHi || !okValue || err != nil {
 		return false
 	}
+	ev.EvaluateSteps()
 	atHi, okHi := definiteFiniteValue(ev.Eval(map[string]complex128{variable: hi}))
 	atLo, okLo := definiteFiniteValue(ev.Eval(map[string]complex128{variable: lo}))
 	if !okHi || !okLo {

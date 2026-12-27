@@ -1027,16 +1027,34 @@ func gaussianDoubleIntegral(
 	return h1 * J, nil
 }
 
+// gaussianTable has the nodes and weights of the Gauss-Legendre rule with n points on [-1, 1], to the last digit
+// of a float64. They are numbers in square roots: the nodes are the zeros of the Legendre polynomial P_n, and the
+// weight of the node x is 2/((1 - x^2)*P_n'(x)^2).
+//
+//	n = 2: ±1/sqrt(3), 1
+//	n = 3: 0, 8/9; ±sqrt(3/5), 5/9
+//	n = 4: ±sqrt(3/7 ∓ 2/7*sqrt(6/5)), (18 ± sqrt(30))/36
+//	n = 5: 0, 128/225; ±1/3*sqrt(5 ∓ 2*sqrt(10/7)), (322 ± 13*sqrt(70))/900
 func gaussianTable(n int) ([]float64, []float64, error) {
 	switch n {
 	case 2:
-		return []float64{0.5773502692, -0.5773502692}, []float64{1, 1}, nil
+		const x = 0.57735026918962576451
+		return []float64{x, -x}, []float64{1, 1}, nil
 	case 3:
-		return []float64{0.7745966692, 0, -0.7745966692}, []float64{0.5555555556, 0.8888888889, 0.5555555556}, nil
+		const x = 0.77459666924148337704
+		return []float64{x, 0, -x}, []float64{5.0 / 9, 8.0 / 9, 5.0 / 9}, nil
 	case 4:
-		return []float64{0.8611363116, 0.3399810436, -0.3399810436, -0.8611363116}, []float64{0.3478548451, 0.6521451549, 0.6521451549, 0.3478548451}, nil
+		const (
+			outer, outerWeight = 0.86113631159405257522, 0.34785484513745385737
+			inner, innerWeight = 0.33998104358485626480, 0.65214515486254614263
+		)
+		return []float64{outer, inner, -inner, -outer}, []float64{outerWeight, innerWeight, innerWeight, outerWeight}, nil
 	case 5:
-		return []float64{0.9061798459, 0.5384693101, 0, -0.5384693101, -0.9061798459}, []float64{0.2369268850, 0.4786286705, 0.5688888889, 0.4786286705, 0.2369268850}, nil
+		const (
+			outer, outerWeight = 0.90617984593866399280, 0.23692688505618908751
+			inner, innerWeight = 0.53846931010568309104, 0.47862867049936646804
+		)
+		return []float64{outer, inner, 0, -inner, -outer}, []float64{outerWeight, innerWeight, 128.0 / 225, innerWeight, outerWeight}, nil
 	default:
 		return nil, nil, fmt.Errorf("Gaussian quadrature currently supports n = 2, 3, 4, or 5")
 	}

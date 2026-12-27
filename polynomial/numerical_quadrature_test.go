@@ -1,9 +1,11 @@
 package polynomial
 
 import (
+	"cmp"
 	"fmt"
 	"math"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -144,7 +146,9 @@ func TestGaussianDoubleIntegral_SourceIllustration(t *testing.T) {
 	if err != nil {
 		t.Fatalf("gaussian_double_integral: %v", err)
 	}
-	if !strings.Contains(out, "0.03330556611") {
+	// The rule has the value 0.033305566118675, calculated separately from its square roots, and the integral is
+	// 0.033305566116232. The source prints the first ten digits, 0.03330556611.
+	if !strings.Contains(out, "0.03330556612") {
 		t.Fatalf("unexpected gaussian double integral output: %q", out)
 	}
 }
@@ -212,4 +216,46 @@ func extractNamedFloat(raw, field string) (float64, error) {
 		return 0, fmt.Errorf("field %s not found", field)
 	}
 	return parseStandaloneRealFloat(strings.TrimSpace(match[1]))
+}
+
+// The rule with n points is exact up to degree 2n-1, to the digits of a float64.
+func TestGaussianTableIsExact(t *testing.T) {
+	for n := 2; n <= 5; n++ {
+		nodes, weights, err := gaussianTable(n)
+		if err != nil || len(nodes) != n || len(weights) != n {
+			t.Fatalf("n = %d: %v, %v, %v", n, nodes, weights, err)
+		}
+		for degree := range 2 * n {
+			sum, want := 0.0, 0.0
+			for i, x := range nodes {
+				sum += weights[i] * math.Pow(x, float64(degree))
+			}
+			if degree%2 == 0 {
+				want = 2 / float64(degree+1)
+			}
+			if math.Abs(sum-want) > 4e-16 {
+				t.Errorf("n = %d, x^%d: %.17g, want %.17g", n, degree, sum, want)
+			}
+		}
+		if !slices.IsSortedFunc(nodes, func(a, b float64) int { return cmp.Compare(b, a) }) {
+			t.Errorf("n = %d: the nodes are not in descending order: %v", n, nodes)
+		}
+	}
+	if _, _, err := gaussianTable(6); err == nil {
+		t.Error("a rule with 6 points")
+	}
+}
+
+func TestGaussianDoubleIntegral_AreaOfTheUnitSquare(t *testing.T) {
+	for _, n := range []string{"2", "3", "4", "5"} {
+		out, err := GaussianDoubleIntegralString("1", "0", "1", "0", "1", n, n, 10)
+		if err != nil || out != "1" {
+			t.Errorf("%s points: %s, %v", n, out, err)
+		}
+	}
+	// Example 3.67 of Mathematica by Example. The value was calculated separately, from the square roots.
+	out, err := GaussianDoubleIntegralString("exp(sin(x*y))", "0", "pi", "0", "pi", "5", "5", 11)
+	if err != nil || out != "15.69909102001" {
+		t.Errorf("exp(sin(x*y)): %s, %v", out, err)
+	}
 }

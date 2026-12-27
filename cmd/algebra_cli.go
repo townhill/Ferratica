@@ -518,6 +518,8 @@ An equation between two lists or matrices of the same size is one equation for e
 than one of them is a system, with the unknowns in --vars:
   ferratica solve "[[1,2],[3,4]]*[x,y] = [5,6]" --vars x,y
   x = -4, y = 9/2
+--time-limit stops a computation that has not finished (20s unless given; 0 means no limit). The problem is
+then "unsupported", which is not a verdict.
 `+solveSystemHelp,
 		1, -1, func(cmd *cobra.Command, args []string, out *algebraJSON) error {
 			if slices.ContainsFunc(args, polynomial.HasInequality) {
@@ -539,7 +541,10 @@ than one of them is a system, with the unknowns in --vars:
 			if err := needExpr(sides...); err != nil {
 				return err
 			}
-			res, err := polynomial.SolveEquationString(args[0], args[1])
+			limit, _ := cmd.Flags().GetDuration("time-limit")
+			res, err := withinTimeLimit(limit, func() (*polynomial.SolveResult, error) {
+				return polynomial.SolveEquationString(args[0], args[1])
+			})
 			if err != nil {
 				return err
 			}
@@ -584,6 +589,7 @@ than one of them is a system, with the unknowns in --vars:
 			return nil
 		})
 	solveCmd.Flags().String("vars", "", "The unknowns of a system, in order: x,y (every argument is then an equation)")
+	solveCmd.Flags().Duration("time-limit", defaultIntegrateTimeLimit, "Stop the computation after this long and decline the problem (0: no limit)")
 
 	acceptAssumptions(solveCmd, `Those about the other symbols simplify the equations and the solutions, and conditions that follow
 from them are left out: x^2 = a^2 has the solutions a and -a. A solution that those about an unknown
@@ -1190,14 +1196,15 @@ are evaluated by evalf's own evaluator, which takes 15 microseconds to 2 millise
 EllipticPi, zeta(s,x) for s <= 0, polylog(s,x) for a non-integer s, psi(n,x) for n <= -2, and
 HypergeometricPFQ with one more upper parameter than lower ones for |x| near or above 1.
 Hypergeometric2F1 and AppellF1 may need it next to their singular points, where a call takes up to
-0.1 seconds.
+0.1 seconds, and IncompleteBeta for parameters in the hundreds or more.
 Functions of several arguments: GammaInc(s,x), GAMMA(s,x) and Gamma(s,x) are the upper incomplete
 gamma function (gamma(s,x) is declined), Ei(n,x) is E_n(x), psi(n,x) and polygamma(n,x) the n-th
 derivative of digamma, zeta(s,x) the Hurwitz zeta function, polylog(n,x), EllipticF(phi,m),
 EllipticE(phi,m) and EllipticPi(n,phi,m) with the parameter m = k^2, Hypergeometric1F1(a,b,x),
 besselj(n,x), bessely(n,x), besseli(n,x) and besselk(n,x) of any real order n,
 besselj_zero(n,k) and bessely_zero(n,k), the k-th positive zeros of J_n and Y_n, for numbers n and k,
-Hypergeometric2F1(a,b,c,x), HypergeometricPFQ([a,...],[b,...],x), AppellF1(a,b1,b2,a+1,x,y).
+Hypergeometric2F1(a,b,c,x), HypergeometricPFQ([a,...],[b,...],x), AppellF1(a,b1,b2,a+1,x,y), and
+IncompleteBeta(a,b,x), the integral of t^(a-1)*(1-t)^(b-1) from 0 to x.
 round(x) is the nearest integer, and the even one for a half: round(5/2) is 2. trunc(x) goes
 towards 0, and frac(x) is x - trunc(x), with the sign of x. mod(x,m) is x - m*floor(x/m), with the
 sign of m, and null for m = 0.

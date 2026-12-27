@@ -34,6 +34,9 @@ import (
 //   - a logarithm whose argument may be non-positive on the interval, a tan, cot, sec or csc of
 //     the variable, a gamma-family function whose argument may be non-positive, or bounds that are
 //     not rational, decline: the zeros of such an expression are not located here;
+//   - a function that is constant between its steps (heaviside, floor, ceiling, round, trunc, frac,
+//     mod) and a function by cases decline: the integrand is cut at their jumps instead
+//     (definiteByCases), and so is a sum term by term;
 //   - coth and csch contribute the zeros of their argument (their poles for a real argument);
 //   - every one-sided limit must be found by the limit engine and be finite.
 //
@@ -42,19 +45,32 @@ import (
 
 // definiteAntiderivativeNeedsJumpAnalysis reports whether F may be discontinuous or undefined
 // somewhere on the closed interval between the bounds, by the rules the fallback applies to the
-// integrand, and additionally for a sign call, which is discontinuous where its argument vanishes.
+// integrand, and additionally for a call that jumps: sign, which is discontinuous where its argument
+// vanishes, and the functions of definiteCallJumps. The integrator treats all of them as constants, so
+// that heaviside(x-1/2)*exp(x) is its antiderivative of the same expression: right between the jumps
+// only.
 func definiteAntiderivativeNeedsJumpAnalysis(primitive ast.Expr, variable string, lowerExpr, upperExpr ast.Expr) bool {
 	if definiteFallbackRequiresLimitAnalysis(primitive, variable, lowerExpr, upperExpr) {
 		return true
 	}
 	found := false
 	mapExprAST(primitive, func(n ast.Expr) ast.Expr {
-		if call, ok := n.(*ast.CallExpr); ok && call.Callee != nil && isSignLikeName(call.Callee.Name) && containsSymbolName(call, variable) {
+		if call, ok := n.(*ast.CallExpr); ok && call.Callee != nil && (isSignLikeName(call.Callee.Name) || definiteCallJumps(call)) && containsSymbolName(call, variable) {
 			found = true
 		}
 		return n
 	})
 	return found
+}
+
+// definiteCallJumps reports a call that jumps at points which definiteAntiderivativeJumpCandidates does
+// not locate: heaviside, floor, ceiling, round, trunc, frac, mod and a function by cases.
+func definiteCallJumps(call *ast.CallExpr) bool {
+	switch stepFunctionName(call) {
+	case "heaviside", "floor", "ceiling", "round", "trunc", "frac", "mod":
+		return true
+	}
+	return ast.IsPiecewiseCall(call)
 }
 
 // definiteRationalZerosOnInterval returns the zeros of a polynomial expression in [lower, upper],
@@ -224,11 +240,13 @@ func definiteAntiderivativeJumpCandidates(primitive ast.Expr, variable string, l
 			}
 			name := strings.ToLower(strings.TrimSpace(node.Callee.Name))
 			switch {
+			case definiteCallJumps(node):
+				ok = false
 			case name == "log" || name == "ln":
 				if definiteExprMayBeNonPositiveOnInterval(node.Args[0], variable, lower, upper) {
 					ok = false
 				}
-			case name == "tan" || name == "cot" || name == "sec" || name == "csc" || name == "floor" || name == "ceil" || name == "round":
+			case name == "tan" || name == "cot" || name == "sec" || name == "csc":
 				ok = false
 			case name == "coth" || name == "csch":
 				// Poles at the zeros of a real argument.
@@ -351,6 +369,7 @@ func definiteValueAgreesWithQuadrature(integrand, variable string, lower, upper 
 	if err != nil {
 		return true
 	}
+	ev.EvaluateSteps()
 	v := ev.Eval(map[string]complex128{})
 	if v.Err != "" {
 		return true

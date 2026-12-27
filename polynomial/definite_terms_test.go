@@ -45,3 +45,20 @@ func TestDefiniteByTermsNeedsConvergentTerms(t *testing.T) {
 		}
 	}
 }
+
+// Sums that are taken apart because of their arguments are written as a sum that is taken as a whole: the same
+// value, antiderivative and method as before they were taken apart.
+func TestDefiniteTermsApartKeepTheirForm(t *testing.T) {
+	for _, c := range []struct{ expr, value, primitive string }{
+		{"sin(x+1)+cos(x)", "cos(1) + sin(1) - cos(2)", "sin(x) - cos(x + 1)"},
+		{"sin(x+1)+cos(x)+x", "cos(1) + sin(1) - cos(2) + 1/2", "sin(x) - cos(x + 1) + (1/2)*x^2"},
+		{"sin(x+a)+cos(x)", "cos(a) + sin(1) - cos(1 + a)", "sin(x) - cos(x + a)"},
+		{"sin(2*x+1)^2+cos(3*x)^2", "(1/8)*sin(2) + 1 - (1/24)*sin(6)", "x - (1/8)*sin(4*x + 2) + (1/12)*sin(6*x)"},
+		{"sin(9*x)+cos(16*x)+exp(x)", "(1/16)*sin(16) - 8/9 - (1/9)*cos(9) + e", "(1/16)*sin(16*x) - (1/9)*cos(9*x) + exp(x)"},
+	} {
+		got, err := DefiniteIntegrateReport(c.expr, "x", "0", "1")
+		if err != nil || got.Value != c.value || got.Antiderivative != c.primitive || got.Method != DefiniteMethodFTCLimits {
+			t.Errorf("%s: %+v, %v, want %s by %s", c.expr, got, err, c.value, c.primitive)
+		}
+	}
+}

@@ -67,11 +67,11 @@ func TestDefiniteLibraryCoefficientIsASum(t *testing.T) {
 	}
 }
 
-// IncompleteBeta has no numeric value here, so its coefficient is compared as text.
+// The coefficient of IncompleteBeta keeps its brackets.
 func TestDefiniteIncompleteBetaCoefficientIsASum(t *testing.T) {
-	report, err := DefiniteIntegrateReport("(p+q)*x*(1-x)", "x", "0", "1/2")
-	if want := "(p + q)*IncompleteBeta(2, 2, 1/2)"; err != nil || strings.ReplaceAll(report.Value, " ", "") != strings.ReplaceAll(want, " ", "") {
-		t.Errorf("(p+q)*x*(1-x) on [0, 1/2]: %+v, %v, want %s", report, err, want)
+	report, err := DefiniteIntegrateReport("(p+q)*x^(1/3)*(1-x)^(1/5)", "x", "0", "1/2")
+	if want := "(p + q)*IncompleteBeta(4/3, 6/5, 1/2)"; err != nil || strings.ReplaceAll(report.Value, " ", "") != strings.ReplaceAll(want, " ", "") {
+		t.Errorf("(p+q)*x^(1/3)*(1-x)^(1/5) on [0, 1/2]: %+v, %v, want %s", report, err, want)
 	}
 }
 

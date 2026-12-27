@@ -263,6 +263,49 @@ func gauss2F1(args []float64, elsewhere evaluator) float64 {
 	return elsewhere(args)
 }
 
+// incompleteBeta is the integral of t^(a-1) (1-t)^(b-1) from 0 to z, z^a/a 2F1(a, 1-b; a+1; z). For large
+// parameters either factor may be out of the range of float64 where the integral is not (it is 1/1100 for
+// a = 1100, b = -1100 and z = 1/2): elsewhere has the value when timesPow cannot give it.
+func incompleteBeta(args []float64, elsewhere evaluator) float64 {
+	a, b, z := args[0], args[1], args[2]
+	if a == 0 { // 1/t is not integrable at 0
+		return math.NaN()
+	}
+	v, ok := gaussValue(a, 1-b, a+1, z)
+	if ok && math.IsNaN(v) { // no value, or none that is real
+		return v
+	}
+	if ok {
+		v, ok = timesPow(v/a, z, a)
+	}
+	if !ok {
+		return elsewhere(args)
+	}
+	return v
+}
+
+// timesPow is v base^exponent, where the power by itself may overflow or underflow: base^(exponent/2) is
+// then multiplied in twice, and since both products move the same way, nothing but the result leaves the
+// range. ok is false where that is not enough, or where v is not a normal number, having lost its digits or
+// its size already.
+func timesPow(v, base, exponent float64) (value float64, ok bool) {
+	normal := func(x float64) bool { x = math.Abs(x); return x >= 0x1p-1022 && x <= math.MaxFloat64 }
+	power := realPow(base, exponent)
+	switch {
+	case base == 0 || math.IsNaN(power): // a zero or a pole, or not real
+		return v * power, true
+	case !normal(v):
+		return 0, false
+	case normal(power):
+		return v * power, true
+	}
+	half := realPow(math.Abs(base), exponent/2)
+	if !normal(half) {
+		return 0, false
+	}
+	return math.Copysign(half, power) * v * half, true
+}
+
 func gaussValue(a, b, c, z float64) (value float64, ok bool) {
 	degree, valid := terminates([]float64{a, b}, []float64{c})
 	if !valid {
@@ -280,7 +323,13 @@ func gaussValue(a, b, c, z float64) (value float64, ok bool) {
 			return math.NaN(), true
 		}
 		v, ok := hyperSeries([]float64{ca, cb}, []float64{c}, z, degree)
-		return v * realPow(1-z, s), ok
+		if !ok {
+			return 0, false
+		}
+		// Where the polynomial is out of range, the formulas below may not be; for z > 1 there is none.
+		if v, ok = timesPow(v, 1-z, s); ok || z > 1 {
+			return v, ok
+		}
 	}
 	switch {
 	case z > 1:
@@ -293,10 +342,15 @@ func gaussValue(a, b, c, z float64) (value float64, ok bool) {
 	case z < -0.5:
 		w := z / (z - 1)
 		if v, ok := gaussUnit(a, cb, c, w, 1/(1-z), parameterDifference(b, a)); ok {
-			return v * math.Pow(1-z, -a), true
+			if v, ok = timesPow(v, 1-z, -a); ok {
+				return v, true
+			}
 		}
 		v, ok := gaussUnit(b, ca, c, w, 1/(1-z), parameterDifference(a, b))
-		return v * math.Pow(1-z, -b), ok
+		if !ok {
+			return 0, false
+		}
+		return timesPow(v, 1-z, -b)
 	}
 	return gaussUnit(a, b, c, z, 1-z, s)
 }

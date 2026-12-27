@@ -6,6 +6,7 @@ import (
 	"math/big"
 	"strconv"
 	"strings"
+	"time"
 
 	"ferratica/ast"
 )
@@ -383,8 +384,15 @@ func sumDivergence(plus, minus, none int) (*SumReport, error) {
 	return nil, fmt.Errorf("the summand has several divergent parts; convergence is not established")
 }
 
+// sumLimitCheckBudget is the time that agreeWithLimitEngine gives the limit command.
+const sumLimitCheckBudget = 2 * time.Second
+
 // agreeWithLimitEngine asks the limit command for the limit of the partial sums when they have
 // no symbol but the upper limit. A finite limit from it must be the value found here.
+//
+// It is a second opinion: verifyFinite and verifyLimit have checked the partial sums and the value before. A
+// limit that the command declines leaves the value as it is, and so does one that it has not found within
+// sumLimitCheckBudget, as for (-1)^n*n/n!, the partial sums of k^2*(-1)^k/k!, where it took 17 s.
 func (p *sumProblem) agreeWithLimitEngine(partial, upper, result string) error {
 	parsed, err := parseStandaloneExpr(partial)
 	if err != nil {
@@ -396,8 +404,8 @@ func (p *sumProblem) agreeWithLimitEngine(partial, upper, result string) error {
 	if len(syms) > 0 {
 		return nil
 	}
-	lim, err := LimitString(partial, upper, "oo")
-	if err != nil {
+	lim, ok := limitWithin(sumLimitCheckBudget, partial, upper, "oo")
+	if !ok {
 		return nil
 	}
 	lim = strings.TrimSpace(lim)
@@ -410,6 +418,27 @@ func (p *sumProblem) agreeWithLimitEngine(partial, upper, result string) error {
 		return fmt.Errorf("internal check failed: the limit command gives %s for the partial sums, not %s", lim, result)
 	}
 	return nil
+}
+
+// limitWithin is LimitString, given up after budget: ok is false then, and when the limit is declined. A
+// calculation that is given up goes on until the process ends.
+func limitWithin(budget time.Duration, expr, variable, point string) (limit string, ok bool) {
+	done := make(chan string, 1)
+	go func() {
+		defer close(done)
+		defer func() { _ = recover() }()
+		if value, err := LimitString(expr, variable, point); err == nil {
+			done <- value
+		}
+	}()
+	timer := time.NewTimer(budget)
+	defer timer.Stop()
+	select {
+	case limit, ok = <-done:
+		return limit, ok
+	case <-timer.C:
+		return "", false
+	}
 }
 
 // infiniteWithoutClosedForm settles a series whose partial sums have no closed form.

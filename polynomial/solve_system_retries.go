@@ -16,7 +16,8 @@ import (
 //
 //   - Functions without an unknown, such as cos(2), are not numbers that the exact zero tests take. One with
 //     an exact value, cos(0), is replaced by it, and any other by a new symbol. The solutions for that symbol
-//     hold where its conditions do, and each condition is decided at the value of the function.
+//     hold where its conditions do, and each condition is decided at the value of the function. A linear
+//     system for which that is too much goes to the arithmetic of linsolve (systemConstants.solveLinear).
 //   - When a polynomial in the last unknown could not be factored over the field of the parameters, the
 //     unknowns are eliminated in another order, or in the same one with a quadratic proved irreducible.
 func SolveSystemStrings(equations, vars []string) (*SystemSolution, error) {
@@ -39,10 +40,11 @@ func SolveSystemStrings(equations, vars []string) (*SystemSolution, error) {
 	return nil, err
 }
 
-// systemOptions are what the forms of a system differ in: rootTexts is that of exSystem, and
+// systemOptions are what the forms of a system differ in: rootTexts and maxTerms are those of exSystem, and
 // quadraticsByProof that of exCtx.
 type systemOptions struct {
 	rootTexts         func(br exBranch, k int, constant string) (roots []string, ok bool)
+	maxTerms          int
 	quadraticsByProof bool
 }
 
@@ -217,13 +219,20 @@ func squareRootTexts(br exBranch, k int, constant string) ([]string, bool) {
 	return []string{root, "-" + root}, true
 }
 
-// solveSystemWithConstants solves the system with every function that has no unknown in it replaced.
-func solveSystemWithConstants(equations, vars []string) (*SystemSolution, bool) {
+// systemConstants is a system in which every function without an unknown has been replaced: one with an exact
+// value by that, and any other by a new symbol.
+type systemConstants struct {
+	equations []string
+	values    map[string]string // the new symbols and what they stand for
+	bind      map[string]string // the same, with the values in parentheses
+}
+
+// readSystemConstants reports false when there is nothing to replace.
+func readSystemConstants(equations, vars []string) (*systemConstants, bool) {
 	used := identifiersIn(append(slices.Clone(equations), vars...)...)
-	values := map[string]string{} // the new symbols and what they stand for
+	k := &systemConstants{equations: make([]string, len(equations)), values: map[string]string{}, bind: map[string]string{}}
 	names := map[string]string{}
 	changed := false
-	replaced := make([]string, len(equations))
 	for i, equation := range equations {
 		sides := EquationSides(equation)
 		for j, side := range sides {
@@ -240,37 +249,102 @@ func solveSystemWithConstants(equations, vars []string) (*SystemSolution, bool) 
 					}
 				}
 				if names[text] == "" {
-					names[text] = unusedSymbol("solveConstant", used)
-					used[names[text]] = true
-					values[names[text]] = text
+					name := unusedSymbol("solveConstant", used)
+					names[text], used[name] = name, true
+					k.values[name], k.bind[name] = text, "("+text+")"
 				}
 				changed = true
 				return ast.NewVariable(names[text])
 			})
 			sides[j] = ast.Format(e)
 		}
-		replaced[i] = strings.Join(sides, " = ")
+		k.equations[i] = strings.Join(sides, " = ")
 	}
-	if !changed {
+	return k, changed
+}
+
+// back writes text with the functions in place of the symbols.
+func (k *systemConstants) back(text string) (string, bool) {
+	if !mentionsAny(identifiersIn(text), k.values) {
+		return text, true
+	}
+	out, err := SubsExprString(text, k.bind)
+	return out, err == nil
+}
+
+// decide goes through conditions "left != right" and returns those that are left for the parameters. ok is
+// false when one does not hold at the values of the functions, or could not be decided.
+func (k *systemConstants) decide(conditions []string) (open []string, ok bool) {
+	for _, c := range conditions {
+		if !mentionsAny(identifiersIn(c), k.values) {
+			open = append(open, c)
+			continue
+		}
+		left, relation, right, ok := conditionSides(c)
+		if !ok || relation != "!=" {
+			return nil, false
+		}
+		difference, ok := k.back("(" + left + ") - (" + right + ")")
+		if !ok {
+			return nil, false
+		}
+		symbols, _, err := ExprSymbolsString(difference)
+		if err != nil {
+			return nil, false
+		}
+		if !certifiedNonzeroAtSample(difference, symbols) {
+			if zero, err := dsEntryOf(difference).isZero(""); err != nil || zero {
+				return nil, false
+			}
+		}
+		if len(symbols) > 0 {
+			l, okL := k.back(left)
+			r, okR := k.back(right)
+			if !okL || !okR {
+				return nil, false
+			}
+			open = append(open, l+" != "+r)
+		}
+	}
+	return open, true
+}
+
+// certifiedNonzeroAtSample reports whether text is certainly not 0 at a sample point, which for a number is its value.
+// It comes before the exact zero test, which writes the whole expression in a differential field first: for the
+// determinant of a system with four unknowns that did not end.
+func certifiedNonzeroAtSample(text string, symbols []string) bool {
+	names := map[string]bool{}
+	for _, name := range symbols {
+		names[name] = true
+	}
+	nonzero, ok := exNonzeroAt(text, exSamplePoint(names, 0))
+	return ok && nonzero
+}
+
+// solveSystemWithConstants solves the system with every function that has no unknown in it replaced.
+func solveSystemWithConstants(equations, vars []string) (*SystemSolution, bool) {
+	k, ok := readSystemConstants(equations, vars)
+	if !ok {
 		return nil, false
 	}
-	res, err := solveSystemOnce(replaced, vars, systemOptions{quadraticsByProof: true})
-	if err != nil {
-		return nil, false
+	res, err := solveSystemOnce(k.equations, vars, systemOptions{quadraticsByProof: true, maxTerms: systemMaxEntryTerms})
+	if errors.Is(err, errExEntriesTooLarge) {
+		if res, ok := k.solveLinear(equations, vars); ok {
+			return res, true
+		}
+		res, err = solveSystemOnce(k.equations, vars, systemOptions{quadraticsByProof: true})
 	}
-	if len(values) == 0 {
+	if err == nil && k.restore(res) {
 		return res, true
 	}
-	bind := map[string]string{}
-	for name, value := range values {
-		bind[name] = "(" + value + ")"
-	}
-	back := func(text string) (string, bool) {
-		if !mentionsAny(identifiersIn(text), values) {
-			return text, true
-		}
-		out, err := SubsExprString(text, bind)
-		return out, err == nil
+	return k.solveLinear(equations, vars)
+}
+
+// restore puts the functions back into a solution for the symbols. It reports false when a condition of the
+// solution does not hold or could not be decided.
+func (k *systemConstants) restore(res *SystemSolution) bool {
+	if len(k.values) == 0 {
+		return true
 	}
 	rows := append(slices.Clone(res.Solutions), res.Basis...)
 	if res.Particular != nil {
@@ -279,55 +353,75 @@ func solveSystemWithConstants(equations, vars []string) (*SystemSolution, bool) 
 	for _, row := range rows {
 		for j := range row {
 			ok := false
-			if row[j], ok = back(row[j]); !ok {
-				return nil, false
+			if row[j], ok = k.back(row[j]); !ok {
+				return false
 			}
 		}
-	}
-	decide := func(conditions []string) ([]string, bool) {
-		var open []string
-		for _, c := range conditions {
-			mentioned := identifiersIn(c)
-			if !mentionsAny(mentioned, values) {
-				open = append(open, c)
-				continue
-			}
-			left, relation, right, ok := conditionSides(c)
-			if !ok || relation != "!=" {
-				return nil, false
-			}
-			difference, ok := back("(" + left + ") - (" + right + ")")
-			if !ok {
-				return nil, false
-			}
-			if zero, err := dsEntryOf(difference).isZero(""); err != nil || zero {
-				return nil, false
-			}
-			if symbols, _, err := ExprSymbolsString(difference); err != nil {
-				return nil, false
-			} else if len(symbols) > 0 {
-				l, okL := back(left)
-				r, okR := back(right)
-				if !okL || !okR {
-					return nil, false
-				}
-				open = append(open, l+" != "+r)
-			}
-		}
-		return open, true
 	}
 	ok := false
-	if res.Conditions, ok = decide(res.Conditions); !ok {
-		return nil, false
+	if res.Conditions, ok = k.decide(res.Conditions); !ok {
+		return false
 	}
 	for i := range res.SolutionConditions {
-		own, ok := decide(res.SolutionConditions[i])
+		own, ok := k.decide(res.SolutionConditions[i])
 		if !ok {
-			return nil, false
+			return false
 		}
 		if res.SolutionConditions[i] = own; own == nil {
 			res.SolutionConditions[i] = []string{}
 		}
+	}
+	return true
+}
+
+// systemMaxEntryTerms bounds the entries in the elimination of a linear system whose functions are symbols.
+// To the elimination cos(4), sin(4) and cos(8) are unrelated, and an entry that is 0 or short for the functions
+// can be a long polynomial in the symbols. In a system of four unknowns the entries have some 40 terms; in
+// larger ones, where they passed 200 terms, the elimination did not end.
+const systemMaxEntryTerms = 100
+
+// solveLinear solves a linear system as linsolve does (exact_functions.go), where the relations between the
+// functions are known: exp(-2) is the square of exp(-1), and cos(8) a polynomial in cos(4) and sin(4). equations
+// are those before the replacement.
+func (k *systemConstants) solveLinear(equations, vars []string) (*SystemSolution, bool) {
+	read, err := readSystem(k.equations, vars, systemOptions{})
+	if err != nil || !read.polynomial || read.divided || !read.s.isLinear() {
+		return nil, false
+	}
+	s := read.s
+	rows, rhs := make([]string, len(s.nums)), make([]string, len(s.nums))
+	for i, p := range s.nums {
+		row := slices.Repeat([]string{"0"}, len(s.vars))
+		rhs[i] = "0"
+		// The denominator stays in the entries, for the conditions that linsolve gives.
+		denominator, _ := read.dens[i].format(s.c.g)
+		for _, tm := range s.varTerms(p) {
+			text, _ := tm.coeff.format(s.c.g)
+			value, ok := k.back("(" + text + ")/(" + denominator + ")")
+			if !ok {
+				return nil, false
+			}
+			if at := slices.Index(tm.exp, 1); at >= 0 {
+				row[at] = value
+			} else {
+				rhs[i] = "-(" + value + ")"
+			}
+		}
+		rows[i] = "[" + strings.Join(row, ",") + "]"
+	}
+	sol, err := LinearSolveExact("["+strings.Join(rows, ",")+"]", "["+strings.Join(rhs, ",")+"]")
+	if err != nil {
+		return nil, false
+	}
+	res := &SystemSolution{Variables: s.vars, Method: "linear", Consistent: sol.Consistent, Conditions: sol.Conditions}
+	switch {
+	case !sol.Consistent:
+		res.Solutions = [][]string{}
+	case len(sol.Basis) == 0:
+		res.Solutions = [][]string{sol.Particular}
+	default:
+		res.Particular, res.Basis = sol.Particular, sol.Basis
+		res.Constants = unusedConstantNames(len(sol.Basis), append(slices.Clone(equations), s.vars...)...)
 	}
 	return res, true
 }

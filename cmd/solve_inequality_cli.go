@@ -35,10 +35,15 @@ func solveInequalityOp(cmd *cobra.Command, args []string, out *algebraJSON) erro
 	if len(out.Assumptions) > 0 {
 		return fmt.Errorf("solve reads no assumptions beside inequalities; give them as further inequalities")
 	}
-	solutions, err := polynomial.SolveInequalitiesString(conditions, variable)
+	limit, _ := cmd.Flags().GetDuration("time-limit")
+	found, err := withinTimeLimit(limit, func() (*[]string, error) {
+		solutions, err := polynomial.SolveInequalitiesString(conditions, variable)
+		return &solutions, err
+	})
 	if err != nil {
 		return err
 	}
+	solutions := *found
 	out.intervals = true
 	out.Solutions, out.Result = append([]string{}, solutions...), strings.Join(solutions, " or ")
 	if len(solutions) == 0 {

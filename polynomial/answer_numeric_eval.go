@@ -95,6 +95,7 @@ func NewAnswerEvaluator(answer, variable string) (*AnswerEvaluator, error) {
 		return nil, fmt.Errorf("answer is not evaluable: %w", ErrNotAnExpression)
 	}
 	expr, _ = mapleZetaToHurwitz(expr) // Maple's Zeta(0, s, a) (maple_zeta_spelling.go)
+	expr = incompleteBetaToGauss(expr)
 	ev.expr, ev.template, ev.blocks = expr, template, blocks
 	for _, blk := range blocks {
 		if exprMentionsSymbol(blk.rootPoly, variable) {
@@ -104,6 +105,30 @@ func NewAnswerEvaluator(answer, variable string) (*AnswerEvaluator, error) {
 		}
 	}
 	return ev, nil
+}
+
+// incompleteBetaToGauss writes IncompleteBeta(a, b, z), the integral of t^(a-1)*(1-t)^(b-1) from 0 to z, as
+// z^a/a*2F1(a, 1-b; a+1; z), which defines it on principal branches off the cut of 2F1 from 1 on. The
+// integral of the binomial series of (1-t)^(b-1) term by term is that series.
+func incompleteBetaToGauss(e ast.Expr) ast.Expr {
+	return mapExprAST(e, func(node ast.Expr) ast.Expr {
+		call, ok := node.(*ast.CallExpr)
+		if !ok || call.Callee == nil || len(call.Args) != 3 || !isIncompleteBetaName(call.Callee.Name) {
+			return node
+		}
+		one := ast.NewNumberLiteral(big.NewRat(1, 1))
+		a, b, z := call.Args[0], call.Args[1], call.Args[2]
+		return ast.NewMul(ast.NewDiv(&ast.BinaryExpr{Op: ast.BinaryPow, Left: z, Right: a}, a),
+			ast.NewCall("Hypergeometric2F1", a, ast.NewSub(one, b), ast.NewAdd(a, one), z))
+	})
+}
+
+func isIncompleteBetaName(name string) bool {
+	switch strings.ToLower(strings.TrimSpace(name)) {
+	case "incompletebeta", "betainc", "beta_inc":
+		return true
+	}
+	return false
 }
 
 // shareValues makes the evaluator share the values of equal parts with the others that share s. All of them have the same

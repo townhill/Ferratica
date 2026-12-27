@@ -1,6 +1,7 @@
 package polynomial
 
 import (
+	"fmt"
 	"math/cmplx"
 	"slices"
 	"strings"
@@ -139,9 +140,11 @@ func TestSolveSystemsWithConstantsOfFunctions(t *testing.T) {
 			t.Errorf("%q does not solve sin(1)*x+y = 1, x*y = 2", row)
 		}
 	}
-	// The coefficient is 0 although no two of its terms are equal, so the symbols do not stand for it.
-	if got, err := SolveSystemStrings([]string{"(cos(1)^2+sin(1)^2-1)*a = 0", "a+b = 1"}, []string{"a", "b"}); err == nil {
-		t.Errorf("a coefficient that is 0: %+v", got)
+	// The coefficient is 0 although no two of its terms are equal, so the symbols do not stand for it: the
+	// solution is not a = 0, b = 1.
+	got, err := SolveSystemStrings([]string{"(cos(1)^2+sin(1)^2-1)*a = 0", "a+b = 1"}, []string{"a", "b"})
+	if err != nil || fmt.Sprint(got.Particular, got.Basis, got.Constants) != "[1 0] [[-1 1]] [c1]" || got.Conditions != nil {
+		t.Errorf("a coefficient that is 0: %+v, %v", got, err)
 	}
 }
 

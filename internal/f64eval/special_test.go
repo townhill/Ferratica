@@ -196,6 +196,100 @@ func TestIncompleteGammaAgainstBig(t *testing.T) {
 	}
 }
 
+// betaPower is the integral of t^(a-1) (1-t)^(b-1) from 0 to z in 6,000 bits, for integers a > 0 and b with
+// a + b <= 0: z^a (1-z)^b/a 2F1(1, a+b; a+1; z) (DLMF 8.17.7 and 15.8.1), a polynomial times powers.
+func betaPower(a, b int, z float64) *big.Float {
+	number := func(v float64) *big.Float { return new(big.Float).SetPrec(6000).SetFloat64(v) }
+	power := func(x *big.Float, n int) *big.Float {
+		value, square := number(1), number(0).Set(x)
+		for k := max(n, -n); k > 0; k /= 2 {
+			if k%2 == 1 {
+				value.Mul(value, square)
+			}
+			square.Mul(square, square)
+		}
+		if n < 0 {
+			return value.Quo(number(1), value)
+		}
+		return value
+	}
+	x := number(z)
+	sum, term := number(1), number(1)
+	for k := 0; k < -a-b; k++ {
+		term.Mul(term, number(float64(a+b+k)))
+		term.Quo(term.Mul(term, x), number(float64(a+1+k)))
+		sum.Add(sum, term)
+	}
+	sum.Mul(sum, power(x, a))
+	sum.Mul(sum, power(number(0).Sub(number(1), x), b))
+	return sum.Quo(sum, number(float64(a)))
+}
+
+// TestIncompleteBetaOutOfRangeFactors: z^a/a and the 2F1 of an incomplete beta function are out of the range
+// of float64 for large parameters where their product is not. The value is right or comes from elsewhere,
+// never an infinity, a NaN or a zero that only a factor caused.
+func TestIncompleteBetaOutOfRangeFactors(t *testing.T) {
+	asked := false
+	elsewhere := func(string, []string) (func([]float64) float64, error) {
+		return func([]float64) float64 { asked = true; return math.NaN() }, nil
+	}
+	beta, err := CompileStringWith("IncompleteBeta(a,b,x)", []string{"a", "b", "x"}, elsewhere)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gauss, err := CompileStringWith("Hypergeometric2F1(a,1-b,a+1,x)", []string{"a", "b", "x"}, elsewhere)
+	if err != nil {
+		t.Fatal(err)
+	}
+	computed, fallbacks := 0, 0
+	for _, a := range []int{1, 3, 40, 300, 601, 1030, 1070, 1100, 1500} {
+		for _, over := range []int{0, 1, 20, 300, 1097} { // -(a+b)
+			for _, x := range []float64{-3, -0.75, -0.25, 0.125, 0.375, 0.5, 0.625, 0.8125, 0.9375} {
+				b := -a - over
+				exact := betaPower(a, b, x)
+				want, _ := exact.Float64()
+				at := []float64{float64(a), float64(b), x}
+				asked = false
+				got := beta.Eval(at)
+				switch {
+				case asked:
+					fallbacks++
+				case math.IsInf(want, 0) || math.Abs(want) < 1e-300:
+					if got != want && math.Abs(got-want) > 1e-300 {
+						t.Errorf("IncompleteBeta(%d,%d,%v) = %v, want %v", a, b, x, got, want)
+					}
+				case !(math.Abs(got-want) <= 1e-12*math.Abs(want)):
+					t.Errorf("IncompleteBeta(%d,%d,%v) = %v, want %v", a, b, x, got, want)
+				default:
+					computed++
+				}
+				// 2F1(a, 1-b; a+1; x) = a x^(-a) times it.
+				scale := new(big.Float).SetPrec(6000).SetFloat64(float64(a))
+				for range a {
+					scale.Quo(scale, new(big.Float).SetFloat64(x))
+				}
+				want, _ = scale.Mul(scale, exact).Float64()
+				asked = false
+				if got := gauss.Eval(at); !asked && !math.IsInf(want, 0) && math.Abs(want) > 1e-300 &&
+					!(math.Abs(got-want) <= 1e-12*math.Abs(want)) {
+					t.Errorf("Hypergeometric2F1(%d,%d,%d,%v) = %v, want %v", a, 1-b, a+1, x, got, want)
+				}
+			}
+		}
+	}
+	t.Logf("%d values computed here, %d left to elsewhere", computed, fallbacks)
+	if computed < 150 {
+		t.Errorf("only %d values were computed here", computed)
+	}
+	// Not real, or no value: that needs no other evaluator.
+	for _, at := range [][]float64{{2.5, 2.5, 1.5}, {-3, 2.5, 0.5}, {2, -3, 1}, {0, 2.5, 0.5}} {
+		asked = false
+		if got := beta.Eval(at); !math.IsNaN(got) || asked {
+			t.Errorf("IncompleteBeta(%v) = %v, elsewhere asked: %v", at, got, asked)
+		}
+	}
+}
+
 // TestSpecialValues: exact values, limits, and arguments where the value is not real or infinite.
 func TestSpecialValues(t *testing.T) {
 	nan, inf := math.NaN(), math.Inf(1)

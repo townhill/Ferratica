@@ -6,6 +6,9 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
+
+	"ferratica/internal/loadbudget"
 )
 
 // seriesByTerms adds terms of the summand at x until they no longer count. It suits series that converge
@@ -142,5 +145,26 @@ func TestSumListedTerms(t *testing.T) {
 		if got, err := SumClosedFormString(c.term, "k", c.lo, c.hi); err == nil || !strings.Contains(err.Error(), c.why) {
 			t.Errorf("%s: %+v, %v, want %s", c.term, got, err, c.why)
 		}
+	}
+}
+
+// The value stands when the limit command does not find the limit of the partial sums, (-1)^n*n/n!, in time
+// (sumLimitCheckBudget).
+func TestSumLimitCheckHasATimeOfItsOwn(t *testing.T) {
+	for _, from := range []string{"0", "1"} {
+		start := time.Now()
+		rep, err := SumClosedFormString("k^2*(-1)^k/factorial(k)", "k", from, "oo")
+		if err != nil || rep.Result != "0" || rep.Convergence != SumConvergent {
+			t.Errorf("from %s: %+v, %v", from, rep, err)
+		}
+		if took := time.Since(start); took > loadbudget.Scale(8*time.Second) {
+			t.Errorf("from %s: %v", from, took)
+		}
+	}
+	if limit, ok := limitWithin(time.Minute, "n/(n+1)", "n", "oo"); !ok || limit != "1" {
+		t.Errorf("n/(n+1): %q, %v", limit, ok)
+	}
+	if limit, ok := limitWithin(time.Nanosecond, "(-1)^n*n/factorial(n)", "n", "oo"); ok {
+		t.Errorf("no time for the limit: %q", limit)
 	}
 }

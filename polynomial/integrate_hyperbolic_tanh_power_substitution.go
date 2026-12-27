@@ -139,15 +139,17 @@ func hyperbolicTanhPowerFallbackOutcome(expr, variable string, failed *Integrati
 	if text == "" || isNonElementaryOutputString(text) || strings.Contains(strings.ToLower(text), "non-elementary") {
 		return nil, false
 	}
-	ans := mustParseOrNil(text)
-	if ans == nil {
-		return nil, false
-	}
 	// The symbol theta = atanh(w^2/b) of the image becomes u itself (not atanh(tanh(u)), which differs from u by a branch constant that
 	// would shift the polynomial factor): with F(w, theta) the nested answer and d theta/dx = alpha on both sides, the chain rule gives
 	// d/dx F(w(x), u(x)) = g(w, u) w'(x), the original integrand, on every branch.
-	ans = hthReplaceTheta(ans, ast.NewDiv(ast.NewPower(ast.NewVar(wVar), itsNum(2)), cloneExprAST(b)), th.Args[0])
-	answer := strings.TrimSpace(formatExpr(substituteSymbolAST(ans, wVar, ast.NewCall("sqrt", cloneExprAST(radical)))))
+	arg := ast.NewDiv(ast.NewPower(ast.NewVar(wVar), itsNum(2)), cloneExprAST(b))
+	root := ast.NewCall("sqrt", cloneExprAST(radical))
+	answer, ok := hthSubstituteAnswer(text, wVar, func(e ast.Expr) ast.Expr {
+		return substituteSymbolAST(hthReplaceTheta(e, arg, th.Args[0]), wVar, root)
+	}, parsed)
+	if !ok {
+		return nil, false
+	}
 	ver := verifyHypergeometricAnswerByComplexAD(expr, answer, variable)
 	if !ver.Certifies() {
 		return nil, false
@@ -160,7 +162,57 @@ func hyperbolicTanhPowerFallbackOutcome(expr, variable string, failed *Integrati
 	return sfbpOutcome(expr, variable, opts, user, answer, ver, "hyperbolic-tanh-power-substitution", "Hyperbolic Tangent Power Substitution", reason), true
 }
 
-// hthReplaceTheta replaces every atanh(arg) call whose argument reads as arg by u.
+// hthSubstituteAnswer applies the back-substitution subst to the text of an answer in w. A root sum
+// Σ_{z: P(z) = 0} c(z)*log(v(z, w)) is not parser syntax, so its coefficient and argument are rewritten apart from the rest and
+// the sum is printed again over the same roots. The roots of P must be constants: P may not mention w. The bound variable is
+// renamed when the original integrand uses its name, since x or a parameter z would otherwise be captured by the sum.
+func hthSubstituteAnswer(text, wVar string, subst func(ast.Expr) ast.Expr, integrand ast.Expr) (string, bool) {
+	if !answerHasRootSum(text) {
+		ans := mustParseOrNil(text)
+		if ans == nil {
+			return "", false
+		}
+		return strings.TrimSpace(formatExpr(subst(ans))), true
+	}
+	template, blocks, err := rsBuildEnvExpr(text)
+	if err != nil || template == nil || len(blocks) == 0 {
+		return "", false
+	}
+	coeffs, args := make([]ast.Expr, len(blocks)), make([]ast.Expr, len(blocks))
+	for i, b := range blocks {
+		if b.zVar == "" || b.zVar == wVar || exprMentionsSymbol(b.rootPoly, wVar) {
+			return "", false
+		}
+		coeff, arg := b.coeff, b.arg
+		if exprMentionsSymbol(integrand, b.zVar) {
+			// Free of the names of the integrand, of w and of everything in this block.
+			every := ast.NewAdd(ast.NewAdd(integrand, ast.NewVar(wVar)), ast.NewAdd(b.rootPoly, ast.NewAdd(coeff, arg)))
+			fresh := freshVariableName(b.zVar, every)
+			rename := func(e ast.Expr) ast.Expr { return substituteSymbolAST(cloneExprAST(e), b.zVar, ast.NewVar(fresh)) }
+			poly := rename(b.rootPoly)
+			coeff, arg = rename(coeff), rename(arg)
+			blocks[i] = numericRootSumBlock{zVar: fresh, rootPoly: poly, coeff: coeff, arg: arg,
+				condSrc: formatExpr(poly) + " = 0", coeffSrc: "(" + formatExpr(coeff) + ")", argSrc: formatExpr(arg)}
+		}
+		coeffs[i], args[i] = subst(coeff), subst(arg)
+	}
+	tmpl, _, err := extractNumericRootSums(text)
+	if err != nil {
+		return "", false
+	}
+	return renderTransportedRootSum(tmpl, template, subst(template), blocks, coeffs, args)
+}
+
+// hthIsAtanh reports a spelling of the inverse hyperbolic tangent the parser and the builder read.
+func hthIsAtanh(name string) bool {
+	switch strings.ToLower(name) {
+	case "atanh", "arctanh", "artanh":
+		return true
+	}
+	return false
+}
+
+// hthReplaceTheta replaces every inverse hyperbolic tangent of arg, in any spelling, by u.
 func hthReplaceTheta(e ast.Expr, arg ast.Expr, u ast.Expr) ast.Expr {
 	switch n := e.(type) {
 	case *ast.UnaryExpr:
@@ -168,7 +220,7 @@ func hthReplaceTheta(e ast.Expr, arg ast.Expr, u ast.Expr) ast.Expr {
 	case *ast.BinaryExpr:
 		return &ast.BinaryExpr{Op: n.Op, Left: hthReplaceTheta(n.Left, arg, u), Right: hthReplaceTheta(n.Right, arg, u)}
 	case *ast.CallExpr:
-		if n.Callee != nil && strings.EqualFold(n.Callee.Name, "atanh") && len(n.Args) == 1 && sfbpKey(n.Args[0]) == sfbpKey(arg) {
+		if n.Callee != nil && hthIsAtanh(n.Callee.Name) && len(n.Args) == 1 && sfbpKey(n.Args[0]) == sfbpKey(arg) {
 			return cloneExprAST(u)
 		}
 		args := make([]ast.Expr, len(n.Args))
