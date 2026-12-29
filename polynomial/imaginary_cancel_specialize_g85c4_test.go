@@ -489,20 +489,21 @@ func TestPolyXGCDWeightBudgetedG85c4(t *testing.T) {
 
 // TestInverseTrigConstantArgumentG85c4: once sqrt(0) builds as 0, an inverse trigonometric call
 // whose argument squares to 1 identically must become a constant extension (as arcsin(1) always
-// did through the then-meaningless y^2 = 0 division), not an error: arcsin(1)*x integrates as on
-// main. The shard gate found the first version of the guard turning it into an error.
+// did through the then-meaningless y^2 = 0 division), not an error. The shard gate found the first
+// version of the guard turning it into an error. The three constants are now read by their exact
+// values pi/2, 0 and 0 (Ferratica-55txl).
 func TestInverseTrigConstantArgumentG85c4(t *testing.T) {
-	for _, tc := range []struct{ expr, wantSub string }{
-		{"arcsin(1)*x", "arcsin(1)"},
-		{"x*arccos(1)", "arccos(1)"},
-		{"arcsec(1)+x", "arcsec(1)"},
+	for _, tc := range []struct{ expr, want string }{
+		{"arcsin(1)*x", "(1/2)*pi*(1/2)*x^2"},
+		{"x*arccos(1)", "0"},
+		{"arcsec(1)+x", "(1/2)*x^2"},
 	} {
 		got, err := IntegrateString(tc.expr, "x")
 		if err != nil {
 			t.Fatalf("IntegrateString(%q): %v", tc.expr, err)
 		}
-		if !strings.Contains(got, tc.wantSub) || isNonElementaryOutputString(got) {
-			t.Fatalf("IntegrateString(%q) = %q, want the constant %s kept in an elementary answer", tc.expr, got, tc.wantSub)
+		if got != tc.want {
+			t.Fatalf("IntegrateString(%q) = %q, want %q", tc.expr, got, tc.want)
 		}
 	}
 	// The degenerate component itself: the builder returns the constant extension, no panic.

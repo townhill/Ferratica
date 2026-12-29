@@ -56,7 +56,7 @@ func TestAlgebraCLIListEntriesMatchSingleResults(t *testing.T) {
 }
 
 func TestAlgebraCLIListDeclinesNameTheEntry(t *testing.T) {
-	if got := requireUnsupported(t, "factor", "[x^2-1,[y,sin(x)]]"); !strings.Contains(got.Error, "entry 2,2") {
+	if got := requireUnsupported(t, "factor", "[x^2-1,[y,sqrt(2)*x+sqrt(3)*y]]"); !strings.Contains(got.Error, "entry 2,2") {
 		t.Errorf("the reason %q does not name the entry", got.Error)
 	}
 	requireInputError(t, "simplify", "[x,0/0]")

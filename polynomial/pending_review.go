@@ -1,5 +1,7 @@
 package polynomial
 
+import "strings"
+
 // Three-valued labelling of pre-exact answers (Ferratica-6mvdk).
 //
 // THE DEFECT. Step (4b) of acceptPreExactCandidate (preexact_acceptance.go, the CLAUDE.md section 7
@@ -48,7 +50,21 @@ func outcomeIsPendingReview(o *IntegrationOutcome) bool {
 	if o == nil {
 		return false
 	}
-	return o.Semantics == IntegrationSemanticElementaryPendingReview || outcomeHasPendingRecord(o)
+	return semanticsArePendingReview(o.Semantics) || outcomeHasPendingRecord(o)
+}
+
+// semanticsArePendingReview reports either pending-review label: an elementary answer or one written with
+// special functions (Ferratica-ksb37).
+func semanticsArePendingReview(s IntegrationSemanticStatus) bool {
+	return s == IntegrationSemanticElementaryPendingReview || s == IntegrationSemanticSpecialFunctionPendingReview
+}
+
+// pendingReviewSemanticsFor is the pending-review label of an answer printed as formatted.
+func pendingReviewSemanticsFor(formatted string) IntegrationSemanticStatus {
+	if containsNamedSpecialFunction(strings.TrimSpace(formatted)) {
+		return IntegrationSemanticSpecialFunctionPendingReview
+	}
+	return IntegrationSemanticElementaryPendingReview
 }
 
 // outcomeVerifiedOrPendingReview is the acceptance test of a consumer that used to read

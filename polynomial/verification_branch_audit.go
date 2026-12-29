@@ -161,6 +161,14 @@ func auditPrincipalBranchCertificate(v *VerificationResult, integrand, integral,
 	if rawIntegral != "" && rawIntegrand != "" && radicalTransportCertifiesExactlyWith(rawIntegral, rawIntegrand, variable, true) {
 		return v
 	}
+	// A radical of a transcendental function, which the tower certificate above does not admit: the
+	// kernel-substitution certificate takes principal roots by definition, so it is branch-safe too
+	// (kernel_substitution_certificate.go, Ferratica-l006o).
+	if rawIntegral != "" && rawIntegrand != "" {
+		if kernel, ok := kernelSubstitutionCertificate(rawIntegrand, rawIntegral, variable); ok {
+			return kernel
+		}
+	}
 	withdrawn := "the exact check identifies radicals only up to a root of unity and logarithms only up to a multiple of 2*pi*i (Corless-Jeffrey Thms 3 and 5, pp.30-31), " +
 		"and the branch-safe exact certificate did not decide the pair (record withdrawn: " + strings.TrimSpace(v.Details) + ")"
 

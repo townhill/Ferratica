@@ -113,6 +113,12 @@ func residueReduceCertifiedWithWork(num, den *PolyOverField, D *DiffOperator, fi
 		return nil, false, nil, fmt.Errorf("ResidueReduce: division failed: %w", err)
 	}
 
+	// denominator(f) and numerator(f) are those of f in lowest terms. HermiteReduce does not cancel
+	// (p.139, box): a pole that Hermite reduction removed stays as a common factor of its h, where it only
+	// contributes the residue 0. On 1/(sin(x)+x) - c*log(2+(sin(x)-x)^2) it raised deg(d) from 4 to 6 and
+	// the subresultant PRS past its work budget (Ferratica-zm7jq).
+	a, den = cancelCommonFactor(a, den)
+
 	// Steps mode (Ferratica-k3wnj): step is nil outside a derivation run.
 	rec := field.recorder()
 	step := beginResidueReduceStep(rec, den, field)
@@ -1615,4 +1621,25 @@ func residueFactorsOverNumberField(r *PolyOverField, field *DifferentialField, z
 		return nil, false // an incomplete factorization would drop residues
 	}
 	return out, true
+}
+
+// cancelCommonFactor returns a/d with the monic gcd of a and d divided out of both. The arguments come back
+// unchanged when the gcd is trivial or was not computed: the fraction is the same either way.
+func cancelCommonFactor(a, d *PolyOverField) (*PolyOverField, *PolyOverField) {
+	if a.IsZero() {
+		return a, d
+	}
+	g, err := PolyGCD(a, d)
+	if err != nil || g == nil || g.Degree() < 1 {
+		return a, d
+	}
+	aq, ar, err := PolyDivide(a, g)
+	if err != nil || !ar.IsZero() {
+		return a, d
+	}
+	dq, dr, err := PolyDivide(d, g)
+	if err != nil || !dr.IsZero() {
+		return a, d
+	}
+	return normalizePolyOverFieldInput(aq), normalizePolyOverFieldInput(dq)
 }

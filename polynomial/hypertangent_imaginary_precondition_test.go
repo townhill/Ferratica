@@ -166,9 +166,9 @@ func TestTangentRouteUnaffectedWithoutImaginaryUnit(t *testing.T) {
 		{"1/tan(x)", "log"},
 		{"(tan(x)+1)/(tan(x)-1)", "log"},
 		{"1/(tan(x)-sqrt(2))", "log"},
-		{"log(tan(x))", "Cl_2"},
-		{"log(1+cos(x))", "Cl_2"},
-		{"log(1-cos(x))", "Cl_2"},
+		{"log(tan(x))", "polylog"}, // exp-polylog route since Ferratica-lowhx
+		{"log(1+cos(x))", "polylog"},
+		{"log(1-cos(x))", "polylog"},
 	} {
 		t.Run(tc.expr, func(t *testing.T) {
 			res, err := IntegrateString(tc.expr, "x")

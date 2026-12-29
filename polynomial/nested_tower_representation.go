@@ -115,24 +115,9 @@ func (rep *nestedTowerRepresentation) topVar() string {
 }
 
 func (rep *nestedTowerRepresentation) buildTowerRing() string {
-	r := newNestedTowerRing()
-	for i, g := range rep.block.gens {
-		n := rep.block.degs[i]
-		rule := make([]towerElem, n)
-		for j := 0; j < n; j++ {
-			// P_i = y^n + sum_j c_j*y^j is the rule y^n = sum_j (-c_j)*y^j.
-			e, err := r.fromRationalFunc(coeffAtPolyOverField(rep.block.polys[i], j).Neg())
-			if err != nil {
-				return fmt.Sprintf("the minimal polynomial of %s has no normal form in the tower: %v", g.Var, err)
-			}
-			rule[j] = e
-		}
-		if err := r.adjoin(g.Var, n, rule); err != nil {
-			return err.Error()
-		}
-	}
+	r, why := newTowerRing(rep.block.gens, rep.block.polys)
 	rep.tower = r
-	return ""
+	return why
 }
 
 // nestedTowerGeneratorCandidates lists the coefficient vectors of the candidates, the top generator
@@ -380,44 +365,15 @@ func (rep *nestedTowerRepresentation) buildField() string {
 	return ""
 }
 
-// checkDerivationDescends proves that the tower's D is a derivation of the ring R: the denominator of
-// each D(y_i) is a proved unit of R (isTowerUnit), and D maps each
-// relation P_i to zero in R. D(P_i) is formed in the polynomial ring with the formal D(y_l); its
-// denominator divides a product of those unit denominators and of denominators in k(theta), so it is a
-// unit and D(P_i) = 0 in R exactly when its numerator has normal form zero.
+// checkDerivationDescends proves that the tower's D is a derivation of the ring R
+// (towerRingCheck.derivationDescends).
 func (rep *nestedTowerRepresentation) checkDerivationDescends() string {
-	D := rep.source.DerivOp
-	for i, g := range rep.block.gens {
-		d := D.VarDeriv[g.Var]
-		if d == nil {
-			return fmt.Sprintf("the derivation is not defined on %s", g.Var)
-		}
-		if !rep.isTowerUnit(d.Den) {
-			return fmt.Sprintf("the denominator of D(%s) is not a unit of the tower ring", g.Var)
-		}
-		rel, err := polyOverFieldToRationalFuncMultivariate(rep.block.polys[i])
-		if err != nil {
-			return fmt.Sprintf("the minimal polynomial of %s could not be read as a fraction: %v", g.Var, err)
-		}
-		if !towerElemIsZero(rep.tower.fromPolyMV(D.DerivRationalFunc(rel).Num)) {
-			return fmt.Sprintf("the derivation of the tower does not respect the relation of %s", g.Var)
-		}
-	}
-	return ""
+	return rep.ringCheck().derivationDescends(rep.block.gens, rep.block.polys)
 }
 
 // isTowerUnit reports whether the image of the polynomial p in R is PROVED invertible
-// (nestedTowerRing.provedUnitPoly). false is "not proved": it also covers a polynomial with symbols
-// outside the tower.
-func (rep *nestedTowerRepresentation) isTowerUnit(p *PolyMV) bool {
-	if p == nil || p.IsZero() || !rep.symbolsInTower(p) {
-		return false
-	}
-	if rep.tower.freeOfGens(p) {
-		return true // a nonzero element of the field k(theta)
-	}
-	return rep.tower.provedUnitPoly(p)
-}
+// (towerRingCheck.isUnit).
+func (rep *nestedTowerRepresentation) isTowerUnit(p *PolyMV) bool { return rep.ringCheck().isUnit(p) }
 
 // symbolsInTower reports whether every symbol of p is x, a generator below the block or a block
 // generator.

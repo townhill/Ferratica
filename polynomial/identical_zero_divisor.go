@@ -40,6 +40,13 @@ const (
 	identicalZeroMaxWork  = 500000
 )
 
+// atomOpen and atomClose enclose the text of an atom of exactRationalReader. No symbol of an expression is spelled with
+// these brackets, so an atom never collides with one.
+const (
+	atomOpen  = "⟦"
+	atomClose = "⟧"
+)
+
 // exactRational is num/den with num and den polynomials over Q in every symbol, den nonzero.
 type exactRational struct{ num, den densePoly }
 
@@ -66,8 +73,7 @@ func (r *exactRationalReader) atom(e ast.Expr) (exactRational, bool) {
 	if text == "" {
 		return exactRational{}, false
 	}
-	// No symbol of an expression is spelled with these brackets, so an atom never collides with one.
-	return exactRational{densePolyFromSymbol("⟦" + text + "⟧"), densePolyOne()}, true
+	return exactRational{densePolyFromSymbol(atomOpen + text + atomClose), densePolyOne()}, true
 }
 
 // mul is densePolyMul charged to the budget; ok=false once the budget or the term cap is exceeded.

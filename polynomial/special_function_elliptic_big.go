@@ -84,7 +84,7 @@ func (env *rsBigEnv) evalEllipticFE(n *ast.CallExpr, isE bool) (rsBigDual, bool)
 	if !ok {
 		return rsBigDual{}, false
 	}
-	root := rsBigSqrt(rsBigSub(rsBigOne(), rsBigMul(mBig, rsBigMul(s, s))))
+	root := rsBigSqrt(ellipticBigRadicand(mBig, rsBigMul(s, s)))
 	if isE {
 		return rsBigDual{value, rsBigMul(root, phi.d)}, true
 	}
@@ -93,6 +93,12 @@ func (env *rsBigEnv) evalEllipticFE(n *ast.CallExpr, isE bool) (rsBigDual, bool)
 		return rsBigDual{}, false // a branch point of the integrand: a decline, never a mismatch
 	}
 	return rsBigDual{value, derivative}, true
+}
+
+// ellipticBigRadicand is D = 1 - m*s2, exactly real where it is real up to rounding (ellipticRadicand). The value, which
+// is evaluated first, is declined where the side of the cut is not decided.
+func ellipticBigRadicand(m, s2 rsBigComplex) rsBigComplex {
+	return rsBigSnapRealAxis(rsBigSub(rsBigOne(), rsBigMul(m, s2)))
 }
 
 // ellipticBigPiCall reports a three-argument elliptic_pi(n, phi, m) call.
@@ -154,7 +160,7 @@ func (env *rsBigEnv) evalEllipticPi(n *ast.CallExpr) (rsBigDual, bool) {
 		return rsBigDual{}, false
 	}
 	s2 := rsBigMul(s, s)
-	root := rsBigSqrt(rsBigSub(rsBigOne(), rsBigMul(mBig, s2)))
+	root := rsBigSqrt(ellipticBigRadicand(mBig, s2))
 	q := rsBigSub(rsBigOne(), rsBigMul(nu.v, s2))
 	den := rsBigMul(q, root)
 	derivative, ok := rsBigDiv(phi.d, den)

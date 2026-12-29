@@ -231,15 +231,33 @@ func TestResidueReduceFailureClassesUyrl1(t *testing.T) {
 	}
 }
 
-// The core's Theorem 5.9.1 certificate is shipped as it stands only over a tower whose generators
-// below t are algebraic (hyperexpPolynomialProofFor). With a logarithm or another exponential below
-// t a proof needs the independent coefficient recheck of hyperexp_coefficient_normal_pole.go
-// (Ferratica-s8fvi) and no builder constant; none of these integrands passes it (a builder
-// constant, a polynomial coefficient with no pole, or a tower the recheck does not cover).
-func TestHyperexpObstructionOutsideAlgebraicTowerNotShipped37wae(t *testing.T) {
+// With a logarithm or another exponential below t the core's Theorem 5.9.1 certificate is shipped only
+// when the tower has no builder constant (hyperexpPolynomialProofFor): log(x^2) - 2*log(x) is one, locally
+// constant and 0 for Re x > 0, and there the first two integrands have the antiderivatives x^x and
+// exp(x)*log(x).
+func TestHyperexpObstructionOverABuilderConstantNotShipped37wae(t *testing.T) {
+	for _, integrand := range []string{
+		"x^x*(log(x^2)/2+1)",
+		"exp(x)*log(x^2)/2+exp(x)/x+(log(x^2)-2*log(x))*exp(x)/x",
+	} {
+		core, err := integrateExprExactCore(integrand, "x", DefaultIntegrateOptions(), nil)
+		if err != nil || core == nil || core.Result == nil {
+			t.Fatalf("%s: exact core %v", integrand, err)
+		}
+		if core.Result.residueCriterionProof != "" {
+			t.Errorf("%s: proof recorded over a builder constant: %q", integrand, core.Result.residueCriterionProof)
+		}
+	}
+}
+
+// Without a builder constant the certificate is a statement about the tower itself
+// (Ferratica-zm7jq). By hand: x^x*log(x) = D(x^x) - x^x, and x^x has no elementary integral (Dv +
+// (log(x)+1)*v = 1 has no solution); D(v) + exp(x)*v = 1 has none either; D(v) + v = sqrt(1+log(x)^2)
+// needs v = w*sqrt(1+log(x)^2) with (1+t^2)*(Dw+w) + t*w/x = 1+t^2, t = log(x), impossible by degree in t; and
+// exp(x)*log(x) = D(exp(x)*log(x)) - exp(x)/x, the exponential integral.
+func TestHyperexpObstructionOverIndependentMonomialsIsShipped(t *testing.T) {
 	for _, integrand := range []string{
 		"x^x*log(x)",
-		"x^x*(log(x^2)/2+1)", // antiderivative x^x where log(x^2) = 2*log(x)
 		"exp(exp(x))+log(x)",
 		"exp(x)*sqrt(1+log(x)^2)",
 		"x*exp(2*x)+exp(x)*log(x)",
@@ -248,8 +266,8 @@ func TestHyperexpObstructionOutsideAlgebraicTowerNotShipped37wae(t *testing.T) {
 		if err != nil || core == nil || core.Result == nil {
 			t.Fatalf("%s: exact core %v", integrand, err)
 		}
-		if core.Result.residueCriterionProof != "" {
-			t.Errorf("%s: proof recorded outside the algebraic-tower scope: %q", integrand, core.Result.residueCriterionProof)
+		if core.Result.residueCriterionProof == "" {
+			t.Errorf("%s: the core's proof was not recorded", integrand)
 		}
 	}
 }

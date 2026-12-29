@@ -26,6 +26,7 @@ equations, integrals and differential equations numerically.
 
 Use call 'name(arg, ...)' --output json for any standalone REPL operation.
 Use call --list for the full catalogue, or repl --output json for one call per line.
+'commands' lists the subcommands with their flags, and the functions of an expression.
 
 Expressions from files. Any expression argument of any subcommand may be written
 @path, which stands for the contents of that file, or @-, which reads standard
@@ -40,6 +41,17 @@ system's limit on one argument (128 KiB on Linux):
 func init() {
 	rootCmd.Version = buildVersion()
 	rootCmd.SetVersionTemplate("{{.Version}}\n")
+	rootCmd.SetFlagErrorFunc(reportFlagError)
+}
+
+// reportFlagError prints the error of a flag that is not known, or whose value cannot be read, for a
+// command that silences the errors of cobra because it prints its own: cobra reads the flags before such a
+// command runs. Every command inherits it from the root; cobra prints the error of the others.
+func reportFlagError(c *cobra.Command, err error) error {
+	if c.SilenceErrors {
+		c.PrintErrln(c.ErrPrefix(), err.Error())
+	}
+	return err
 }
 
 // Execute runs the root command and handles errors.

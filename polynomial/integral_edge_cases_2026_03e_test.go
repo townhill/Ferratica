@@ -56,24 +56,18 @@ func TestEdge5_LogTrigProducts(t *testing.T) {
 		want string
 		note string
 	}{
-		// ∫ log(cos(x)) dx = -x·log(2) + ... (Clausen-family)
-		// d/dx[(-1/2)Cl_2(2x) - x·log(2)] = log(sin(x))
-		// d/dx[(-1/2)Cl_2(π-2x) - x·log(2)] = log(cos(x))
-		{"log(cos(x))", "Cl_2(", "Clausen-family log-cos"},
-		// ∫ log(sin(x)) dx = -x·log(2) - (1/2)Cl_2(2x)
-		{"log(sin(x))", "Cl_2(", "Clausen-family log-sin (baseline)"},
-		// ∫ log(tan(x)) dx = (-1/2)Cl_2(2x) + (1/2)Cl_2(2x+π) (via log(sin)-log(cos))
-		{"log(tan(x))", "Cl_2(", "log(tan) = log(sin)-log(cos)"},
-		// ∫ log(1+cos(x)) dx — related to Cl_2
-		{"log(1+cos(x))", "Cl_2(", "log(1+cos) Clausen variant"},
-		// ∫ log(1-cos(x)) dx — related to Cl_2
-		{"log(1-cos(x))", "Cl_2(", "log(1-cos) Clausen variant"},
-		// ∫ log(sin(3*x)) dx = (-1/2)Cl_2(6x) - x·log(2)
-		{"log(sin(3*x))", "Cl_2(", "scaled argument"},
-		// ∫ log(sin(x)+cos(x)) dx — already tested in phase13 but include for parallel coverage
-		{"log(sin(x)+cos(x))", "Cl_2(", "sin+cos = sqrt(2)*sin(x+pi/4)"},
-		// ∫ x·log(sin(x)) dx — involves Cl_2 after IBP
-		{"x*log(sin(x))", "Cl_2(", "x*log(sin) IBP"},
+		// The answers are polylogarithms of exp(i*x). The Clausen forms, such as (-1/2)Cl_2(2x) - x·log(2) for
+		// log(sin(x)), differentiate to log|sin(x)|, so they are wrong wherever the log's argument is negative
+		// (Ferratica-lowhx); only log(1±cos(x)), whose argument is never negative, has a Clausen form
+		// right on the whole real line.
+		{"log(cos(x))", "polylog(", "log-cos"},
+		{"log(sin(x))", "polylog(", "log-sin (baseline)"},
+		{"log(tan(x))", "polylog(", "log(tan) = log(sin)-log(cos)"},
+		{"log(1+cos(x))", "polylog(", "log(1+cos)"},
+		{"log(1-cos(x))", "polylog(", "log(1-cos)"},
+		{"log(sin(3*x))", "polylog(", "scaled argument"},
+		{"log(sin(x)+cos(x))", "polylog(", "sin+cos = sqrt(2)*sin(x+pi/4)"},
+		{"x*log(sin(x))", "polylog(", "x*log(sin) IBP"},
 	}
 	for _, tc := range cases {
 		tc := tc

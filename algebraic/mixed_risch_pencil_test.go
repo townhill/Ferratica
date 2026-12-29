@@ -130,3 +130,65 @@ func TestMRPencilRootCandidatesSkipsBadSamplePoints(t *testing.T) {
 		t.Errorf("every sample point is bad, got candidates %v", R)
 	}
 }
+
+// normalPoleOrders over Q(x)(s)(θ), s a second monomial: p_m = q_0 - m*dt with q_0 = 3*dt + (θ-x)*w. At
+// θ = x it vanishes for m = 3 only. At θ = -s, m = 3 - (x+s)*w/dt is not constant. The same with 5/2, -2 and
+// two poles; a non-integer or negative value is no pole order.
+func TestNormalPoleOrdersFindsEveryConstantOrder(t *testing.T) {
+	field := polynomial.NewDifferentialField("x")
+	if err := field.AddLogExtension(mrVar("x"), "s"); err != nil {
+		t.Fatal(err)
+	}
+	cv := &mrCurve{x: "x", theta: "theta", baseField: field}
+	x, s, th := mrVar("x"), mrVar("s"), mrVar("theta")
+	first, second := th.Sub(x), th.Add(s)
+	dt := th.Add(x.Mul(s)).Add(mrRat(7, 1))
+	poly := func(r *polynomial.RationalFunc) mxPoly { return mrPencilTestPoly(t, r) }
+	for _, tc := range []struct {
+		name string
+		q0   *polynomial.RationalFunc
+		want []int64
+	}{
+		{"one order", dt.Mul(mrRat(3, 1)).Add(first), []int64{3}},
+		{"an order at each pole", dt.Mul(mrRat(3, 1)).Mul(second).Add(dt.Mul(mrRat(5, 1)).Mul(first)), nil},
+		{"the same order twice", dt.Mul(mrRat(4, 1)).Add(first.Mul(second)), []int64{4}},
+		{"5/2", dt.Mul(mrRat(5, 2)).Add(first), nil},
+		{"negative", dt.Mul(mrRat(-2, 1)).Add(first), nil},
+		{"none", x.Mul(s), nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, ok := cv.normalPoleOrders([]mxPoly{poly(tc.q0), mxOne()}, poly(dt), poly(first.Mul(second)))
+			if !ok {
+				t.Fatal("declined")
+			}
+			for _, m := range tc.want {
+				found := false
+				for _, g := range got {
+					found = found || g == m
+				}
+				if !found {
+					t.Errorf("orders %v, want %v among them", got, tc.want)
+				}
+			}
+			if len(got) != len(tc.want) {
+				t.Errorf("orders %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+// Coefficients with poles: points at which one of them is undefined, or lc(T) vanishes, are skipped.
+func TestNormalPoleOrdersSkipsBadPoints(t *testing.T) {
+	cv := &mrCurve{x: "x", theta: "theta", baseField: polynomial.NewDifferentialField("x")}
+	x, th, one := mrVar("x"), mrVar("theta"), mrRat(1, 1)
+	bad := one
+	for n := int64(2); n < 12; n++ {
+		bad = bad.Mul(x.Sub(mrRat(n, 1)))
+	}
+	dt := one.Div(bad)
+	q0 := dt.Mul(mrRat(6, 1)).Add(th.Sub(x))
+	got, ok := cv.normalPoleOrders([]mxPoly{mrPencilTestPoly(t, q0), mxOne()}, mrPencilTestPoly(t, dt), mrPencilTestPoly(t, bad.Mul(th.Sub(x))))
+	if !ok || len(got) != 1 || got[0] != 6 {
+		t.Errorf("orders %v (ok %v), want 6", got, ok)
+	}
+}

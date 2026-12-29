@@ -419,6 +419,9 @@ func tryIntegrateChebyshevMatched(expr ast.Expr, in *chebyshevIntegrand, variabl
 	// differential-binomial family instead of falling through to the heavy
 	// algebraic integrator.
 	if !sInt && !kInt {
+		if in.content {
+			return integrateChebyshevContentByHypergeometric(expr, in, variable)
+		}
 		if out, ok := integrateChebyshevByHypergeometric(in, variable); ok {
 			return out, true
 		}
@@ -550,6 +553,9 @@ type chebyshevIntegrand struct {
 	b *big.Rat // affine x^n coefficient
 	n *big.Rat // exponent in affine base
 	p *big.Rat // outer exponent
+	// content reports that a power of x stood under the non-integer power p: x^m*(a+b*x^n)^p equals the integrand only up to
+	// a locally constant unit (integrate_chebyshev_content.go).
+	content bool
 }
 
 func matchChebyshevBinomialIntegrand(expr ast.Expr, variable string) (*chebyshevIntegrand, bool) {
@@ -562,7 +568,7 @@ func matchChebyshevBinomialIntegrand(expr ast.Expr, variable string) (*chebyshev
 	m := big.NewRat(0, 1)
 
 	var a, b, n, p *big.Rat
-	foundBinomial := false
+	foundBinomial, content := false, false
 
 	for _, f := range factors {
 		if rat, ok := evalNumericRationalConstant(f); ok {
@@ -576,6 +582,7 @@ func matchChebyshevBinomialIntegrand(expr ast.Expr, variable string) (*chebyshev
 				a, b, n, p = aa, bb, nn, pp
 				if extraM != nil && extraM.Sign() != 0 {
 					m.Add(m, extraM)
+					content = !pp.IsInt()
 				}
 				continue
 			}
@@ -600,6 +607,8 @@ func matchChebyshevBinomialIntegrand(expr ast.Expr, variable string) (*chebyshev
 		b: new(big.Rat).Set(b),
 		n: new(big.Rat).Set(n),
 		p: new(big.Rat).Set(p),
+
+		content: content,
 	}, true
 }
 
@@ -1569,8 +1578,8 @@ func integrateChebyshevByHypergeometric(in *chebyshevIntegrand, variable string)
 
 func verifyChebyshevHypergeometricByTheorem(integrandExpr, integralExpr ast.Expr, variable string) *VerificationResult {
 	in, ok := matchChebyshevBinomialIntegrand(integrandExpr, variable)
-	if !ok || in == nil {
-		return nil
+	if !ok || in == nil || in.content {
+		return nil // with content the plain form is right only up to a unit: complex AD decides
 	}
 	// Compare against the branch-correct form. For a < 0 that form carries an x-dependent Lemma B
 	// prefactor, which extractChebyshevHypergeometricForm does not decompose, so this returns nil and

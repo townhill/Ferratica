@@ -142,14 +142,17 @@ func (cv *mrCurve) shiftedOperator(a mxPoly, k int) mxPoly {
 	if !cv.isExp || k == 0 {
 		return a
 	}
-	shift := cv.etaPrime.Mul(mxRatConst(int64(k)))
+	return mrShiftOperator(cv.baseField.DerivOp, a, cv.etaPrime.Mul(mxRatConst(int64(k))))
+}
+
+func mrShiftOperator(D *polynomial.DiffOperator, a mxPoly, shift *polynomial.RationalFunc) mxPoly {
 	var out mxPoly
 	power := mxOne()
 	for _, v := range a {
 		out = mxAdd(out, mxScale(power, v))
 		next := mxMul(power, mxPoly{shift, polynomial.NewRationalOne()})
 		for j, c := range power {
-			next[j] = next[j].Add(cv.baseField.DerivOp.DerivRationalFunc(c)).Simplify()
+			next[j] = next[j].Add(D.DerivRationalFunc(c)).Simplify()
 		}
 		power = next
 	}
@@ -228,7 +231,7 @@ func (cv *mrCurve) solveCoordinate(gens []mrSystemSolution, i int, L mrOperator,
 			}
 			rhs[j] = t.Simplify()
 		}
-		basis, ok := cv.solveScalarX(cv.shiftedOperator(top, k), rhs)
+		basis, ok := cv.solveLower(cv.shiftedOperator(top, k), rhs)
 		if !ok {
 			return nil, false
 		}
@@ -267,6 +270,10 @@ func (cv *mrCurve) restrictFamily(A, B []mxPoly, gens []mrSystemSolution) ([]mrS
 			}
 			residual[j] = t.Simplify()
 		}
+		if len(cv.baseField.Extensions) > 0 {
+			rows = append(rows, residual)
+			continue
+		}
 		polys, ok := mrClearTheta(residual, cv.theta)
 		if !ok {
 			return nil, false
@@ -281,9 +288,19 @@ func (cv *mrCurve) restrictFamily(A, B []mxPoly, gens []mrSystemSolution) ([]mrS
 			}
 		}
 	}
-	kernel, ok := mrConstantKernel(rows, len(gens), cv.x)
-	if !ok {
-		return nil, false
+	var kernel [][]*big.Rat
+	if len(cv.baseField.Extensions) > 0 {
+		var coeffs [][]*big.Rat
+		for _, r := range rows {
+			coeffs = append(coeffs, mixedExpRows(r)...)
+		}
+		kernel = rationalNullspaceBasis(coeffs, len(gens))
+	} else {
+		var ok bool
+		kernel, ok = mrConstantKernel(rows, len(gens), cv.x)
+		if !ok {
+			return nil, false
+		}
 	}
 	out := make([]mrSystemSolution, len(kernel))
 	for i, v := range kernel {

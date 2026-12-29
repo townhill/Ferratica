@@ -128,8 +128,20 @@ func mixedRadicalRischHook(f, g, minPoly *polynomial.PolyOverField, fieldVar str
 
 // SolveMixedRischEquation solves z' + f·z = g in Q(x)(θ)[y]/(F). The radical
 // route uses the place calculations above. Other curves use restriction
-// of scalars and indicial bounds in mixed_risch_curve.go.
+// of scalars and indicial bounds in mixed_risch_curve.go. A failure of the coefficient arithmetic
+// (mxFieldFailure, which logShift also raises when it cannot decide) is a decline.
 func SolveMixedRischEquation(f, g *AlgebraicFunction, D *polynomial.DiffOperator, field *polynomial.DifferentialField) *MixedRischOutcome {
+	return guardMixedRisch(func() *MixedRischOutcome { return solveMixedRischEquation(f, g, D, field) })
+}
+
+func guardMixedRisch(solve func() *MixedRischOutcome) (out *MixedRischOutcome) {
+	if err := mxFieldGuard(func() error { out = solve(); return nil }); err != nil {
+		return &MixedRischOutcome{Declined: err.Error()}
+	}
+	return out
+}
+
+func solveMixedRischEquation(f, g *AlgebraicFunction, D *polynomial.DiffOperator, field *polynomial.DifferentialField) *MixedRischOutcome {
 	p, why := newMixedRischProblem(f, g, D, field)
 	if p == nil {
 		if out := solveMixedCurve(f, g, D, field); out != nil {

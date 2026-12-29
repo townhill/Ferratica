@@ -119,12 +119,12 @@ func TestVetoRefutedFinalOutcome23vv(t *testing.T) {
 // A recorded refutation withholds the answer even when the final refuter cannot re-find the
 // witness (here: a function the evaluators lack), and only for the integrand it was recorded for.
 //
-// The function is FresnelS: complex AD screens it, but the 256-bit evaluator cannot confirm it, so the
-// refuter alone never refutes a FresnelS answer. It used to be Si, until f3afbf6bd taught the 256-bit
-// evaluator Si/Ci, and then li, until the vw8l4 follow-up taught it li: each time the refuter confirmed
-// on its own that the wrong-integrand probe below is wrong, so the probe no longer isolated the record.
+// The function is the Bessel function J: neither complex AD nor the 256-bit evaluator reads it, so the refuter alone
+// never refutes such an answer. It used to be Si, then li, then FresnelS, then lnGamma, until f3afbf6bd, the vw8l4
+// follow-up and Ferratica-2j83o taught the 256-bit evaluator each of them: from then on the refuter confirmed on
+// its own that the wrong-integrand probe below is wrong, so the probe no longer isolated the record.
 func TestVetoUsesTheRequestRefutationRecord23vv(t *testing.T) {
-	const integrand, answer = "sin(pi*x^2/2)", "fresnels(x)+1"
+	const integrand, answer = "-besselj(1, x)", "besselj(0, x)+1"
 	opts := &IntegrateOptions{}
 	opts.routeWorkContext().recordRefutation(integrand, answer, "rejected by real-axis numeric finite difference")
 	mk := func(expr, ans string) *IntegrationOutcome {
@@ -132,12 +132,12 @@ func TestVetoUsesTheRequestRefutationRecord23vv(t *testing.T) {
 			Certificate: &IntegrationCertificate{Engine: "service-heuristic", Method: "m"}}
 	}
 	if got := vetoRefutedFinalOutcome(integrand, "x", opts, mk(integrand, answer)); got.Status == IntegrationStatusSuccess {
-		t.Errorf("the recorded pair must be withheld although the refuter cannot confirm FresnelS")
+		t.Errorf("the recorded pair must be withheld although the refuter cannot read besselj")
 	} else if !strings.Contains(got.Certificate.Reason, "earlier acceptance gate recorded") {
 		t.Errorf("the reason should say the record triggered it: %q", got.Certificate.Reason)
 	}
 	// The same formula for another integrand is not this record's business.
-	const other = "sin(2*pi*x^2)"
+	const other = "besselj(1, x)"
 	if got := vetoRefutedFinalOutcome(other, "x", opts, mk(other, answer)); got.Status != IntegrationStatusSuccess {
 		t.Errorf("a record is per (integrand, answer)")
 	}
@@ -220,8 +220,8 @@ func TestIntegrateStringVetoesRefutedAnswers23vv(t *testing.T) {
 	// so the sign-carrier repair (sign_carrier_repair.go) now ships (f/D(G))*G instead of the veto
 	// (sign_carrier_repair_23vv_test.go). asin(log(x)) replaced it, with the refuted candidate
 	// x*arcsin(log(x)) - arcsin(log(x)); the core no longer builds that candidate
-	// (Ferratica-fpqoh), so the row is Undecided without a veto and stays here as a control.
-	for _, expr := range []string{"x^x*(log(x^2)/2+1)", "asin(log(x))"} {
+	// (Ferratica-fpqoh) and now proves the integral non-elementary (Ferratica-zm7jq).
+	for _, expr := range []string{"x^x*(log(x^2)/2+1)", "a*x^x*(log(x^2)/2+1)"} {
 		got, err := IntegrateString(expr, "x")
 		if err != nil {
 			t.Fatalf("%s: %v", expr, err)

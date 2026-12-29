@@ -173,10 +173,12 @@ func TestAcceptPreExactCandidateNumericallyConsistentX3lna(t *testing.T) {
 	if !d.Accepted || !d.Verification.Certifies() {
 		t.Fatal("missing fourth-root certificate")
 	}
-	// Add an independent square root to retain a genuine sampled-only
-	// candidate for all three theorem policies.
-	const mixedInput = quarticRootIntegrand + "+sqrt(x+1)"
-	const mixedAnswer = quarticRootPrimitive + "+(2/3)*(x+1)^(3/2)"
+	// An even fourth root with an independent square root and no function call is a genuine
+	// sampled-only candidate for all three theorem policies: the radical tower certificate does not
+	// model the pair, and the kernel-substitution certificate (Ferratica-l006o) is tried only
+	// with a call (with 1/(1+x^(1/4)), the log of its answer would let it certify the pair).
+	const mixedInput = "x^(1/4)+sqrt(x+1)"
+	const mixedAnswer = "(4/5)*x^(5/4)+(2/3)*(x+1)^(3/2)"
 	d = acceptPreExactCandidate(preExactAcceptance{Method: "test-route", Expr: mixedInput, Formatted: mixedAnswer, Variable: "x", Ver: sampled})
 	if !d.Accepted {
 		t.Fatalf("correct candidate declined: %s", d.Reason)
@@ -667,8 +669,12 @@ func TestExpCarrierSplitLabelFollowsTheRecordX3lna(t *testing.T) {
 				if out.Certificate.Verified != tc.certify {
 					t.Errorf("%s: Certificate.Verified = %v, want %v", tc.name, out.Certificate.Verified, tc.certify)
 				}
-				if got := out.Semantics == IntegrationSemanticElementaryPendingReview; got != !tc.certify {
+				if got := semanticsArePendingReview(out.Semantics); got != !tc.certify {
 					t.Errorf("%s: Semantics = %v; pending review expected exactly when the record does not certify", tc.name, out.Semantics)
+				}
+				// The answer is written with Shi/Chi or Ei, so a pending label claims no elementarity (Ferratica-ksb37).
+				if out.Semantics == IntegrationSemanticElementaryPendingReview && containsNamedSpecialFunction(out.Formatted) {
+					t.Errorf("%s: special-function answer %q labelled elementary", tc.name, out.Formatted)
 				}
 				if !tc.certify && strings.Contains(out.Certificate.Reason, "was checked against the original integrand") {
 					t.Errorf("%s: the Reason claims a check the record does not carry: %q", tc.name, out.Certificate.Reason)

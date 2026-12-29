@@ -205,33 +205,20 @@ func (f *AlgebraicFunction) Norm() (*polynomial.RationalFunc, error) {
 	if f == nil || f.Extension == nil || f.Extension.MinimalPoly == nil {
 		return nil, fmt.Errorf("norm: missing extension")
 	}
-	// Quadratic shortcut: Norm(a + b*y) = a^2 - b^2*g(x) for y^2 = g(x).
-	if f.Extension.MinimalPoly.Degree() == 2 {
-		a := f.Rep.Const
-		if a == nil {
-			a = polynomial.NewRationalZero()
-		}
-		var b *polynomial.RationalFunc
-		for t := f.Rep.Head; t != nil; t = t.Next {
-			if t.Exp == 1 {
-				b = t.Coeff
-				break
-			}
-		}
-		if b == nil {
-			b = polynomial.NewRationalZero()
-		}
-		g := f.Extension.MinimalPoly.Const
-		if g == nil {
-			return nil, fmt.Errorf("norm: missing quadratic radicand")
-		}
-		g = g.Neg()
-		a2 := a.Mul(a)
+	// Quadratic shortcut: for l*y^2 + m*y + c the conjugates have sum -m/l and product c/l, so
+	// Norm(a + b*y) = a^2 - (m/l)*a*b + (c/l)*b^2.
+	if M := f.Extension.MinimalPoly; M.Degree() == 2 && (f.Rep == nil || f.Rep.Degree() < 2) {
+		rep, min := coeffsFromPoly(f.Rep, 2), coeffsFromPoly(M, 3)
+		a, b := rep[0], rep[1]
+		norm := a.Mul(a)
 		if b.IsZero() {
-			return a2, nil
+			return norm, nil
 		}
-		b2 := b.Mul(b)
-		return a2.Sub(b2.Mul(g)), nil
+		lead := min[2]
+		if !min[1].IsZero() && !a.IsZero() {
+			norm = norm.Sub(min[1].Div(lead).Mul(a).Mul(b))
+		}
+		return norm.Add(min[0].Div(lead).Mul(b.Mul(b))), nil
 	}
 
 	// Field norm Norm(g) = Res_y(M, g)/lc(M)^deg(g) = ∏_j g(α_j) for monic M.
@@ -258,5 +245,11 @@ func (f *AlgebraicFunction) Norm() (*polynomial.RationalFunc, error) {
 	}
 
 	// Extract constant term (which is a RationalFunc)
-	return resPoly.Const, nil
+	norm := resPoly.Const
+	if lead := f.Extension.MinimalPoly.LeadingCoeff(); !lead.IsOne() {
+		for range f.Rep.Degree() {
+			norm = norm.Div(lead)
+		}
+	}
+	return norm, nil
 }

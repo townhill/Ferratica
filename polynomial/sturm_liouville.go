@@ -36,30 +36,31 @@ func SturmLiouvilleSolveString(operatorExpr, weightExpr, bcRaw, variable, lowerE
 	if err != nil {
 		return "", err
 	}
+	// The input is read. From here on a problem that is not known is declined, and is no error of the input.
 	operatorAST, err = expandSturmLiouvilleOperatorAST(operatorAST, "y", variable)
 	if err != nil {
-		return "", err
+		return "", declineCommand("%v", err)
 	}
 
 	a2AST, a1AST, a0AST, freeAST, err := extractSecondOrderLinearODE(operatorAST, "y", variable)
 	if err != nil {
-		return "", err
+		return "", declineCommand("sturm_liouville_solve needs a linear operator of the second order in y(%s)", variable)
 	}
 	if !odeExprIsZero(freeAST) {
-		return "", fmt.Errorf("sturm_liouville_solve expects an operator linear in y and its derivatives only")
+		return "", declineCommand("sturm_liouville_solve expects an operator linear in y and its derivatives only")
 	}
 
 	a2RF, operatorBuilder, err := standaloneCoeffASTToRational(a2AST, variable)
 	if err != nil {
-		return "", fmt.Errorf("failed to parse y'' coefficient: %w", err)
+		return "", declineCommand("failed to parse y'' coefficient: %v", err)
 	}
 	a1RF, a1Builder, err := standaloneCoeffASTToRational(a1AST, variable)
 	if err != nil {
-		return "", fmt.Errorf("failed to parse y' coefficient: %w", err)
+		return "", declineCommand("failed to parse y' coefficient: %v", err)
 	}
 	a0RF, a0Builder, err := standaloneCoeffASTToRational(a0AST, variable)
 	if err != nil {
-		return "", fmt.Errorf("failed to parse y coefficient: %w", err)
+		return "", declineCommand("failed to parse y coefficient: %v", err)
 	}
 	if a1RF == nil {
 		a1RF = NewRationalZero()
@@ -75,15 +76,18 @@ func SturmLiouvilleSolveString(operatorExpr, weightExpr, bcRaw, variable, lowerE
 		operatorBuilder = a0Builder
 	}
 
-	weightRF, weightBuilder, err := parseStandaloneRational(weightExpr, variable)
-	if err != nil {
+	if _, err := parseStandaloneExpr(weightExpr); err != nil {
 		return "", fmt.Errorf("failed to parse weight %q: %w", weightExpr, err)
 	}
+	weightRF, weightBuilder, err := parseStandaloneRational(weightExpr, variable)
+	if err != nil {
+		return "", declineCommand("the weight %q is not a rational function: %v", weightExpr, err)
+	}
 	if weightRF == nil || weightRF.IsZero() {
-		return "", fmt.Errorf("weight must be non-zero")
+		return "", declineCommand("weight must be non-zero")
 	}
 	if !seriesBuilderHasConstantDerivation(weightBuilder) {
-		return "", fmt.Errorf("sturm_liouville_solve currently requires a rational weight in %s", variable)
+		return "", declineCommand("sturm_liouville_solve currently requires a rational weight in %s", variable)
 	}
 
 	pRF := a2RF.Mul(NewRationalConst(big.NewRat(-1, 1))).Simplify()
@@ -101,10 +105,10 @@ func SturmLiouvilleSolveString(operatorExpr, weightExpr, bcRaw, variable, lowerE
 
 	if isLegendreSturmLiouville(a2RF, a1RF, a0RF, weightRF, variable) {
 		if !isLegendreInterval(lowerAST, upperAST) {
-			return "", fmt.Errorf("Legendre Sturm-Liouville form requires interval [-1, 1]")
+			return "", declineCommand("Legendre Sturm-Liouville form requires interval [-1, 1]")
 		}
 		if !isLegendreBoundaryCondition(leftBC) || !isLegendreBoundaryCondition(rightBC) {
-			return "", fmt.Errorf("Legendre Sturm-Liouville form requires regular/finite endpoint conditions at x = ±1")
+			return "", declineCommand("Legendre Sturm-Liouville form requires regular/finite endpoint conditions at x = ±1")
 		}
 		lines = append(lines,
 			"family = Legendre",
@@ -120,10 +124,10 @@ func SturmLiouvilleSolveString(operatorExpr, weightExpr, bcRaw, variable, lowerE
 
 	if orderText, ok := besselSturmLiouvilleOrder(a2RF, a1RF, a0RF, weightRF, variable); ok {
 		if !isZeroStandaloneExpr(lowerAST) {
-			return "", fmt.Errorf("supported Fourier-Bessel Sturm-Liouville problems currently require left endpoint 0")
+			return "", declineCommand("supported Fourier-Bessel Sturm-Liouville problems currently require left endpoint 0")
 		}
 		if !isBesselBoundaryCondition(leftBC) || !isDirichletBoundaryCondition(rightBC) {
-			return "", fmt.Errorf("supported Fourier-Bessel problems currently require [regular, dirichlet] boundary conditions")
+			return "", declineCommand("supported Fourier-Bessel problems currently require [regular, dirichlet] boundary conditions")
 		}
 		upperText := ast.Format(upperAST)
 		upperFactor := standaloneFactorText(upperText)
@@ -140,7 +144,20 @@ func SturmLiouvilleSolveString(operatorExpr, weightExpr, bcRaw, variable, lowerE
 		return strings.Join(lines, "\n"), nil
 	}
 
-	return "", fmt.Errorf("sturm_liouville_solve currently recognizes the classical Legendre and Fourier-Bessel families")
+	constant := func(text string) bool {
+		e, err := parseStandaloneExpr(text)
+		return err == nil && !containsVariable(e, variable)
+	}
+	if a1RF.IsZero() && constant(pText) && constant(qText) && constant(weightText) {
+		problem := constantSturmLiouville{k: pText, q: qText, weight: weightText, variable: variable, lower: lowerAST, upper: upperAST, left: leftBC, right: rightBC}
+		more, err := problem.lines() // sturm_liouville_constant.go
+		if err != nil {
+			return "", err
+		}
+		return strings.Join(append(lines, more...), "\n"), nil
+	}
+
+	return "", declineCommand("sturm_liouville_solve recognizes -k*y'' + q*y with a constant weight, and the classical Legendre and Fourier-Bessel families")
 }
 
 // OrthogonalExpandString expands a supported orthogonal-basis family on the

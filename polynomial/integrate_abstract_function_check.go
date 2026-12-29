@@ -388,7 +388,7 @@ func afSampleIn(e ast.Expr, newEnv func() (*rsBigEnv, bool)) (verdict afSampleVe
 	if !ok {
 		return afSampleUnknown
 	}
-	env.extended, env.hyp2f1 = true, true
+	env.extended = true
 	value, ok := env.evalTop(e)
 	if !ok {
 		return afSampleUnknown
@@ -413,7 +413,7 @@ func afSampleIn(e ast.Expr, newEnv func() (*rsBigEnv, bool)) (verdict afSampleVe
 		if !okJ {
 			return afSampleUnknown
 		}
-		jittered.extended, jittered.hyp2f1 = true, true
+		jittered.extended = true
 		jittered.jitter, jittered.jitterPattern = rsLiftJitter, pattern
 		perturbed, okP := jittered.evalTop(e)
 		if !okP {

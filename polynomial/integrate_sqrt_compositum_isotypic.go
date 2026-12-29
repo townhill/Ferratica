@@ -42,7 +42,8 @@
 // so "every term elementary" always combines. A non-elementary verdict on one term of
 // several, however, only transfers to the whole integrand once [G:F] = 2^k is
 // established (i.e. the square classes of the R_i are independent in
-// F*/F*^2) -- NOT proven by this file, so that combination is left declined; see the
+// F*/F*^2). That is proved by the Kummer test of isotypic_independence_verdict.go
+// (Ferratica-5rze); where it fails the combination is left declined; see the
 // comment above the outcome switch below.
 //
 // SCOPE (all the applicability gates below are required; anything not modeled here
@@ -329,14 +330,21 @@ func integrateSqrtCompositumByIsotypicComponents(fNum, fDen *PolyOverField, fiel
 				t.qeDisplay + "; " + pushed.NonElementaryReason
 			return pushed, true, nil
 		}
-		// Multi-term (or uncertified single-term) non-elementary verdict: transferring
-		// this to the whole integrand requires [G:F] = 2^k (the square classes of the
-		// R_i are independent in F*/F*^2), which this file does not prove. Decline
+		// Multi-term non-elementary verdict: it transfers to the whole integrand once
+		// [G:F] = 2^k, the square classes of the R_i independent in F*/F*^2
+		// (isotypic_independence_verdict.go, Ferratica-5rze). Otherwise decline
 		// rather than claim non-elementarity we have not established.
+		for _, t := range terms {
+			where := fmt.Sprintf("K(x)(%s), %s^2 = %s", t.name, t.name, t.qeDisplay)
+			if verdict, ok := isotypicVerdictByIndependence(fNum, fDen, field, t.res, where); ok {
+				tracer.AddStep("Outcome", "The square roots are independent over K(x), so the certified term decides the integrand: "+verdict.NonElementaryReason, "")
+				return verdict, true, nil
+			}
+		}
 		tracer.AddStep("Outcome",
 			"At least one isotypic term is non-elementary (or its verdict is uncertified); a "+
 				"non-elementary verdict on a single term of several needs [G:F]=2^k to transfer to "+
-				"the whole integrand, which is not proven here. Declining.", "")
+				"the whole integrand, which was not proved for these radicands. Declining.", "")
 		return nil, false, nil
 	}
 

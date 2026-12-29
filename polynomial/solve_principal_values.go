@@ -8,8 +8,8 @@ package polynomial
 // "Zero" is proved by expansion (solveConstantPoly) or by the certified simplifier. "Not zero",
 // and on which side of a branch cut a constant lies, is proved by rigorous enclosures
 // (constant_enclosure.go) of its real and its imaginary part. A constant whose parts are not
-// known, such as one with log(1+i) in it, is decided only when its 256-bit value is above 1e-10,
-// the bound of solveClearlyNonzero, and is otherwise undecided.
+// known, such as one with log(1+i) in it, is enclosed as a complex number (solve_against_zero.go); its
+// phase is read off its 256-bit value when that is not small beside the terms of the constant.
 //
 // The branches are the principal ones, -pi < arg z <= pi (Corless and Jeffrey, The Unwinding
 // Number, SIGSAM Bulletin 30(2), 1996, p.28): log has its imaginary part in (-pi, pi], and the
@@ -20,7 +20,6 @@ import (
 	"fmt"
 	"math"
 	"math/big"
-	"math/cmplx"
 
 	"ferratica/ast"
 )
@@ -101,6 +100,14 @@ func solveCompareReal(part ast.Expr, bound string) (sign int, ok bool) {
 
 // solveProvedNonzero reports that a constant is proved different from zero.
 func solveProvedNonzero(text string) bool {
+	if solvePartsProvedNonzero(text) {
+		return true
+	}
+	e, err := parseStandaloneExpr(text)
+	return err == nil && ballAgainstZero(e, nil) == zeroFails
+}
+
+func solvePartsProvedNonzero(text string) bool {
 	re, im, ok := solveConstantParts(text)
 	if !ok {
 		return false
@@ -135,7 +142,7 @@ func solveDecideZero(text string) (bool, error) {
 	if solveProvedNonzero(text) {
 		return false, nil
 	}
-	if v, ok := systemValue(text, nil); ok && cmplx.Abs(v) > 1e-10 {
+	if v, ok := constantAnswerValue(text, nil); ok && solveAgainstZero(text, nil, v) == zeroFails {
 		return false, nil
 	}
 	if solveProvedZero(text) {
@@ -186,10 +193,10 @@ func solveIsPrincipalRoot(value string, q int) (principal, decided bool) {
 		angle, ok = solvePhase(re, im)
 	}
 	if !ok {
-		v, hasValue := systemValue(value, nil)
+		phase, hasPhase := clearPhase(value)
 		switch {
-		case hasValue && cmplx.Abs(v) > 1e-10:
-			angle = cmplx.Phase(v)
+		case hasPhase:
+			angle = phase
 		case solveProvedZero(value):
 			return true, true // 0 is the only root of 0
 		default:

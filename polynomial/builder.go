@@ -709,7 +709,7 @@ func (fb *FieldBuilder) buildSymbol(s *ast.Symbol) (*RationalFunc, error) {
 }
 
 // noteTranscendentalNumber tells the parameter registry that the builder constant name stands for
-// pi or e (ParameterRegistry.IndeterminatesAtTheirValues).
+// pi, e or exp(r), r rational and not 0 (ParameterRegistry.IndeterminatesAtTheirValues).
 func (fb *FieldBuilder) noteTranscendentalNumber(name string) {
 	if fb.Field != nil {
 		fb.Field.FreeParameters.noteTranscendentalNumber(name)
@@ -826,6 +826,12 @@ func (fb *FieldBuilder) buildCall(c *ast.CallExpr) (*RationalFunc, error) {
 	switch name {
 	case "sqrt":
 		return fb.buildSqrt(c)
+	case "cbrt":
+		// The repository's cbrt is the principal power u^(1/3) (complex_ad_verifier.go).
+		if len(c.Args) != 1 {
+			return nil, fmt.Errorf("cbrt expects one argument, got %d", len(c.Args))
+		}
+		return fb.buildBinary(ast.NewPower(c.Args[0], ast.NewNumberLiteral(big.NewRat(1, 3))))
 	case "exp":
 		return fb.buildExp(c)
 	case "log", "ln":
@@ -1237,8 +1243,8 @@ func (fb *FieldBuilder) tryFlattenNestedSqrt(argRat *RationalFunc, exprKey strin
 		}
 		fb.ExprMap[exprKey] = newVar
 		fb.VarToExpr[newVar] = ExtensionInfo{
-			FuncName: "nthroot",
-			ArgStr:   fmt.Sprintf("4,%s", fb.baseVar),
+			FuncName: "pow",
+			ArgStr:   fmt.Sprintf("%s^(1/4)", fb.baseVar), // a form the parser reads back
 		}
 		// sqrt(sqrt(x)) = x^(1/4) on principal branches: arg(sqrt z) = arg(z)/2 in (-pi/2, pi/2].
 		fb.recordRadicalForm(newVar, NewRationalFunc(NewPolyVar(fb.baseVar), polyOne), 1, 4)
@@ -1303,8 +1309,8 @@ func (fb *FieldBuilder) tryBuildNestedSqrtAST(arg ast.Expr, exprKey string) (*Ra
 	fb.ExprMap[key] = newVar
 	fb.ExprMap[exprKey] = newVar
 	fb.VarToExpr[newVar] = ExtensionInfo{
-		FuncName: "nthroot",
-		ArgStr:   fmt.Sprintf("4,%s", fb.FormatWithSubstitution(radicand.String())),
+		FuncName: "pow",
+		ArgStr:   fmt.Sprintf("(%s)^(1/4)", fb.FormatWithSubstitution(radicand.String())),
 	}
 	fb.recordRadicalForm(newVar, radicand, 1, 4)
 	return NewRationalFunc(NewPolyVar(newVar), polyOne), true, nil
@@ -2052,7 +2058,11 @@ func (fb *FieldBuilder) ensureSymbolicConstant(cacheKey, namePrefix string, info
 func (fb *FieldBuilder) ensureExpOfConstant(c *RationalFunc) string {
 	key := "expconst:" + c.CanonicalKey()
 	info := ExtensionInfo{FuncName: "exp", ArgStr: fb.FormatWithSubstitution(c.String())}
-	return fb.ensureSymbolicConstant(key, "cexp", info)
+	name := fb.ensureSymbolicConstant(key, "cexp", info)
+	if r, ok := rationalFuncAsRat(c); ok && r.Sign() != 0 {
+		fb.noteTranscendentalNumber(name) // Lindemann: exp(r) is transcendental for rational r != 0
+	}
+	return name
 }
 
 // expOfConstantFactor returns exp(c) as a field element for a constant c.

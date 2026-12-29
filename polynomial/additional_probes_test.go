@@ -103,8 +103,9 @@ func TestAdditionalEdgeCases(t *testing.T) {
 		{"Log_Of_Log", "log(log(x))", "Non-elementary"},
 		{"Exp_Of_Exp", "exp(exp(x))", "Non-elementary"},
 		{"Sin_Of_Sin", "sin(sin(x))", "Non-elementary"},
-		// Log-sine now resolves to a Clausen-family special function antiderivative.
-		{"Log_Of_Sin", "log(sin(x))", "Cl_2("},
+		// Log-sine resolves to an exponential-polylogarithm antiderivative, right on the whole real line
+		// (Ferratica-lowhx: a Cl_2 form is right only where the log's argument is positive).
+		{"Log_Of_Sin", "log(sin(x))", "polylog("},
 		{"Sin_Of_Log", "sin(log(x))", "Elementary"},
 		{"Sinh_Asinh_Identity", "sinh(asinh(x))", "Elementary"},
 		{"Cosh_Acosh_Identity", "cosh(acosh(x))", "Elementary"},
@@ -684,8 +685,8 @@ func TestAdditionalEdgeCases(t *testing.T) {
 		{"RatSqrt_X4OverSqrtX2Plus1", "x^4/sqrt(x^2+1)", "Elementary"},
 
 		// === 102. Correctly Non-Elementary ===
-		{"CorrectNonElem_LogSin", "log(sin(x))", "Cl_2("},
-		{"CorrectNonElem_LogCos", "log(cos(x))", "Cl_2("},
+		{"CorrectNonElem_LogSin", "log(sin(x))", "polylog("}, // not Cl_2 (Ferratica-lowhx)
+		{"CorrectNonElem_LogCos", "log(cos(x))", "polylog("},
 		{"CorrectNonElem_SinOverX", "sin(x)/x", "Si("},
 		{"CorrectNonElem_CosOverX", "cos(x)/x", "Ci("},
 		{"CorrectNonElem_SqrtSin", "sqrt(sin(x))", "elliptic_e("}, // Legendre E (integrate_trig_elliptic.go)

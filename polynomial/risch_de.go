@@ -230,6 +230,7 @@ func RischDEPolyWithField(b, c *PolyOverField, D *DiffOperator, fieldVar string,
 	if derr != nil {
 		reason = derr.Error()
 	} else {
+		b, c := d.reduce(b), d.reduce(c)
 		n, err := d.degreeBound(NewPolyOverFieldConst(rationalOne), b, c)
 		if err == nil {
 			var q *PolyOverField
@@ -864,6 +865,13 @@ func RischDEGeneral(f, g *RationalFunc, D *DiffOperator, field *DifferentialFiel
 			}
 
 			result, err := RischDEAlgebraic(fAlg, gAlg, ext.MinimalPoly, fieldVar, D, field)
+			if err != nil || (!result.HasSolution && result.Certificate == nil) {
+				// The complete solver by restriction of scalars (rde_algebraic_coefficient_hook.go).
+				whole := &rdeCoeffField{D: D, field: field, rootD: D, rootField: field, top: fieldVar}
+				if y, dec, cert, ok := whole.solveRDEAlgebraic(f, g); ok {
+					return &RischDEResultRational{Y: y, HasSolution: dec == rdeSolved, Certificate: cert}, nil
+				}
+			}
 			if err != nil {
 				return nil, fmt.Errorf("RischDEGeneral: algebraic RDE failed: %w", err)
 			}

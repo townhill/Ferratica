@@ -32,9 +32,15 @@ import (
 // through w -> y^a/G is therefore an identity in K(x)(y) for whichever branch y denotes; no
 // unwinding factor (Corless-Jeffrey, eq. (5)) can appear, because no radical is merged or split.
 //
-// Scope for the ordinary algebraic pipeline (CLAUDE.md §7): change only when the original model
-// exceeds the integral-basis guard and the normalized one does not, so every integrand the
-// pipeline already handles keeps its current route and presentation. The radicand must lie in
+// Scope for the ordinary algebraic pipeline (CLAUDE.md §7): change only
+//
+//   - when the radicand has a denominator, y^3 = (x^2+1)/(x^2+2). Then y is not integral over K[x], which
+//     Trager Ch. 2 (printed p.246) assumes: the divisor of a residue was not found, and the derivative of
+//     log(x + ((x^2+1)/(x^2+2))^(1/3)) was declined (Ferratica-zm7jq). normalizeQuadraticSquarefree
+//     does this for n = 2;
+//   - when the original model exceeds the integral-basis guard and the normalized one does not,
+//
+// so every other integrand keeps its current route and presentation. The radicand must lie in
 // K[params](x) with D(x) = 1 and constant parameters; anything else is left unchanged (the guard's
 // decline stands, never a verdict). Making the normalization unconditional (it is valid for every
 // such model) is a possible follow-up once its presentation changes have been audited.
@@ -115,8 +121,9 @@ func planRadicalExponentNormalization(ext *AlgebraicExtension, D *polynomial.Dif
 	if !ok || n < 3 || F == nil || F.IsZero() {
 		return nil, false
 	}
-	// Only where the guard would decline: everything else keeps its established route.
-	if integralBasisModelTooLargeError(ext) == nil {
+	// Only where y is not integral or the guard would decline: everything else keeps its established route.
+	integral := !polyMVContainsVar(F.Den, ext.BaseVar)
+	if integral && integralBasisModelTooLargeError(ext) == nil {
 		return nil, false
 	}
 	if !radicandInConstantsAndBase(F, ext, D) {
@@ -127,13 +134,27 @@ func planRadicalExponentNormalization(ext *AlgebraicExtension, D *polynomial.Dif
 			return nil, false
 		}
 	}
-	return smallerRadicalModel(ext, n, F)
+	plan, ok := polynomialRadicalModel(ext, n, F)
+	if !ok || integral && plan.newSize >= plan.oldSize {
+		return nil, false
+	}
+	return plan, true
 }
 
 // smallerRadicalModel uses only field arithmetic. The mixed exponential
 // fibre construction also uses this change of generator when Dθ ≠ 1.
 // It pulls the log arguments back before taking any derivatives of them.
 func smallerRadicalModel(ext *AlgebraicExtension, n int, F *polynomial.RationalFunc) (*radicalExponentNormalization, bool) {
+	plan, ok := polynomialRadicalModel(ext, n, F)
+	if !ok || plan.newSize >= plan.oldSize {
+		return nil, false
+	}
+	return plan, true
+}
+
+// polynomialRadicalModel is the model w^n = F_new of least degree, F_new a polynomial without a factor of
+// multiplicity n or more. It can be larger than the model of ext.
+func polynomialRadicalModel(ext *AlgebraicExtension, n int, F *polynomial.RationalFunc) (*radicalExponentNormalization, bool) {
 	x := ext.BaseVar
 	num := polynomial.PolyMVToPolyOverField(F.Num, x)
 	den := polynomial.PolyMVToPolyOverField(F.Den, x)
@@ -230,9 +251,6 @@ func smallerRadicalModel(ext *AlgebraicExtension, n int, F *polynomial.RationalF
 	}
 	_, oldSize := integralBasisModelSize(ext)
 	_, newSize := integralBasisModelSize(newExt)
-	if newSize >= oldSize {
-		return nil, false
-	}
 	// b = a^{-1} mod n, m = (ab - 1)/n, y = w^b G^b / F^m.
 	b := 0
 	for k := 1; k < n; k++ {

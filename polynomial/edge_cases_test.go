@@ -562,16 +562,17 @@ func TestLogSinSpecialFunctionAndLogCosNonElementary(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Integration error for log(sin(x)): %v", err)
 	}
-	if !strings.Contains(logSinResult, "Cl_2(") {
-		t.Errorf("Expected Cl_2 special-function result for log(sin(x)), got: %s", logSinResult)
+	// Polylogarithms of exp(i*x), not Cl_2: the Clausen form is wrong where sin(x) < 0 (Ferratica-lowhx).
+	if !strings.Contains(logSinResult, "polylog(") || strings.Contains(logSinResult, "Cl_2(") {
+		t.Errorf("Expected a polylog special-function result for log(sin(x)), got: %s", logSinResult)
 	}
 
 	logCosResult, err := IntegrateString("log(cos(x))", "x")
 	if err != nil {
 		t.Fatalf("Integration error for log(cos(x)): %v", err)
 	}
-	if !strings.Contains(logCosResult, "Cl_2(") {
-		t.Errorf("Expected Cl_2 special-function result for log(cos(x)), got: %s", logCosResult)
+	if !strings.Contains(logCosResult, "polylog(") || strings.Contains(logCosResult, "Cl_2(") {
+		t.Errorf("Expected a polylog special-function result for log(cos(x)), got: %s", logCosResult)
 	}
 }
 

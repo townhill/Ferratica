@@ -14,7 +14,7 @@ func TestSpecialFunctionsPhase8_NonElementaryPolicy_NoSpecialMatch(t *testing.T)
 	if err != nil {
 		t.Fatalf("IntegrateString(%s) error: %v", expr, err)
 	}
-	if !IsNoElementaryAnswerOutput(res) { // the core declines (undecided)
+	if !IsNoElementaryAnswerOutput(res) { // proved by laurent_exponent_rde.go
 		t.Fatalf("IntegrateString(%s) = %q, want no elementary antiderivative", expr, res)
 	}
 }

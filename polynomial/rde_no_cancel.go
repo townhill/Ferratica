@@ -86,22 +86,44 @@ func noCancelLambda(D *DiffOperator, fieldVar string) (*RationalFunc, error) {
 	return lc.Div(NewRationalFunc(Dt.Den, polyOne)).Simplify(), nil
 }
 
-// noCancelReduce reduces p modulo the algebraic-constant relations of field (e.g. c^2 = 2) and
-// drops terms whose coefficient reduced to zero, so that the Degree/IsZero/LeadingCoeff decisions
-// of the non-cancellation loops are exact. It is the identity when field is nil or carries no
-// algebraic constants (review 2026-10-29: reduce modulo the algebraic-constant relation;
-// unreduced residuals produced a false NoSolution). A reduction failure is returned, never
-// swallowed: continuing with the unreduced polynomial could turn a failure into a false verdict.
+// noCancelReduce reduces p modulo the algebraic relations of field, those of the algebraic constants
+// (e.g. c^2 = 2) and of the algebraic function generators that p mentions (e.g. s^2 = x^2+1,
+// Ferratica-cwp38, rde_function_relations.go), and drops terms whose coefficient reduced to
+// zero, so that the Degree/IsZero/LeadingCoeff decisions of the non-cancellation loops are exact. It
+// is the identity when no relation applies or field is nil; a negative reached then over an algebraic
+// function generator is not a proof (unknownFunctionRelation). Review 2026-10-29: unreduced residuals
+// produced a false NoSolution. A reduction failure is returned, never swallowed: continuing with the unreduced
+// polynomial could turn a failure into a false verdict.
 func noCancelReduce(p *PolyOverField, field *DifferentialField) (*PolyOverField, error) {
 	p = normalizePolyOverFieldInput(p)
-	if field == nil || !field.HasAlgebraicConstants() {
+	if field == nil || (!noCancelAlgebraic(field) &&
+		(!fieldHasExtensionType(field, ExtensionAlgebraic) || functionGeneratorInPolys(nil, field, p) == "")) {
 		return p, nil
 	}
 	r, err := reducePolyOverFieldForExactArithmetic(p, field)
 	if err != nil {
-		return nil, fmt.Errorf("reducing modulo the algebraic-constant relations: %w", err)
+		return nil, fmt.Errorf("reducing modulo the algebraic relations: %w", err)
 	}
 	return normalizePolyOverFieldInput(r), nil
+}
+
+// noCancelProved passes on the result of a non-cancellation box, except a "no solution" about data
+// with an algebraic function generator whose relation field does not record: the zero tests read
+// that generator as a free symbol, so the negative is undecided (Ferratica-cwp38).
+func noCancelProved(res *PolyRischDENoCancelResult, err error, b, c *PolyOverField, D *DiffOperator, field *DifferentialField) (*PolyRischDENoCancelResult, error) {
+	if err != nil || res == nil || res.Outcome != NoCancelNoSolution {
+		return res, err
+	}
+	if gen := unknownFunctionRelation(D, field, b, c); gen != "" {
+		return nil, rdeUndecidedError("PolyRischDENoCancel: no solution found, but the relation of the algebraic generator %s is not known", gen)
+	}
+	return res, nil
+}
+
+// noCancelHasRelations reports whether r may simplify modulo a relation of field: field has algebraic
+// constants, or r mentions an algebraic function generator (x/s = x*s/(x^2+1) for s^2 = x^2+1).
+func noCancelHasRelations(field *DifferentialField, r *RationalFunc) bool {
+	return noCancelAlgebraic(field) || (field != nil && functionGeneratorMentioned(nil, field, r) != "")
 }
 
 // noCancelAlgebraic reports whether field carries algebraic constants.
@@ -116,7 +138,8 @@ func noCancelAlgebraic(field *DifferentialField) bool {
 // "no solution", in which case the equation Dq + bq = c has no solution of
 // degree at most n in k[t], or a solution q ∈ k[t] of this equation with deg(q) ≤ n.
 func PolyRischDENoCancel1(b, c *PolyOverField, D *DiffOperator, fieldVar string, n int) (*PolyRischDENoCancelResult, error) {
-	return polyRischDENoCancel1(b, c, D, fieldVar, n, nil)
+	res, err := polyRischDENoCancel1(b, c, D, fieldVar, n, nil)
+	return noCancelProved(res, err, b, c, D, nil)
 }
 
 // polyRischDENoCancel1 is PolyRischDENoCancel1 over a coefficient field that may carry algebraic
@@ -198,7 +221,8 @@ func polyRischDENoCancel1(b, c *PolyOverField, D *DiffOperator, fieldVar string,
 // The tuple is returned with Outcome == NoCancelReduceToK and HasSolution == false; it is a
 // continuation, not a verdict (see PolyRischDENoCancelWithField, which finishes it).
 func PolyRischDENoCancel2(b, c *PolyOverField, D *DiffOperator, fieldVar string, n int) (*PolyRischDENoCancelResult, error) {
-	return polyRischDENoCancel2(b, c, D, fieldVar, n, nil)
+	res, err := polyRischDENoCancel2(b, c, D, fieldVar, n, nil)
+	return noCancelProved(res, err, b, c, D, nil)
 }
 
 // polyRischDENoCancel2 is PolyRischDENoCancel2 with the algebraic-constant reduction of
@@ -333,7 +357,8 @@ func polyRischDENoCancel2(b, c *PolyOverField, D *DiffOperator, fieldVar string,
 // The tuple is returned with Outcome == NoCancelContinue and HasSolution == false; it is a
 // continuation, not a verdict (see PolyRischDENoCancelWithField, which finishes it).
 func PolyRischDENoCancel3(b, c *PolyOverField, D *DiffOperator, fieldVar string, n int) (*PolyRischDENoCancelResult, error) {
-	return polyRischDENoCancel3(b, c, D, fieldVar, n, nil)
+	res, err := polyRischDENoCancel3(b, c, D, fieldVar, n, nil)
+	return noCancelProved(res, err, b, c, D, nil)
 }
 
 // polyRischDENoCancel3 is PolyRischDENoCancel3 with the algebraic-constant reduction of
@@ -375,7 +400,7 @@ func polyRischDENoCancel3(b, c *PolyOverField, D *DiffOperator, fieldVar string,
 	lcB := b.LeadingCoeff()
 	M := -1
 	ratio := lcB.Neg().Div(lambda).Simplify()
-	if noCancelAlgebraic(field) {
+	if noCancelHasRelations(field, ratio) {
 		if red, rerr := ReduceRationalFuncModuloField(ratio, field); rerr == nil && red != nil {
 			ratio = red.Simplify()
 		} else if rerr != nil {
@@ -402,7 +427,7 @@ func polyRischDENoCancel3(b, c *PolyOverField, D *DiffOperator, fieldVar string,
 		// u = m*λ(t) + lc(b)
 		u := NewRationalFuncFromInt(m).Mul(lambda).Add(lcB).Simplify()
 		uZero := u.IsZero()
-		if noCancelAlgebraic(field) && !uZero {
+		if !uZero && noCancelHasRelations(field, u) {
 			// u may vanish only modulo the relation (u = c^2 - 2 and the like).
 			red, rerr := ReduceRationalFuncModuloField(u, field)
 			if rerr != nil {
@@ -524,6 +549,7 @@ func PolyRischDENoCancelWithField(b, c *PolyOverField, D *DiffOperator, fieldVar
 	c = normalizePolyOverFieldInput(c)
 
 	step, err := polyRischDENoCancelStep(b, c, D, fieldVar, n, field)
+	step, err = noCancelProved(step, err, b, c, D, field)
 	if err != nil {
 		return nil, err
 	}

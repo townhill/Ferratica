@@ -39,6 +39,10 @@ func certifySkippedAnswerExactly(outcome *IntegrationOutcome, expr, variable str
 			how = exactFieldCertificateTower(expr, formatted)
 		}
 	}
+	if !ok && formalGeneratorCertifies(formatted, expr, variable) {
+		// exp, log and tangent towers over square roots (formal_generator_certificate.go).
+		cert, how, ok = newVerified(preExactExactCertDetails), "formal generators, Bronstein Corollary 9.2.2 with Kummer theory", true
+	}
 	if !ok || !cert.Certifies() {
 		return false
 	}

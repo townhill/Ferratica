@@ -87,6 +87,7 @@ func IntegratePurelyLogarithmic(fNum, fDen *PolyOverField, field *DifferentialFi
 		// The certificate and, where it holds at the constants' values, the shipped verdict are
 		// those of integratePrimitiveWrapper (residue_criterion_verdict.go, Ferratica-i4zj5):
 		// this path is the same HermiteReduce + ResidueReduce, taken by non-faithful runs.
+		cert = residueCertificateInField(cert, hNum, hDen, D, field)
 		result.NonElementaryCertificate = cert
 		result.residueCriterionProof = residueCriterionProofFor(fNum, fDen, D, field, cert)
 		return result, nil

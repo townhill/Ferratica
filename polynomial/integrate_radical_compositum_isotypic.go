@@ -72,10 +72,11 @@
 //     (VerifyIntegrationResult with SkipNonElementary:true, SkipAlgebraic:false);
 //     accept only when Valid and not skipped. Exactly one term, non-elementary, with
 //     a certified NonElementaryReason: push the certified verdict forward (sound by
-//     Liouville, see below). Several terms, every non-elementary one certified:
-//     decline, because transferring a single term's non-elementary verdict to the
-//     whole sum needs [G:F] = prod n_i (independence of the radicals), which this
-//     file does not prove (Ferratica-5rze). Some term whose verdict is
+//     Liouville, see below). Several terms, one of them certified non-elementary:
+//     the verdict transfers to the whole sum when [G:F] = prod n_i (independence of
+//     the radicals) is proved by the Kummer test of isotypic_independence_verdict.go
+//     (Ferratica-5rze), whatever the other terms are; otherwise decline.
+//     Some term whose verdict is
 //     UNDECIDED in its own field (the descended integrator neither answered nor
 //     certified, or failed), k >= 2, one term or several: the route claims the
 //     integrand as undecided rather than declining (Ferratica-7wzzl for one
@@ -100,7 +101,7 @@
 // element of the constant field K(v)), so a complete decision made entirely inside
 // that field is already a complete decision for g by Liouville's theorem. Several
 // nonzero terms sum termwise because D is additive; a non-elementary verdict on one
-// term of several does not transfer without the independence fact above, so that
+// term of several transfers only with the independence fact above, so without it that
 // combination is declined rather than guessed.
 //
 // SCOPE (every gate below is required; anything not modeled here declines):
@@ -260,6 +261,7 @@ func integrateRadicalCompositumByIsotypicComponents(fNum, fDen *PolyOverField, f
 	type radicalTermResult struct {
 		idx   int
 		name  string
+		L     int
 		image *RationalFunc
 		qDisp string
 		res   *IntegrationResult
@@ -465,7 +467,7 @@ func integrateRadicalCompositumByIsotypicComponents(fNum, fDen *PolyOverField, f
 			}
 			return nil, false, nil
 		}
-		terms = append(terms, radicalTermResult{idx: idx, name: name, image: imageRF, qDisp: Qprime.String(), res: termRes})
+		terms = append(terms, radicalTermResult{idx: idx, name: name, L: L, image: imageRF, qDisp: Qprime.String(), res: termRes})
 	}
 
 	// Outcomes: identical policy to integrate_sqrt_compositum_isotypic.go.
@@ -490,6 +492,15 @@ func integrateRadicalCompositumByIsotypicComponents(fNum, fDen *PolyOverField, f
 				t.name + "), " + t.name + "^L = " + t.qDisp + "; " + pushed.NonElementaryReason
 			return pushed, true, nil
 		}
+		// With the radicals proved independent, one certified term decides the sum whatever the
+		// others are (isotypic_independence_verdict.go, Ferratica-5rze).
+		for _, t := range terms {
+			where := fmt.Sprintf("K(x)(%s), %s^%d = %s", t.name, t.name, t.L, t.qDisp)
+			if verdict, ok := isotypicVerdictByIndependence(fNum, fDen, field, t.res, where); ok {
+				tracer.AddStep("Outcome", "The radicals are independent over K(x), so the certified term decides the integrand: "+verdict.NonElementaryReason, "")
+				return verdict, true, nil
+			}
+		}
 		anyUndecided := false
 		for _, t := range terms {
 			if radicalCompositumTermUndecided(t.res) {
@@ -502,10 +513,9 @@ func integrateRadicalCompositumByIsotypicComponents(fNum, fDen *PolyOverField, f
 			return radicalCompositumUndecided(integrandRF, tracer, len(terms),
 				"the descended integrator returned no antiderivative and no certified verdict"), true, nil
 		}
-		// Multi-term, every non-elementary term certified: transferring a verdict to the whole
-		// integrand requires [G:F] = prod n_i (independence of the radicals), which this file does
-		// not prove (Ferratica-5rze). Decline rather than claim non-elementarity we have not
-		// established.
+		// Multi-term, every non-elementary term certified, but the radicals were not proved
+		// independent (above): the verdict does not transfer to the whole integrand. Decline rather
+		// than claim non-elementarity we have not established.
 		tracer.AddStep("Outcome",
 			"At least one of several monomial terms is certified non-elementary; that verdict needs "+
 				"[G:F]=prod(n_i) to transfer to the whole integrand, which is not proven here. Declining.", "")

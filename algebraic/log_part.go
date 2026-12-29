@@ -1060,6 +1060,13 @@ func integrateLogPartCore(f *AlgebraicFunction, basis *IntegralBasis, D *polynom
 		// The support is narrowed to that class too, or the gcd returns the primes of every
 		// class at once (Ferratica-z5oz).
 		cls := ramParts.forValue(c, field)
+		if term, ok := logTermFromRationalResidueBlocks(A, DPrime, denomPoly, basis, c, cls, field); ok {
+			tracer.AddStep("Residue-field blocks",
+				fmt.Sprintf("Constructed the logarithmic argument for residue %s from Trager's local blocks over the pole primes (the residue differs between conjugate places, so a norm in the base variable cannot carry it).", c.RatString()),
+				fmt.Sprintf("log argument = %s", compactAlgebraicTraceFormula(term.Argument.String())))
+			terms = append(terms, term)
+			continue
+		}
 		term, ok, err := logTermFromNormGCD(
 			eq410Numerator(A, cls), DPrime, ramParts.classDenominator(cls), basis, cRat, cls)
 		if err != nil {
@@ -4609,6 +4616,12 @@ func constructAlgArgumentFromLinearDenominator(
 			}
 		}
 
+		// Trager Ch.5 §5.4 (printed p.278), as over a linear prime: the places over a root of the
+		// radicand carry residue zero, so they are in no nonzero residue orbit's argument. A has a pole
+		// there, and the reduction below would fail on it.
+		if branchPrimeHasProvablyZeroResidue(A, ext, f, D) {
+			continue
+		}
 		// Non-linear prime factor p(x): decompose places via residue-field branches
 		// and build branch blocks from gcd_y(branch, A - z·D' mod p) in K(z)/(P).
 		branches, err := finitePrimeBranchesFromResidueField(ext, f)
@@ -4716,6 +4729,11 @@ func factorTragerSupportOverCoefficientField(
 					return factors, nil
 				}
 			}
+		}
+	}
+	if supportOverNonConstantCoefficients(support, field) {
+		if factors := factorSupportOverCoefficientFunctions(support); len(factors) > 0 {
+			return factors, nil
 		}
 	}
 	return polynomial.FactorUnivariateQ(support)
@@ -6209,28 +6227,101 @@ func branchPlaceHasProvablyZeroResidue(
 		return false // not a zero of F, so not a branch place of this model
 	}
 
+	return residueExponentsMissMinusOne(A, n, m)
+}
+
+// residueExponentsMissMinusOne is the exponent test above for a root of multiplicity m of the radicand of
+// y^n = F: A has no constant term, at least one y-power, and every y-power fails e | i*(m/g).
+func residueExponentsMissMinusOne(A *AlgebraicFunction, n, m int) bool {
+	if A.Rep.Const != nil && !A.Rep.Const.IsZero() {
+		return false // the i = 0 summand always satisfies e | 0
+	}
+	return A.Rep.Head != nil && yPowersMissMinusOne(A.Rep, n, m)
+}
+
+// yPowersMissMinusOne reports that every y-power i >= 1 of rep fails e | i*(m/g), with g = gcd(n, m) and
+// e = n/g > 1; the constant term is not looked at.
+func yPowersMissMinusOne(rep *polynomial.PolyOverField, n, m int) bool {
 	g := gcdInt(n, m)
 	e := n / g
 	if e <= 1 {
 		return false // unramified: this is not a branch place at all
 	}
-	yOrd := m / g
-
-	// Every y-power present in A must fail the e | i*(m/g) test.
-	if A.Rep.Const != nil && !A.Rep.Const.IsZero() {
-		return false // the i = 0 summand always satisfies e | 0
-	}
-	sawTerm := false
-	for t := A.Rep.Head; t != nil; t = t.Next {
-		if t.Coeff == nil || t.Coeff.IsZero() {
-			continue
-		}
-		sawTerm = true
-		if (t.Exp*yOrd)%e == 0 {
+	for t := rep.Head; t != nil; t = t.Next {
+		if t.Coeff != nil && !t.Coeff.IsZero() && (t.Exp*(m/g))%e == 0 {
 			return false
 		}
 	}
-	return sawTerm
+	return true
+}
+
+// branchPrimeHasProvablyZeroResidue reports that A/D dx has residue zero at every place over the roots of
+// a prime of any degree that divides the radicand, such as x^2+2 for y^3 = (x^2+1)*(x^2+2)^2.
+//
+// The order count above is the same at each root of the prime when all of them have the same multiplicity
+// m in F, which holds when the prime is squarefree and prime to F/prime^m, and when F's denominator does
+// not vanish there. Those conditions are certified by nonzero resultants, over Q only (a gcd over
+// algebraic constants can miss a factor); anything else keeps the caller's path.
+//
+// The y^0 summand G(x)/D(x) dx is the one the count cannot exclude. At a place of ramification e over a
+// root r its residue is e*res_{x=r}(G/D dx), so it is zero wherever G/D, in lowest terms, has no pole at
+// r. For D(atan(x*((x^2+1)/(x^2+2))^(1/3))) the prime x^2+2 divides G, and that summand is regular there.
+func branchPrimeHasProvablyZeroResidue(A *AlgebraicFunction, ext *AlgebraicExtension, prime, D *polynomial.PolyOverField) bool {
+	if A == nil || A.Rep == nil || A.Rep.IsZero() || ext == nil || ext.MinimalPoly == nil || prime == nil || prime.Degree() < 1 {
+		return false
+	}
+	radicand, n, ok := isSimpleRadical(ext.MinimalPoly, ext)
+	if !ok || n < 2 || radicand == nil || radicand.IsZero() {
+		return false
+	}
+	x := ext.BaseVar
+	primeRF, err := polynomial.PolyOverFieldToRationalFuncMultivariate(prime)
+	if err != nil || !rationalFuncInQOfVar(primeRF, x) || !polyMVInQOfVar(radicand.Num, x) || !polyMVInQOfVar(radicand.Den, x) {
+		return false
+	}
+	coprime := func(a *polynomial.PolyOverField) bool {
+		if a == nil || a.IsZero() {
+			return false
+		}
+		if a.Degree() == 0 {
+			return true
+		}
+		r, err := polynomial.Resultant(a, prime)
+		return err == nil && r != nil && !r.IsZero()
+	}
+	if prime.Degree() > 1 && !coprime(formalDerivativePolyOverField(prime)) {
+		return false
+	}
+	if !coprime(polynomial.PolyMVToPolyOverField(radicand.Den, x)) {
+		return false
+	}
+	rest := polynomial.PolyMVToPolyOverField(radicand.Num, x)
+	m := 0
+	for rest != nil && rest.Degree() >= prime.Degree() {
+		quo, rem, err := polynomial.PolyDivide(rest, prime)
+		if err != nil || quo == nil || rem == nil || !rem.IsZero() {
+			break
+		}
+		m++
+		rest = quo
+	}
+	if m == 0 || !coprime(rest) {
+		return false
+	}
+	if c := A.Rep.Const; c != nil && !c.IsZero() {
+		if D == nil || D.IsZero() {
+			return false
+		}
+		den, err := polynomial.PolyOverFieldToRationalFuncMultivariate(D)
+		if err != nil || den == nil || den.IsZero() {
+			return false
+		}
+		summand := c.Div(den).Simplify()
+		if !polyMVInQOfVar(summand.Den, x) || !coprime(polynomial.PolyMVToPolyOverField(summand.Den, x)) {
+			return false
+		}
+	}
+	return yPowersMissMinusOne(A.Rep, n, m)
 }
 
 // rootMultiplicity returns the multiplicity of root in p, by exact division by the linear

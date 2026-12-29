@@ -96,45 +96,57 @@ func RdeNormalDenominatorWithField(f, g *RationalFunc, D *DiffOperator, fieldVar
 		g = rationalZero
 	}
 
+	k, err := newRDEPolyArith(D, field, fieldVar, f, g)
+	if err != nil {
+		return nil, fmt.Errorf("RdeNormalDenominator: %w", err)
+	}
+	// The box reads the denominators of f and g, so both must be in lowest terms over k.
+	if f, err = k.lowestTerms(f, fieldVar); err != nil {
+		return nil, fmt.Errorf("RdeNormalDenominator: %w", err)
+	}
+	if g, err = k.lowestTerms(g, fieldVar); err != nil {
+		return nil, fmt.Errorf("RdeNormalDenominator: %w", err)
+	}
+
 	fDen := convertPolyMVToPolyOverField(f.Den, fieldVar)
 	gDen := convertPolyMVToPolyOverField(g.Den, fieldVar)
 	if fDen == nil || fDen.IsZero() || gDen == nil || gDen.IsZero() {
 		return nil, fmt.Errorf("RdeNormalDenominator: zero denominator")
 	}
 	var rerr error
-	if fDen, rerr = rdeNDReduce(fDen, field); rerr != nil {
+	if fDen, rerr = k.reduce(fDen); rerr != nil {
 		return nil, fmt.Errorf("RdeNormalDenominator: %w", rerr)
 	}
-	if gDen, rerr = rdeNDReduce(gDen, field); rerr != nil {
+	if gDen, rerr = k.reduce(gDen); rerr != nil {
 		return nil, fmt.Errorf("RdeNormalDenominator: %w", rerr)
 	}
 
 	// (d_n, d_s) <- SplitFactor(denominator(f), D)
-	dN, dS, err := SplitFactor(fDen, D)
+	dN, dS, err := k.splitFactor(fDen)
 	if err != nil {
 		return nil, fmt.Errorf("RdeNormalDenominator: SplitFactor(denominator(f)) failed: %w", err)
 	}
-	dN, err = rdeMonicPoly(dN)
+	dN, err = k.monic(dN)
 	if err != nil {
 		return nil, fmt.Errorf("RdeNormalDenominator: monic normalization of d_n failed: %w", err)
 	}
 
 	// (e_n, e_s) <- SplitFactor(denominator(g), D)
-	eN, eS, err := SplitFactor(gDen, D)
+	eN, eS, err := k.splitFactor(gDen)
 	if err != nil {
 		return nil, fmt.Errorf("RdeNormalDenominator: SplitFactor(denominator(g)) failed: %w", err)
 	}
-	eN, err = rdeMonicPoly(eN)
+	eN, err = k.monic(eN)
 	if err != nil {
 		return nil, fmt.Errorf("RdeNormalDenominator: monic normalization of e_n failed: %w", err)
 	}
 
 	// p <- gcd(d_n, e_n)
-	p, err := rdeNDGCD(dN, eN, field)
+	p, err := k.gcd(dN, eN)
 	if err != nil {
 		return nil, fmt.Errorf("RdeNormalDenominator: gcd(d_n, e_n) failed: %w", err)
 	}
-	p, err = rdeMonicPoly(p)
+	p, err = k.monic(p)
 	if err != nil {
 		return nil, fmt.Errorf("RdeNormalDenominator: monic normalization of p failed: %w", err)
 	}
@@ -144,14 +156,14 @@ func RdeNormalDenominatorWithField(f, g *RationalFunc, D *DiffOperator, fieldVar
 	if err != nil {
 		return nil, fmt.Errorf("RdeNormalDenominator: d(e_n)/dt failed: %w", err)
 	}
-	if eNPrime, err = rdeNDReduce(eNPrime, field); err != nil {
+	if eNPrime, err = k.reduce(eNPrime); err != nil {
 		return nil, fmt.Errorf("RdeNormalDenominator: %w", err)
 	}
-	hNum, err := rdeNDGCD(eN, eNPrime, field)
+	hNum, err := k.gcd(eN, eNPrime)
 	if err != nil {
 		return nil, fmt.Errorf("RdeNormalDenominator: gcd(e_n, d(e_n)/dt) failed: %w", err)
 	}
-	hNum, err = rdeMonicPoly(hNum)
+	hNum, err = k.monic(hNum)
 	if err != nil {
 		return nil, fmt.Errorf("RdeNormalDenominator: monic normalization of h numerator failed: %w", err)
 	}
@@ -160,35 +172,35 @@ func RdeNormalDenominatorWithField(f, g *RationalFunc, D *DiffOperator, fieldVar
 	if err != nil {
 		return nil, fmt.Errorf("RdeNormalDenominator: d(p)/dt failed: %w", err)
 	}
-	if pPrime, err = rdeNDReduce(pPrime, field); err != nil {
+	if pPrime, err = k.reduce(pPrime); err != nil {
 		return nil, fmt.Errorf("RdeNormalDenominator: %w", err)
 	}
-	hDen, err := rdeNDGCD(p, pPrime, field)
+	hDen, err := k.gcd(p, pPrime)
 	if err != nil {
 		return nil, fmt.Errorf("RdeNormalDenominator: gcd(p, d(p)/dt) failed: %w", err)
 	}
-	hDen, err = rdeMonicPoly(hDen)
+	hDen, err = k.monic(hDen)
 	if err != nil {
 		return nil, fmt.Errorf("RdeNormalDenominator: monic normalization of h denominator failed: %w", err)
 	}
 
-	h, rem, err := rdeNDDivide(hNum, hDen, field)
+	h, rem, err := k.divide(hNum, hDen)
 	if err != nil {
 		return nil, fmt.Errorf("RdeNormalDenominator: h division failed: %w", err)
 	}
-	if rem, err = rdeNDReduce(rem, field); err != nil {
+	if rem, err = k.reduce(rem); err != nil {
 		return nil, fmt.Errorf("RdeNormalDenominator: %w", err)
 	}
 	if !rem.IsZero() {
 		return nil, fmt.Errorf("RdeNormalDenominator: h division is not exact")
 	}
-	h, err = rdeMonicPoly(h)
+	h, err = k.monic(h)
 	if err != nil {
 		return nil, fmt.Errorf("RdeNormalDenominator: monic normalization of h failed: %w", err)
 	}
 
 	// If e_n ∤ d_n h^2 then there is no solution in k(t).
-	dNh, err := rdeNDReduce(dN.Mul(h), field)
+	dNh, err := k.reduce(dN.Mul(h))
 	if err != nil {
 		return nil, fmt.Errorf("RdeNormalDenominator: %w", err)
 	}
@@ -196,14 +208,17 @@ func RdeNormalDenominatorWithField(f, g *RationalFunc, D *DiffOperator, fieldVar
 	if err != nil {
 		return nil, fmt.Errorf("RdeNormalDenominator: %w", err)
 	}
-	_, divRem, err := rdeNDDivide(scale, eN, field)
+	_, divRem, err := k.divide(scale, eN)
 	if err != nil {
 		return nil, fmt.Errorf("RdeNormalDenominator: divisibility test failed: %w", err)
 	}
-	if divRem, err = rdeNDReduce(divRem, field); err != nil {
+	if divRem, err = k.reduce(divRem); err != nil {
 		return nil, fmt.Errorf("RdeNormalDenominator: %w", err)
 	}
 	if !divRem.IsZero() {
+		if gen := unknownFunctionRelationIn(D, field, f, g, D.VarDeriv[fieldVar]); gen != "" {
+			return nil, rdeUndecidedError("RdeNormalDenominator: no solution found, but the relation of the algebraic generator %s is not known", gen)
+		}
 		return &RdeNormalDenominatorResult{
 			NoSolution: true, H: h, DN: dN, DS: dS, EN: eN, ES: eS, P: p,
 			Certificate: newNoSolution("RdeNormalDenominator (Bronstein p.185)", "Corollary 6.1.1(ii), p.185",
@@ -229,7 +244,7 @@ func RdeNormalDenominatorWithField(f, g *RationalFunc, D *DiffOperator, fieldVar
 	if err != nil {
 		return nil, fmt.Errorf("RdeNormalDenominator: converting d_n*h failed: %w", err)
 	}
-	dNDh, err := rdeNDReduce(dN.Mul(Dh), field)
+	dNDh, err := k.reduce(dN.Mul(Dh))
 	if err != nil {
 		return nil, fmt.Errorf("RdeNormalDenominator: %w", err)
 	}
@@ -244,7 +259,15 @@ func RdeNormalDenominatorWithField(f, g *RationalFunc, D *DiffOperator, fieldVar
 
 	b := aRF.Mul(f).Sub(dNDhRF).Simplify()
 	c := scaleRF.Mul(g).Simplify()
-	if noCancelAlgebraic(field) {
+	if k.functions != nil {
+		// b and c lie in k<t>: their denominators lose every normal factor only over k.
+		if b, err = k.lowestTerms(b, fieldVar); err != nil {
+			return nil, fmt.Errorf("RdeNormalDenominator: %w", err)
+		}
+		if c, err = k.lowestTerms(c, fieldVar); err != nil {
+			return nil, fmt.Errorf("RdeNormalDenominator: %w", err)
+		}
+	} else if noCancelAlgebraic(field) {
 		if rb, rerr := ReduceRationalFuncModuloField(b, field); rerr != nil {
 			return nil, fmt.Errorf("RdeNormalDenominator: %w", rerr)
 		} else if rb != nil {

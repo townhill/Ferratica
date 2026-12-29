@@ -27,6 +27,8 @@ type spGens struct {
 	inverse []bool   // the generator is 1/names[i], and prints in a denominator
 	atomic  []bool   // names[i] needs no parentheses
 	index   map[string]int
+	// reduceRoots: whole powers of roots of numbers are reduced (reduceNumberRoots), in arguments and denominators too.
+	reduceRoots bool
 }
 
 func newSpGens() *spGens { return &spGens{index: map[string]int{}} }
@@ -500,7 +502,7 @@ func spFromAST(e ast.Expr, g *spGens, kernels bool) (*spPoly, error) {
 		}
 		args := make([]string, len(n.Args))
 		for j, a := range n.Args {
-			s, err := spExpandedText(a)
+			s, err := spExpandedTextIn(a, g.reduceRoots)
 			if err != nil {
 				return nil, err
 			}
@@ -529,11 +531,18 @@ func spFromAST(e ast.Expr, g *spGens, kernels bool) (*spPoly, error) {
 }
 
 // spExpandedText expands a subexpression on its own and prints it (a kernel argument).
-func spExpandedText(e ast.Expr) (string, error) {
+func spExpandedText(e ast.Expr) (string, error) { return spExpandedTextIn(e, false) }
+
+// spExpandedTextIn is spExpandedText with the option reduceRoots of spGens.
+func spExpandedTextIn(e ast.Expr, reduceRoots bool) (string, error) {
 	g := newSpGens()
+	g.reduceRoots = reduceRoots
 	p, err := spFromAST(e, g, true)
 	if err != nil {
 		return "", err
+	}
+	if reduceRoots {
+		p = reduceNumberRoots(p, g)
 	}
 	if gi, ok := g.index["i"]; ok {
 		p = p.reduceImaginaryUnit(gi)
@@ -574,6 +583,9 @@ func spFromBinary(n *ast.BinaryExpr, g *spGens, kernels bool) (*spPoly, error) {
 // spReciprocal returns 1/d: exactly when d is a single term in numerator generators, and as a
 // denominator generator (the expanded text of d) otherwise.
 func spReciprocal(d *spPoly, g *spGens, kernels bool) (*spPoly, error) {
+	if g.reduceRoots {
+		d = reduceNumberRoots(d, g)
+	}
 	if d.isZero() {
 		return nil, fmt.Errorf("division by zero")
 	}
@@ -661,11 +673,11 @@ func spFromPower(n *ast.BinaryExpr, g *spGens, kernels bool) (*spPoly, error) {
 	if !kernels {
 		return nil, fmt.Errorf("%s is not a polynomial", ast.Format(n))
 	}
-	base, err := spExpandedText(n.Left)
+	base, err := spExpandedTextIn(n.Left, g.reduceRoots)
 	if err != nil {
 		return nil, err
 	}
-	exp, err := spExpandedText(n.Right)
+	exp, err := spExpandedTextIn(n.Right, g.reduceRoots)
 	if err != nil {
 		return nil, err
 	}
@@ -715,14 +727,28 @@ func spSmallInteger(e ast.Expr) (int, bool) {
 // integer powers are multiplied out, also inside function arguments; i^2 is reduced to -1.
 // Nothing else is rewritten: expand is not simplify.
 func ExpandFlatString(expr string) (string, int, error) {
+	return expandFlat(expr, newSpGens())
+}
+
+// ExpandReducingRootsString is ExpandFlatString for the command expand, which also reduces whole powers of roots of numbers:
+// (x + sqrt(2))^2 is x^2 + 2*x*sqrt(2) + 2.
+func ExpandReducingRootsString(expr string) (string, int, error) {
+	g := newSpGens()
+	g.reduceRoots = true
+	return expandFlat(expr, g)
+}
+
+func expandFlat(expr string, g *spGens) (string, int, error) {
 	parsed, err := parseStandaloneExpr(expr)
 	if err != nil {
 		return "", 0, err
 	}
-	g := newSpGens()
 	p, err := spFromAST(parsed, g, true)
 	if err != nil {
 		return "", 0, err
+	}
+	if g.reduceRoots {
+		p = reduceNumberRoots(p, g)
 	}
 	if gi, ok := g.index["i"]; ok {
 		p = p.reduceImaginaryUnit(gi)

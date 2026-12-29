@@ -102,6 +102,15 @@ func (c *coupledPolyCtx) solve(b, cc ksPoly, n int, nKnown bool) *coupledPolyRes
 	if !c.k.purePoly(b.p1, b.p2, cc.p1, cc.p2) {
 		return coupledPolyUndecided("coupled system: coefficients involve an algebraic constant or generator")
 	}
+	// The coefficients can be free of an algebraic function generator s and their derivatives not
+	// (Dt = (x/s)*t for t = exp(s)); the loops below would then read s as a free symbol.
+	data := []*RationalFunc{c.D.VarDeriv[c.q.t]}
+	for _, p := range []*PolyOverField{b.p1, b.p2, cc.p1, cc.p2} {
+		data = append(data, polyCoefficients(p)...)
+	}
+	if gen := functionGeneratorReachable(c.D, c.field, data...); gen != "" {
+		return coupledPolyUndecided("coupled system: derivatives involve the algebraic generator %s", gen)
+	}
 	if !nKnown {
 		bound, dec, reason := c.bound(b, cc)
 		if dec != rdeSolved {

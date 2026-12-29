@@ -277,7 +277,8 @@ func TestNo1e4LaurentRouteDeclinesOnUndecidedRDE(t *testing.T) {
 
 // no1e4EllipticLogField is Q(x)(y)(t) with y^2 = x^3 + 1 and t = log(x). Limited integration in
 // Q(x)(y) is a search (limitedIntegrateAlgebraic) and the Chapter 7 driver does not treat an
-// algebraic coefficient field, so (5.13) is not decided there.
+// algebraic coefficient field, so (5.13) is decided there only by the solver of
+// rde_algebraic_coefficient_hook.go.
 func no1e4EllipticLogField(t *testing.T) *DifferentialField {
 	t.Helper()
 	field := NewDifferentialField("x")
@@ -293,9 +294,21 @@ func no1e4EllipticLogField(t *testing.T) *DifferentialField {
 }
 
 // IntegratePrimitivePolynomial used to return Elementary = false whenever its limited
-// integration search found nothing, e.g. for sqrt(x^3+1)*log(x). Nothing was proved.
+// integration search found nothing, e.g. for sqrt(x^3+1)*log(x). Nothing was proved. Over a radical the
+// equation is now decided one power of y at a time (param_rde_radical.go), so the curve here is
+// y^3 + x*y + 1 = 0, which is not a radical, with the general solver switched off.
 func TestNo1e4PrimitiveUndecidedLimitedIntegrationDeclines(t *testing.T) {
-	field := no1e4EllipticLogField(t)
+	withoutAlgebraicCoefficientSolver(t)
+	field := NewDifferentialField("x")
+	mp := NewPolyOverFieldMonomial("y", rationalOne, 3).
+		Add(NewPolyOverFieldMonomial("y", NewRationalFunc(NewPolyVar("x"), polyOne), 1)).
+		Add(NewPolyOverFieldConst(rationalOne))
+	if err := field.AddAlgebraicExtension(mp, "y"); err != nil {
+		t.Fatal(err)
+	}
+	if err := field.AddLogExtension(NewRationalFunc(NewPolyVar("x"), polyOne), "t"); err != nil {
+		t.Fatal(err)
+	}
 	y := NewRationalFunc(NewPolyVar("y"), polyOne)
 	x := NewRationalFunc(NewPolyVar("x"), polyOne)
 	for _, coeff := range []*RationalFunc{y, y.Mul(x), y.Inv(), x.Div(y)} {
@@ -312,6 +325,21 @@ func TestNo1e4PrimitiveUndecidedLimitedIntegrationDeclines(t *testing.T) {
 		}
 		res, err := Integrate(p, NewPolyOverFieldConst(rationalOne), field)
 		no1e4RequireDecline(t, p.String(), res, err)
+	}
+}
+
+// With the solver the same coefficients are PROVED not to be Db + c/x: b = B*y, B has no pole, and the leading
+// degrees or divisibility by x^3+1 exclude a polynomial B.
+func TestPrimitiveEllipticCoefficientIsProvedNonElementary(t *testing.T) {
+	field := no1e4EllipticLogField(t)
+	y := NewRationalFunc(NewPolyVar("y"), polyOne)
+	x := NewRationalFunc(NewPolyVar("x"), polyOne)
+	for _, coeff := range []*RationalFunc{y, y.Mul(x), y.Inv(), x.Div(y)} {
+		p := NewPolyOverFieldMonomial("t", coeff, 1)
+		r, err := IntegratePrimitivePolynomialWithField(p, field.DerivOp, field, "t")
+		if err != nil || r.Elementary || r.Certificate == nil {
+			t.Errorf("%v: got %+v, %v; want a certified negative", p, r, err)
+		}
 	}
 }
 

@@ -69,6 +69,25 @@ type sqrtComponentSplit struct {
 	variable string
 }
 
+// splitDependsOnParameters reports a parameter in a dependency that splits into components: in its radicand, in the
+// radicals that express it or in their factor.
+func splitDependsOnParameters(split sqrtComponentSplit) bool {
+	for _, d := range split.deps {
+		if d.exact {
+			continue
+		}
+		symbols := map[string]bool{}
+		collectSymbolNames(d.atom.radicand, symbols)
+		collectSymbolNames(d.W, symbols)
+		for _, p := range split.params {
+			if symbols[p] {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // computeSqrtComponentSplit finds every Kummer-dependent square root of e over the independent
 // basis built from its OTHER square roots (Lang, Algebra II, Ch. VI §8; radical_square_class.go).
 // ok=false means "cannot decide" (a non-square-root algebraic power, a radicand that is not a
@@ -361,7 +380,7 @@ func semanticElementaryRank(s IntegrationSemanticStatus) int {
 		return 1
 	case IntegrationSemanticCertifiedAbelianIntegral:
 		return 2
-	case IntegrationSemanticElementaryPendingReview:
+	case IntegrationSemanticElementaryPendingReview, IntegrationSemanticSpecialFunctionPendingReview:
 		// Weaker than every CERTIFIED label (Ferratica-6mvdk): a pending-review answer shipped
 		// without a check, so a combination with one is pending review. Stronger than a non-answer.
 		return 3
@@ -504,6 +523,13 @@ func integrateRadicalComponentsOf(expr string, image ast.Expr, variable string, 
 		semantics IntegrationSemanticStatus
 	}
 
+	// Which component occurs can depend on the parameters: sqrt(a^2) is a for a > 0 and -a for a < 0, whatever x is. A
+	// proof for one component then says nothing about the parameter values at which only another one occurs
+	// (Ferratica-s180n): 1/(sqrt(a^2) - a + x*log(x)) has the integral log(log(x)) for a > 0. So with a parameter in
+	// a dependency the verdict needs a proof on EVERY component that occurs.
+	verdictNeedsAll := splitDependsOnParameters(split)
+	var transferred *IntegrationOutcome
+
 	total := 1 << uint(nonExactCount)
 	components := make([]componentResult, 0, total)
 	var omittedNames []string
@@ -592,6 +618,10 @@ func integrateRadicalComponentsOf(expr string, image ast.Expr, variable string, 
 		if realizedOK && len(values) == 0 && outcomeEps.Status == IntegrationStatusNonElementary &&
 			(outcomeEps.Semantics == IntegrationSemanticProvedNonElementary ||
 				outcomeEps.Semantics == IntegrationSemanticCertifiedAbelianIntegral) {
+			// The region must meet the real line: sqrt((x^2+1)^2) = -(x^2+1) holds for complex x only.
+			if !verdictNeedsAll && !agreeOnPartOfRealLine(parsed, ci, variable) {
+				return nil, false
+			}
 			name := componentIdentityString(nonExact, eps)
 			var sampleStr string
 			if cells := realized[code]; len(cells) > 0 {
@@ -604,7 +634,14 @@ func integrateRadicalComponentsOf(expr string, image ast.Expr, variable string, 
 				"integrand, whose field embeds as a differential field of meromorphic functions "+
 				"there (Schultz §7 Lemma 7.4), so an elementary antiderivative of the integrand "+
 				"would restrict to one of the component integrand", name, sampleStr)
-			return transferComponentNonElementary(expr, variable, outcomeEps, note), true
+			verdict := transferComponentNonElementary(expr, variable, outcomeEps, note)
+			if !verdictNeedsAll {
+				return verdict, true
+			}
+			if transferred == nil {
+				transferred = verdict
+			}
+			continue
 		}
 
 		got := strings.TrimSpace(outcomeEps.Formatted)
@@ -652,6 +689,13 @@ func integrateRadicalComponentsOf(expr string, image ast.Expr, variable string, 
 			}
 		}
 		components = append(components, componentResult{eps: eps, formatted: got, ciStr: ciStr, outcome: outcomeEps, semantics: semantics})
+	}
+
+	if transferred != nil {
+		if len(components) > 0 {
+			return nil, false
+		}
+		return transferred, true
 	}
 
 	var answer ast.Expr

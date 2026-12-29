@@ -89,8 +89,14 @@ func constantZeroVerdict(e ast.Expr, params []string) afZeroVerdict {
 			names = append(names, p)
 		}
 	}
+	return zeroVerdictAt(e, afGenericPoints(names), params)
+}
+
+// zeroVerdictAt is constantZeroVerdict at the given points, for an e in evaluableConstantForm.
+func zeroVerdictAt(e ast.Expr, points []map[string]complex128, params []string) afZeroVerdict {
+	constants := exactConstants(params)
 	zeros, nonzeros := 0, 0
-	for _, point := range afGenericPoints(names) {
+	for _, point := range points {
 		newEnv := func() (*rsBigEnv, bool) {
 			env, ok := newRsBigEnv(point)
 			if ok {
@@ -133,7 +139,7 @@ func fullPrecisionSample(e ast.Expr, newEnv func() (*rsBigEnv, bool)) (verdict a
 	if !ok {
 		return afSampleUnknown
 	}
-	env.extended, env.hyp2f1 = true, true
+	env.extended = true
 	value, ok := env.evalTop(e)
 	if !ok || env.liftSeq > 0 {
 		return afSampleUnknown

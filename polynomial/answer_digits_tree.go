@@ -18,6 +18,9 @@ import (
 // imaginary parts cancel. A ball around 0 is all that arithmetic can show of that. Every node therefore carries the key of its
 // conjugate expression. Where a node and its conjugate have the same key, and no function inside was evaluated on its
 // branch cut (where f(conj z) is not conj f(z)), the value is its own conjugate: its imaginary part is 0 exactly.
+//
+// The functions re, im, arg and conj (answer_digits_parts.go) hold on a cut too: z*conj(z) is real for z = sqrt(-2). For them a
+// node carries a third key, of conj(node), in which conj is only carried through sums, products and integer powers.
 
 const rootSumCall = rsRootSumPlaceholder
 
@@ -66,7 +69,7 @@ func (d *digitsRun) buildIn(e ast.Expr, root string) *digitsNode {
 	if !n.inRoot {
 		n.e = e
 	}
-	n.self, n.conjugate = n.keys()
+	n.setKeys()
 	return d.finish(n)
 }
 
@@ -164,19 +167,49 @@ func (d *digitsRun) operands(n *digitsNode, e ast.Expr, inverse bool, root strin
 	}
 }
 
-// keys are the key of the node and of its conjugate expression.
-func (n *digitsNode) keys() (self, conjugate digitsSigned) {
-	pick := func(k *digitsNode, conj bool) digitsSigned {
-		if conj {
+// The keys of a node.
+const (
+	keySelf      = iota
+	keyConjugate // of its conjugate expression
+	keyConj      // of conj(node)
+)
+
+// setKeys sets the keys of a node, from those of its operands.
+func (n *digitsNode) setKeys() {
+	n.partCall = partFunction(n) // answer_digits_parts.go
+	n.parts = n.partCall != ""
+	for _, k := range n.kids {
+		n.parts = n.parts || k.parts
+	}
+	switch n.partCall {
+	case "re", "im", "arg": // real
+		n.self = n.key(keySelf)
+		n.conjugate, n.conj = n.self, n.self
+	case "conj":
+		// conj(u) is u where u is replaced by its conjugate, on a cut too
+		u := n.kids[0]
+		n.self, n.conjugate, n.conj = u.conj, u.self, u.self
+	default:
+		n.self = n.key(keySelf) // first: the key of conj(node) may be made from it
+		n.conjugate, n.conj = n.key(keyConjugate), n.key(keyConj)
+	}
+}
+
+func (n *digitsNode) key(kind int) digitsSigned {
+	pick := func(k *digitsNode, kind int) digitsSigned {
+		switch kind {
+		case keyConjugate:
 			return k.conjugate
+		case keyConj:
+			return k.conj
 		}
 		return k.self
 	}
-	of := func(conj bool) digitsSigned {
+	of := func(kind int) digitsSigned {
 		switch n.op {
 		case digitsNumberOp:
 			z := n.value.one
-			if conj {
+			if kind != keySelf {
 				z = gaussianRat{z.re, new(big.Rat).Neg(z.im)}
 			}
 			minus := z.re.Sign() < 0 || z.re.Sign() == 0 && z.im.Sign() < 0
@@ -188,7 +221,7 @@ func (n *digitsNode) keys() (self, conjugate digitsSigned) {
 		case digitsSum:
 			terms := make([]digitsSigned, len(n.kids))
 			for i, k := range n.kids {
-				terms[i] = pick(k, conj).times(n.minus[i])
+				terms[i] = pick(k, kind).times(n.minus[i])
 			}
 			if len(terms) == 1 {
 				return terms[0]
@@ -212,7 +245,7 @@ func (n *digitsNode) keys() (self, conjugate digitsSigned) {
 			parts := make([][]byte, len(n.kids))
 			negative := false
 			for i, k := range n.kids {
-				s := pick(k, conj)
+				s := pick(k, kind)
 				negative = negative != s.minus
 				role := byte(0)
 				if n.minus[i] {
@@ -224,9 +257,9 @@ func (n *digitsNode) keys() (self, conjugate digitsSigned) {
 			h := sha256.Sum256(bytes.Join(parts, nil))
 			return digitsSigned{hashKey("product", h[:]), negative}
 		case digitsPower:
-			base, exponent := pick(n.kids[0], conj), pick(n.kids[1], conj)
+			base, exponent := pick(n.kids[0], kind), pick(n.kids[1], kind)
 			negative := false
-			if k := n.kids[1]; k.op == digitsNumberOp && k.value.one.im.Sign() == 0 && k.value.one.re.IsInt() {
+			if k := n.kids[1]; n.integerPower() {
 				negative = base.minus && k.value.one.re.Num().Bit(0) == 1
 				base.minus = false
 			}
@@ -238,18 +271,31 @@ func (n *digitsNode) keys() (self, conjugate digitsSigned) {
 		case digitsCall, digitsList:
 			var all []byte
 			for _, k := range n.kids {
-				all = append(all, pick(k, conj).bytes()...)
+				all = append(all, pick(k, kind).bytes()...)
 			}
 			h := sha256.Sum256(all)
 			return digitsSigned{hashKey("call "+n.name, h[:]), false}
 		}
 		return digitsSigned{hashKey(fmt.Sprint("constant ", int(n.op))), false}
 	}
-	self, conjugate = of(false), of(true)
-	if n.op == digitsRootSum {
-		conjugate = digitsSigned{hashKey("conjugate roots", []byte(fmt.Sprint(n.block))), false}
+	if n.op == digitsRootSum && kind == keyConjugate {
+		return digitsSigned{hashKey("conjugate roots", []byte(fmt.Sprint(n.block))), false}
 	}
-	return self, conjugate
+	if kind == keyConj {
+		switch {
+		case n.op == digitsPi, n.op == digitsE, n.op == digitsGamma, n.realCall():
+			return n.self
+		case n.op == digitsPower && !n.integerPower(), n.op == digitsRoot, n.op == digitsRootSum, n.op == digitsCall, n.op == digitsList:
+			return digitsSigned{hashKey("conj", n.self.bytes()), false}
+		}
+	}
+	return of(kind)
+}
+
+// integerPower reports a power whose exponent is written as an integer.
+func (n *digitsNode) integerPower() bool {
+	k := n.kids[1]
+	return k.op == digitsNumberOp && k.value.one.im.Sign() == 0 && k.value.one.re.IsInt()
 }
 
 // value evaluates a node.
@@ -261,6 +307,13 @@ func (d *digitsRun) value(n *digitsNode) digitsNumber {
 	n.round = d.round
 	if n.safe && (!n.inRoot || d.rootValue.b.IsReal()) && n.self.key == n.conjugate.key && n.v.lin == nil {
 		if n.self.minus == n.conjugate.minus {
+			n.v.b.Im = ball.Int(0)
+		} else {
+			n.v.b.Re = ball.Int(0)
+		}
+	}
+	if n.parts && !n.inRoot && n.self.key == n.conj.key && n.v.lin == nil {
+		if n.self.minus == n.conj.minus {
 			n.v.b.Im = ball.Int(0)
 		} else {
 			n.v.b.Re = ball.Int(0)

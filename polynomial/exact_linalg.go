@@ -77,6 +77,8 @@ type exCtx struct {
 	// quadraticsByProof: a quadratic that irreducibleQuadratic proves irreducible is not given to the
 	// factorizer (solve_system_retries.go).
 	quadraticsByProof bool
+	// otherOrderFirst: factorOverK declines such a quadratic when it is not linear in any of four symbols or more.
+	otherOrderFirst bool
 }
 
 func newExCtx() *exCtx {

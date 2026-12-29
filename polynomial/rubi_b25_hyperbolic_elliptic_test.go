@@ -21,7 +21,7 @@ func TestHyperbolicCircularRotationEndToEnd(t *testing.T) {
 		{"1/sinh(a+b*x)^(3/2)", []string{"a", "b"}, "elliptic_"},
 		{"(b*sinh(c+d*x))^(1/2)", []string{"b", "c", "d"}, "elliptic_e"},
 		{"(i*sinh(c+d*x))^(3/2)", []string{"c", "d"}, "elliptic_f"},
-		{"(b*sinh(c+d*x))^(1/3)", []string{"b", "c", "d"}, "AppellF1"},
+		{"(b*sinh(c+d*x))^(1/3)", []string{"b", "c", "d"}, "Hypergeometric2F1"}, // one 2F1, as RUBI has it (Ferratica-2j83o)
 		{"(b*sinh(c+d*x))^n", []string{"b", "c", "d", "n"}, ""},
 		{"(a+b*sinh(x))^(1/2)", []string{"a", "b"}, "elliptic_"},
 		{"sqrt(a+b*sinh(e+f*x)^2)", []string{"a", "b", "e", "f"}, "elliptic_e"},

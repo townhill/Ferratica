@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"ferratica/ast"
 	"ferratica/parser"
 )
 
@@ -149,9 +150,21 @@ var siciFresnelDeclines = []string{
 	"(cos(a+b*x+c*x^2)/x^2+b*sin(a+b*x+c*x^2)/x)*7",
 }
 
+// independentSiCiTolerance is the relative error independentSiCiCheck's callers accept at every sample.
+const independentSiCiTolerance = 1e-6
+
 // independentSiCiCheck re-verifies d/dx answer = integrand with parameter values and sample points
 // DIFFERENT from the shipped certificate, and returns the worst relative error and the number of
 // points evaluated.
+//
+// A parameter set whose float64 worst lies between the tolerance and complexADHighPrecisionRecheckBelow
+// is rechecked sample by sample: a sample above the tolerance takes its 256-bit residual (with the lift
+// sensitivity, verifyComplexADAtHighPrecision) when the 256-bit evaluator has one, and keeps its float64
+// residual otherwise. The tolerance is the same at both precisions. Without this the check failed four
+// correct answers once the certificate could confirm them (Ferratica-2j83o gave the 256-bit
+// evaluator the Fresnel integrals): x^(5/2)*cos(a+b*x^(1/3)) at b = 0.45 has by-parts coefficients up to
+// 1964187225/(512*b^10), and its float64 residuals of 2e-7 to 5e-5 are 1e-66 at 256 bits (and 1e-61 in
+// mpmath at 60 digits). TestSiCiIndependentCheckStillDiscriminates2j83o holds the tamper controls.
 func independentSiCiCheck(t *testing.T, integrand, answer string) (worst float64, checked int) {
 	t.Helper()
 	ia, errs := parser.Parse(integrand)
@@ -184,14 +197,81 @@ func independentSiCiCheck(t *testing.T, integrand, answer string) (worst float64
 		if err != nil {
 			t.Fatalf("independent check of %q: %v", integrand, err)
 		}
-		if v.worst > worst {
-			worst = v.worst
+		setWorst := v.worst
+		if setWorst > independentSiCiTolerance && setWorst < complexADHighPrecisionRecheckBelow {
+			setWorst = independentSiCiRecheck(t, integrand, answer, ia, aa, params, pts)
+		}
+		if setWorst > worst {
+			worst = setWorst
 		}
 		if checked == 0 || v.checked < checked {
 			checked = v.checked
 		}
 	}
 	return worst, checked
+}
+
+// independentSiCiRecheck is the per-sample recheck of independentSiCiCheck for one parameter set: the
+// worst over the samples of the float64 residual, or of the 256-bit one where the float64 residual is
+// above the tolerance and the 256-bit evaluator has a value.
+func independentSiCiRecheck(t *testing.T, integrand, answer string, ia, aa ast.Expr, params map[string]complex128, pts []complex128) float64 {
+	t.Helper()
+	worst := 0.0
+	for _, x := range pts {
+		one, err := verifyByComplexADAt(answer, integrand, "x", params, []complex128{x})
+		if err != nil {
+			t.Fatalf("independent check of %q: %v", integrand, err)
+		}
+		if one.checked == 0 {
+			continue
+		}
+		residual := one.worst
+		if residual > independentSiCiTolerance {
+			if hp := verifyComplexADAtHighPrecision(aa, ia, "x", params, []complex128{x}); hp.checked == 1 {
+				residual = hp.worst
+			}
+		}
+		if residual > worst {
+			worst = residual
+		}
+	}
+	return worst
+}
+
+// TestSiCiIndependentCheckStillDiscriminates2j83o: the 256-bit recheck of independentSiCiCheck accepts the
+// correct, ill-conditioned answers and still refuses tampered copies of them, including a defect smaller
+// than the float64 noise it replaces.
+func TestSiCiIndependentCheckStillDiscriminates2j83o(t *testing.T) {
+	for _, row := range []string{"x^(5/2)*cos(a+b*x^(1/3))", "x^(5/2)*sin(a+b*x^(1/3))", "x^(5/2)*cos(a+b*x^(1/3))^3", "x^(5/2)*sin(a+b*x^(1/3))^3"} {
+		parsed, errs := parser.Parse(row)
+		if len(errs) > 0 || parsed == nil {
+			t.Fatalf("parse %q: %v", row, errs)
+		}
+		proof := false
+		ans, ok := tryIntegrateTrigSiCiFresnel(parsed, "x", &proof)
+		if !ok || !proof {
+			t.Errorf("%s: handled=%v proof=%v, want a proved answer", row, ok, proof)
+			continue
+		}
+		if w, c := independentSiCiCheck(t, row, ans); c < 4 || w > independentSiCiTolerance {
+			t.Errorf("%s: the correct answer fails the independent check: worst=%.3g checked=%d", row, w, c)
+		}
+		tampered := map[string]string{
+			"scaled by 11/10":                    "(11/10)*" + ans,
+			"scaled by 1 + 1e-5":                 "(100001/100000)*" + ans,
+			"first FresnelS read as FresnelC":    strings.Replace(ans, "FresnelS(", "FresnelC(", 1),
+			"first sine of the answer as cosine": strings.Replace(ans, "*sin(", "*cos(", 1),
+		}
+		for what, wrong := range tampered {
+			if wrong == ans {
+				t.Errorf("%s: the tamper %q changed nothing", row, what)
+				continue
+			}
+			if w, _ := independentSiCiCheck(t, row, wrong); w <= independentSiCiTolerance {
+				t.Errorf("%s, %s: a wrong answer passes the independent check (worst=%.3g)", row, what, w)
+			}
+		}
+	}
 }
 
 func runSiCiFresnelRow(t *testing.T, integrand string) {
@@ -378,7 +458,7 @@ func TestSiCiFresnelFamilySweep(t *testing.T) {
 			t.Errorf("no proof %s", row)
 		}
 		w, c := independentSiCiCheck(t, row, ans)
-		if c < 4 || w > 1e-6 {
+		if c < 4 || w > independentSiCiTolerance {
 			t.Errorf("INDEPENDENT FAIL %s worst=%.3g checked=%d ans=%s", row, w, c, ans)
 		}
 	}

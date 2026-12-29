@@ -19,6 +19,7 @@ package polynomial
 // sets of both signs and off-branch-cut sample points).
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -202,7 +203,10 @@ func TestRadicalCompositum_NormalForm(t *testing.T) {
 // (that requires [G:F]=prod(n_i), which this file does not prove), so
 // integrateRadicalCompositumByIsotypicComponents must decline (handled=false)
 // rather than report the sum "Non-elementary" on its own authority.
-func TestRadicalCompositum_DeclinesOnMixedNonElementary(t *testing.T) {
+// x^(1/3) is elementary and 1/sqrt(1-x^4) is not (genus 1). The radicands x and 1-x^4 are coprime, so the
+// radicals are independent over K(x) and the certified term decides the sum (Ferratica-5rze).
+// Before the independence proof the route declined here.
+func TestRadicalCompositum_ProvesMixedNonElementaryWithIndependence(t *testing.T) {
 	expr := "x^(1/3)+1/sqrt(1-x^4)"
 	fNum, fDen, field := buildIsotypicTestTower(t, expr, nil)
 
@@ -220,7 +224,10 @@ func TestRadicalCompositum_DeclinesOnMixedNonElementary(t *testing.T) {
 		r, h, e := integrateRadicalCompositumByIsotypicComponents(fNum, fDen, field, NoOpTracer{})
 		return directOutcome{r, h, e}
 	})
-	if direct.handled {
-		t.Fatalf("expected handled==false for %s (a non-elementary term among several must not be reported), got result=%+v", expr, direct.res)
+	if direct.err != nil || !direct.handled || direct.res == nil || direct.res.IsElementary {
+		t.Fatalf("%s: want a proof, got handled=%v err=%v result=%+v", expr, direct.handled, direct.err, direct.res)
+	}
+	if !strings.Contains(direct.res.NonElementaryReason, "the radicals are independent over K(x)") {
+		t.Fatalf("%s: the verdict does not rest on the independence of the radicals: %s", expr, direct.res.NonElementaryReason)
 	}
 }

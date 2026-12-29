@@ -197,6 +197,7 @@ func TestAlgebraLaTeXEverySubcommand(t *testing.T) {
 		"demo":       "not an operation",
 		"completion": "not an operation",
 		"help":       "not an operation",
+		"commands":   "not an operation",
 	}
 	registerCatalogue()
 	covered := map[string]bool{}

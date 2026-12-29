@@ -7,6 +7,9 @@ import (
 
 const (
 	testPendingNote = "Note: unverified (pending review): no check of this answer passed."
+	// A root sum over a*z^4 = 1, which no exact certificate reads. The former example, the Chebyshev
+	// answer of 1/(1+4*x^4)^(1/4), is certified exactly since Ferratica-l006o.
+	testPendingIntegrand = "1/(x*(a+b*x^4)^(1/4))"
 )
 
 func runReplInputs(t *testing.T, inputs ...string) string {
@@ -30,11 +33,9 @@ func TestReplUnverifiedNoteVerifiedAnswerHasNone(t *testing.T) {
 	t.Logf("x*exp(x) REPL output: %q", out)
 }
 
-// The fourth root alone now certifies. This answer also uses sqrt(2),
-// so the branch check still needs an intersection proof.
 func TestReplUnverifiedNotePendingReviewExplicitInt(t *testing.T) {
-	out := runReplInputs(t, "int(1/(1+4*x^4)^(1/4), x)")
-	t.Logf("1/(1+4*x^4)^(1/4) REPL output: %q", out)
+	out := runReplInputs(t, "int("+testPendingIntegrand+", x)")
+	t.Logf("%s REPL output: %q", testPendingIntegrand, out)
 	lines := strings.Split(out, "\n")
 	if len(lines) != 4 || !strings.HasPrefix(lines[0], "∫ ") || lines[1] != testPendingNote || lines[2] != "" || lines[3] != "" {
 		t.Fatalf("want answer, note, blank line; got %q", out)
@@ -42,7 +43,7 @@ func TestReplUnverifiedNotePendingReviewExplicitInt(t *testing.T) {
 }
 
 func TestReplUnverifiedNotePendingReviewBareExpression(t *testing.T) {
-	out := runReplInputs(t, "1/(1+4*x^4)^(1/4)")
+	out := runReplInputs(t, testPendingIntegrand)
 	lines := strings.Split(out, "\n")
 	if len(lines) != 4 || !strings.HasPrefix(lines[0], "∫ ") || lines[1] != testPendingNote || lines[2] != "" {
 		t.Fatalf("want answer, note, blank line; got %q", out)
@@ -50,7 +51,7 @@ func TestReplUnverifiedNotePendingReviewBareExpression(t *testing.T) {
 }
 
 func TestReplUnverifiedNoteLaTeXIsComment(t *testing.T) {
-	out := runReplInputs(t, "output latex", "int(1/(1+4*x^4)^(1/4), x)")
+	out := runReplInputs(t, "output latex", "int("+testPendingIntegrand+", x)")
 	if !strings.Contains(out, "$\n% "+testPendingNote+"\n\n") {
 		t.Fatalf("want a %% comment note line after the LaTeX answer; got %q", out)
 	}
@@ -73,7 +74,7 @@ func TestIntegrateCommandUnverifiedNote(t *testing.T) {
 	if out := run("x*exp(x)"); strings.Contains(out, "Note:") {
 		t.Errorf("verified answer printed a note: %q", out)
 	}
-	out := run("1/(1+4*x^4)^(1/4)")
+	out := run(testPendingIntegrand)
 	lines := strings.Split(out, "\n")
 	if len(lines) != 3 || lines[1] != testPendingNote || lines[2] != "" {
 		t.Errorf("want answer line then note line; got %q", out)

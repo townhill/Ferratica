@@ -16,14 +16,14 @@ import (
 
 func TestLogTrigIdentityNoHang(t *testing.T) {
 	cases := []struct {
-		expr    string
-		wantCl2 bool // true: must return a Cl_2 form; false: a quick clean decline is acceptable
+		expr        string
+		wantPolylog bool // true: must return a polylog form; false: a quick clean decline is acceptable
 	}{
+		// The exponential-polylogarithm route answers all three, certified. They were Clausen primitives
+		// until Ferratica-lowhx: right for log(1±cos(x)), whose argument is never negative, but
+		// only labelled pending review, and wrong for log(tan(x)) wherever tan(x) < 0.
 		{"log(tan(x))", true},
 		{"log(1+cos(x))", true},
-		// Was a decline while its half-angle sin(x/2) Clausen result was unverifiable; the
-		// verification oracle can evaluate Cl_2 since Ferratica-nt4u, so the correct
-		// Clausen primitive now verifies and ships.
 		{"log(1-cos(x))", true},
 	}
 	for _, tc := range cases {
@@ -39,9 +39,9 @@ func TestLogTrigIdentityNoHang(t *testing.T) {
 			}()
 			select {
 			case got := <-done:
-				if tc.wantCl2 {
-					if !strings.Contains(got, "Cl_2") {
-						t.Fatalf("expected a Cl_2 primitive for %q, got %q", tc.expr, got)
+				if tc.wantPolylog {
+					if !strings.Contains(got, "polylog") {
+						t.Fatalf("expected a polylog primitive for %q, got %q", tc.expr, got)
 					}
 				} else if strings.HasPrefix(got, "ERR:") {
 					t.Fatalf("unexpected error for %q: %s", tc.expr, got)

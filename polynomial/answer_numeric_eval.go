@@ -56,7 +56,7 @@ type AnswerEvaluator struct {
 	// roots holds the recovered roots of every block by parameter binding (answerBindingKey); a nil entry
 	// records that the recovery declined for that binding.
 	roots map[string][]rsBlockRoots
-	memo  bigAppellMemo
+	memo  *bigKernelMemo
 	// steps: see EvaluateSteps. settled: the expression is what casesAt has left at the point.
 	steps, settled bool
 	// shared, when not nil, holds the values that this evaluator has in common with others (shareValues).
@@ -253,7 +253,7 @@ func (ev *AnswerEvaluator) evalWith(point map[string]complex128, exact map[strin
 		env.syms[name] = rsBigDualConst(rsBigReal(rsBFloat().Set(v)))
 		env.wideExp = true
 	}
-	env.extended, env.hyp2f1, env.liftCalls, env.cutValues, env.realAxis = true, true, true, true, realAxis
+	env.extended, env.liftCalls, env.cutValues, env.realAxis = true, true, true, realAxis
 	env.valueKernels = true
 	if ev.shared != nil && exact == nil && !ev.settled {
 		ev.shared.at(point)
@@ -265,9 +265,9 @@ func (ev *AnswerEvaluator) evalWith(point map[string]complex128, exact map[strin
 		env.roots[i] = roots[i].r256
 	}
 	if ev.memo == nil {
-		ev.memo = bigAppellMemo{}
+		ev.memo = newBigKernelMemo()
 	}
-	env.appellMemo = ev.memo
+	env.kernels = ev.memo
 	out, ok := env.evalTop(ev.expr)
 	if ok && out.v.re != nil && out.v.im != nil && !out.v.re.IsInf() && !out.v.im.IsInf() {
 		return AnswerValue{Re: out.v.re, Im: out.v.im}
@@ -453,8 +453,8 @@ func FormatAnswerValue(f *big.Float, digits int) string {
 // evaluators leave undefined, although the function has a one-sided limit there. Only the value evaluator
 // calls it, so no verifier verdict depends on it:
 //
-//   - elliptic_f(phi, m) and elliptic_pi(n, phi, m) on Re phi = pi/2 + k*pi off the real axis, where
-//     arcsin of a real argument beyond 1 lands (ellipticFPiStripEdge);
+//   - elliptic_f(phi, m), elliptic_e(phi, m) and elliptic_pi(n, phi, m) on Re phi = pi/2 + k*pi off the real
+//     axis, where arcsin of a real argument beyond 1 lands (ellipticFPiStripEdge, ellipticEStripEdge);
 //   - HypergeometricPFQ with p = q+1 >= 3 at a real z > 1, on its cut (pfqContinueBelowCut).
 func answerCutLimit(n *ast.CallExpr, env map[string]complex128) (complex128, bool) {
 	callee := n.Callee
@@ -469,7 +469,7 @@ func answerCutLimit(n *ast.CallExpr, env map[string]complex128) (complex128, boo
 		return v.v, true
 	}
 	switch strings.ToLower(callee.Name) {
-	case "elliptic_f":
+	case "elliptic_f", "elliptic_e":
 		if len(n.Args) != 2 {
 			return 0, false
 		}
@@ -477,6 +477,9 @@ func answerCutLimit(n *ast.CallExpr, env map[string]complex128) (complex128, boo
 		m, ok2 := constant(n.Args[1])
 		if !ok1 || !ok2 {
 			return 0, false
+		}
+		if strings.EqualFold(callee.Name, "elliptic_e") {
+			return ellipticEStripEdge(phi, cmplxPlusZeroImagWithin(m))
 		}
 		return ellipticFPiStripEdge(phi, 0, cmplxPlusZeroImagWithin(m), false)
 	case "elliptic_pi":
@@ -532,6 +535,77 @@ func cmplxPlusZeroImagWithin(z complex128) complex128 {
 	return z
 }
 
+// ellipticEdge is a point of a line Re phi = pi/2 + k*pi off the real axis, for ellipticFPiStripEdge.
+type ellipticEdge struct {
+	s, x    complex128 // sin p and cos(p)^2, both real
+	upper   bool       // the limiting imaginary part of cos(p)^2 is positive
+	periods float64
+}
+
+func ellipticEdgeOf(phi complex128) (ellipticEdge, bool) {
+	if cmplx.IsNaN(phi) || cmplx.IsInf(phi) || imag(phi) == 0 {
+		return ellipticEdge{}, false
+	}
+	periods := math.Ceil(real(phi)/math.Pi - 0.5)
+	rp := real(phi) - periods*math.Pi
+	tau := imag(phi)
+	if math.Abs(math.Abs(rp)-math.Pi/2) > 4e-16*math.Max(1, math.Abs(real(phi))) {
+		return ellipticEdge{}, false
+	}
+	// On the line Re p = +pi/2 the strip is to the left; rounding can also leave p at -pi/2, with the strip
+	// to the right. Either way sin p = +-cosh(tau) exactly and the limiting side of cos(p)^2 follows.
+	sign := 1.0
+	if rp < 0 {
+		sign = -1
+	}
+	return ellipticEdge{
+		s:       complex(sign*math.Cosh(tau), 0),
+		x:       complex(-math.Sinh(tau)*math.Sinh(tau), 0),
+		upper:   sign*tau < 0,
+		periods: periods,
+	}, true
+}
+
+// side is the argument of a Carlson integral for a limit with +0 imaginary parts, back the value for the limit taken.
+func (e ellipticEdge) side(w complex128) complex128 { return cmplxPlusZeroImag(e.back(w)) }
+
+func (e ellipticEdge) back(w complex128) complex128 {
+	if e.upper {
+		return w
+	}
+	return cmplx.Conj(w)
+}
+
+// ellipticEStripEdge is E(phi | m) on the lines of ellipticFPiStripEdge, as the same limit from inside the strip.
+func ellipticEStripEdge(phi, m complex128) (complex128, bool) {
+	edge, ok := ellipticEdgeOf(phi)
+	if !ok {
+		return 0, false
+	}
+	s := edge.s
+	val := s // E(phi | 1) = sin(phi) on the strip
+	if m != 1 {
+		d := 1 - m*s*s
+		if ellipticOnUndecidedCut(cmplxPlusZeroImag(d), m) {
+			return 0, false
+		}
+		rf, okF := cmplxCarlsonRF(edge.x, edge.side(d), 1)
+		rd, okD := cmplxCarlsonRD(edge.x, edge.side(d), 1)
+		if !okF || !okD {
+			return 0, false
+		}
+		val = s*edge.back(rf) - m/3*s*s*s*edge.back(rd)
+	}
+	if edge.periods != 0 {
+		complete, ok := ellipticEOnStrip(complex(math.Pi/2, 0), m)
+		if !ok {
+			return 0, false
+		}
+		val += complex(2*edge.periods, 0) * complete
+	}
+	return val, carlsonUsable(val)
+}
+
 // ellipticFPiStripEdge is F(phi | m) (withPi false) or Pi(n; phi | m) on the lines Re phi = pi/2 + k*pi off
 // the real axis, where cmplxEllipticFPiComplexM declines because cos(phi)^2 is on Carlson's cut. The strip
 // of that function is -pi/2 < Re p <= pi/2, so the value taken is the limit from the LEFT of the line,
@@ -547,41 +621,13 @@ func cmplxPlusZeroImagWithin(z complex128) complex128 {
 // same one-sided limit, taken by the rotated quadrature of R_J. Declined: q = 0 (the pole at phi itself), a
 // non-real m with D on its cut, and whatever the Carlson routines decline.
 func ellipticFPiStripEdge(phi, n, m complex128, withPi bool) (complex128, bool) {
-	if cmplx.IsNaN(phi) || cmplx.IsInf(phi) || imag(phi) == 0 {
+	edge, ok := ellipticEdgeOf(phi)
+	if !ok || m == 1 {
 		return 0, false
 	}
-	periods := math.Ceil(real(phi)/math.Pi - 0.5)
-	rp := real(phi) - periods*math.Pi
-	tau := imag(phi)
-	if math.Abs(math.Abs(rp)-math.Pi/2) > 4e-16*math.Max(1, math.Abs(real(phi))) {
-		return 0, false
-	}
-	// On the line Re p = +pi/2 the strip is to the left; rounding can also leave p at -pi/2, with the strip
-	// to the right. Either way sin p = +-cosh(tau) exactly and the limiting side of cos(p)^2 follows.
-	sign := 1.0
-	if rp < 0 {
-		sign = -1
-	}
-	s := complex(sign*math.Cosh(tau), 0)
-	x := complex(-math.Sinh(tau)*math.Sinh(tau), 0)
-	upper := sign*tau < 0 // the limiting imaginary part of cos(p)^2 is positive
-	side := func(w complex128) complex128 {
-		if upper {
-			return cmplxPlusZeroImag(w)
-		}
-		return cmplxPlusZeroImag(cmplx.Conj(w))
-	}
-	back := func(w complex128) complex128 {
-		if upper {
-			return w
-		}
-		return cmplx.Conj(w)
-	}
-	if m == 1 {
-		return 0, false
-	}
+	s, x, side, back, periods := edge.s, edge.x, edge.side, edge.back, edge.periods
 	d := 1 - m*s*s
-	if ellipticOnCutForComplexParameter(cmplxPlusZeroImag(d), m) {
+	if ellipticOnUndecidedCut(cmplxPlusZeroImag(d), m) {
 		return 0, false
 	}
 	rfSide, ok := cmplxCarlsonRF(x, side(d), 1)

@@ -333,13 +333,24 @@ func TestA4ra7StepBNoSolutionThroughTower(t *testing.T) {
 	}
 }
 
-func TestA4ra7StepBUndecidedStaysUndecided(t *testing.T) {
+// A radical in the denominator used to leave the equation undecided. With P = y5^2, the part of 1/(y5 + x)
+// free of y5 is -x/(P - x^2), and P - x^2 = c + (a^2*c - 1)*x^2 has two simple roots, none of them 0. There
+// f = m/x has no pole, so a pole of order k of y gives one of order k + 1 >= 2 of Dy + f*y, and the pole on the
+// right is simple: no solution. With g built from y = 1/(y5 + x) the equation has that solution.
+func TestA4ra7StepBRadicalInTheDenominatorIsDecided(t *testing.T) {
 	field := a4ra7Base(t)
 	v := a4ra7V
 	f := v("m").Div(v("x")).Simplify()
-	g := NewRationalFuncFromInt(1).Div(v("y5").Add(v("x"))).Simplify()
-	_, d, _, _ := a4ra7Solve(t, field, f, g)
-	if d == rdeDecidedNoSolution {
-		t.Fatalf("decided no solution for an undecidable denominator")
+	planted := NewRationalFuncFromInt(1).Div(v("y5").Add(v("x"))).Simplify()
+	if _, d, reason, _ := a4ra7Solve(t, field, f, planted); d != rdeDecidedNoSolution {
+		t.Errorf("decision %v (%s), want no solution", d, reason)
+	}
+	g := field.DerivOp.DerivRationalFunc(planted).Add(f.Mul(planted)).Simplify()
+	y, d, reason, _ := a4ra7Solve(t, field, f, g)
+	if d != rdeSolved || y == nil {
+		t.Fatalf("decision %v (%s), want the planted solution", d, reason)
+	}
+	if diff := field.DerivOp.DerivRationalFunc(y).Add(f.Mul(y)).Sub(g).Simplify(); !diff.IsZero() && !IsZeroInField(diff, field) {
+		t.Errorf("Dy + f*y - g = %v, want 0", diff)
 	}
 }

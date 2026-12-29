@@ -229,7 +229,9 @@ func TestPurelyLogarithmicFastPathKeepsTheProofI4zj5(t *testing.T) {
 }
 
 // residueCriterionProofFor declines a field it cannot decide: no certificate, no parameter registry, an
-// unknown symbol, or an algebraic generator (unreduced coefficients; Ferratica-j41ys).
+// unknown symbol, or radicals that are not proved to define a field. Over a certified radical tower the
+// certificate stands (Ferratica-uj1wd): there it reaches this function only from the exact reduction
+// modulo the radicals (functionResidueReduce) or for an h no radical reaches (residueCertificateInField).
 func TestResidueCriterionProofForDeclinesI4zj5(t *testing.T) {
 	cert := &NoSolutionCertificate{Step: "ResidueReduce (Bronstein p.153)", Theorem: "Theorem 5.6.1(ii), p.149", Statement: "r_n is not a constant"}
 	num := NewPolyOverFieldConst(rationalOne)
@@ -257,8 +259,20 @@ func TestResidueCriterionProofForDeclinesI4zj5(t *testing.T) {
 	algebraic := tower8rv3v(t, towerStep8rv3v{name: "y1", relation: "x + 1", degree: 2}, towerStep8rv3v{name: "t2", deriv: "1/(x*y1)"})
 	algebraic.FreeParameters = NewParameterRegistry()
 	algDen := NewPolyOverFieldMonomial("t2", mustParseRational(t, "x + 1"), 1)
-	if got := residueCriterionProofFor(num, algDen, algebraic.DerivOp, algebraic, cert); got != "" {
-		t.Errorf("a tower with an algebraic generator: got %q", got)
+	// 1/((x+1)*t2) has the residue x*y1/(x+1)^2 at t2 = 0, which is not a constant.
+	if got := residueCriterionProofFor(num, algDen, algebraic.DerivOp, algebraic, cert); got != cert.String() {
+		t.Errorf("a certified radical tower: got %q, want the certificate", got)
+	}
+	// y1^2 = x and y2^2 = 4*x: y2 = 2*y1 or -2*y1, so the two relations do not define a field.
+	dependent := tower8rv3v(t, towerStep8rv3v{name: "y1", relation: "x", degree: 2}, towerStep8rv3v{name: "y2", relation: "4*x", degree: 2},
+		towerStep8rv3v{name: "t3", deriv: "1/(x*y1*y2)"})
+	dependent.FreeParameters = NewParameterRegistry()
+	depDen := NewPolyOverFieldMonomial("t3", mustParseRational(t, "x + 1"), 1)
+	if RadicalTowerIsCertifiedField(dependent) {
+		t.Fatal("y1^2 = x, y2^2 = 4*x was certified as a field")
+	}
+	if got := residueCriterionProofFor(num, depDen, dependent.DerivOp, dependent, cert); got != "" {
+		t.Errorf("radicals that do not define a field: got %q", got)
 	}
 }
 

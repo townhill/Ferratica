@@ -6,9 +6,11 @@ import (
 	"ferratica/ast"
 )
 
-// cofunctionOf returns the cofunction of an inverse trig function, if any.
-// The identities are: arccos(x) + arcsin(x) = π/2,
-// arccot(x) + arctan(x) = π/2, arccsc(x) + arcsec(x) = π/2.
+// cofunctionOf returns the cofunction of an inverse trig function, if any: the function whose sum with
+// it has derivative 0. arccos(x) + arcsin(x) = π/2 and arccsc(x) + arcsec(x) = π/2 hold for every x
+// (principal branches). arccot(x) + arctan(x) does NOT equal π/2 everywhere: arccot(x) = arctan(1/x)
+// (NIST Handbook 4.23.9, the repo's convention, user decision 2026-11-07), so the sum is π/2 for x > 0
+// and −π/2 for x < 0, a locally constant function (cofunctionSumIsPiHalf).
 func cofunctionOf(name string) (string, bool) {
 	switch name {
 	case "arccos":
@@ -28,15 +30,30 @@ func cofunctionOf(name string) (string, bool) {
 	}
 }
 
+// cofunctionSumIsPiHalf reports whether name(u) + cofunction(u) is the constant π/2 for every u, which holds
+// for arcsin/arccos and arcsec/arccsc and fails for arctan/arccot (cofunctionOf). Ferratica-hei75.
+func cofunctionSumIsPiHalf(name string) bool {
+	return name != "arctan" && name != "arccot"
+}
+
 // resolveCofunctionDependency checks if the inverse trig function being built is the
 // cofunction of an already-existing extension. If so, it rewrites using the identity:
 //
 //	arccos(x) = π/2 − arcsin(x)
-//	arccot(x) = π/2 − arctan(x)
 //	arccsc(x) = π/2 − arcsec(x)
+//	arccot(x) = c − arctan(x),  c = arctan(x) + arccot(x)
 //
 // (and vice versa). This avoids the "algebraically dependent" error from
 // AddPrimitiveExtension when both a function and its cofunction appear in the integrand.
+//
+// For arctan/arccot, c is π/2 only where x > 0 and −π/2 where x < 0 (cofunctionOf). Taking c = π/2 answered
+// arctan(x) + arccot(x) with π/2*x, wrong for every x < 0 (Ferratica-hei75). c is a new constant
+// of the field (Dc = 0), printed as the sum itself: an antiderivative computed for a symbolic constant c
+// stays one when the locally constant sum is put in its place, because the derivative is taken on each
+// interval where the sum is constant (Corless-Jeffrey, the transport of a locally constant factor). That holds
+// where the answer is defined at the sum's value, which cofunction_sum_divisor.go checks; a proof for the symbolic c
+// says nothing about the value (algebraic_proof_constants.go). c stays symbolic even for an argument that is positive on
+// the real line, such as x^2: at x = i the sum is -π/2, and an answer with π/2 would be wrong at such points.
 func (fb *FieldBuilder) resolveCofunctionDependency(canonicalName string, argRat *RationalFunc) (*RationalFunc, bool) {
 	target, ok := cofunctionOf(canonicalName)
 	if !ok {
@@ -73,10 +90,15 @@ func (fb *FieldBuilder) resolveCofunctionDependency(canonicalName string, argRat
 		}
 
 		// Found the cofunction pair with the same argument:
-		// canonicalName(arg) = π/2 − cofunction(arg)
-		piHalf := fb.ensurePiHalfConstant()
+		// canonicalName(arg) = c − cofunction(arg), c = π/2 or the locally constant sum.
+		var sum *RationalFunc
+		if cofunctionSumIsPiHalf(canonicalName) {
+			sum = fb.ensurePiHalfConstant()
+		} else {
+			sum = fb.ensureNamedConstant("(arctan(" + info.ArgStr + ") + arccot(" + info.ArgStr + "))")
+		}
 		extVar := NewRationalFunc(NewPolyVar(ext.Var), polyOne)
-		return piHalf.Sub(extVar), true
+		return sum.Sub(extVar), true
 	}
 
 	return nil, false
@@ -111,6 +133,29 @@ func (fb *FieldBuilder) ensurePiHalfConstant() *RationalFunc {
 	return NewRationalFunc(NewPolyVar(name), polyOne)
 }
 
+// ensureNamedConstant returns the constant field variable displayed as display, creating it on first use:
+// D(c) = 0, and the display is substituted for the variable in the answer. Unlike ensurePiHalfConstant,
+// nothing reads it as a multiple of π (builder_tangent.go).
+func (fb *FieldBuilder) ensureNamedConstant(display string) *RationalFunc {
+	for name, info := range fb.VarToExpr {
+		if info.FuncName == "const" && info.ArgStr == display {
+			return NewRationalFunc(NewPolyVar(name), polyOne)
+		}
+	}
+	name := fb.NextVarName("C")
+	for fb.Field != nil && fb.Field.Contains(name) {
+		name = fb.NextVarName("C")
+	}
+	if fb.Field != nil && fb.Field.DerivOp != nil {
+		if fb.Field.DerivOp.ConstantVars == nil {
+			fb.Field.DerivOp.ConstantVars = make(map[string]bool)
+		}
+		fb.Field.DerivOp.ConstantVars[name] = true
+	}
+	fb.VarToExpr[name] = ExtensionInfo{FuncName: "const", ArgStr: display}
+	return NewRationalFunc(NewPolyVar(name), polyOne)
+}
+
 // buildInverseTrigPrimitive builds an inverse trig primitive extension with the provided
 // derivative and metadata.
 func (fb *FieldBuilder) buildInverseTrigPrimitive(c *ast.CallExpr, canonicalName string, deriv *RationalFunc, argRat *RationalFunc) (*RationalFunc, error) {
@@ -125,7 +170,7 @@ func (fb *FieldBuilder) buildInverseTrigPrimitive(c *ast.CallExpr, canonicalName
 
 	// Check if this is a cofunction of an existing extension before trying
 	// AddPrimitiveExtension (which would reject it as algebraically dependent).
-	// Identity: arccos(x) = π/2 − arcsin(x), arccot(x) = π/2 − arctan(x), etc.
+	// Identity: arccos(x) = π/2 − arcsin(x), arccot(x) = (arctan(x) + arccot(x)) − arctan(x), etc.
 	if result, ok := fb.resolveCofunctionDependency(canonicalName, argRat); ok {
 		return result, nil
 	}

@@ -179,8 +179,9 @@ func TestClassifySemanticsFollowsTheRecord6mvdk(t *testing.T) {
 	if got := classifyIntegrationOutcomeSemantics(mk("x*exp(x)", genuineRec)); got != IntegrationSemanticProvedElementary {
 		t.Errorf("genuine record: Semantics = %v", got)
 	}
-	// A pending answer is not a CERTIFIED special function either.
-	if got := classifyIntegrationOutcomeSemantics(mk("erf(x)", pendingRec)); got != IntegrationSemanticElementaryPendingReview {
+	// A pending answer is not a CERTIFIED special function either, and not an elementary one
+	// (Ferratica-ksb37).
+	if got := classifyIntegrationOutcomeSemantics(mk("erf(x)", pendingRec)); got != IntegrationSemanticSpecialFunctionPendingReview {
 		t.Errorf("pending record with a named special function: Semantics = %v", got)
 	}
 	if got := classifyIntegrationOutcomeSemantics(mk("erf(x)", genuineRec)); got != IntegrationSemanticCertifiedSpecialFunction {
@@ -287,13 +288,15 @@ func integrate6mvdk(t *testing.T, expr string, params []string) *IntegrationOutc
 	return o
 }
 
-// This Chebyshev answer uses a fourth root together with sqrt(2).
-// Their joint field is outside the single-radical certificate.
-const pendingExample6mvdk = "1/(1+4*x^4)^(1/4)"
+// The log-power route answers this with a root sum over a*z^4 = 1, which no exact certificate reads,
+// so it takes step (4b). The former example, the Chebyshev answer of 1/(1+4*x^4)^(1/4), is now
+// certified exactly (kernel_substitution_certificate.go, Ferratica-l006o), and so is every
+// numeric instance of this one: the parameters keep the root sum.
+const pendingExample6mvdk = "1/(x*(a+b*x^4)^(1/4))"
 
 // The string APIs print the same answer in their own display format (Ferratica-x6img).
-const pendingExampleStringAnswer6mvdk = "(1/4)/sqrt(2)*log((-sqrt(2) + ((-1)*(1 + 4*x^4)^(1/4))/x)/(-sqrt(2) + (1 + 4*x^4)^(1/4)/x)) + (-1/2)/sqrt(2)*arctan(((1 + 4*x^4)^(1/4)/x)/sqrt(2))"
-const pendingExampleAnswer6mvdk = "(1/4)/sqrt(2)*log((-sqrt(2) + 1/4*(-4)*(1 + 4*x^4)^(1/4)/x^1)/(-sqrt(2) + 1/4*4*(1 + 4*x^4)^(1/4)/x^1)) + ((-1)/2)/sqrt(2)*arctan(((1 + 4*x^4)^(1/4)/x^1)/sqrt(2))"
+const pendingExampleStringAnswer6mvdk = "(1/4)*(Σ_{z: a*z^4 - 1 = 0} z*log(z*(b*(x^4) + a)^(1/4) - 1))"
+const pendingExampleAnswer6mvdk = "(1/4)*(Σ_{z: a*z^4 - 1 = 0} z*log(z*(b*((x)^4) + a)^(1/4) - 1))"
 
 func TestPendingReviewAnswerIsLabelledPending6mvdk(t *testing.T) {
 	o := integrate6mvdk(t, pendingExample6mvdk, nil)
@@ -402,9 +405,8 @@ func requirePendingSub6mvdk(t *testing.T, expr string, params []string) {
 
 // integrateByStrippingAlgebraicConstantFactor reads sub.Certificate.Verified and copies sub.Semantics.
 func TestConsumerConstantFactorStripPropagatesPending6mvdk(t *testing.T) {
-	// The sub-integral needs both a fourth root and a square root.
-	requirePendingSub6mvdk(t, "1/(1+4*x^4)^(1/4)", nil)
-	o := integrate6mvdk(t, "sqrt(2)*a/(1+4*x^4)^(1/4)", []string{"a"})
+	requirePendingSub6mvdk(t, pendingExample6mvdk, nil)
+	o := integrate6mvdk(t, "sqrt(2)*c/(x*(a+b*x^4)^(1/4))", []string{"a", "b", "c"})
 	c := o.Certificate
 	if c.Method != "algebraic-constant-times-parametric-integrand" {
 		t.Fatalf("routed to %s/%s", c.Engine, c.Method)
@@ -415,19 +417,16 @@ func TestConsumerConstantFactorStripPropagatesPending6mvdk(t *testing.T) {
 	if c.Verified || o.Semantics != IntegrationSemanticElementaryPendingReview {
 		t.Errorf("c*f over a pending-review f is pending review: verified %v semantics %v", c.Verified, o.Semantics)
 	}
-	if !strings.Contains(o.Formatted, "arctan(") {
+	if !strings.Contains(o.Formatted, "Σ_{z: a*z^4 - 1 = 0}") {
 		t.Errorf("the shipped answer changed: %q", o.Formatted)
 	}
 }
 
 // integrateDistinctRadicalSum reads sub.Certificate.Verified for every summand.
 func TestConsumerDistinctRadicalSumPropagatesPending6mvdk(t *testing.T) {
-	// The sub-integral needs both a fourth root and a square root.
-	// The spelling a/(1+4*x^4)^(1/4)+... routes its parametric summand through a different, verified route,
-	// so the coefficient must sit on the other summand.
-	requirePendingSub6mvdk(t, "1/(1+4*x^4)^(1/4)", nil)
-	for _, expr := range []string{"1/(1+4*x^4)^(1/4)+a*sqrt(x^2+4)", "1/(1+4*x^4)^(1/4)+a*sqrt(x^2+9)"} {
-		o := integrate6mvdk(t, expr, []string{"a"})
+	requirePendingSub6mvdk(t, pendingExample6mvdk, nil)
+	for _, expr := range []string{pendingExample6mvdk + "+c*sqrt(x^2+4)", pendingExample6mvdk + "+c*sqrt(x^2+9)"} {
+		o := integrate6mvdk(t, expr, []string{"a", "b", "c"})
 		c := o.Certificate
 		if c.Method != "linearity-over-distinct-algebraic-extensions" {
 			t.Errorf("%s: routed to %s/%s", expr, c.Engine, c.Method)

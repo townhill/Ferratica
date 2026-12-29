@@ -288,8 +288,8 @@ func TestRadicandWithAHiddenZeroCoefficientIsReduced(t *testing.T) {
 	for expr, want := range map[string]IntegrationStatus{
 		"x/sqrt(x^4+(sqrt(2)*sqrt(2)-2)*x+1)":       IntegrationStatusSuccess,
 		"x/sqrt(x^4+(sqrt(2)*sqrt(3)-sqrt(6))*x+1)": IntegrationStatusSuccess,
-		// The hidden zero nests radicals: no check certifies the right answer.
-		"x/sqrt(x^4+(sqrt(2+sqrt(2))*sqrt(2+sqrt(2))-2-sqrt(2))*x+1)": IntegrationStatusUnsupported,
+		// The hidden zero nests radicals; its minimal polynomial proves it (rationalValueOfConstant).
+		"x/sqrt(x^4+(sqrt(2+sqrt(2))*sqrt(2+sqrt(2))-2-sqrt(2))*x+1)": IntegrationStatusSuccess,
 	} {
 		out := g9bqrIntegrateWithParams(t, expr, nil)
 		if out.Status != want || containsNamedSpecialFunction(out.Formatted) || !radicalTransportVerifies(out.Formatted, expr, "x", radicalTransportBindings(nil)) {

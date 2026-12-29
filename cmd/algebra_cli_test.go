@@ -313,6 +313,22 @@ func TestAlgebraCLISeries(t *testing.T) {
 	}
 }
 
+// "ramification" is in the JSON only for fractional powers.
+func TestSeriesCLIRamification(t *testing.T) {
+	for _, c := range []struct{ expr, result, field string }{
+		{"sqrt(x)*exp(x)", "x^(1/2) + x^(3/2)", `"ramification":2`},
+		{"[sqrt(x), x, x^(1/3)]", "[x^(1/2), x, x^(1/3)]", `"ramification":6`},
+		{"exp(x)", "1 + x + 1/2*x^2", ""},
+		{"cos(sqrt(x))", "1 - 1/2*x + 1/24*x^2", ""},
+	} {
+		got := runAlgebraJSON(t, "series", c.expr, "x", "0", "2", "--output", "json")
+		if got.err != nil || got.obj.Result != c.result || !strings.Contains(string(got.raw), c.field) ||
+			c.field == "" && strings.Contains(string(got.raw), "ramification") {
+			t.Errorf("series of %s: %v\n%s", c.expr, got.err, got.raw)
+		}
+	}
+}
+
 func TestAlgebraCLIGroebner(t *testing.T) {
 	got := runAlgebraOK(t, "groebner", "x^2+y^2-2", "x-y", "--vars", "x,y", "--output", "json")
 	if strings.Join(got.Basis, "; ") != "x - y; y^2 - 1" {

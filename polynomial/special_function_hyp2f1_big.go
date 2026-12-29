@@ -241,29 +241,28 @@ func cmplxHyp2F1ComplexParams(a, b, c, z complex128) (w, dw complex128, ok bool)
 	return f.complex128(), df.complex128(), true
 }
 
-// evalHyp2F1 is Hypergeometric2F1(a, b, c, z) in the 256-bit environment: an exact kernel (no lifted
-// complex128 value), with a, b, c constants in the seeded symbol and the derivative w'(z)*D(z).
+// evalHyp2F1 is Hypergeometric2F1(a, b, c, z) in the extended 256-bit environment, with a, b, c constants in the
+// seeded symbol.
 //
-// It is admitted only under rsBigEnv.hyp2f1, which the abstract-function check alone sets. Turned on for
-// every extended environment, it lets the pre-exact refuter confirm at 256 bits a float64 mismatch it
-// otherwise leaves undecided: the shipped 2F1 answer of 1/sqrt(x^3+x) is then refuted at x = 0.2+1.5i
-// (|D(answer) - integrand|/|integrand| = 2, a sign of sqrt(x^3+x) against sqrt(x)*sqrt(1+x^2)) and the
-// row becomes Undecided (TestAffArbitration_Hypergeometric2F1NotDowngraded). Whether that answer should
-// be withheld is a decision about existing behaviour, not made here.
+// Until Ferratica-2j83o only the abstract-function check, the value evaluators and the complex-AD
+// certificate admitted it, not the pre-exact refuter and the final check, so a wrong 2F1 answer was never refuted.
 func (env *rsBigEnv) evalHyp2F1(n *ast.CallExpr) (rsBigDual, bool) {
-	var args [4]rsBigDual
-	for i, e := range n.Args {
-		v, ok := env.eval(e)
-		if !ok || (i < 3 && !v.d.isZero()) {
-			return rsBigDual{}, false
-		}
-		args[i] = v
-	}
-	in := func(v rsBigComplex) bigC { return bigC{v.re, v.im} }
-	w, dw, ok := bigHyp2F1Cut(in(args[0].v), in(args[1].v), in(args[2].v), in(args[3].v), rsBigPrec, env.cutValues)
+	parameters, ok := env.evalConstants(n.Args[:3])
 	if !ok {
 		return rsBigDual{}, false
 	}
-	out := func(v bigC) rsBigComplex { return rsBigComplex{rsBFloat().Set(v.re), rsBFloat().Set(v.im)} }
-	return rsBigDual{out(w), rsBigMul(out(dw), args[3].d)}, true
+	z, ok := env.eval(n.Args[3])
+	if !ok {
+		return rsBigDual{}, false
+	}
+	return env.hyp2F1Dual(parameters[0], parameters[1], parameters[2], z)
+}
+
+// hyp2F1Dual is F(a, b; c; z), an exact kernel (no lifted complex128 value), with the derivative F'(z)*z'.
+func (env *rsBigEnv) hyp2F1Dual(a, b, c bigC, z rsBigDual) (rsBigDual, bool) {
+	w, dw, ok := bigHyp2F1Cut(a, b, c, bigCFromRSBig(z.v), rsBigPrec, env.cutValues)
+	if !ok {
+		return rsBigDual{}, false
+	}
+	return rsBigDual{rsBigFromBigC(w), rsBigMul(rsBigFromBigC(dw), z.d)}, true
 }

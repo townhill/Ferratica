@@ -2,6 +2,7 @@ package polynomial
 
 import (
 	"ferratica/ast"
+	"errors"
 	"fmt"
 	"math/big"
 	"sort"
@@ -38,6 +39,9 @@ var assumptionRegistry = struct {
 }{
 	bySymbol: make(map[string]*SymbolAssumptions),
 }
+
+// errAssumptionConflict is wrapped by the error for an assumption that contradicts the others.
+var errAssumptionConflict = errors.New("conflicting assumptions")
 
 // ClearAssumptions removes all user-provided symbolic assumptions.
 func ClearAssumptions() {
@@ -238,7 +242,7 @@ func setSymbolAssumption(s *SymbolAssumptions, predicate string) error {
 	switch predicate {
 	case "positive":
 		if s.Negative || s.NonPositive {
-			return fmt.Errorf("conflicting assumptions for %s", s.Symbol)
+			return fmt.Errorf("%w for %s", errAssumptionConflict, s.Symbol)
 		}
 		s.Positive = true
 		s.NonNegative = true
@@ -246,13 +250,13 @@ func setSymbolAssumption(s *SymbolAssumptions, predicate string) error {
 		s.Real = true
 	case "nonnegative":
 		if s.Negative {
-			return fmt.Errorf("conflicting assumptions for %s", s.Symbol)
+			return fmt.Errorf("%w for %s", errAssumptionConflict, s.Symbol)
 		}
 		s.NonNegative = true
 		s.Real = true
 	case "negative":
 		if s.Positive || s.NonNegative {
-			return fmt.Errorf("conflicting assumptions for %s", s.Symbol)
+			return fmt.Errorf("%w for %s", errAssumptionConflict, s.Symbol)
 		}
 		s.Negative = true
 		s.NonPositive = true
@@ -260,7 +264,7 @@ func setSymbolAssumption(s *SymbolAssumptions, predicate string) error {
 		s.Real = true
 	case "nonpositive":
 		if s.Positive {
-			return fmt.Errorf("conflicting assumptions for %s", s.Symbol)
+			return fmt.Errorf("%w for %s", errAssumptionConflict, s.Symbol)
 		}
 		s.NonPositive = true
 		s.Real = true

@@ -47,36 +47,17 @@ func besselValue(name string, f digitsFunction, nu, z bigC) (bigC, string) {
 			return bigC{}, "an argument of a Bessel function is not finite"
 		}
 	}
-	args := []ball.Complex{
-		{Re: ball.BigFloat(nu.re), Im: ball.BigFloat(nu.im)},
-		{Re: ball.BigFloat(z.re), Im: ball.BigFloat(z.im)},
+	args := []ball.Complex{ballComplex(nu), ballComplex(z)}
+	v, _, reason := ballValue(digitsWork, func(c ball.Ctx) ball.Complex { return f(c, args) })
+	if reason == "" && key != "" {
+		besselZeroValues.Lock()
+		if len(besselZeroValues.known) >= maxBesselZeroValues {
+			clear(besselZeroValues.known)
+		}
+		besselZeroValues.known[key] = v
+		besselZeroValues.Unlock()
 	}
-	// A value next to a zero loses the bits that a second or a third attempt adds.
-	reason := "the Bessel function was not evaluated to enough digits"
-	for prec := uint(rsBigPrec + 32); prec <= 8*rsBigPrec; prec *= 2 {
-		var value ball.Complex
-		if stopped := ball.Catch(func() { value = f(ball.NewCtx(prec, digitsWork), args) }); stopped != nil {
-			reason = stopped.Reason
-			if stopped.Kind != ball.Precision {
-				break
-			}
-			continue
-		}
-		if !ballHasBits(value, rsBigPrec) {
-			continue
-		}
-		v := bigC{rsBFloat().Set(value.Re.Mid()), rsBFloat().Set(value.Im.Mid())}
-		if key != "" {
-			besselZeroValues.Lock()
-			if len(besselZeroValues.known) >= maxBesselZeroValues {
-				clear(besselZeroValues.known)
-			}
-			besselZeroValues.known[key] = v
-			besselZeroValues.Unlock()
-		}
-		return v, ""
-	}
-	return bigC{}, reason
+	return v, reason
 }
 
 // ballHasBits reports a ball whose error is below 2^-bits of the larger part of the number.

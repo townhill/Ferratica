@@ -3,7 +3,6 @@ package polynomial
 import (
 	"errors"
 	"fmt"
-	"math"
 	"math/big"
 	"math/cmplx"
 	"slices"
@@ -29,20 +28,21 @@ import (
 //	sin, cos, tan of multiples of one argument   polynomials in sin and cos (solve_circular_multiples.go);
 //	sin, cos, tan of one argument   the substitution w = tan(g/2), plus the point g = pi it misses;
 //	exp of commensurable arguments  the substitution u = exp(g/D);
-//	one radical g^(1/q) beside x    elimination of the radical by a resultant.
+//	one radical g^(1/q) beside x    elimination of the radical by a resultant;
+//	up to three square roots        elimination of one after another (solve_square_roots.go).
 //
 // Anything else is declined (ErrSolveDeclined); nothing is guessed.
 //
 // Steps that are not equivalences (clearing a denominator, raising to a power, inverting log or an
 // inverse trigonometric function on its principal branch) can introduce candidates that are not
 // solutions. After such a step the candidates are checked by evaluating the equation at each one
-// in 256-bit arithmetic (a derivation made of equivalences only is not checked);
-// a candidate is kept only when the residual is below 1e-25 and dropped only when it is above
-// 1e-10, or proved different from zero (solve_principal_values.go), or the equation has no value
-// there. A residual in between declines the whole problem.
+// (a derivation made of equivalences only is not checked); a candidate is dropped when the value is
+// proved or clearly different from zero or the equation has no value there, and kept when the value
+// is 0 to every bit computed. A value that is neither declines the whole problem. A factor in front of the
+// equation does not change the decision (solve_against_zero.go).
 // With free symbols in the equation no such check is possible. The divisors of the equation are then
 // written at the candidate, which gives the conditions of the solution (solve_symbol_conditions.go), a sum of
-// logarithms is checked by signs (solve_log_sum.go), and any other derivation that needs a check is declined. The check never adds a solution: every candidate comes from an exact derivation.
+// logarithms or square roots is checked by signs (solve_log_sum.go, solve_square_roots.go), and any other derivation that needs a check is declined. The check never adds a solution: every candidate comes from an exact derivation.
 
 // ErrSolveDeclined reports that the solver has no method for the equation.
 var ErrSolveDeclined = errors.New("solve declined")
@@ -74,6 +74,11 @@ type eqSolver struct {
 	settled     map[string][]string // the guards that those conditions cover
 	also        []ast.Expr          // what a step divided by, beside the divisors of the equation
 	conditional bool                // known has conditions that no divisor shows (solveEqualSines)
+	// byPower lets polyRoots solve for a power of the unknown first (rootsByPower). It is set for the equation as given only:
+	// in the half-tangent form of an equation another method finds shorter solutions when that one is declined.
+	byPower bool
+	// squareRoots: several square roots were eliminated, and complex candidates are tried with rootsOnTheCut.
+	squareRoots bool
 	// guards are the subexpressions of the equation that must not vanish for it to be defined:
 	// divisors, bases of negative powers, arguments of log, and the cos or sin under tan, sec,
 	// cot, csc (and their hyperbolic forms).
@@ -397,20 +402,17 @@ func (s *eqSolver) verifyCandidate(fText, variable, candidate string, samples, f
 		}
 		vanished := 0
 		for _, n := range samples {
-			v := gev.Eval(map[string]complex128{s.param: complex(n, 0)})
+			point := map[string]complex128{s.param: complex(n, 0)}
+			v := gev.Eval(point)
 			if v.Err != "" {
 				vanished++
 				continue
 			}
-			re, _ := v.Re.Float64()
-			im, _ := v.Im.Float64()
-			switch size := math.Hypot(re, im); {
-			case size < 1e-10 && solveProvedNonzero(text):
-				// Small, but not zero.
-			case size < 1e-25 || math.IsNaN(size):
+			switch solveAgainstZero(text, point, v) {
+			case zeroHolds, zeroNoValue:
 				vanished++
-			case size < 1e-10:
-				return false, fmt.Errorf("%w: at candidate %s the divisor %s is %.3g, neither zero nor clearly nonzero", ErrSolveDeclined, candidate, guard, size)
+			case zeroOpen:
+				return false, fmt.Errorf("%w: at candidate %s the divisor %s is %s, neither zero nor clearly nonzero", ErrSolveDeclined, candidate, guard, v.sizeText())
 			}
 		}
 		switch {
@@ -427,6 +429,9 @@ func (s *eqSolver) verifyCandidate(fText, variable, candidate string, samples, f
 	if err != nil {
 		return false, err
 	}
+	if s.squareRoots {
+		substituted = rootsOnTheCut(substituted)
+	}
 	ev, err := NewAnswerEvaluator(substituted, "")
 	if err != nil {
 		return false, fmt.Errorf("%w: %v", ErrSolveDeclined, err)
@@ -434,8 +439,12 @@ func (s *eqSolver) verifyCandidate(fText, variable, candidate string, samples, f
 	// The derivation may add members (squaring) and may restrict a family: (pi/4+n*pi)^2 solves
 	// tan(sqrt(x)) = 1 only for n >= 0. So the members far out are sampled too.
 	held, failed := 0, 0
+	if !strings.Contains(candidate, s.param) && len(samples) > 0 {
+		samples, far = samples[:1], nil // one solution and no family
+	}
 	for j, n := range append(append([]float64(nil), samples...), far...) {
-		v := ev.Eval(map[string]complex128{s.param: complex(n, 0)})
+		point := map[string]complex128{s.param: complex(n, 0)}
+		v := ev.Eval(point)
 		if v.Err != "" {
 			if (cdUndefined{v.Err}).valueUndefined() {
 				failed++ // no value there (a pole of the equation): not a solution
@@ -450,15 +459,15 @@ func (s *eqSolver) verifyCandidate(fText, variable, candidate string, samples, f
 			// (Ferratica-lwyy8).
 			return false, fmt.Errorf("%w: the equation cannot be evaluated at candidate %s (%s)", ErrSolveDeclined, candidate, v.Err)
 		}
-		re, _ := v.Re.Float64()
-		im, _ := v.Im.Float64()
-		switch residual := math.Hypot(re, im); {
-		case residual > 1e-10 || math.IsNaN(residual) || solveProvedNonzero(substituted):
+		switch solveAgainstZero(substituted, point, v) {
+		case zeroFails, zeroNoValue:
 			failed++
-		case residual <= 1e-25:
+		case zeroHolds:
 			held++
-		case j < len(samples):
-			return false, fmt.Errorf("%w: candidate %s has residual %.3g, neither zero nor clearly nonzero", ErrSolveDeclined, candidate, residual)
+		default:
+			if j < len(samples) {
+				return false, fmt.Errorf("%w: candidate %s has residual %s, neither zero nor clearly nonzero", ErrSolveDeclined, candidate, v.sizeText())
+			}
 		}
 	}
 	if held > 0 && failed > 0 {
@@ -574,9 +583,7 @@ func identityFailsAt(f ast.Expr, x string) (at float64, fails bool) {
 		if v.Err != "" {
 			continue
 		}
-		re, _ := v.Re.Float64()
-		im, _ := v.Im.Float64()
-		if size := math.Hypot(re, im); size > 1e-10 && !math.IsNaN(size) {
+		if solveAgainstZero(ast.Format(f), point, v) == zeroFails {
 			return at, true
 		}
 	}
@@ -629,6 +636,7 @@ func (s *eqSolver) solve(f ast.Expr, x string, depth int) ([]string, error) {
 	// poles (the half-tangent substitution always leaves a power of 1 + w^2).
 	num, frac.den = spCancelCommonFactor(num, frac.den, g)
 	hasX, ks := dependent(num)
+	s.byPower = depth == 0
 	switch {
 	case !hasX && len(ks) == 0:
 		return nil, nil // a nonzero constant: no solution
@@ -689,6 +697,9 @@ func (s *eqSolver) solve(f ast.Expr, x string, depth int) ([]string, error) {
 			return solutions, err
 		}
 	}
+	if solutions, handled, err := s.solveSquareRoots(f, x, ks, kernels, depth); handled {
+		return solutions, err
+	}
 	return s.reduceOrEqualSines(f, x, hasX, num, g, ks, kernels, depth)
 }
 
@@ -701,44 +712,7 @@ func spCancelCommonFactor(num, den *spPoly, g *spGens) (*spPoly, *spPoly) {
 	}
 	// The generators include kernels such as sin(x), whose names are not variable names: the
 	// gcd is computed on placeholders, one per generator.
-	const prefix = "solveGenerator"
-	forward := func(p *spPoly) *PolyMV {
-		d := make(densePoly, len(p.terms))
-		for k, c := range p.terms {
-			idx, exp := spKeyPairs(k)
-			m := make(map[string]int, len(idx))
-			for j, gi := range idx {
-				m[prefix+strconv.Itoa(gi)] = exp[j]
-			}
-			d[encodeMonomial(m)] = new(big.Rat).SetFrac(c, p.den)
-		}
-		if len(d) == 0 {
-			return NewPolyConst(new(big.Rat))
-		}
-		return densePolyToPolyMV(d)
-	}
-	back := func(p *PolyMV) (*spPoly, bool) {
-		out := spZero()
-		for key, c := range polyMVToDense(p) {
-			term := spConst(c)
-			for name, e := range decodeMonomial(key) {
-				gi, err := strconv.Atoi(strings.TrimPrefix(name, prefix))
-				if err != nil || !strings.HasPrefix(name, prefix) || gi < 0 || gi >= len(g.names) {
-					return nil, false
-				}
-				f, err := spGen(gi).pow(e)
-				if err != nil {
-					return nil, false
-				}
-				if term, err = term.mul(f); err != nil {
-					return nil, false
-				}
-			}
-			out = out.add(term, 1)
-		}
-		return out, true
-	}
-	n, d := forward(num), forward(den)
+	n, d := spPlaceholderPolyMV(num), spPlaceholderPolyMV(den)
 	gcd := PolyMVGCD(n, d)
 	if gcd == nil || gcd.IsZero() || gcd.IsConstant() {
 		return num, den
@@ -751,12 +725,55 @@ func spCancelCommonFactor(num, den *spPoly, g *spGens) (*spPoly, *spPoly) {
 	if err != nil {
 		return num, den
 	}
-	newNum, ok1 := back(nq)
-	newDen, ok2 := back(dq)
+	newNum, ok1 := spFromPlaceholders(nq, g)
+	newDen, ok2 := spFromPlaceholders(dq, g)
 	if !ok1 || !ok2 {
 		return num, den
 	}
 	return newNum, newDen
+}
+
+// spPlaceholderPrefix names the variables of spPlaceholderPolyMV.
+const spPlaceholderPrefix = "solveGenerator"
+
+// spPlaceholderPolyMV is p with one placeholder variable per generator.
+func spPlaceholderPolyMV(p *spPoly) *PolyMV {
+	d := make(densePoly, len(p.terms))
+	for k, c := range p.terms {
+		idx, exp := spKeyPairs(k)
+		m := make(map[string]int, len(idx))
+		for j, gi := range idx {
+			m[spPlaceholderPrefix+strconv.Itoa(gi)] = exp[j]
+		}
+		d[encodeMonomial(m)] = new(big.Rat).SetFrac(c, p.den)
+	}
+	if len(d) == 0 {
+		return NewPolyConst(new(big.Rat))
+	}
+	return densePolyToPolyMV(d)
+}
+
+// spFromPlaceholders inverts spPlaceholderPolyMV.
+func spFromPlaceholders(p *PolyMV, g *spGens) (*spPoly, bool) {
+	out := spZero()
+	for key, c := range polyMVToDense(p) {
+		term := spConst(c)
+		for name, e := range decodeMonomial(key) {
+			gi, err := strconv.Atoi(strings.TrimPrefix(name, spPlaceholderPrefix))
+			if err != nil || !strings.HasPrefix(name, spPlaceholderPrefix) || gi < 0 || gi >= len(g.names) {
+				return nil, false
+			}
+			f, err := spGen(gi).pow(e)
+			if err != nil {
+				return nil, false
+			}
+			if term, err = term.mul(f); err != nil {
+				return nil, false
+			}
+		}
+		out = out.add(term, 1)
+	}
+	return out, true
 }
 
 // solveEqual solves inner = value, value being free of x.
@@ -812,6 +829,11 @@ func (s *eqSolver) polyRoots(p *spPoly, gi int, g *spGens) ([]string, error) {
 		if len(roots) != distinct {
 			return nil, fmt.Errorf("%w: found %d of the %d distinct roots", ErrSolveDeclined, len(roots), distinct)
 		}
+		if slices.ContainsFunc(roots, func(r solveRoot) bool { return strings.Contains(r.display, "RootOf(") }) {
+			if out, ok := s.rootsByPower(p, gi, g); ok && !slices.ContainsFunc(out, func(r string) bool { return strings.Contains(r, "RootOf(") }) {
+				return out, nil
+			}
+		}
 		out := make([]string, len(roots))
 		for j, r := range roots {
 			out[j] = r.display
@@ -822,17 +844,36 @@ func (s *eqSolver) polyRoots(p *spPoly, gi int, g *spGens) ([]string, error) {
 	}
 	// Higher degree with symbolic coefficients: split into factors first. The factorization is an
 	// identity in the generators as indeterminates, which is all that is needed here.
+	// Before that the power of the unknown is taken out, and a quadratic that is proved irreducible is solved as it is.
+	var out []string
+	if rest, zero := spWithoutPowerOf(p, gi); zero {
+		out = append(out, "0")
+		p = rest
+		if coeffs, deg = spCoefficientsIn(p, gi); deg == 0 {
+			return out, nil
+		}
+	}
+	if deg <= 2 {
+		if primitive, ok := provedIrreducibleQuadratic(p, gi, g); ok {
+			coeffs, deg = spCoefficientsIn(primitive, gi)
+			roots, err := quadraticRoots(coeffs, deg, g)
+			return append(out, roots...), err
+		}
+	}
 	_, factors, err := spFactorize(p, g)
 	if err != nil {
 		return nil, fmt.Errorf("%w: degree %d with symbolic coefficients: %v", ErrSolveDeclined, deg, err)
 	}
-	var out []string
 	for _, fac := range factors {
 		_, d := spCoefficientsIn(fac.poly, gi)
 		if d == 0 {
 			continue
 		}
-		if d == deg && len(factors) == 1 || d > 2 && !spOnlyGenerator(fac.poly, gi) {
+		if d > 2 && !spOnlyGenerator(fac.poly, gi) {
+			if roots, ok := s.rootsByPower(fac.poly, gi, g); ok {
+				out = append(out, roots...)
+				continue
+			}
 			return nil, fmt.Errorf("%w: an irreducible factor of degree %d with symbolic coefficients", ErrSolveDeclined, d)
 		}
 		roots, err := s.polyRoots(fac.poly, gi, g)
@@ -970,10 +1011,10 @@ func inverseCircular(name string, table map[string]string, r string) string {
 //     (spFromAST), with i^2 = -1, and every coefficient cancels.
 //   - Nonzero is proved in two ways. A nonzero polynomial in symbols alone is not zero: pi is
 //     transcendental over Q(i) (Lindemann), and free symbols take generic values, as everywhere
-//     in this file. Otherwise the 256-bit value is clearly away from zero (above 1e-10, the bound
+//     in this file. Otherwise the value is proved or clearly different from zero (the decision
 //     verifyCandidate uses).
-//   - A small value of an expression with kernels (sqrt(2)^2 - 2) is neither, and the equation is
-//     declined.
+//   - An expression with kernels that is 0 to every bit computed, and not by expansion, is neither,
+//     and the equation is declined.
 
 // solveConstantPoly expands a constant expression. symbolsOnly reports that every generator is a
 // plain symbol (pi, i, a parameter), so that a nonzero polynomial is a nonzero number. It is
@@ -1092,7 +1133,7 @@ func solveIsIdentifier(name string) bool {
 	return name != ""
 }
 
-// solveClearlyNonzero reads the 256-bit value of a constant expression that expansion could not
+// solveClearlyNonzero reads the value of a constant expression that expansion could not
 // decide. An expression the evaluator cannot read (free symbols) is generically nonzero.
 func solveClearlyNonzero(text string) error {
 	ev, err := NewAnswerEvaluator(text, "")
@@ -1103,10 +1144,8 @@ func solveClearlyNonzero(text string) error {
 	if v.Err != "" {
 		return nil
 	}
-	re, _ := v.Re.Float64()
-	im, _ := v.Im.Float64()
-	if size := math.Hypot(re, im); size < 1e-10 {
-		return fmt.Errorf("%w: %s is %.3g, not proved zero and not clearly nonzero", ErrSolveDeclined, text, size)
+	if verdict := solveAgainstZero(text, nil, v); verdict == zeroHolds || verdict == zeroOpen {
+		return fmt.Errorf("%w: %s is %s, not proved zero and not clearly nonzero", ErrSolveDeclined, text, v.sizeText())
 	}
 	return nil
 }

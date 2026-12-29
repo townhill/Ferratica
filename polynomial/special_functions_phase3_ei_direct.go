@@ -104,14 +104,20 @@ func tryIntegrateEiPhase3Direct(expr ast.Expr, variable string) (string, bool) {
 		*candidates = append(*candidates, candidate)
 	}
 
+	filter := newEiGuessFilter(normalized, variable)
 	var candidates []string
 	for _, base := range bases {
 		u := formatEiPhase3Expr(base)
 		if u == "" {
 			continue
 		}
-		addCandidate(&candidates, "Ei("+u+")")
-		addCandidate(&candidates, "Ei(-("+u+"))")
+		if !filter.expIsNew(base) {
+			addCandidate(&candidates, "Ei("+u+")")
+			addCandidate(&candidates, "Ei(-("+u+"))")
+		}
+		if filter.expIsNew(eiPhase3Reciprocal(base)) {
+			continue
+		}
 		addCandidate(&candidates, "("+u+")*exp(1/("+u+"))-Ei(1/("+u+"))")
 	}
 	for _, vExpr := range expArgs {
@@ -121,7 +127,7 @@ func tryIntegrateEiPhase3Direct(expr ast.Expr, variable string) (string, bool) {
 		}
 		for _, base := range bases {
 			u := formatEiPhase3Expr(base)
-			if u == "" {
+			if u == "" || filter.differenceVaries(vExpr, base) {
 				continue
 			}
 			expShift := "exp(" + v + ")/exp(" + u + ")"
@@ -138,6 +144,10 @@ func tryIntegrateEiPhase3Direct(expr ast.Expr, variable string) (string, bool) {
 		}
 	}
 	return "", false
+}
+
+func eiPhase3Reciprocal(e ast.Expr) ast.Expr {
+	return &ast.BinaryExpr{Op: ast.BinaryDiv, Left: integerAST(1), Right: cloneExprAST(e)}
 }
 
 func preferStructuredEiFallbackAfterExactCore(expr ast.Expr, variable string) bool {

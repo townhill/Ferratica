@@ -29,7 +29,8 @@ import (
 type algebraJSON struct {
 	Integration *integrateJSON `json:"integration,omitempty"`
 	// Steps is the text of the steps of an integral for call, a list with one entry per
-	// variable for multint (multint_cli.go), and the number of steps for ndsolve (ndsolve_cli.go).
+	// variable for multint (multint_cli.go), the number of steps for ndsolve (ndsolve_cli.go), and the
+	// rules of the derivative for diff --steps ([]*polynomial.DiffStep).
 	Steps     any      `json:"steps,omitempty"`
 	Command   string   `json:"command,omitempty"`
 	Arguments []string `json:"arguments,omitempty"`
@@ -118,6 +119,13 @@ type algebraJSON struct {
 	// TimeLimitReached is true when --time-limit ended the search of simplify, whose Result is then the best form
 	// found so far, or the numeric search of minimize and maximize.
 	TimeLimitReached bool `json:"time_limit_reached,omitempty"`
+	// Cases and CasesComplete are those of limit (limit_cli.go): the limits under conditions on the symbols, when the status is
+	// unsupported because the limit depends on them.
+	Cases         []limitCaseJSON `json:"cases,omitempty"`
+	CasesComplete *bool           `json:"cases_complete,omitempty"`
+	// Ramification is that of series: q > 1 when the exponents are integers divided by q. For a list it is the least common
+	// multiple of those of its entries.
+	Ramification int `json:"ramification,omitempty"`
 	// Convergence is that of sum with an infinite upper limit (sum_cli.go) and of an improper integral
 	// (defint.go).
 	Convergence string `json:"convergence,omitempty"`
@@ -253,7 +261,13 @@ func runAlgebraCommand(cmd *cobra.Command, args []string, minArgs, maxArgs int, 
 	}
 	if runErr == nil {
 		if runErr = guardedAlgebraOp(op, cmd, args, &out); runErr == nil && len(out.Assumptions) > 0 {
+			before := out.Result
 			resultsAssuming(cmd, &out)
+			if steps, ok := out.Steps.([]*polynomial.DiffStep); ok && out.Result != before {
+				simplified := polynomial.DiffSimplifyStep(before, out.Result)
+				simplified.Variable = steps[len(steps)-1].Variable
+				out.Steps = append(steps, simplified)
+			}
 		}
 	}
 	if runErr == nil {
@@ -278,6 +292,9 @@ func runAlgebraCommand(cmd *cobra.Command, args []string, minArgs, maxArgs int, 
 	} else {
 		switch out.Status {
 		case "ok":
+			if steps, ok := out.Steps.([]*polynomial.DiffStep); ok {
+				fmt.Println(polynomial.RenderDiffSteps(steps))
+			}
 			if out.Text != "" {
 				fmt.Println(out.Text)
 			} else {
@@ -285,6 +302,7 @@ func runAlgebraCommand(cmd *cobra.Command, args []string, minArgs, maxArgs int, 
 			}
 		case "unsupported":
 			fmt.Println("unsupported: " + out.Error)
+			printLimitCases(&out) // limit_cli.go
 		default:
 			fmt.Fprintln(cmd.ErrOrStderr(), "Error: "+out.Error)
 		}
@@ -370,7 +388,8 @@ func limitResultText(s string) string {
 func init() {
 	expandCmd := newAlgebraCommand("expand [expression]", "Expand an expression into a flat sum of terms",
 		`Products are distributed over sums and integer powers are multiplied out, in every symbol at
-once; "terms" is the number of terms of the sum. Each entry of a list or matrix, [a, b] or
+once; "terms" is the number of terms of the sum. Whole powers of roots of numbers are numbers:
+sqrt(2)^2 is 2. Each entry of a list or matrix, [a, b] or
 [[a, b], [c, d]], is expanded on its own, and "terms" is then the total.
   ferratica expand "(x+y+z)^6" --output json`,
 		1, 1, func(cmd *cobra.Command, args []string, out *algebraJSON) error {
@@ -379,7 +398,7 @@ once; "terms" is the number of terms of the sum. Each entry of a list or matrix,
 			}
 			terms := 0
 			text, err := overListEntries(args[0], overCases(func(entry string) (string, error) {
-				text, n, err := polynomial.ExpandFlatString(entry)
+				text, n, err := polynomial.ExpandReducingRootsString(entry)
 				terms += n
 				return text, err
 			}))
@@ -391,30 +410,46 @@ once; "terms" is the number of terms of the sum. Each entry of a list or matrix,
 	factorCmd := newAlgebraCommand("factor [expression]", "Factor a polynomial or rational function over the rationals",
 		`The factors are irreducible over Q, in any number of symbols. "unit" is the constant factor
 and "factors" lists each irreducible factor with its multiplicity (negative in a denominator).
+A function is a symbol of its own: sin(x)^2-cos(x)^2 is factored as a polynomial in sin(x) and
+cos(x), and the factors are irreducible as polynomials in these functions. No identity between
+functions is used, except that exp(2*x) is exp(x)^2.
+Roots of numbers that do not cancel, as in x^2-2*sqrt(2)*x+2, are allowed for one symbol or
+function: the factors are then irreducible over Q with these roots, and "unit" may hold a root. A
+polynomial without them is factored over Q, so x^2-2 stays as it is.
 --complex factors a univariate polynomial over Q(i) instead. Each entry of a list or matrix is
 factored on its own; there is then no "unit" and no "factors".
+--time-limit stops a computation that has not finished (20s unless given; 0 means no limit). The problem is
+then "unsupported", which is not a verdict.
   ferratica factor "x^6-y^6" --output json`,
 		1, 1, func(cmd *cobra.Command, args []string, out *algebraJSON) error {
 			if err := needExpr(args[0]); err != nil {
 				return err
 			}
-			factor := polynomial.FactorExprString
+			factor := polynomial.FactorWithFunctionsString
 			if overQi, _ := cmd.Flags().GetBool("complex"); overQi {
 				factor = polynomial.FactorGaussianString
 			}
+			// One time limit for all entries of a list.
+			limit, _ := cmd.Flags().GetDuration("time-limit")
 			if _, isList := polynomial.ListEntriesString(args[0]); isList || polynomial.HoldsCasesString(args[0]) {
 				// One unit and one list of factors cannot describe several entries: only the text.
-				text, err := overListEntries(args[0], overCases(func(entry string) (string, error) {
-					res, err := factor(entry)
-					if err != nil {
-						return "", err
-					}
-					return res.Text, nil
-				}))
-				out.Result = text
-				return err
+				text, err := withinTimeLimit(limit, func() (*string, error) {
+					text, err := overListEntries(args[0], overCases(func(entry string) (string, error) {
+						res, err := factor(entry)
+						if err != nil {
+							return "", err
+						}
+						return res.Text, nil
+					}))
+					return &text, err
+				})
+				if err != nil {
+					return err
+				}
+				out.Result = *text
+				return nil
 			}
-			res, err := factor(args[0])
+			res, err := withinTimeLimit(limit, func() (*polynomial.FactorResult, error) { return factor(args[0]) })
 			if err != nil {
 				return err
 			}
@@ -422,6 +457,7 @@ factored on its own; there is then no "unit" and no "factors".
 		})
 	acceptAssumptions(factorCmd, `The expression is rewritten under them first: abs(x) is x for x > 0.`, commandAssumptions{inputs: inputAt(0)})
 	factorCmd.Flags().Bool("complex", false, "Factor over Q(i)")
+	factorCmd.Flags().Duration("time-limit", defaultIntegrateTimeLimit, "Stop the computation after this long and decline the factorization (0: no limit)")
 
 	simplifyCmd := newAlgebraCommand("simplify [expression]", "Simplify an expression",
 		`The base variable is chosen automatically. The inverse trigonometric functions are evaluated
@@ -500,6 +536,10 @@ With symbols in the equation, "conditions" says what each solution needs of them
 equation and its own not to be 0. A sum of logarithms is solved for real symbols:
   ferratica solve "1/x = a" x                      [1/a (a != 0)]
   ferratica solve "log(y)-log(y-1) = t" y          [exp(t)/(exp(t) - 1) (t real and t != 0)]
+Up to three square roots of the unknown are eliminated, and each solution is checked in the equation as
+given, with principal roots. With symbols, which are then real, the signs it needs are conditions:
+  ferratica solve "sqrt(x+1)+sqrt(x+6) = 5" x      3
+  ferratica solve "sqrt(x)+sqrt(x+a) = b" x
 A general solution that leaves out some values of the parameter prints them beside it,
 "2*n*pi (n != 0)", and "conditions" lists them, one entry per solution:
   ferratica solve "sin(x)/x = 0" x
@@ -882,7 +922,12 @@ conditions that they decide. Those about the function and its variable are not u
 
 	seriesCmd := newAlgebraCommand("series [expression] [x] [point] [order]", "Truncated series expansion",
 		`The result is the series up to and including (x - point)^order, without an order term.
-  ferratica series "exp(x)" x 0 6`+entryByEntryHelp+`
+  ferratica series "exp(x)" x 0 6
+At a branch point of roots the series is in fractional powers, and holds the terms with exponents up to and
+including the order. "ramification" is then the q of the exponents n/q; it is absent for a series in integer powers:
+  ferratica series "sqrt(x)*exp(x)" x 0 2          x^(1/2) + x^(3/2)
+It is given only when it is the function, with principal roots, on both sides of the point: sqrt(x^2+x^3) is
+x*sqrt(1+x) for x > 0 and -x*sqrt(1+x) for x < 0, and is declined. So is a logarithm of x.`+entryByEntryHelp+`
   ferratica series "[exp(x),x]" x 0 2`,
 		4, 4, entryByEntry(func(cmd *cobra.Command, args []string, out *algebraJSON) (err error) {
 			if err := errors.Join(needExpr(args[0], args[2]), needVar(args[1])); err != nil {
@@ -891,7 +936,11 @@ conditions that they decide. Those about the function and its variable are not u
 			if n, convErr := strconv.Atoi(strings.TrimSpace(args[3])); convErr != nil || n < 0 {
 				return badInput("the order %q is not a nonnegative integer", args[3])
 			}
-			out.Result, err = polynomial.SeriesExprString(args[0], args[1], args[2], args[3])
+			var ramification int
+			out.Result, ramification, err = polynomial.SeriesFractionalString(args[0], args[1], args[2], args[3])
+			if ramification > 1 {
+				out.Ramification = ramification
+			}
 			return err
 		}))
 
@@ -1213,7 +1262,9 @@ condition, ..., otherwise), has the value of the first condition that holds; it 
 does, and where a side of a condition that decides has no finite value. = and != compare float64
 values exactly. heaviside(0) is null. An expression with any other function, or with the imaginary
 unit i, is declined with status "unsupported". A symbol that is not in
---vars, or a point with the wrong number of coordinates, is an error.`,
+--vars, or a point with the wrong number of coordinates, is an error.
+
+`+compileComplexHelp,
 		1, 1, func(cmd *cobra.Command, args []string, out *algebraJSON) error {
 			varsFlag, _ := cmd.Flags().GetString("vars")
 			vars := splitVarsFlag(varsFlag)
@@ -1231,6 +1282,9 @@ unit i, is declined with status "unsupported". A symbol that is not in
 			if strings.TrimSpace(pointsPath) == "" {
 				return badInput("--points is required: a JSON file with a list of points, such as [[0.5, 1.25]]")
 			}
+			if complexValues, _ := cmd.Flags().GetBool("complex"); complexValues {
+				return complexCompileOp(args[0], pointsPath, varsFlag, vars, out) // compile_complex.go
+			}
 			points, err := readCompilePoints(pointsPath, len(vars))
 			if err != nil {
 				return errAlgebraInput{err}
@@ -1243,15 +1297,8 @@ unit i, is declined with status "unsupported". A symbol that is not in
 				needs, err = compileListNeeds(out.listsCalculated, vars) // evalf_lists.go
 			}
 			compileSeconds := time.Since(started).Seconds()
-			var syntaxErr *f64eval.SyntaxError
-			var unboundErr *f64eval.UnboundError
-			switch {
-			case errors.As(err, &syntaxErr):
-				return badInput("cannot read %s: %v", quoteBrief(args[0]), err)
-			case errors.As(err, &unboundErr):
-				return badInput("the symbol %s is not in --vars %q", unboundErr.Name, varsFlag)
-			case err != nil:
-				return err
+			if err != nil {
+				return compileError(err, args[0], varsFlag)
 			}
 
 			values := make([]float64, len(points))
@@ -1281,6 +1328,20 @@ unit i, is declined with status "unsupported". A symbol that is not in
 		})
 	compileCmd.Flags().String("vars", "", "The variables, in the order of the coordinates of a point: x,y,z")
 	compileCmd.Flags().String("points", "", "JSON file: a list of points, each a list of numbers in the order of --vars")
+	compileCmd.Flags().Bool("complex", false, "Complex variables and values: a coordinate is a number or [re, im], and a value is [re, im]")
+}
+
+// compileError is the error of the compile command for an expression that did not compile.
+func compileError(err error, expr, varsFlag string) error {
+	var syntaxErr *f64eval.SyntaxError
+	var unboundErr *f64eval.UnboundError
+	switch {
+	case errors.As(err, &syntaxErr):
+		return badInput("cannot read %s: %v", quoteBrief(expr), err)
+	case errors.As(err, &unboundErr):
+		return badInput("the symbol %s is not in --vars %q", unboundErr.Name, varsFlag)
+	}
+	return err
 }
 
 // dsolveSolutionLines writes each solution of dsolve as the equation "y(t) = solution", one line per

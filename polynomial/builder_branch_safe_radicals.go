@@ -36,6 +36,7 @@ package polynomial
 import (
 	"errors"
 	"fmt"
+	"math/cmplx"
 
 	"ferratica/ast"
 	"ferratica/parser"
@@ -271,15 +272,19 @@ func (fb *FieldBuilder) principalPerfectRoot(s *RationalFunc, n int) (*RationalF
 }
 
 // perfectNthRoot is tryPerfectNthRootInField for the request base^(p/q), whose radicand is
-// radicand = base^p. Outside branch-safe mode it is exactly that function. In branch-safe mode a
+// radicand = base^p. Outside branch-safe mode it is that function with the sign of a number corrected
+// (principalSignOfNumber). In branch-safe mode a
 // root found in the field is returned only as the principal value:
 //   - p == 1: the principal q-th root of s^q (principalPerfectRoot);
 //   - p > 1: (base^p)^(1/q) is base^(p/q) only for a non-negative base, since Log(s^q) = q*Log s fails
 //     for a negative real s ((x^3)^(2/3) = |x|^2*exp(2*pi*i/3) for x < 0, not x^2).
 func (fb *FieldBuilder) perfectNthRoot(radicand, base *RationalFunc, p, q int, mainVar string) (*RationalFunc, bool, error) {
 	root, ok, err := tryPerfectNthRootInField(radicand, q, mainVar)
-	if err != nil || !ok || !fb.branchSafeRadicals {
+	if err != nil || !ok {
 		return root, ok, err
+	}
+	if !fb.branchSafeRadicals {
+		return fb.principalSignOfNumber(root, base, p, q), true, nil
 	}
 	if set := fb.signOfRationalFunc(base); p != 1 && (set == 0 || set&signNeg != 0) {
 		return nil, false, branchUnsafeRadicalError("(%s)^(%d/%d) equals the root of (%s)^%d only for a non-negative base", base.String(), p, q, base.String(), p)
@@ -289,6 +294,34 @@ func (fb *FieldBuilder) perfectNthRoot(radicand, base *RationalFunc, p, q int, m
 		return nil, false, err
 	}
 	return principal, true, nil
+}
+
+// principalSignOfNumber returns root or -root, whichever is the principal value of base^(p/q), when both are numbers:
+// the factorization finds -cos(1) for sqrt(cos(1)^2) (Ferratica-s180n). The two differ by twice their size, so the
+// float64 values decide. Anything else is returned as it is.
+func (fb *FieldBuilder) principalSignOfNumber(root, base *RationalFunc, p, q int) *RationalFunc {
+	if _, isRational := rationalFuncAsRat(root); isRational {
+		return root
+	}
+	value := func(r *RationalFunc) (complex128, bool) {
+		e, ok := fb.rationalFuncAST(r)
+		if !ok || !isConstantOfNumbers(e) {
+			return 0, false
+		}
+		return constantNumericValue(evaluableConstantForm(e), map[string]complex128{"i": 1i, imaginaryUnitSymbol: 1i})
+	}
+	r, okR := value(root)
+	if !okR {
+		return root
+	}
+	b, okB := value(base)
+	if !okB {
+		return root
+	}
+	if want := cmplx.Pow(b, complex(float64(p)/float64(q), 0)); cmplx.Abs(r+want) <= 1e-6*cmplx.Abs(want) {
+		return root.Neg()
+	}
+	return root
 }
 
 // quadraticRelationIsExact reports whether sqrt(r) = the combination of the existing square roots

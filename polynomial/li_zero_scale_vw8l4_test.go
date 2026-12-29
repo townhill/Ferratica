@@ -196,3 +196,11 @@ func TestLogRatioReciprocalPowersIntegrateElementarilyVw8l4(t *testing.T) {
 		}
 	}
 }
+
+// The rational part comes back in lowest terms over the radical, so the answer stays a single short fraction.
+func TestLogRatioReciprocalSquareStaysShort(t *testing.T) {
+	answer, err := IntegrateString("1/((1-c^2*x^2)*(a+b*log(sqrt(1-c*x)/sqrt(1+c*x)))^2)", "x")
+	if err != nil || len(answer) > 90 {
+		t.Errorf("got %q, %v", answer, err)
+	}
+}

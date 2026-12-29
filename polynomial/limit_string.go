@@ -26,6 +26,8 @@ type limitTraceContext struct {
 	tracer                   Tracer
 	disableSeriesFallback    bool
 	disableComplexHeuristics bool
+	// skipLeadingTerms is set for the quotients of derivatives: limitByLeadingTerms has seen the quotient itself.
+	skipLeadingTerms bool
 }
 
 type limitEvalOptions struct {
@@ -83,6 +85,7 @@ func limitStringInternalWithOptions(expr, variable, pointExpr string, tracer Tra
 	if err != nil {
 		return "", err
 	}
+	expr = withoutHiddenZeros(expr)
 	cases, byCases := readCases(expr)
 	if !byCases {
 		result, err := limitStringWhole(expr, variable, pointExpr, tracer, richTracer, opts, dirOpt...)
@@ -101,12 +104,32 @@ func limitStringInternalWithOptions(expr, variable, pointExpr string, tracer Tra
 				if result, partsErr := limitOfRealParts(expr, variable, pointExpr, dir, opts); partsErr == nil {
 					return result, nil
 				}
-				if kind, _, pointErr := parseLimitPoint(pointExpr, variable); pointErr == nil && kind != limitPointFinite {
+				kind, point, pointErr := parseLimitPoint(pointExpr, variable)
+				if pointErr == nil && kind == limitPointFinite {
+					if parsed, parseErr := parseStandaloneExpr(expr); parseErr == nil {
+						if result, gruntzErr := limitByGruntzAt(parsed, point, variable, dir); gruntzErr == nil {
+							if tracer != nil {
+								tracer.AddStep(limitGruntzPointStep.title, limitGruntzPointStep.description, result)
+							}
+							return result, nil
+						}
+					}
+				}
+				if pointErr == nil && kind != limitPointFinite {
+					if parsed, parseErr := parseStandaloneExpr(expr); parseErr == nil {
+						// As written: the normal form of the rules may have hidden what it can read.
+						if result, gruntzErr := limitByGruntz(parsed, variable, kind == limitPointNegInf); gruntzErr == nil {
+							if tracer != nil {
+								tracer.AddStep(limitGruntzStep.title, limitGruntzStep.description, result)
+							}
+							return result, nil
+						}
+					}
 					result, growthErr := limitByGrowth(expr, variable, kind == limitPointNegInf)
 					if growthErr == nil {
 						return result, nil
 					}
-					if errors.Is(growthErr, errLimitCondition) {
+					if errors.Is(growthErr, errLimitCondition) && !(errors.Is(err, errLimitCondition) && settledByAssumptions(growthErr)) {
 						err = growthErr
 					}
 				}
@@ -230,8 +253,9 @@ func limitStringByRules(expr, variable, pointExpr string, tracer Tracer, richTra
 		tracer.PushSection("Analyze Finite Limit")
 		result, err = limitWithExpansion(traceCtx, func(ctx *limitTraceContext) (string, error) {
 			return limitAtFinitePointStringWithTrace(parsed, variable, pointAST, dir, 8, ctx)
-		}, func() (string, error) {
-			return limitByExpansion(asWritten, pointAST, variable, dir, false)
+		}, func() (string, limitStepText, error) {
+			out, err := limitByExpansion(asWritten, pointAST, variable, dir, false)
+			return out, limitExpansionStep, err
 		})
 		tracer.PopSection()
 	}
@@ -414,6 +438,12 @@ func limitAtFinitePointStringCert(parsed ast.Expr, variable string, point ast.Ex
 			if apply, err := shouldApplyLHopital(div, variable, point); err != nil {
 				return "", false, err
 			} else if apply {
+				if nonRealPoint == nil && (traceCtx == nil || !traceCtx.skipLeadingTerms) {
+					if out, ok := limitByLeadingTerms(div.Left, div.Right, variable, point, dir); ok {
+						traceLimitStep(traceCtx, "Leading terms", fmt.Sprintf("Numerator and denominator vanish to order %d or higher, so both were expanded at the point, and the quotient of their leading terms decides.", limitLeadingFrom), out)
+						return out, dir == "" && out == limitDoesNotExist, nil
+					}
+				}
 				numPrime, err := limitDifferentiate(ast.Format(div.Left), variable)
 				denPrime := ""
 				if err == nil {
@@ -528,7 +558,12 @@ func limitLHopitalStep(numPrime, denPrime, variable string, point ast.Expr, dir 
 	}
 	nextParsed = limitNormalize(nextParsed, variable)
 	traceLimitStep(traceCtx, "L'Hôpital step", "Both numerator and denominator vanish, so the quotient is replaced by the quotient of derivatives.", nextExpr)
-	out, sidesCertified, err = limitAtFinitePointStringCert(nextParsed, variable, point, dir, lhopitalBudget-1, traceCtx)
+	next := &limitTraceContext{}
+	if traceCtx != nil {
+		*next = *traceCtx
+	}
+	next.skipLeadingTerms = true
+	out, sidesCertified, err = limitAtFinitePointStringCert(nextParsed, variable, point, dir, lhopitalBudget-1, next)
 	if err != nil {
 		return out, false, false, err
 	}
@@ -570,6 +605,7 @@ func limitFromOneSidedLHopital(next ast.Expr, variable string, point ast.Expr, b
 			tracer:                   NoOpTracer{},
 			disableSeriesFallback:    traceCtx.disableSeriesFallback,
 			disableComplexHeuristics: traceCtx.disableComplexHeuristics,
+			skipLeadingTerms:         true,
 		}
 	}
 	right, err := limitAtFinitePointStringWithTrace(next, variable, point, "+", budget, quiet)
@@ -660,10 +696,10 @@ func tryComplexAnalyticQuotientLimit(parsed ast.Expr, variable string, point ast
 	// (x*exp(1/x) at 0 is 0*exp(1/0) = 0), so an operand that is undefined at the
 	// point must be declined before it is evaluated (bead packq).
 	if !ok || div == nil || div.Op != ast.BinaryDiv {
-		if limitExprProvablyUndefinedAtPoint(parsed, variable, point) {
+		if limitExprUndefinedAtPoint(parsed, variable, point) {
 			return "", false
 		}
-	} else if limitExprProvablyUndefinedAtPoint(div.Left, variable, point) || limitExprProvablyUndefinedAtPoint(div.Right, variable, point) {
+	} else if limitExprUndefinedAtPoint(div.Left, variable, point) || limitExprUndefinedAtPoint(div.Right, variable, point) {
 		return "", false
 	}
 	if !ok || div == nil || div.Op != ast.BinaryDiv {
@@ -1099,7 +1135,7 @@ func tryEvaluateFiniteLimitDirect(parsed ast.Expr, variable string, point ast.Ex
 	// there. The field builder folds a literal 0 factor or numerator before it
 	// reads the other operand, so 0/sin(0)^3 and 0*exp(1/0) would "evaluate" to 0
 	// (bead packq). Decline instead; the other routes decide such limits.
-	if limitExprProvablyUndefinedAtPoint(parsed, variable, point) {
+	if limitExprUndefinedAtPoint(parsed, variable, point) {
 		return "", false
 	}
 	// sign(u) is continuous only where u != 0: its VALUE at a zero of u is not the limit
@@ -1219,7 +1255,7 @@ func shouldApplyLHopital(div *ast.BinaryExpr, variable string, point ast.Expr) (
 func evaluateExprAtPointIsZero(parsed ast.Expr, variable string, point ast.Expr) (bool, bool, error) {
 	// An expression that is undefined at the point does not "vanish" there: the
 	// zero value the builder reports for 0*exp(1/0) is not a limit (bead packq).
-	if limitExprProvablyUndefinedAtPoint(parsed, variable, point) {
+	if limitExprUndefinedAtPoint(parsed, variable, point) {
 		return false, false, nil
 	}
 	if val, _, ok := evaluateExprAtPointRFSimplified(parsed, variable, point); ok && val != nil {
@@ -1460,8 +1496,15 @@ func limitAtInfinityStringWithTrace(parsed ast.Expr, variable string, isNegInfin
 	traceLimitStep(traceCtx, "Infinity-to-zero transform", "Substituted x = 1/t (or -1/t) and reduced the problem to a finite limit at t = 0.", formatExpr(transformed))
 	out, err := limitWithExpansion(traceCtx, func(ctx *limitTraceContext) (string, error) {
 		return limitAtFinitePointStringWithTrace(transformed, tVar, ast.NewNumberLiteral(big.NewRat(0, 1)), "+", 8, ctx)
-	}, func() (string, error) {
-		return limitByExpansion(parsed, nil, variable, "", isNegInfinity)
+	}, func() (string, limitStepText, error) {
+		out, err := limitByExpansion(parsed, nil, variable, "", isNegInfinity)
+		if err == nil || errors.Is(err, errLimitNotReal) {
+			return out, limitExpansionStep, err
+		}
+		if out, gruntzErr := limitByGruntz(parsed, variable, isNegInfinity); gruntzErr == nil { // limit_gruntz.go
+			return out, limitGruntzStep, nil
+		}
+		return "", limitExpansionStep, err
 	})
 	if err == nil {
 		traceLimitStep(traceCtx, "Transformed limit", "Resolved the reciprocal finite-point problem.", out)
@@ -1541,6 +1584,8 @@ func limitAtInfinityGrowthHierarchy(parsed ast.Expr, variable string, isNegInfin
 				return "0", true, nil
 			case limitDoesNotExist:
 				return limitDoesNotExist, true, nil
+			case "0":
+				return "1", true, nil
 			default:
 				return "exp(" + expLim + ")", true, nil
 			}
@@ -1621,6 +1666,11 @@ func limitAtInfinityRational(parsed ast.Expr, variable string, isNegInfinity boo
 	denPoly, err := PolyMVToPolyOverFieldSafe(rf.Den, variable)
 	if err != nil {
 		return "", false, err
+	}
+
+	// The degrees are right only when neither leading coefficient is 0 (limit_hidden_zero.go).
+	if limitCoefficientSeemsZero(numPoly.LeadingCoeff(), variable, builder) || limitCoefficientSeemsZero(denPoly.LeadingCoeff(), variable, builder) {
+		return "", false, nil
 	}
 
 	degNum := numPoly.Degree()

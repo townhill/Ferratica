@@ -163,8 +163,10 @@ func substituteInPolyOverField(f *PolyOverField, oldRat, newRat *RationalFunc) *
 	// For now, handle the simple case where oldRat is a simple polynomial like "x"
 	if oldRat.Den == nil || oldRat.Den.IsOne() {
 		oldPoly := oldRat.Num
-		if oldPoly != nil && oldPoly.Degree() == 1 && oldPoly.Head != nil && oldPoly.Head.Coeff != nil && oldPoly.Head.Coeff.IsOne() {
-			// oldRat = x (a simple variable)
+		if oldPoly != nil && oldPoly.Degree() == 1 && oldPoly.Head != nil && oldPoly.Head.Coeff != nil && oldPoly.Head.Coeff.IsOne() &&
+			oldPoly.Head.Next == nil && (oldPoly.Const == nil || oldPoly.Const.Sign() == 0) {
+			// oldRat = x (a simple variable). x + c is not one: read as x, y^2 = x + 5 rewrote x as y^2
+			// instead of y^2 - 5 and changed the integrand (Ferratica-zm7jq).
 			varName := oldPoly.Var
 			return substituteVarInPolyOverField(f, varName, newRat)
 		}

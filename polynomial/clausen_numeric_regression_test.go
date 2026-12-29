@@ -45,7 +45,10 @@ func TestClausen2NumericAnchors(t *testing.T) {
 }
 
 // TestClausenScaledArgumentPrimitivesVerify pins the corrected half-angle scaling: each of
-// these must integrate to a Cl_2 form that verifies against its ORIGINAL integrand.
+// these must integrate to a primitive that verifies against its ORIGINAL integrand and is right
+// on the real line. Since Ferratica-lowhx none of them is a Cl_2 form: the Clausen forms
+// of the sign-changing ones are wrong wherever the log's argument is negative, and the
+// exponential-polylogarithm route answers all seven, certified.
 func TestClausenScaledArgumentPrimitivesVerify(t *testing.T) {
 	for _, expr := range []string{
 		"log(cos(x/2))", // the factor-2 defect
@@ -62,8 +65,11 @@ func TestClausenScaledArgumentPrimitivesVerify(t *testing.T) {
 			if err != nil {
 				t.Fatalf("integration error: %v", err)
 			}
-			if !strings.Contains(got, "Cl_2") {
-				t.Fatalf("expected a Cl_2 primitive for %q, got %q", expr, got)
+			if strings.Contains(got, "Cl_2") || !strings.Contains(got, "polylog") {
+				t.Fatalf("expected a polylog primitive for %q, got %q", expr, got)
+			}
+			if bad, _ := lowhxRealLineMismatches(t, expr, got, []float64{-5.5, -2.3, -0.6, 0.4, 1.3, 2.3, 4.7, 6.1}); len(bad) > 0 {
+				t.Fatalf("primitive for %q wrong on the real line: %v (result %q)", expr, bad, got)
 			}
 			if ver := VerifyByDifferentiation(expr, got, "x"); ver == nil || !ver.Valid {
 				det := "<nil>"

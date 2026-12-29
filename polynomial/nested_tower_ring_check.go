@@ -42,69 +42,14 @@ import (
 // sum, an arctangent or an algebraic-number coefficient is not checked. The check only ever ADDS a
 // certificate: a failure, or a result outside its scope, leaves the result exactly as it was.
 
-// verifyResultInTowerRing reports whether res is proved, by the check above, to be an antiderivative
-// of fNum/fDen in the tower ring. why names what stopped a check that did not pass.
+// verifyResultInTowerRing reports whether res is proved, by the check above (tower_ring_check.go), to be an
+// antiderivative of fNum/fDen in the tower ring. why names what stopped a check that did not pass.
 func (rep *nestedTowerRepresentation) verifyResultInTowerRing(res *IntegrationResult, fNum, fDen *PolyOverField) (ok bool, why string) {
-	if res == nil || !res.IsElementary {
-		return false, "the result is not an elementary antiderivative"
-	}
-	if len(res.ExpLogParts) > 0 || len(res.RealLogParts) > 0 || len(res.ArctanParts) > 0 {
-		return false, "the result has terms other than a rational part and logarithms"
-	}
-	D := rep.source.DerivOp
-	f, err := polyOverFieldFracToRationalFuncMultivariate(fNum, fDen)
-	if err != nil {
-		return false, "the integrand is not a fraction of polynomials"
-	}
-	num, den := res.RationalPartNum, res.RationalPartDen
-	if num == nil {
-		num = NewPolyOverFieldZero()
-	}
-	if den == nil {
-		den = NewPolyOverFieldConst(rationalOne)
-	}
-	g, err := polyOverFieldFracToRationalFuncMultivariate(num, den)
-	if err != nil {
-		return false, "the rational part is not a fraction of polynomials"
-	}
-	if !rep.isTowerUnit(f.Den) || !rep.isTowerUnit(g.Den) {
-		return false, "a denominator of the integrand or of the rational part is not a proved unit of the tower ring"
-	}
-	e := D.DerivRationalFunc(g).Sub(f)
-	for _, lp := range res.LogParts {
-		c, v, why := rep.constantLogTerm(lp)
-		if why != "" {
-			return false, why
-		}
-		if !rep.isTowerUnit(v.Num) || !rep.isTowerUnit(v.Den) {
-			return false, "a logarithm's argument is not a proved unit of the tower ring"
-		}
-		e = e.Add(c.Mul(D.DerivRationalFunc(v)).Div(v))
-	}
-	if !rep.symbolsInTower(e.Num) {
-		return false, "the difference involves a symbol outside the tower"
-	}
-	if !towerElemIsZero(rep.tower.fromPolyMV(e.Num)) {
-		return false, "the derivative of the result differs from the integrand in the tower ring"
-	}
-	return true, ""
+	return rep.ringCheck().verify(res, fNum, fDen)
 }
 
-// constantLogTerm reads a log term c*log(v) with c a constant of the tower (D(c) = 0, no generator of
-// the block in it) and v a nonzero fraction.
-func (rep *nestedTowerRepresentation) constantLogTerm(lp LogPart) (c, v *RationalFunc, why string) {
-	if lp.IsArctan || lp.HasAlgebraicCoeff() || lp.RootCoeffPoly != nil || lp.CoeffPoly == nil || lp.CoeffPoly.Degree() > 0 {
-		return nil, nil, "a logarithmic term is a root sum or an arctangent, which this check does not cover"
-	}
-	c = coeffAtPolyOverField(lp.CoeffPoly, 0)
-	if !rep.tower.freeOfGens(c.Num) || !rep.tower.freeOfGens(c.Den) || !rep.source.DerivOp.DerivRationalFunc(c).IsZero() {
-		return nil, nil, "a logarithm's coefficient is not a constant"
-	}
-	v, err := polyOverFieldToRationalFuncMultivariate(lp.ArgPoly)
-	if err != nil || v == nil || v.IsZero() {
-		return nil, nil, "a logarithm's argument is not a nonzero fraction of polynomials"
-	}
-	return c, v, ""
+func (rep *nestedTowerRepresentation) ringCheck() *towerRingCheck {
+	return &towerRingCheck{field: rep.source, ring: rep.tower, admits: rep.symbolsInTower}
 }
 
 // reducibilityWitness returns monic factors F_1, ..., F_r of F over k(theta) with r >= 2 and
@@ -115,39 +60,11 @@ func (rep *nestedTowerRepresentation) constantLogTerm(lp LogPart) (c, v *Rationa
 // tower is not a field. nil proves nothing: it covers an irreducible F and a factorizer that declined
 // alike, and no caller may read it as "the tower is a field".
 func (rep *nestedTowerRepresentation) reducibilityWitness() []*PolyOverField {
-	whole, err := polyOverFieldToRationalFuncMultivariate(rep.minimalPoly)
-	if err != nil || whole == nil || whole.IsZero() {
-		return nil
-	}
 	if rep.irreducibleAtSomePoint() {
 		return nil // no witness exists; the factorization below would only search for one at length
 	}
-	gens := newSpGens()
-	sp, err := spFromPolyMV(whole.Num, gens)
-	if err != nil {
-		return nil
-	}
-	_, parts, err := spFactorize(sp, gens)
-	if err != nil {
-		return nil
-	}
-	var factors []*PolyOverField
-	product := NewPolyOverFieldConst(rationalOne)
-	for _, part := range parts {
-		p, err := polyMVToPolyOverFieldByVar(spToPolyMV(part.poly, gens), rep.curveVar)
-		if err != nil {
-			return nil
-		}
-		if p.Degree() < 1 {
-			continue // a factor of the cleared denominator, a unit of k(theta)
-		}
-		monic := polyOverFieldScaled(p, p.LeadingCoeff().Inv())
-		for k := 0; k < part.mult; k++ {
-			factors = append(factors, monic)
-			product = product.Mul(monic)
-		}
-	}
-	if len(factors) < 2 || !polyOverFieldCoefficientsEqual(product, rep.minimalPoly) {
+	factors := factorMonicOverRationalFunctions(rep.minimalPoly)
+	if len(factors) < 2 {
 		return nil
 	}
 	return factors

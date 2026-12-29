@@ -35,13 +35,17 @@ const (
 	// an unreviewed route's own theorem text while every check was inconclusive (step (4b) of
 	// acceptPreExactCandidate, Ferratica-4wco / -6mvdk): the formula is printed exactly as
 	// before, but nothing verified it, so it is not proved_elementary. Certificate.Verified is false.
-	IntegrationSemanticElementaryPendingReview    IntegrationSemanticStatus = "elementary_pending_review"
-	IntegrationSemanticCertifiedSpecialFunction   IntegrationSemanticStatus = "certified_special_function"
-	IntegrationSemanticCertifiedAbelianIntegral   IntegrationSemanticStatus = "certified_abelian_integral"
-	IntegrationSemanticProvedNonElementary        IntegrationSemanticStatus = "proved_non_elementary"
-	IntegrationSemanticPartialResidual            IntegrationSemanticStatus = "partial_residual"
-	IntegrationSemanticUnsupportedSpecialFunction IntegrationSemanticStatus = "unsupported_special_function"
-	IntegrationSemanticUnsupported                IntegrationSemanticStatus = "unsupported"
+	IntegrationSemanticElementaryPendingReview IntegrationSemanticStatus = "elementary_pending_review"
+	// IntegrationSemanticSpecialFunctionPendingReview is the same for an answer written with a special
+	// function (Ferratica-ksb37): it claims nothing about elementarity, and the branch-aware
+	// complex-AD check that would make it certified_special_function was inconclusive.
+	IntegrationSemanticSpecialFunctionPendingReview IntegrationSemanticStatus = "special_function_pending_review"
+	IntegrationSemanticCertifiedSpecialFunction     IntegrationSemanticStatus = "certified_special_function"
+	IntegrationSemanticCertifiedAbelianIntegral     IntegrationSemanticStatus = "certified_abelian_integral"
+	IntegrationSemanticProvedNonElementary          IntegrationSemanticStatus = "proved_non_elementary"
+	IntegrationSemanticPartialResidual              IntegrationSemanticStatus = "partial_residual"
+	IntegrationSemanticUnsupportedSpecialFunction   IntegrationSemanticStatus = "unsupported_special_function"
+	IntegrationSemanticUnsupported                  IntegrationSemanticStatus = "unsupported"
 )
 
 type IntegrateOptions struct {
@@ -102,6 +106,9 @@ type IntegrateOptions struct {
 	// the original integrand, which is rational in i, and the half-angle form is far larger
 	// (1/((c+d*x)*(a+i*a*sinh(e+f*x))^2) spent 29 minutes there, Ferratica-sb2wq).
 	skipConjugateSplit bool
+	// known is what an outer request's core found out about this very integrand in another spelling
+	// (core_finding.go), nil for none.
+	known *knownFinding
 }
 
 func (o *IntegrateOptions) routeWorkContext() *integrationRouteWork {
@@ -214,6 +221,8 @@ type IntegrationOutcome struct {
 	UsedHeuristics bool
 	// Derivation is the steps-mode record of a derivation run (derivation.go); nil otherwise.
 	Derivation *Derivation
+	// finding is what the exact core found out about Expr (core_finding.go).
+	finding coreFinding
 }
 
 func DefaultIntegrateOptions() *IntegrateOptions {

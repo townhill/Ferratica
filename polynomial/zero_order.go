@@ -36,6 +36,13 @@ func zeroOrderAtPoint(parsed ast.Expr, variable string, pointAST ast.Expr) (int,
 	}
 
 	current := simplifyStandaloneFormattedExpr(parsed, variable)
+	if folded := withoutHiddenZeros(current); folded != current { // log(6)-log(2)-log(3) is 0
+		reparsed, err := parseStandaloneExpr(folded)
+		if err != nil {
+			return 0, false, err
+		}
+		current = simplifyStandaloneFormattedExpr(reparsed, variable)
+	}
 	if current == "0" {
 		return 0, true, nil
 	}
@@ -69,6 +76,13 @@ func zeroOrderAtPoint(parsed ast.Expr, variable string, pointAST ast.Expr) (int,
 			if hiddenZeros++; hiddenZeros > maxHiddenZeros {
 				return 0, false, fmt.Errorf("zero_order is undecided: %d derivatives are 0 at %s = %s, the first of them written as a constant that was not simplified", order+1, variable, pointText)
 			}
+		} else if order == maxHiddenZeros || order == maxUndecidedZeros {
+			// The limit proves such a constant to be 0 and writes 0 for it, so the derivatives of
+			// log(6)*exp(z)-log(2)*exp(z)-log(3)*exp(z) are 0 without end. Only a function that is not
+			// 0 everywhere has a last one.
+			if seems := constantZeroVerdict(parsed, nil); seems == afZero || seems == afUndecided && order == maxUndecidedZeros {
+				return 0, false, fmt.Errorf("zero_order is undecided: %d derivatives are 0 at %s = %s, and the function was not shown to be other than 0", order+1, variable, pointText)
+			}
 		}
 		next := "0"
 		if strings.TrimSpace(current) != "0" {
@@ -87,8 +101,9 @@ func zeroOrderAtPoint(parsed ast.Expr, variable string, pointAST ast.Expr) (int,
 }
 
 const (
-	zeroOrderBits  = 180
-	maxHiddenZeros = 8
+	zeroOrderBits     = 180
+	maxHiddenZeros    = 8
+	maxUndecidedZeros = 64 // for a function that constantZeroVerdict cannot evaluate
 )
 
 // constantTextIsNumericallyZero reports a constant that is 0 to zeroOrderBits and not proved to be

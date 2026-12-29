@@ -383,8 +383,8 @@ func TestIntegrateGaussianAndCubicExponentialsAreContinuous_1pfgo(t *testing.T) 
 
 // The 256-bit evaluator reads erf, erfi (evalExtendedCall, Ferratica-rz05c) and M(a, a+1, w)
 // (rootsum_highprec_kummer.go) with exact derivative factors, so the high-precision recheck of the complex-AD
-// certificate can resolve their float64 cancellation; the 11/10 copy stays refused and any other M(a, b, w) is
-// declined. The symbol pi is read at the working precision (highprec_constants_q83jk_test.go; as float64 pi it left
+// certificate can resolve their float64 cancellation; the 11/10 copy stays refused. Any other M(a, b, w) is read by the
+// ball kernel (special_function_ball_kernels_big.go, Ferratica-2j83o). The symbol pi is read at the working precision (highprec_constants_q83jk_test.go; as float64 pi it left
 // sqrt(pi)*erf'(.) off by 1.95e-17, which cancellation in a reduced Gamma answer multiplied past the bound).
 func TestHighPrecisionEvaluatorReadsErfAndKummerM_1pfgo(t *testing.T) {
 	points := []complex128{complex(0.7, 0.3), complex(-1.1, 0.4), complex(1.3, -0.6), complex(-0.4, -0.8), complex(0.2, 1.1)}
@@ -397,6 +397,8 @@ func TestHighPrecisionEvaluatorReadsErfAndKummerM_1pfgo(t *testing.T) {
 		{"exp(-3*x^2)", "sqrt(pi)/2*erf(sqrt(3)*x)/sqrt(3)", true, 1e-30},
 		{"exp(x^3)", "x*Hypergeometric1F1(1/3, 4/3, x^3)", true, 1e-30},
 		{"x*exp(-2*x^3)", "x^2/2*Hypergeometric1F1(2/3, 5/3, -2*x^3)", true, 1e-30},
+		{"1/7*Hypergeometric1F1(4/3, 10/3, x)", "Hypergeometric1F1(1/3, 7/3, x)", true, 1e-30}, // NIST Handbook 13.3.15
+		{"x", "Hypergeometric1F1(1/3, 7/3, x)", false, 0},
 		{"exp(x^2)", "(11/10)*(sqrt(pi)/2*erfi(x))", false, 0},
 		{"exp(x^3)", "(11/10)*(x*Hypergeometric1F1(1/3, 4/3, x^3))", false, 0},
 	} {
@@ -408,10 +410,6 @@ func TestHighPrecisionEvaluatorReadsErfAndKummerM_1pfgo(t *testing.T) {
 		if (c.certified && v.worst >= c.bound) || (!c.certified && v.worst < 1e-3) {
 			t.Errorf("%s against %s: worst 256-bit residual %.3g", c.answer, c.integrand, v.worst)
 		}
-	}
-	v := verifyComplexADAtHighPrecision(ve7d1Parse(t, "Hypergeometric1F1(1/3, 7/3, x)"), ve7d1Parse(t, "x"), "x", map[string]complex128{}, points)
-	if v.checked != 0 {
-		t.Errorf("M(1/3, 7/3, x) has no elementary derivative factor and must be declined, %d points evaluated", v.checked)
 	}
 }
 

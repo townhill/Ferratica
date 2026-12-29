@@ -110,14 +110,21 @@ func TestSolveExactZeroDecisions(t *testing.T) {
 			t.Errorf("constantVanishes(%s) = %v, %v; want true", text, hit, err)
 		}
 	}
-	nonzero := []string{"1/10^26", "pi/2 - 1/10^40 - pi/2", "(i + 1/10^30)^2 + 1", "pi - 355/113", "a - b", "sqrt(2) - 1"}
+	nonzero := []string{
+		"1/10^26", "pi/2 - 1/10^40 - pi/2", "(i + 1/10^30)^2 + 1", "pi - 355/113", "a - b", "sqrt(2) - 1",
+		// Small, with a kernel: an enclosure proves it.
+		"sqrt(2)^2 - 2 + 1/10^40", "sqrt(1 + 1/10^40) - 1", "(sqrt(1 + 1/10^40) - 1)/10^300",
+	}
 	for _, text := range nonzero {
 		if hit, err := s.constantVanishes(text); err != nil || hit {
 			t.Errorf("constantVanishes(%s) = %v, %v; want false", text, hit, err)
 		}
 	}
-	// Small, with a kernel: no proof either way.
-	for _, text := range []string{"sqrt(2)^2 - 2 + 1/10^40", "sqrt(1 + 1/10^40) - 1"} {
+	// 0, but not by expansion: no proof either way, with any factor in front.
+	for _, text := range []string{
+		"sqrt(5+2*sqrt(6)) - sqrt(2) - sqrt(3)", "10^90*(sqrt(5+2*sqrt(6)) - sqrt(2) - sqrt(3))",
+		"(sqrt(5+2*sqrt(6)) - sqrt(2) - sqrt(3))/10^90",
+	} {
 		if hit, err := s.constantVanishes(text); hit || !errors.Is(err, ErrSolveDeclined) {
 			t.Errorf("constantVanishes(%s) = %v, %v; want a decline", text, hit, err)
 		}

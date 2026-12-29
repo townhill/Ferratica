@@ -51,6 +51,15 @@ func DetectOnePlusT2Power(den *PolyOverField, t string) (int, *RationalFunc, boo
 		return 0, nil, false
 	}
 
+	// The odd coefficients of (1 + t^2)^N are zero. Without this test t^2 + (2/x)*t + 1 passed as
+	// 1 + t^2, and the core's correct (t^2+1)/(x*t^2+2*t+x) = 1/(sin(x)+x) was printed as 1/x
+	// (Ferratica-zm7jq).
+	for exp := 1; exp < deg; exp += 2 {
+		if c := coeffForExp(monic, exp); c != nil && !c.IsZero() {
+			return 0, nil, false
+		}
+	}
+
 	// Build expected coefficients for (1 + t^2)^N.
 	for k := 0; k <= N; k++ {
 		exp := 2 * k

@@ -18,8 +18,11 @@ func TestSpecialFunctionsPhase10_GammaIncFallbackVariants(t *testing.T) {
 		{name: "GammaIncRationalOrderScaled", expr: "2*exp(-x)*x^(-2/3)", wantTokens: []string{"GammaInc("}},
 		{name: "GammaIncShiftedArg", expr: "exp(-(x+1))*(x+1)^(-2/3)", wantTokens: []string{"GammaInc("}},
 		{name: "GammaIncZeroOrderNormalizedToEi", expr: "exp(-x)/x", wantTokens: []string{"Ei(", "GammaInc("}},
-		{name: "GammaIncQuadraticArgHalfPower", expr: "exp(-x^2)*sqrt(x)", wantTokens: []string{"GammaInc("}},
-		{name: "GammaIncQuadraticArgReciprocalHalfPower", expr: "exp(-x^2)/sqrt(x)", wantTokens: []string{"GammaInc("}},
+		// -1/2*GammaInc(3/4, x^2) has the derivative x*(x^2)^(-1/4)*exp(-x^2), which is sqrt(x)*exp(-x^2) for Re x > 0 only. The
+		// refuter reads the incomplete gamma function of this spelling since Ferratica-2j83o, and the 1F1 answer is right
+		// on the whole cut plane (TestIncompleteGammaOfAPowerKeepsItsBranch2j83o).
+		{name: "GammaIncQuadraticArgHalfPower", expr: "exp(-x^2)*sqrt(x)", wantTokens: []string{"Hypergeometric1F1("}},
+		{name: "GammaIncQuadraticArgReciprocalHalfPower", expr: "exp(-x^2)/sqrt(x)", wantTokens: []string{"Hypergeometric1F1("}},
 	}
 
 	for _, tc := range testCases {

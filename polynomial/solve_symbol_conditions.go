@@ -3,7 +3,6 @@ package polynomial
 import (
 	"fmt"
 	"math/big"
-	"math/cmplx"
 	"slices"
 	"strings"
 
@@ -344,7 +343,7 @@ func nonzeroSomewhere(text string) bool {
 		for _, s := range symbols {
 			at[s] *= sign
 		}
-		if v, ok := systemValue(text, at); ok && !cmplx.IsNaN(v) && cmplx.Abs(v) > 1e-10 {
+		if v, ok := constantAnswerValue(text, at); ok && solveAgainstZero(text, at, v) == zeroFails {
 			return true
 		}
 	}

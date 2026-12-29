@@ -446,10 +446,16 @@ func TestIntegrateExpr_PreExactSpecialCandidates_Slater1F1(t *testing.T) {
 				}
 				return
 			}
+			// The route's own numeric agreement never certifies. The final branch-aware complex-AD check of a
+			// pending special-function answer can (Ferratica-ksb37): then the outcome carries THAT
+			// record and says so, and otherwise the label is the special-function pending one.
 			if outcome.Certificate.Verified || ver.Certifies() {
-				t.Fatalf("a numeric-only agreement must not be labelled verified, got %#v", outcome.Certificate)
+				if !certifiedByFinalComplexADKsb37(outcome) {
+					t.Fatalf("a numeric-only agreement must not be labelled verified, got %#v", outcome.Certificate)
+				}
+				return
 			}
-			if !ver.Unreviewed() || outcome.Semantics != IntegrationSemanticElementaryPendingReview {
+			if !ver.Unreviewed() || outcome.Semantics != IntegrationSemanticSpecialFunctionPendingReview {
 				t.Fatalf("expected the pending-review label, got verdict %v and semantics %v", ver.Kind(), outcome.Semantics)
 			}
 			if k := ver.Kind(); k != VerdictRouteRecomputation && k != VerdictNumericallyConsistent {
@@ -539,7 +545,9 @@ func TestIntegrateExpr_StructuredSpecialCandidates_PolylogOscillatoryFamilies(t 
 	}{
 		{name: "Li2", expr: "log(1-x)/x", wantToken: "Li_2(", wantMethod: "li2-phase7-structured-candidate"},
 		{name: "Fresnel", expr: "sin(x^2)", wantToken: "FresnelS(", wantMethod: "fresnel-phase9-structured-candidate"},
-		{name: "Clausen", expr: "log(sin(x))", wantToken: "Cl_2(", wantMethod: "clausen-phase13-structured-candidate"},
+		// No Clausen row: the structured Clausen candidate is right only where its log's argument is positive,
+		// so it declines every integrand it matches on the real line (Ferratica-lowhx,
+		// clausen_principal_branch_lowhx_test.go).
 		{name: "Ti2", expr: "arctan(x)/x", wantToken: "Ti_2(", wantMethod: "ti2-phase14-structured-candidate"},
 	}
 

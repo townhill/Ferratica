@@ -1375,12 +1375,12 @@ func (b *sysBack) check(row, conds []string, text string) error {
 		if !systemConditionsHold(conds, point) {
 			continue
 		}
-		v, ok := systemValue(substituted, point)
+		v, ok := constantAnswerValue(substituted, point)
 		if !ok {
 			continue
 		}
-		if size := cmplx.Abs(v); size > 1e-20 || solveProvedNonzero(substituted) {
-			return fmt.Errorf("it leaves %.3g", size)
+		if solveAgainstZero(substituted, point, v) != zeroHolds {
+			return fmt.Errorf("it leaves %s", v.sizeText())
 		}
 		checked++
 	}

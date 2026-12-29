@@ -20,13 +20,15 @@ import "fmt"
 // extension; this is only the radical case with f free of y (p.200 for the exponential
 // recursion that asks the questions of step A).
 //
-// CLAUDE.md §7 override (scope): only r == 2 over the BASE field C(x) (k0 = sub.base, C the
-// constants, possibly with algebraic constants), with P free of algebraic constants and with a
-// squarefree factor of odd multiplicity and positive degree in x (radicandHasOddFactorInX). That
-// certifies that Y^2 - P is irreducible over C(x), i.e. [k0(y):k0] = 2. For r > 2 irreducibility
-// of Y^r - P needs Capelli's criterion (Lang, Algebra, Ch. VI §9 Thm 9.1, p.297), and radicals
-// over deeper fields need a certified degree; both decline and keep the previous behaviour. The
-// correct version would accept every certified radical.
+// Both steps need [k0(y):k0] = r, that is, Y^r - P irreducible over k0. It is certified in one of two ways:
+//
+//   - r = 2 over k0 = C(x), C the constants: P has a squarefree factor of odd multiplicity and positive
+//     degree in x (radicandHasOddFactorInX), which holds over every algebraic extension of Q(params);
+//   - any r over any tower k0 without algebraic constants: the radicals of k0(y) define a field
+//     (RadicalTowerIsCertifiedField, Lang VI Theorems 8.1 and 9.1).
+//
+// The equation is linear with coefficients in k0(y), so a solution over a larger constant field gives one
+// over the constants of k0(y), and "no solution" does not depend on the constants chosen.
 
 // rdeRadical is a certified radical generator y with y^r = P over the field below it.
 type rdeRadical struct {
@@ -52,7 +54,7 @@ func rdeRadicalGenerator(D *DiffOperator, field *DifferentialField, y string, de
 	}
 	mp := normalizePolyOverFieldInput(ext.MinimalPoly)
 	r := mp.Degree()
-	if r != 2 {
+	if r < 2 {
 		return nil, false
 	}
 	for t := mp.Head; t != nil; t = t.Next {
@@ -69,7 +71,7 @@ func rdeRadicalGenerator(D *DiffOperator, field *DifferentialField, y string, de
 		return nil, false
 	}
 	sub, removed, err := newRDECoeffField(D, field, y, depth)
-	if err != nil || sub == nil || !sub.base {
+	if err != nil || sub == nil {
 		return nil, false
 	}
 	for v := range removed {
@@ -82,7 +84,8 @@ func rdeRadicalGenerator(D *DiffOperator, field *DifferentialField, y string, de
 	// -(x+1)^2 = (i*(x+1))^2 is a square although it is none in Q(x). radicandHasOddFactorInX is
 	// a certificate that every algebraic extension of Q(params) keeps (see there); it needs P free
 	// of algebraic constants.
-	if !sub.pure(P) || !radicandHasOddFactorInX(P, sub.top) {
+	if !(r == 2 && sub.base && sub.pure(P) && radicandHasOddFactorInX(P, sub.top)) &&
+		!RadicalTowerIsCertifiedField(fieldThroughGenerator(field, y)) {
 		return nil, false
 	}
 	eta := D.DerivRationalFunc(P).Div(NewRationalFuncFromInt(r).Mul(P)).Simplify()
@@ -92,6 +95,18 @@ func rdeRadicalGenerator(D *DiffOperator, field *DifferentialField, y string, de
 		return nil, false
 	}
 	return &rdeRadical{sub: sub, removed: removed, y: y, r: r, P: P, eta: eta}, true
+}
+
+// fieldThroughGenerator is field without the generators above y. It shares everything else.
+func fieldThroughGenerator(field *DifferentialField, y string) *DifferentialField {
+	out := *field
+	for i, ext := range field.Extensions {
+		if ext != nil && ext.Var == y {
+			out.Extensions = field.Extensions[: i+1 : i+1]
+			break
+		}
+	}
+	return &out
 }
 
 // radicandHasOddFactorInX reports, as a proof, that P in Q(params)(x) is not a square in C(x)
@@ -198,7 +213,11 @@ func rdeSolveOverRadical(f, g *RationalFunc, D *DiffOperator, field *Differentia
 func rdeRadicalComponents(g *RationalFunc, rad *rdeRadical, field *DifferentialField) ([]*RationalFunc, bool) {
 	gr, ok := rationalizeAlgebraicDenominators(g, field)
 	if !ok {
-		return nil, false
+		// The canonical form: its denominator mentions no generator and its degree in y is below r.
+		whole := &rdeCoeffField{D: field.DerivOp, field: field, rootField: field}
+		if gr, ok = whole.canonicalOverFunctions(g); !ok {
+			return nil, false
+		}
 	}
 	gr, err := ReduceRationalFuncModuloField(gr, field)
 	if err != nil || gr == nil {

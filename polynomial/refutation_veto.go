@@ -163,6 +163,10 @@ func vetoRefutedFinalOutcome(expr, variable string, opts *IntegrateOptions, outc
 			check = "found meaningless by exact reduction modulo that relation"
 		}
 	}
+	// The outcome's own record can already be a confirmed refutation (Ferratica-7697x).
+	if !ok && outcome.Certificate != nil && outcome.Certificate.Verification.Refuted() {
+		witness, source, ok = nonEmptyOr(strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(outcome.Certificate.Verification.Details), "refuted:")), "recorded by its verification"), "the verification of this answer found a counterexample", true
+	}
 	if !ok {
 		refuted, detail := preExactIndependentRefutationLimits(expr, formatted, variable, params, preExactVetoLimits)
 		if !refuted {

@@ -10,8 +10,10 @@ package polynomial
 // splitProperFractionOverCoprimeDenominators writes A/(pn*ps) = C/pn + B/ps for coprime pn, ps.
 //
 // From the Bezout identity U*pn + V*ps = g with g a nonzero constant, A/(pn*ps) equals
-// (A*U)/(g*ps) + (A*V)/(g*pn), so C = A*V/g and B = A*U/g. Both pieces are then reduced to
-// proper fractions by the caller's own polynomial-part handling. ok=false whenever the identity
+// (A*U)/(g*ps) + (A*V)/(g*pn). C is A*V/g reduced mod pn and B is A*U/g reduced mod ps, the canonical
+// representation (Bronstein p.103); for a proper A/(pn*ps) the two quotients cancel. Left unreduced, an
+// element of k moves from one piece to the other, and both can be non-elementary although the sum is
+// an exact derivative: log(x)*log(x+1)*exp(-x^2) + log(3+exp(x^2)). ok=false whenever the identity
 // or the arithmetic is unavailable, so the caller simply keeps its previous behaviour.
 func splitProperFractionOverCoprimeDenominators(A, pn, ps *PolyOverField) (C, B *PolyOverField, ok bool) {
 	A = normalizePolyOverFieldInput(A)
@@ -37,6 +39,14 @@ func splitProperFractionOverCoprimeDenominators(A, pn, ps *PolyOverField) (C, B 
 	B = A.Mul(U).Mul(invPoly)
 	if C == nil || B == nil {
 		return nil, nil, false
+	}
+	qC, C, err := PolyDivide(C, pn)
+	if err != nil {
+		return nil, nil, false
+	}
+	qB, B, err := PolyDivide(B, ps)
+	if err != nil || !normalizePolyOverFieldInput(qC.Add(qB)).IsZero() {
+		return nil, nil, false // A/(pn*ps) was not proper
 	}
 	return C, B, true
 }

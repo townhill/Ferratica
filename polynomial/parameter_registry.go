@@ -93,8 +93,8 @@ func (r *ParameterRegistry) noteBuilderConstant(name string) {
 	}
 }
 
-// noteTranscendentalNumber records that the builder constant name stands for pi or for e, numbers
-// known to be transcendental (Lindemann).
+// noteTranscendentalNumber records that the builder constant name stands for pi, for e or for exp(r)
+// with r rational and not 0, numbers known to be transcendental (Lindemann).
 func (r *ParameterRegistry) noteTranscendentalNumber(name string) {
 	if r == nil || name == "" || !r.builder[name] {
 		return
@@ -113,7 +113,7 @@ func (r *ParameterRegistry) noteTranscendentalNumber(name string) {
 // Declared parameters are indeterminates by definition. Of the builder's constants nothing is
 // assumed (see the type's comment: log 6 = log 2 + log 3, exp(1) = e), so at most ONE may occur,
 // and only one whose value is known to be transcendental over the algebraic numbers and the
-// parameters: pi, e, the logarithm of a rational number other than 1 (Lindemann-Weierstrass: e^a
+// parameters: pi, e, exp(r) or log(r), r rational, other than 1 (Lindemann-Weierstrass: e^a
 // is transcendental for algebraic a != 0), or a dependent-log constant of the transcendental
 // class. A nil registry knows nothing and accepts only an empty list.
 func (r *ParameterRegistry) IndeterminatesAtTheirValues(names []string) bool {
@@ -131,20 +131,27 @@ func (r *ParameterRegistry) IndeterminatesAtTheirValues(names []string) bool {
 		return true
 	case 1:
 		c := builderConstants[0]
-		if r == nil || !r.builder[c] {
-			return false
-		}
-		if r.numbers[c] {
+		if r.isTranscendentalNumber(c) {
 			return true
 		}
 		if class, dependent := r.dependentLogConstantClassOf(c); dependent && class == dependentLogConstantTranscendental {
 			return true
 		}
-		if arg, isLog := r.logOfRationalArg(c); isLog && arg.Sign() != 0 && arg.Cmp(big.NewRat(1, 1)) != 0 {
-			return true
-		}
 	}
 	return false
+}
+
+// isTranscendentalNumber reports whether the builder constant name is known to stand for a transcendental number: pi, e,
+// exp(r), or log(r) with r != 1, r rational and not 0 (Lindemann).
+func (r *ParameterRegistry) isTranscendentalNumber(name string) bool {
+	if r == nil || !r.builder[name] {
+		return false
+	}
+	if r.numbers[name] {
+		return true
+	}
+	arg, isLog := r.logOfRationalArg(name)
+	return isLog && arg.Sign() != 0 && arg.Cmp(big.NewRat(1, 1)) != 0
 }
 
 // noteDependentLogConstant records the class of the values of a dependent-log constant the builder

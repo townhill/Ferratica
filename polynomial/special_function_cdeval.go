@@ -11,7 +11,7 @@ package polynomial
 //	D W(z) = W(z)/(z (1 + W(z)))           (NIST 4.13.4)
 //	D li(z) = 1/ln(z)                      li(z) = Ei(ln z), NIST 6.2.8
 //
-// The dilogarithm and E(phi | m) are in special_function_dilog_elliptic.go.
+// The dilogarithm, Clausen's Cl_2 and E(phi | m) are in special_function_dilog_elliptic.go.
 //
 // Spelling. RUBI's GAMMA(s, z) and Mathematica's Gamma[s, z] are the UPPER incomplete function, as in the
 // standard notation where capital Gamma is upper and small gamma is lower; only the exact lower-case
@@ -129,6 +129,8 @@ func cdEvalSpecialCall(n *ast.CallExpr, variable string, env map[string]complex1
 			compute = cdFactorialOf
 		case "li2", "li_2", "dilog", "dilogarithm":
 			compute = cdDilogOf
+		case "cl2", "cl_2", "clausen2", "clausen":
+			compute = cdClausen2Of
 		default:
 			return cdual{}, false, nil
 		}

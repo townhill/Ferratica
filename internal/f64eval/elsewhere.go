@@ -22,21 +22,27 @@ func elsewhereCall(e Elsewhere, name, layout string, n int) evaluator {
 	if e == nil {
 		return func([]float64) float64 { return math.NaN() }
 	}
-	names := make([]string, n)
+	text, names := elsewhereText(name, layout, n)
+	var built func([]float64) float64
+	return func(values []float64) float64 {
+		if built == nil {
+			var err error
+			if built, err = e(text, names); err != nil {
+				built = func([]float64) float64 { return math.NaN() }
+			}
+		}
+		return built(values)
+	}
+}
+
+// elsewhereText is a call as an Elsewhere reads it, with its symbols; see elsewhereCall.
+func elsewhereText(name, layout string, n int) (text string, names []string) {
+	names = make([]string, n)
 	for i := range names {
 		names[i] = fmt.Sprintf("q%d", i+1)
 	}
 	if layout == "" {
 		layout = strings.Join(names, ",")
 	}
-	var built func([]float64) float64
-	return func(values []float64) float64 {
-		if built == nil {
-			var err error
-			if built, err = e(name+"("+layout+")", names); err != nil {
-				built = func([]float64) float64 { return math.NaN() }
-			}
-		}
-		return built(values)
-	}
+	return name + "(" + layout + ")", names
 }

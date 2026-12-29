@@ -64,7 +64,10 @@ func tryIntegrateInverseFunctionPowerRule(expr ast.Expr, variable string) (strin
 				continue
 			}
 			seen[candStr] = true
-			if verifyAntiderivativeNumericVerdict(integrandStr, candStr, variable, params) == numericDerivativePass {
+			// The certificate samples off the cuts, where log(1/x) = -log(x). For x < 0 log(x)+log(1/x) is 2*pi*i, and an
+			// answer must hold there too (Ferratica-55txl).
+			if verifyAntiderivativeNumericVerdict(integrandStr, candStr, variable, params) == numericDerivativePass &&
+				!b21RealAxisRefutes("inverse-function-power-rule", integrandStr, candStr, variable, params) {
 				return candStr, true
 			}
 		}

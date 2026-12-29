@@ -482,6 +482,10 @@ func (t *RichConsoleTracer) printResultNow(expr, variable, result string, semant
 		fmt.Println("    Closed form returned PENDING REVIEW: no check of this candidate passed.")
 		fmt.Println("  Note:")
 		fmt.Println("    It ships on a route's unreviewed theorem text; it is not verified.")
+	case semantics == IntegrationSemanticSpecialFunctionPendingReview:
+		fmt.Println("    Special-function antiderivative returned PENDING REVIEW: no check of it passed.")
+		fmt.Println("  Note:")
+		fmt.Println("    It is not verified, and it says nothing about whether an elementary antiderivative exists.")
 	case semantics == IntegrationSemanticUnsupported || semantics == IntegrationSemanticUnsupportedSpecialFunction:
 		fmt.Println("    A closed form was returned, but no verification record accepts it;")
 		fmt.Println("    treat it as unverified.")

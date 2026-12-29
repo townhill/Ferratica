@@ -603,9 +603,18 @@ func kResidueBranchBlocks(
 	if err != nil || len(denFactors) == 0 {
 		return nil, false
 	}
+	// The roots of P are residues of the orbit; when none is zero, no place with residue zero is
+	// one of its places, so a branch prime with provably zero residue contributes no block
+	// (Trager Ch.5 §5.4, printed p.278; branchPrimeHasProvablyZeroResidue). Skipping it also keeps
+	// a pole of A's power-basis coefficients there (y^2/(x^2+2) on y^3 = (x^2+1)(x^2+2)^2) from
+	// stopping the whole search (Ferratica-5ig78).
+	nonzeroOrbit := P.Const != nil && !P.Const.IsZero()
 	var blocks []kResidueBranchBlock
 	for _, qPof := range denFactors {
 		if qPof == nil || qPof.Degree() <= 0 {
+			continue
+		}
+		if nonzeroOrbit && branchPrimeHasProvablyZeroResidue(A, ext, qPof, den) {
 			continue
 		}
 		// A Q-irreducible pole prime can SPLIT over K (e.g. x⁴+1 over K = Q[z]/(z⁴+1/256)

@@ -49,11 +49,15 @@ func undecidedTopLevelResult(err error) (*IntegrationResult, bool) {
 	if err == nil || !errors.Is(err, ErrRischDEUndecided) {
 		return nil, false
 	}
+	return undecidedCoreResult(), true
+}
+
+func undecidedCoreResult() *IntegrationResult {
 	return &IntegrationResult{
 		RationalPartNum: NewPolyOverFieldZero(),
 		RationalPartDen: NewPolyOverFieldConst(rationalOne),
 		IsElementary:    false,
-	}, true
+	}
 }
 
 // errCoreTermDeclined marks a term the exact core could not finish for a reason other than an undecided

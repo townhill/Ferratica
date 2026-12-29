@@ -518,6 +518,26 @@ func (k *rdeCoeffField) paramSolve(f *RationalFunc, gs []*RationalFunc) ([]param
 // paramRDEChapter7 solves Dy + f y = Σ c_i g_i for y in k(t) and c_i in Const(k), t a monomial
 // over k (Bronstein §7.1). See paramSolve for the results.
 func paramRDEChapter7(f *RationalFunc, gs []*RationalFunc, D *DiffOperator, field *DifferentialField, t string, depth int) ([]paramSol, bool, string, error) {
+	if D != nil && functionGeneratorReachable(D, field, append([]*RationalFunc{f, D.VarDeriv[t]}, gs...)...) != "" {
+		// A radical on top splits the equation over the field below it, which is cheaper than the solver
+		// for a general algebraic coefficient field and needs none of its bounds.
+		var split []paramSol
+		var why string
+		var isSplit bool
+		if field != nil && isAlgebraicFunctionGenerator(t, D, field) && depth <= maxRDEDriverDepth {
+			var complete bool
+			if split, complete, why, isSplit = paramSolveOverRadical(f, gs, D, field, t, depth); isSplit && complete {
+				return split, true, "", nil
+			}
+		}
+		whole := &rdeCoeffField{D: D, field: field, rootD: D, rootField: field, top: t, depth: depth}
+		if sols, ok := whole.paramSolveAlgebraic(f, gs); ok {
+			return sols, true, "", nil
+		}
+		if isSplit {
+			return split, false, why, nil
+		}
+	}
 	d, removed, err := newParamRDEDriver(D, field, t, depth)
 	if err != nil {
 		return nil, false, err.Error(), nil
@@ -569,10 +589,24 @@ func (d *paramRDEDriver) verifyField(f *RationalFunc, g []*RationalFunc, s param
 	return d.zero(d.norm(res))
 }
 
+// noteFunctionGenerators records the problem as undecided when its data, or the derivatives of the
+// generators they are built from, mention an algebraic function generator. Chapter 7's gcds,
+// LinearConstraints and ConstantSystem read such a generator as a free symbol, so the computed span
+// can be a proper subspace (rde_function_relations.go, Ferratica-cwp38). CLAUDE.md §7
+// override: the full version computes them over the actual coefficient field.
+func (d *paramRDEDriver) noteFunctionGenerators(rs ...*RationalFunc) {
+	if len(d.reasons) > 0 {
+		return
+	}
+	all := append([]*RationalFunc{d.D.VarDeriv[d.t]}, rs...)
+	d.noteInexact("parametric Risch DE", functionGeneratorReachable(d.D, d.field, all...))
+}
+
 // solveField runs the steps of §7.1 on Dy + f y = Σ c_i g_i over k(t).
 func (d *paramRDEDriver) solveField(f *RationalFunc, g []*RationalFunc) ([]paramSol, error) {
 	D, t := d.D, d.t
 	one := NewPolyOverFieldConst(rationalOne)
+	d.noteFunctionGenerators(append([]*RationalFunc{f}, g...)...)
 
 	// Weak normalization (Theorem 6.1.1, WeakNormalizer p.183; Theorem 7.1.1 assumes f weakly
 	// normalized): z = qw·y solves Dz + (f - Dqw/qw) z = Σ c_i (qw g_i).
@@ -784,6 +818,7 @@ func (d *paramRDEDriver) paramSpecialDenominator(a *PolyOverField, b *RationalFu
 func (d *paramRDEDriver) polySolve(a, b *PolyOverField, g []*RationalFunc, n int, boundKnown bool) ([]paramPolySol, error) {
 	t := d.t
 	m := len(g)
+	d.noteFunctionGenerators(append(append(polyCoefficients(a), polyCoefficients(b)...), g...)...)
 	a, b = d.reduce(a), d.reduce(b)
 	if a.IsZero() {
 		return nil, fmt.Errorf("parametric Risch DE: a = 0")
@@ -1461,6 +1496,7 @@ func paramPolyEntry(D *DiffOperator, field *DifferentialField, t string, polys .
 	if v := paramRDEOutsideField(removed, t, coeffs...); v != "" {
 		return nil, rdeUndecidedError("parametric Risch DE: a coefficient mentions %s, which is not in k(%s)", v, t)
 	}
+	d.noteFunctionGenerators(coeffs...)
 	return d, nil
 }
 

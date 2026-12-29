@@ -28,6 +28,15 @@ sqrt(a*x^2+1)/x at oo, and a function that grows without bound and is not real, 
 at -oo. --time-limit stops a computation that has not finished; it also stops, whatever the time
 limit, when it has taken 2 GiB of memory.
 
+When the limit depends on the sign of a symbol, the limits under each condition follow the reason, and are
+"cases" in the JSON, each with "condition" and "result" (and both in LaTeX). The symbols are real numbers there.
+"cases_complete" is false when the cases do not cover all their values, and absent when they do:
+  ferratica limit "a*x" x oo
+    a > 0: oo
+    a < 0: -oo
+    a = 0: 0
+A condition is in the syntax of --assume. A list has no cases.
+
 JSON includes direction only when requested. For an undefined two-sided limit,
 it includes left and right if both one-sided values are known.
   ferratica limit "(1+1/x)^x" x oo
@@ -71,6 +80,13 @@ func runLimit(cmd *cobra.Command, args []string, out *algebraJSON) error {
 		return polynomial.LimitString(expr, variable, point, out.Direction)
 	})
 	out.Result = limitResultText(res)
+	if err != nil && listDeadline.IsZero() {
+		rest := limit
+		if limit > 0 {
+			rest = max(limit-time.Since(started), time.Nanosecond)
+		}
+		out.Cases, out.CasesComplete = limitCases(args, out.Direction, err, rest)
+	}
 	output, _ := cmd.Flags().GetString("output")
 	if err == nil && out.Direction == "" && out.Result == "undefined" && strings.EqualFold(strings.TrimSpace(output), "json") {
 		// Optional detail must never change an already established two-sided result, so it gets
@@ -89,6 +105,55 @@ func runLimit(cmd *cobra.Command, args []string, out *algebraJSON) error {
 		}
 	}
 	return err
+}
+
+// limitCaseJSON is an entry of "cases".
+type limitCaseJSON struct {
+	Condition      string `json:"condition"`
+	Result         string `json:"result"`
+	ConditionLaTeX string `json:"condition_latex,omitempty"`
+	ResultLaTeX    string `json:"result_latex,omitempty"`
+}
+
+// limitCases are the cases of a limit that was declined, as far as they are found in the time that is left (0: no limit). complete is nil
+// when they cover all real values of the symbols, or when there are none.
+func limitCases(args []string, direction string, declined error, rest time.Duration) (cases []limitCaseJSON, complete *bool) {
+	var until time.Time
+	if rest > 0 {
+		until = time.Now().Add(rest)
+	}
+	found := make(chan polynomial.LimitCase, 1000) // more than there can be, so that a computation that was given up does not block
+	all, err := boundedLimit(rest, func() (string, error) {
+		if polynomial.LimitCases(args[0], args[1], args[2], direction, declined, until, func(c polynomial.LimitCase) { found <- c }) {
+			return "complete", nil
+		}
+		return "", nil
+	})
+	for len(found) > 0 {
+		c := <-found
+		cases = append(cases, limitCaseJSON{Condition: c.Condition, Result: limitResultText(c.Result)})
+	}
+	if len(cases) > 0 && (err != nil || all == "") {
+		complete = new(bool)
+	}
+	return cases, complete
+}
+
+// printLimitCases prints the cases below the reason, in text output.
+func printLimitCases(out *algebraJSON) {
+	for _, c := range out.Cases {
+		fmt.Printf("  %s: %s\n", c.Condition, c.Result)
+	}
+	if out.CasesComplete != nil {
+		fmt.Println("  These cases do not cover all values of the symbols.")
+	}
+}
+
+func attachLimitCasesLaTeX(out *algebraJSON) {
+	for i, c := range out.Cases {
+		out.Cases[i].ConditionLaTeX, _ = polynomial.ConditionLaTeX(c.Condition)
+		out.Cases[i].ResultLaTeX = latexString(c.Result)
+	}
 }
 
 // limitSide is a one-sided limit for the optional JSON detail, without the series search. A side

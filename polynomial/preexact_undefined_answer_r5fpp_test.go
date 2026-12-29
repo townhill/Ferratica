@@ -51,7 +51,9 @@ func r5fppRequireUnexamined(t *testing.T, label string, d preExactDecision) {
 	if d.Accepted {
 		t.Fatalf("%s: shipped an answer whose value is undefined at every sample of a parameter binding: %s", label, d.Reason)
 	}
-	if d.Refuted || !d.Unexamined {
+	// A divisor that is 0 by the exact values of its constants is found without a sample (Ferratica-55txl), and
+	// that is a refutation.
+	if exact := d.Refuted && strings.Contains(d.Reason, undefinedAnswerWitness); !exact && (d.Refuted || !d.Unexamined) {
 		t.Fatalf("%s: declined, but not as unexamined (refuted=%v unexamined=%v): %s", label, d.Refuted, d.Unexamined, d.Reason)
 	}
 	if !strings.Contains(d.Reason, "undefined") || strings.Contains(d.Reason, "found no counterexample") {
@@ -167,7 +169,7 @@ func TestPreExactRefuterKeepsPartlyUndefinedAnswersR5fpp(t *testing.T) {
 		// An evaluator limitation is not undefinedness: an unknown function is unsupported at every sample.
 		{"unsupported function everywhere", "1/(x+a)", "log(x+a) + r5fppNoSuchFunction(a)"},
 		// The integrand itself is undefined everywhere: no sample is informative, so nothing is claimed.
-		{"integrand undefined everywhere", "1/((x+a)*(exp(a-a) - 1))", "log(x+a)/(exp(a-a) - 1)"},
+		{"integrand undefined everywhere", "arctanh(exp(a-a))/(x+a)", "log(x+a)*arctanh(exp(a-a))"},
 		// Correct answers with poles and branch cuts.
 		{"logarithm", "1/x", "log(x)"},
 		{"pole", "1/(x-1)^2", "-1/(x-1)"},

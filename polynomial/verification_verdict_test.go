@@ -427,7 +427,7 @@ func TestRouteRecomputationHooksNeverCertify(t *testing.T) {
 		{"trig even power", verifyTrigEvenPowerReductionByTheorem, "tan(x)^2", "tan(x) - x"},
 		{"LCM radical base", verifyLCMRadicalBaseVarByTheorem, "x^(-2/3)", "3*cbrt(x)"},
 		{"Chebyshev unit exponent", verifyChebyshevElementaryByTheorem, "x*sqrt(1+x^2)", "(1/3)*(1 + x^2)^(3/2)"},
-		{"Chebyshev rational exponent", verifyChebyshevRationalExponentReductionByTheorem, "x^(2)*(2+2*x^(3/2))^(-1/2)", "(1/9)*(2 + 2*x^(3/2))^(3/2) + (-2/3)*sqrt(2 + 2*x^(3/2))"},
+		{"Chebyshev rational exponent", verifyChebyshevRationalExponentReductionByTheorem, "x^(2)*(2+2*x^(3/2))^(-1/2)", "(1/9)*(2 + 2*x^(3/2))^(3/2) - (2/3)*sqrt(2 + 2*x^(3/2))"},
 		// The sqrt-arctan integration-by-parts route (tryIntegrateSqrtVarTimesArctanVar) printed for
 		// sqrt(x)*arctan(x); real differentiation decides this pair too (~0.3 s).
 		{"sqrt arctan IBP", verifySqrtArctanIBPByTheorem, "sqrt(x)*arctan(x)", "(2/3)*x*sqrt(x)*arctan(x)-(4/3)*sqrt(x)+(2/(3*sqrt(2)))*arctan((x-1)/(sqrt(2)*sqrt(x)))+(1/(3*sqrt(2)))*log((x+sqrt(2)*sqrt(x)+1)/(x-sqrt(2)*sqrt(x)+1))"},

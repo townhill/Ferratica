@@ -155,7 +155,7 @@ func arctanAtanhRewriteFallbackOutcome(expr, variable string, failed *Integratio
 	}
 	if !ok {
 		// An ordinary request for the rewritten integrand: the remaining atanh routes.
-		inner, err := integrateInnerOutcome(text, variable, params)
+		inner, err := integrateInnerOutcomeWith(text, variable, params, carryObstruction(failed, text, variable))
 		if err != nil || inner == nil {
 			itaDebug("inner request failed on %q: %v", text, err)
 			return nil, false

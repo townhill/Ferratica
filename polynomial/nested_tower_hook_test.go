@@ -167,7 +167,9 @@ func TestNestedTowerHookDeclinesConstantSymbols6nbz4(t *testing.T) {
 	}{
 		{"no constant", "sqrt(x+sqrt(x+log(x)))", nil, 0, true},
 		{"declared parameter", "a*sqrt(x+sqrt(x+log(x)))", []string{"a"}, 1, true},
-		{"log(2)", "sqrt(x+sqrt(x+log(x)))/(log(x)-log(2))", nil, 1, false},
+		// One transcendental constant is as good as a parameter (Lindemann, Ferratica-s180n); the hook still
+		// declines it. A zero written as log(x^2)-2*log(x) is not.
+		{"log(2)", "sqrt(x+sqrt(x+log(x)))/(log(x)-log(2))", nil, 1, true},
 		{"log(x^2) - 2*log(x)", "sqrt(x+sqrt(x+log(x)))*(1+log(x^2)-2*log(x))", nil, 1, false},
 		{"log(x^3) - 3*log(x)", "(x+sqrt(x+log(x)))^(1/3)*(x+log(x^3)-3*log(x))", nil, 1, false},
 	} {

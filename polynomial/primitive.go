@@ -664,7 +664,13 @@ func limitedIntegratePrimitiveLeadingCoeffStrategies(a, Dt *RationalFunc, D *Dif
 			case rdeSolved:
 				return b, c, true, nil
 			case rdeDecidedNoSolution:
-				return nil, nil, false, limitedIntegrationObstruction(primVar, a, Dt)
+				// The public verdict is read from the residue reason, not from this certificate
+				// (subfieldResidualCertificate), so carry both when the residues prove it too.
+				decided := limitedIntegrationObstruction(primVar, a, Dt)
+				if obstructed, reason := limitedIntegrateAlgebraicResidueObstruction(a, Dt, D, algField, algExt, baseVar); obstructed {
+					decided.reason = reason
+				}
+				return nil, nil, false, decided
 			}
 			// The Chapter 7 parametric RDE refuses an algebraic coefficient field ("needs a
 			// monomial"). The residues of a and Dt at the finite places of K(x)(y) can still
@@ -1127,6 +1133,11 @@ func solveLimitedIntegratePrimitiveByParametricRDE(a, Dt *RationalFunc, D *DiffO
 	}
 	if !hasSol {
 		// RischDEParametric returns false only for a decided negative under a proved bound.
+		// Bound and linear algebra are taken without the field, so over an algebraic function generator, read
+		// there as a free symbol, the negative proves nothing.
+		if gen := functionGeneratorReachable(D, field, a, Dt); gen != "" {
+			return nil, nil, false, rdeUndecidedError("limited integration by the parametric Risch DE: the relation of %s is not applied", gen)
+		}
 		return nil, nil, false, nil
 	}
 	if p == nil {

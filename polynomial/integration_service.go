@@ -616,7 +616,7 @@ func IntegrateExpr(expr, variable string, opts *IntegrateOptions, tracers ...Tra
 		aliasedOpts.Params = aliasing.params
 		aliasedOpts.eulerAlias = aliasing.eulerAlias()
 		outcome, err := IntegrateExpr(aliasing.expr, aliasing.variable, &aliasedOpts, tracers...)
-		outcome = aliasing.restoreOutcome(outcome, expr, variable)
+		outcome, err = aliasing.restoreOutcome(outcome, expr, variable), aliasing.restoreError(err)
 		endIntegrationRequestTrace(rich, outcome, err)
 		return outcome, err
 	}
@@ -641,6 +641,11 @@ func IntegrateExpr(expr, variable string, opts *IntegrateOptions, tracers ...Tra
 	if logSpelled, ok := rewriteLnAsLog(integrand); ok {
 		integrand = logSpelled
 	}
+	// sin(pi), cos(pi/4) and constants that are proved rational get their values (exact_integrand_constants.go,
+	// Ferratica-55txl): read as free constants, they became divisors that are 0.
+	if valued, ok := valuedIntegrandConstants(integrand, variable, opts.Params); ok {
+		integrand = valued
+	}
 	if related, ok := relateIntegrandConstants(integrand, variable, opts.Params); ok {
 		integrand = related
 	}
@@ -650,7 +655,7 @@ func IntegrateExpr(expr, variable string, opts *IntegrateOptions, tracers ...Tra
 		// 0/0 and 0*(1/0) have no value anywhere, so there is nothing to integrate
 		// (undefined_input.go, Ferratica-ptw84): the routes below cancel the zero numerator
 		// first and would return a verified 0.
-		if err := CheckExpressionDefinedString(integrand); err != nil {
+		if err := checkIntegrandTextDefined(integrand); err != nil {
 			endIntegrationRequestTrace(rich, nil, err)
 			return nil, err
 		}
@@ -688,6 +693,10 @@ func IntegrateExpr(expr, variable string, opts *IntegrateOptions, tracers ...Tra
 	// An answer to a hyperbolic integrand that the core's own check left without a certificate is checked
 	// as printed (hyperbolic_answer_certificate.go, Ferratica-ouwe9).
 	outcome = certifyHyperbolicAnswer(expr, variable, opts, outcome)
+	// A pending-review answer written with a special function is checked by branch-aware complex AD, and
+	// keeps a pending label that claims no elementary antiderivative when the check is inconclusive
+	// (pending_special_function_answer.go, Ferratica-ksb37).
+	outcome = certifyPendingSpecialFunctionAnswer(expr, variable, opts, outcome)
 	// The exact core's residue-criterion proof for this integrand, when the request ends with no
 	// antiderivative and no other verdict (residue_criterion_verdict.go, Ferratica-i4zj5).
 	outcome = withRecordedResidueCriterionVerdict(expr, integrand, variable, opts, outcome)
@@ -1053,6 +1062,19 @@ func integrateExprPipeline(expr, variable string, opts *IntegrateOptions, tracer
 	// The same for reciprocal radicals the function-algebra split cannot represent (sqrt(cot x) beside
 	// sqrt(tan x)): a merged answer is withheld when it is wrong at real x (radical_reciprocal_sign.go).
 	outcome = guardReciprocalRadicalPairAnswer(expr, variable, outcome, err)
+	// The exact core answers a Chebyshev binomial whose radicand has an x-denominator, (2+3/x^4)^(1/4), since
+	// it changes the generator of such radicands (algebraic/radical_exponent_normalize.go), but its sqrt/log
+	// display form is not re-verified and ships unsupported. The Chebyshev substitution used to decide these
+	// after the core's decline: it also runs on an answer that is still unverified here, after the root-sum
+	// transport, and replaces it only with a verified one (integrate_symbolic_chebyshev_binomial.go,
+	// Ferratica-wo3yb). After the transport, so that the transported root sums of sqrt(a+b/x) and its
+	// family stay as they were (TestTransportRootSumWithDeclaredParameters).
+	if err == nil && outcomeIsUnverifiedAnswer(outcome) {
+		if cheb, ok := integrateSymbolicChebyshevBinomialAfterCoreDecline(expr, variable, opts, tracers); ok &&
+			cheb.Certificate != nil && cheb.Certificate.Verified {
+			outcome = cheb
+		}
+	}
 	// Veto a refuted main-pipeline answer BEFORE the fallbacks below run, so that a withheld
 	// answer is "no answer" to them and the binomial-component and AppellF1 fallbacks still get
 	// their chance (Ferratica-23vv). IntegrateExpr vetoes again on whatever they return.
@@ -1484,11 +1506,20 @@ func integrateExprPipeline(expr, variable string, opts *IntegrateOptions, tracer
 			if squareFree, ok := radicandSquareFactorFallbackOutcome(expr, variable, outcome, opts, tracers...); ok {
 				return squareFree, nil
 			}
+			// Powers of hyperbolic expressions in one 2F1 through s = exp(u), unless a half-integer power has an elliptic form
+			// (integrate_hyperbolic_exp_power_substitution.go).
+			if power, ok := hyperbolicPowerSubstitutionFallbackOutcome(expr, variable, outcome, opts, user, false); ok {
+				return power, nil
+			}
 			// Hyperbolic integrands with a fractional or symbolic power through sinh z = -i sin(iz), cosh z = cos(iz): the
 			// trigonometric engines answer the rotated integrand (integrate_hyperbolic_circular_rotation.go, RUBI
 			// batch 25 round 2). Before the rewrite-and-split route, whose pieces would each run the rotation separately; outermost request only.
 			if rotated, ok := hyperbolicCircularRotationFallbackOutcome(expr, variable, outcome, opts, user); ok {
 				return rotated, nil
+			}
+			// The half-integer powers that the rotation left.
+			if power, ok := hyperbolicPowerSubstitutionFallbackOutcome(expr, variable, outcome, opts, user, true); ok {
+				return power, nil
 			}
 			// The integrand rewritten by value identities and split into pieces for the full pipeline, or
 			// reduced by parts (integrate_post_failure_rewrites.go). Last, so that it never preempts an answer.
@@ -1841,6 +1872,13 @@ func integrateExprPipeline(expr, variable string, opts *IntegrateOptions, tracer
 				return split, nil
 			}
 		}
+		// A root of a perfect power, ((x+1)^3)^(1/3): the integral for each value of the locally constant ratio
+		// (binomial_components.go, Ferratica-06h36). Last, because every route above writes a shorter answer.
+		if err != nil || outcome == nil || outcome.Semantics != IntegrationSemanticProvedNonElementary {
+			if ratios, ok := integrateOverConstantRatios(expr, variable, opts, tracers...); ok {
+				return ratios, nil
+			}
+		}
 	}
 	// c*G + r with G a decided pre-exact kernel, c a nonzero constant and r in K(x): the verdict
 	// for G carries over by linearity (decided_verdict_linear_transport.go, Ferratica-qxvo9).
@@ -1861,6 +1899,17 @@ func integrateExprPipeline(expr, variable string, opts *IntegrateOptions, tracer
 		// after every route that can answer.
 		if rescaled, ok := expRadicalRescaleVerdictOutcome(expr, variable, opts, outcome); ok {
 			return rescaled, nil
+		}
+		// f*exp(w) with w and f Laurent polynomials in one exponential, exp(sin(x)) among them: the Risch
+		// equation is decided both ways by its finite recurrence (laurent_exponent_rde.go).
+		{
+			var user Tracer
+			if len(tracers) > 0 {
+				user = tracers[0]
+			}
+			if decided, ok := laurentExponentRDEOutcome(expr, variable, opts, outcome, user); ok {
+				return decided, nil
+			}
 		}
 	}
 	// polylog of a symbolic or non-integer order that no route reduced: a decline, not an error
@@ -2328,6 +2377,13 @@ func integrateExprBeforeTransport(expr, variable string, opts *IntegrateOptions,
 				}, nil
 			}
 		}
+		// D(v*exp(w)) with v and w trigonometric polynomials: the answer from the decided Risch equation, before
+		// the product-rule matcher below and the core, both of which can spend minutes on it. An answer only; the
+		// non-elementary verdict of the same decision comes after every route that can answer
+		// (laurent_exponent_rde.go).
+		if outcome, ok := laurentExponentRDEPreCoreOutcome(expr, variable, opts, userTracer); ok {
+			return outcome, nil
+		}
 		if special, ok := tryIntegrateHyperexponentialProductRuleDerivative(normalizedParsed, variable); ok {
 			special = normalizeKeptPatternResult(special)
 			ver := (*VerificationResult)(nil)
@@ -2442,6 +2498,11 @@ func integrateExprBeforeTransport(expr, variable string, opts *IntegrateOptions,
 	if opts.integrationDeadlineExpired() {
 		return nil, errIntegrationTimeLimit
 	}
+	// A radical of a tangent with x outside it (integrate_tangent_radical_reparametrization.go): the
+	// pre-exact routes below have no algorithm for it, and integration by parts there grows without bound.
+	if outcome, ok := integrateByTangentRadicalReparametrization(expr, variable, opts, tracers...); ok {
+		return outcome, nil
+	}
 	if outcome, ok := tryStructuredPreExactOutcome(expr, variable, opts, structuredTracer, userTracer); ok {
 		// A nil outcome with ok=true is the candidate walk's cooperative-deadline
 		// sentinel: the pre-exact stage aborted mid-walk without reaching a verdict.
@@ -2536,6 +2597,11 @@ func integrateExprBeforeTransport(expr, variable string, opts *IntegrateOptions,
 	// builds a tower with that radical under the transcendental generators -- a tower the
 	// sources do not cover (integrate_linear_radical_reparametrization.go, Ferratica-cgs9b).
 	if outcome, ok := integrateByLinearRadicalReparametrization(expr, variable, opts, tracers...); ok {
+		return outcome, nil
+	}
+	// Radicals of different radicands, one of them affine: the same change of variable lowers the degree of the
+	// radical field and leaves the other radicals (integrate_unlike_radicals.go).
+	if outcome, ok := integrateByUnlikeRadicalBaseChange(expr, variable, opts, tracers...); ok {
 		return outcome, nil
 	}
 	// Symbolic powers of linear forms in tan/cot times a rational function of it: the special-image route before the
@@ -2839,7 +2905,8 @@ func integrateExprBeforeTransport(expr, variable string, opts *IntegrateOptions,
 			// the parallel-Risch searches downstream are skipped on it too (Ferratica-resle:
 			// one Phase 4 call ran 451 s after the core proved the obstruction in 0.1 s). It does
 			// not select the polylogarithm fallback above, which is for logarithmic towers.
-			liouvilleObstructed := elementaryObstructed || core.Result.hasProvedHyperexponentialObstruction(core.Field)
+			liouvilleObstructed := elementaryObstructed || core.Result.hasProvedHyperexponentialObstruction(core.Field) ||
+				core.Result.provesNoElementaryIntegral()
 			// So does the proof by constant rescaling (exp_radical_constant_rescale_verdict.go,
 			// Ferratica-k4jxt); its verdict is returned at the end of the pipeline. It is
 			// asked only when the core has no elementary answer: with one, the image is elementary
@@ -2847,7 +2914,16 @@ func integrateExprBeforeTransport(expr, variable string, opts *IntegrateOptions,
 			if !liouvilleObstructed && (core.Result == nil || !core.Result.IsElementary) {
 				liouvilleObstructed = expRadicalRescaleExcludesElementary(expr, variable, opts)
 			}
-			formatted, err := secondPassAfterCore(expr, variable, opts.Params, opts.AllowSplit, opts.DisplayMode, opts.integrationDeadline(), opts.routeWorkContext(), liouvilleObstructed, heuristicExecutionTracer)
+			finding := coreOpen
+			if liouvilleObstructed {
+				finding = coreObstructed
+			} else if _, answered := certifiedCoreAnswerFor(core, variable, opts, ""); answered {
+				finding = coreAnswered
+			} else {
+				finding = opts.known.about(expr, variable)
+			}
+			outcome.finding = finding
+			formatted, err := secondPassAfterCore(expr, variable, opts.Params, opts.AllowSplit, opts.DisplayMode, opts.integrationDeadline(), opts.routeWorkContext(), finding, heuristicExecutionTracer)
 			if err != nil {
 				return nil, err
 			}
@@ -2913,6 +2989,12 @@ func integrateExprBeforeTransport(expr, variable string, opts *IntegrateOptions,
 			}
 		}
 	} else if core.Result != nil {
+		// The service's formatter writes the generators of the tower as the functions they stand for.
+		// The bare formatter left t1 for log(x) in the answer, and the refuter, which read it as a
+		// parameter, then withheld a correct answer (Ferratica-zm7jq).
+		if outcome.Formatted == "" {
+			outcome.Formatted = formatExactCoreForService(core, variable, opts)
+		}
 		if outcome.Formatted == "" {
 			outcome.Formatted = FormatIntegrationResultWithMode(core.Result, variable, opts.DisplayMode)
 		}
@@ -3393,7 +3475,7 @@ func integrateExprBeforeTransport(expr, variable string, opts *IntegrateOptions,
 	outcome.Status = classifyIntegrationOutcome(outcome)
 	outcome.Semantics = classifyIntegrationOutcomeSemantics(outcome)
 	if lastResortPendingReview && strings.TrimSpace(outcome.Formatted) != "" && !isNonElementaryOutputString(outcome.Formatted) {
-		outcome.Semantics = IntegrationSemanticElementaryPendingReview
+		outcome.Semantics = pendingReviewSemanticsFor(outcome.Formatted)
 	}
 	return outcome, nil
 }
@@ -3756,6 +3838,10 @@ func integrateExprExactCore(expr, variable string, opts *IntegrateOptions, trace
 	if err != nil {
 		return nil, fmt.Errorf("integration error: %w", err)
 	}
+	if result.claimsNoElementaryIntegral() && !proofReadsIntegrand(expr, rf, builder, variable) {
+		tracer.AddStep("Undecided", "The proof is about another branch of the integrand: the roots taken in the field are not the principal ones at any real point tried", "")
+		result = undecidedCoreResult()
+	}
 	var verification *VerificationResult
 	if opts.Verify && result != nil && result.IsElementary {
 		// Verify against the integrand the integrator actually worked on (Ferratica-4u8xt).
@@ -3801,6 +3887,12 @@ func integrateExprExactCore(expr, variable string, opts *IntegrateOptions, trace
 			appendServiceVerificationTrace(tracer, verification)
 		} else if skip, reason := shouldSkipStringResultVerification(result, verifyField); skip {
 			verification = newSkipped(reason)
+			// The skip is about the cost of the check over the whole coefficient field. A root sum over a
+			// quadratic with parameters is compared in the tower ring without that cost
+			// (tower_ring_root_sum.go, Ferratica-zm7jq).
+			if inRing, _ := verifyInMixedTower(result, verifyNum, verifyDen, verifyField); inRing != nil {
+				verification = inRing
+			}
 			appendServiceVerificationTrace(tracer, verification)
 		} else {
 			verifyOpts := opts.VerificationOptions
@@ -3808,6 +3900,14 @@ func integrateExprExactCore(expr, variable string, opts *IntegrateOptions, trace
 				verifyOpts = verificationOptionsForStringResult(result)
 			}
 			verification = VerifyIntegrationResult(result, verifyNum, verifyDen, verifyField, verifyOpts)
+			if verification.IsSkipped() {
+				// It skips every field with a radical. On a tower that mixes radicals with logarithms,
+				// exponentials or tangents the comparison is made modulo the radicals' equations
+				// (tower_ring_check.go, Ferratica-zm7jq).
+				if inRing, _ := verifyInMixedTower(result, verifyNum, verifyDen, verifyField); inRing != nil {
+					verification = inRing
+				}
+			}
 			appendServiceVerificationTrace(tracer, verification)
 		}
 	}
@@ -3823,7 +3923,7 @@ func integrateExprExactCore(expr, variable string, opts *IntegrateOptions, trace
 		Extensions:     extractFieldExtensionInfo(integrationField),
 		Verification:   verification,
 		UsedHeuristics: false,
-		Derivation:     finishDerivation(opts.steps, result, verification),
+		Derivation:     finishDerivation(opts.steps, result, verification, fNum, fDen, integrationField),
 	}
 	// A failed residue criterion of the primitive case on this whole integrand, checked to hold at the
 	// values of its constants, proves the verdict. It is recorded here and shipped by IntegrateExpr only
@@ -3834,11 +3934,30 @@ func integrateExprExactCore(expr, variable string, opts *IntegrateOptions, trace
 }
 
 // finishDerivation is the steps-mode record of this core run, or nil outside a derivation run.
-func finishDerivation(r *stepRecorder, result *IntegrationResult, verification *VerificationResult) *Derivation {
+//
+// A certificate reads the constants the builder introduced as independent indeterminates. When the
+// values they stand for may satisfy a relation (log(x^2) - 2*log(x) is 0 for Re x > 0), it proves the
+// integral not elementary for generic constants only, and the verdict is undecided
+// (Ferratica-8i1jh): x^x*(log(x^2)/2+1) has the primitive x^x there.
+func finishDerivation(r *stepRecorder, result *IntegrationResult, verification *VerificationResult, fNum, fDen *PolyOverField, field *DifferentialField) *Derivation {
 	if r == nil {
 		return nil
 	}
-	return derivationFromResult(r, result, verification.Certifies())
+	d := derivationFromResult(r, result, verification.Certifies())
+	if d.Verdict != DerivationProvedNotElementary || field == nil || field.DerivOp == nil {
+		return d
+	}
+	inIntegrand, inDerivation, known := residueCriterionBuilderConstants(fNum, fDen, field.DerivOp, field)
+	names := append(inIntegrand, inDerivation...)
+	if known && field.indeterminatesAtTheirValues(names) {
+		return d
+	}
+	d.Verdict, d.Certificate = DerivationUndecided, nil
+	d.StoppedAt = "the obstruction found holds for generic values of the tower's constants; their actual values may satisfy a relation, so this is not a proof"
+	if len(names) > 0 {
+		d.StoppedAt += " (" + strings.Join(names, ", ") + ")"
+	}
+	return d
 }
 
 func structuredTraceEntries(tracer *StructuredTracer) []IntegrationTraceEntry {
@@ -4080,7 +4199,7 @@ func describeIntegrationServiceMethod(field *DifferentialField, fNum, fDen *Poly
 	// does not depend on ..."), so the verdict belongs to the highest extension the integrand
 	// DOES involve, not to the top of the tower. Labelling it by the tower top let an
 	// uncertified algebraic-core miss -- a bare NonElementaryPart with no reason, which
-	// isUncertifiedExactCoreAlgebraicMiss reports as unsupported -- pass as a "hypertangent-risch"
+	// isRemainderWithoutProof reports as unsupported -- pass as a "hypertangent-risch"
 	// proof: sqrt(x+sqrt(x))*cos(x)^2+sqrt(x+sqrt(x))*sin(x)^2 normalizes to sqrt(x+sqrt(x)) over a
 	// tower that still carries tan(x/2), and came back proved_non_elementary although it is
 	// elementary (lead review of Ferratica-rhzgu).
@@ -4140,7 +4259,7 @@ func classifyIntegrationOutcome(outcome *IntegrationOutcome) IntegrationStatus {
 		return IntegrationStatusUnsupported
 	}
 	if outcome.ExactResult.NonElementaryPart != nil && !hasIntegratedStructure(outcome.ExactResult) {
-		if isUncertifiedExactCoreAlgebraicMiss(outcome) {
+		if isRemainderWithoutProof(outcome) {
 			return IntegrationStatusUnsupported
 		}
 		return IntegrationStatusNonElementary
@@ -4164,13 +4283,17 @@ func classifyIntegrationOutcome(outcome *IntegrationOutcome) IntegrationStatus {
 	return IntegrationStatusUnsupported
 }
 
-func isUncertifiedExactCoreAlgebraicMiss(outcome *IntegrationOutcome) bool {
+// isRemainderWithoutProof reports an exact-core result that carries a part it did not integrate and no reason why that
+// part has no elementary integral. The routes that prove one state it (IntegrationResult.NonElementaryReason); the ones
+// that decline, a compositum over the size guard for one, return the integrand alone. The name of the method says nothing
+// about that: with sin(1)*sin(2)*sqrt(x^5+x+1) the highest generator of the tower is a constant tangent, so the method was
+// "primitive-risch", and the decline of the algebraic core passed as a proof (Ferratica-s180n).
+func isRemainderWithoutProof(outcome *IntegrationOutcome) bool {
 	if outcome == nil || outcome.Certificate == nil {
 		return false
 	}
 	cert := outcome.Certificate
 	return cert.Engine == "exact-core" &&
-		cert.Method == "algebraic" &&
 		!cert.Verified &&
 		strings.TrimSpace(cert.Reason) == ""
 }
@@ -4189,7 +4312,7 @@ func classifyIntegrationOutcomeSemantics(outcome *IntegrationOutcome) Integratio
 		// Valid so that the answer ships, but nothing verified it: it is neither proved_elementary
 		// nor a CERTIFIED special function. Only the record counts here, never a stale Semantics.
 		if outcomeHasPendingRecord(outcome) {
-			return IntegrationSemanticElementaryPendingReview
+			return pendingReviewSemanticsFor(outcome.Formatted)
 		}
 		if containsNamedSpecialFunction(strings.TrimSpace(outcome.Formatted)) {
 			return IntegrationSemanticCertifiedSpecialFunction

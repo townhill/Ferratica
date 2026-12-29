@@ -465,8 +465,10 @@ func rewriteTrigInverseTrigCompositionsMode(expr ast.Expr, principal bool) ast.E
 // before field construction:
 //
 //	arcsin(u) + arccos(u) = π/2
-//	arctan(u) + arccot(u) = π/2
 //	arcsec(u) + arccsc(u) = π/2
+//
+// but not arctan(u) + arccot(u), which is π/2 only where u > 0 and −π/2 where u < 0 (cofunctionOf,
+// Ferratica-hei75); the field builder resolves that pair with a locally constant sum instead.
 //
 // and the derived product rewrite
 //
@@ -526,7 +528,7 @@ func rewriteInverseTrigCofunctionIdentities(expr ast.Expr) ast.Expr {
 			leftName, leftArg, leftOK := matchInverseTrigCall(left)
 			rightName, rightArg, rightOK := matchInverseTrigCall(right)
 			if leftOK && rightOK && sameArgument(leftArg, rightArg) {
-				if target, ok := cofunctionOf(leftName); ok && target == rightName {
+				if target, ok := cofunctionOf(leftName); ok && target == rightName && cofunctionSumIsPiHalf(leftName) {
 					leftExpr := cloneExprAST(left)
 					switch cur.Op {
 					case ast.BinaryAdd:
@@ -1880,6 +1882,9 @@ func rewriteSqrtProductGuarded(expr ast.Expr, collapses func(a, b ast.Expr) bool
 // rewriteSqrtRationalArgument rewrites sqrt(p/q) into sqrt(p)/sqrt(q) when the
 // argument is a pure rational expression in symbols and numbers.
 func rewriteSqrtRationalArgument(expr ast.Expr) ast.Expr {
+	// (p/q)^(n/2) is first written with sqrt(p/q) where both occur: split alone, the square root became
+	// a second generator of the same quadratic field (sqrt_quotient_half_powers.go).
+	expr = expressHalfPowersThroughSplitRoots(expr)
 	return rewriteSqrtRationalArgumentGuarded(expr, func(_, _ ast.Expr) bool { return true })
 }
 

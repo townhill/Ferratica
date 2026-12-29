@@ -129,6 +129,15 @@ func integrateSymbolicChebyshevBinomialAfterCoreDecline(expr, variable string, o
 	return symbolicChebyshevOutcome(expr, variable, formatted, in, chebCase, uBack, image, evidence, pending, sub), true
 }
 
+// outcomeIsUnverifiedAnswer reports an antiderivative that ships with no accepting record: status unsupported,
+// as an answer of the exact core with a sqrt/log display form is when its string re-verification is skipped.
+// An answer the radical transport accepted by complex AD is not one (the root sums of sqrt(a+b/x) and its
+// family, TestTransportRootSumWithDeclaredParameters).
+func outcomeIsUnverifiedAnswer(outcome *IntegrationOutcome) bool {
+	return outcome != nil && outcome.Status == IntegrationStatusUnsupported && !outcomeHasNoAntiderivative(outcome) &&
+		(outcome.Certificate == nil || !outcome.Certificate.Verified) && !outcomeCarriesRadicalTransportAcceptance(outcome)
+}
+
 // matchSymbolicChebyshevBinomial matches c*x^m*R^p exactly as written: c free of the variable, x^m a
 // product of principal powers of the variable, and ONE factor R^p with p rational and not an integer
 // and R = a + b*x^n (exactBinomialRadicand). Any other factor is a decline.

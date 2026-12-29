@@ -328,29 +328,54 @@ func completeSquareForErf(a, b, c *big.Rat, variable string) (uExpr, sqrtAExpr s
 		sqrtAExpr = fmt.Sprintf("sqrt(%s)", formatRatSafe(a))
 	}
 
-	twoA := new(big.Rat).Mul(big.NewRat(2, 1), a)
-	num := fmt.Sprintf("(%s)*%s", formatRatSafe(twoA), variable)
-	if b.Sign() != 0 {
-		if b.Sign() < 0 {
-			num += fmt.Sprintf(" + (%s)", formatRatSafe(new(big.Rat).Neg(b)))
-		} else {
-			num += fmt.Sprintf(" - (%s)", formatRatSafe(b))
-		}
-	}
-
-	den := ""
 	if sqrtExact && sqrtARat != nil {
-		denRat := new(big.Rat).Mul(big.NewRat(2, 1), sqrtARat)
-		den = formatRatSafe(denRat)
+		// (2*a*x - b)/(2*sqrt(a)) = sqrt(a)*x - b/(2*sqrt(a)) has rational coefficients.
+		shift := new(big.Rat).Quo(b, new(big.Rat).Mul(big.NewRat(-2, 1), sqrtARat))
+		uExpr = formatRationalLinear(sqrtARat, shift, variable)
 	} else {
-		den = fmt.Sprintf("2*%s", sqrtAExpr)
+		twoA := new(big.Rat).Mul(big.NewRat(2, 1), a)
+		num := fmt.Sprintf("(%s)*%s", formatRatSafe(twoA), variable)
+		if b.Sign() != 0 {
+			if b.Sign() < 0 {
+				num += fmt.Sprintf(" + (%s)", formatRatSafe(new(big.Rat).Neg(b)))
+			} else {
+				num += fmt.Sprintf(" - (%s)", formatRatSafe(b))
+			}
+		}
+		uExpr = fmt.Sprintf("(%s)/(2*%s)", num, sqrtAExpr)
 	}
-	uExpr = fmt.Sprintf("(%s)/(%s)", num, den)
 
 	fourA := new(big.Rat).Mul(big.NewRat(4, 1), a)
 	bSqOver4A := new(big.Rat).Quo(new(big.Rat).Mul(b, b), fourA)
 	constShift = new(big.Rat).Add(c, bSqOver4A)
 	return uExpr, sqrtAExpr, constShift, true
+}
+
+// formatRationalLinear writes slope*variable + shift, slope > 0, over the least common denominator
+// d of its coefficients: x, 2*x - 1, x/2, (2*x - 1)/2. Both coefficients are in lowest terms, so the
+// numerator's coefficients and d have no common factor and nothing is left to cancel.
+func formatRationalLinear(slope, shift *big.Rat, variable string) string {
+	gcd := new(big.Int).GCD(nil, nil, slope.Denom(), shift.Denom())
+	d := new(big.Int).Mul(slope.Denom(), new(big.Int).Quo(shift.Denom(), gcd))
+	scale := new(big.Rat).SetInt(d)
+
+	num := variable
+	if m := new(big.Rat).Mul(slope, scale); m.Cmp(big.NewRat(1, 1)) != 0 {
+		num = m.RatString() + "*" + variable
+	}
+	switch n := new(big.Rat).Mul(shift, scale); n.Sign() {
+	case 1:
+		num += " + " + n.RatString()
+	case -1:
+		num += " - " + new(big.Rat).Neg(n).RatString()
+	}
+	if d.Cmp(big.NewInt(1)) == 0 {
+		return num
+	}
+	if shift.Sign() != 0 {
+		num = "(" + num + ")"
+	}
+	return num + "/" + d.String()
 }
 
 func formatErfScaleFactor(scaleRF *RationalFunc, constShift *big.Rat, sqrtAExpr string) string {

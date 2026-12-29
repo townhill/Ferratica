@@ -10,7 +10,7 @@ package polynomial
 // (NIST Handbook of Mathematical Functions, DLMF 4.2.2 and 4.2.19), not a branch statement.
 // Then, exactly,
 //
-//	tanh(theta) = (W - 1)/(W + 1),    coth(theta) = (W + 1)/(W - 1)        (DLMF 4.28.2-4.28.3 in exp form).
+//	tanh(theta) = (W - 1)/(W + 1),    coth(theta) = (-1 - W)/(1 - W)        (DLMF 4.28.2-4.28.3 in exp form).
 //
 // UNIT. The principal powers of the quotient and of its factors differ by
 //
@@ -22,21 +22,24 @@ package polynomial
 // y > 0 both principal arguments lie in (0, pi), for y < 0 in (-pi, 0), so d = Arg(W-1) - Arg(W+1)
 // is in (-pi, pi) and K = floor((pi - d)/(2 pi)) = 0; for y = 0 the arguments are 0 or pi, and
 // d = -pi (the only value with K = 1) would need W-1 > 0 > W+1, impossible. So K = 0 (the clearcut
-// region of Corless-Jeffrey Sec. 3 is the whole domain) and, for every exponent p, symbolic or
+// region of Corless-Jeffrey Sec. 3 is the whole domain). For coth the same holds of -1-W and 1-W,
+// where d = -pi would need -1-W > 0 > 1-W, impossible. It does NOT hold of W+1 and W-1: for
+// -1 < W < 1, which is every x with theta < 0, their d is -pi, K = 1, and (W+1)^p (W-1)^(-p) is
+// exp(-2 pi i p) coth(theta)^p (Ferratica-uvrv3). So, for every exponent p, symbolic or
 // rational,
 //
-//	tanh(theta)^p = (W-1)^p (W+1)^(-p),    coth(theta)^p = (W-1)^(-p) (W+1)^p.
+//	tanh(theta)^p = (W-1)^p (W+1)^(-p),    coth(theta)^p = (1-W)^(-p) (-1-W)^p.
 //
 // No quotientUnit is therefore recorded; the unit that remains in the answer is Lemma B's
-// prefactor (W-1)^p/(1-W)^p, which is NOT 1 (it is exp(+-i pi p) on the two half planes) and is
-// kept as written. The certificate is nevertheless taken against the original integrand
+// prefactor (W-1)^p/(1-W)^p (coth: (-1-W)^p/(1+W)^p), which is NOT 1 (it is exp(+-i pi p) on the
+// two half planes) and is kept as written. The certificate is nevertheless taken against the original integrand
 // tanh(theta)^p, so a wrong K would be refuted or skipped, never shipped.
 //
 // The product (W-1)^p (W+1)^(-p) is the two-binomial product of Lemma A with
 //
 //	A1 = -1, B1 = exp(2*c0);  A2 = 1, B2 = exp(2*c0);  n = 2*b;  m = 0;  p1 = p, p2 = -p
 //
-// (coth: p1 = -p, p2 = p), so
+// (coth: A1 = 1, B1 = -exp(2*c0), p1 = -p; A2 = -1, B2 = -exp(2*c0), p2 = p), so
 //
 //	int (W-1)^p (W+1)^(-p) dx = x * F1(s; -p, p; s+1; exp(2 c0) x^n, -exp(2 c0) x^n) * (W-1)^p/(1-W)^p,
 //	s = 1/n = 1/(2*b)
@@ -163,7 +166,7 @@ func matchHyperbolicLogPowerFactor(f ast.Expr, variable string) (*hyperbolicLogP
 }
 
 // matchHyperbolicLogPowerIntegrand reads C * x^m * T(c0 + b*log(x))^p, T = tanh or coth, as the
-// two-binomial product (W-1)^(+-p) (W+1)^(-+p) of Lemma A with W = exp(2*c0) x^(2*b); the unwinding
+// two-binomial product (W-1)^p (W+1)^(-p), (1-W)^(-p) (-1-W)^p, of Lemma A with W = exp(2*c0) x^(2*b); the unwinding
 // unit relating that product to the integrand is 1 (see the file comment). The returned product has
 // the exponent n = 2*b (numeric n, or nSym when it is not an integer in [-64, 64]) and in.m / in.mSym
 // for the power of x. Exactly one tanh/coth factor is allowed and no other x-dependent factor except
@@ -234,25 +237,30 @@ func matchHyperbolicLogPowerIntegrand(expr ast.Expr, variable string) (*binomial
 		return ast.NewMul(cloneExprAST(bAST), in.xPower(variable))
 	}
 	one := func() ast.Expr { return ast.NewNumberLiteral(big.NewRat(1, 1)) }
-	// W - 1 (A = -1) and 1 + W (A = 1).
-	minus := &binomialFactor{
-		base: ast.NewSub(wTerm(), one()), a: &ast.UnaryExpr{Op: ast.UnaryMinus, Expr: one()}, b: cloneExprAST(bAST),
-		aRat: big.NewRat(-1, 1), bRat: cloneRat(bRat),
-	}
-	plus := &binomialFactor{a: one(), b: cloneExprAST(bAST), aRat: big.NewRat(1, 1), bRat: cloneRat(bRat)}
-	plus.base = in.ratioOf(plus, variable).onePlus() // spelled like Lemma B's 1+T, so the two cancel
-	// (W-1)^p (W+1)^(-p) for tanh, (W-1)^(-p) (W+1)^p for coth. The unit U of the file comment is 1,
-	// so the product IS the integrand and no quotientUnit is recorded.
+	minusOne := func() ast.Expr { return &ast.UnaryExpr{Op: ast.UnaryMinus, Expr: one()} }
 	exp, expSym := hp.p, hp.pSym
 	negExp, negSym := negateBinomialExponent(exp, expSym)
+	// The unit U of the file comment is 1 for each pair, so the product IS the integrand and no
+	// quotientUnit is recorded.
+	var root, unit *binomialFactor
 	if hp.isCoth {
-		minus.p, minus.pSym = negExp, negSym
-		plus.p, plus.pSym = cloneRat(exp), cloneExprOrNil(expSym)
+		// (-1-W)^p (1-W)^(-p)
+		negB := &ast.UnaryExpr{Op: ast.UnaryMinus, Expr: cloneExprAST(bAST)}
+		negBRat := cloneRat(bRat)
+		if negBRat != nil {
+			negBRat.Neg(negBRat)
+		}
+		root = &binomialFactor{base: ast.NewSub(minusOne(), wTerm()), a: minusOne(), b: negB, aRat: big.NewRat(-1, 1), bRat: negBRat}
+		unit = &binomialFactor{a: one(), b: cloneExprAST(negB), aRat: big.NewRat(1, 1), bRat: cloneRat(negBRat)}
 	} else {
-		minus.p, minus.pSym = cloneRat(exp), cloneExprOrNil(expSym)
-		plus.p, plus.pSym = negExp, negSym
+		// (W-1)^p (W+1)^(-p)
+		root = &binomialFactor{base: ast.NewSub(wTerm(), one()), a: minusOne(), b: cloneExprAST(bAST), aRat: big.NewRat(-1, 1), bRat: cloneRat(bRat)}
+		unit = &binomialFactor{a: one(), b: cloneExprAST(bAST), aRat: big.NewRat(1, 1), bRat: cloneRat(bRat)}
 	}
-	in.bases = []*binomialFactor{minus, plus}
+	unit.base = in.ratioOf(unit, variable).onePlus() // spelled like Lemma B's 1+T, so the two cancel
+	root.p, root.pSym = cloneRat(exp), cloneExprOrNil(expSym)
+	unit.p, unit.pSym = negExp, negSym
+	in.bases = []*binomialFactor{root, unit}
 	return in, true
 }
 

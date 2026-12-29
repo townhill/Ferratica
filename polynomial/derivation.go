@@ -1,5 +1,10 @@
 package polynomial
 
+import (
+	"slices"
+	"sync/atomic"
+)
+
 // The record of a derivation run for steps mode (docs/teaching_trace_report.md §4.2;
 // Ferratica-6ebwt). A derivation is DATA: renderers (text, Markdown, LaTeX) and golden tests
 // read the recorded values, never rendered text. The theorem numbers and pages that steps cite
@@ -104,6 +109,9 @@ type Derivation struct {
 type stepRecorder struct {
 	roots []*DerivationStep
 	open  []*DerivationStep
+	// published, when set, gets a copy of the tree each time a step opens or closes: what a caller on
+	// another goroutine may read when it stops waiting for the run (deriveWithin).
+	published *atomic.Pointer[[]*DerivationStep]
 }
 
 func newStepRecorder() *stepRecorder { return &stepRecorder{} }
@@ -121,7 +129,39 @@ func (r *stepRecorder) Begin(id string, alg StepAlgorithm) *DerivationStep {
 		r.roots = append(r.roots, s)
 	}
 	r.open = append(r.open, s)
+	r.publish()
 	return s
+}
+
+// publish stores a copy of the tree for another goroutine; a no-op unless one asked for it.
+func (r *stepRecorder) publish() {
+	if r.published == nil {
+		return
+	}
+	steps := cloneDerivationSteps(r.roots)
+	r.published.Store(&steps)
+}
+
+// cloneDerivationSteps copies the steps so that no later write of the recorder reaches the copy.
+func cloneDerivationSteps(steps []*DerivationStep) []*DerivationStep {
+	if steps == nil {
+		return nil
+	}
+	out := make([]*DerivationStep, len(steps))
+	for i, s := range steps {
+		if s == nil {
+			continue
+		}
+		c := *s
+		c.Justify.Hypotheses = slices.Clone(s.Justify.Hypotheses)
+		c.Input, c.Work, c.Output = slices.Clone(s.Input), slices.Clone(s.Work), slices.Clone(s.Output)
+		if s.Generalize != nil {
+			c.Generalize = &Template{Recipe: s.Generalize.Recipe, Bindings: slices.Clone(s.Generalize.Bindings)}
+		}
+		c.Children = cloneDerivationSteps(s.Children)
+		out[i] = &c
+	}
+	return out
 }
 
 // End closes s and every step opened after it (a step left open by an early return is closed
@@ -133,6 +173,7 @@ func (r *stepRecorder) End(s *DerivationStep) {
 	for i := len(r.open) - 1; i >= 0; i-- {
 		if r.open[i] == s {
 			r.open = r.open[:i]
+			r.publish()
 			return
 		}
 	}
@@ -156,9 +197,10 @@ func (r *stepRecorder) Discard(s *DerivationStep) {
 	if n := len(r.open); n > 0 {
 		parent := r.open[n-1]
 		parent.Children = remove(parent.Children)
-		return
+	} else {
+		r.roots = remove(r.roots)
 	}
-	r.roots = remove(r.roots)
+	r.publish()
 }
 
 // Steps returns the recorded top-level steps.

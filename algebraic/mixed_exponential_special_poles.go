@@ -13,8 +13,8 @@ import (
 // (S_exp2) (pp.150–152). Page numbers are journal pages; reading notes in
 // docs/bronstein_1990_mixed_case.md §5.4.
 //
-// Over an algebraic k (mixed_exponential_algebraic_base.go) the same steps run with another solver for
-// the equations, and the proofs below are not used: algebraicBase sets proofBlock.
+// Over a k with algebraic generators (mixed_exponential_algebraic_base.go) the same steps run with
+// another solver for the equations, and the proofs below are not used: algebraicBase sets proofBlock.
 //
 // SETTING. k a log/exp tower over Q(x), θ = exp(η) certified by mixedExpCoefficientField, K = k(θ, y) with
 // y^n = a ∈ k[θ]. The special places are those over θ = 0 and θ = ∞ (Lemma 1.5, p.121). There
@@ -99,7 +99,7 @@ type mixedExpProblem struct {
 	kappa     []int                         // κ_i = ⌈(i·deg a − n·deg d_i)/n⌉
 	lamZero   []*polynomial.RationalFunc    // λ_i(0)
 	lamInf    []*polynomial.RationalFunc    // λ_i(∞)
-	// algebraicBase is set when k is an algebraic extension of Q(x) instead of a log/exp tower
+	// algebraicBase is set when k has algebraic generators instead of being a log/exp tower
 	// (mixed_exponential_algebraic_base.go). No step then proves anything.
 	algebraicBase *mixedAlgebraicBase
 }
@@ -117,7 +117,7 @@ func newMixedExpProblem(f *AlgebraicFunction, D *polynomial.DiffOperator, field 
 }
 
 // newMixedExpProblemOver is newMixedExpProblem over a k the caller has certified. algebraicBase is k
-// when it is algebraic over Q(x), and nil for a log/exp tower.
+// when it has algebraic generators, and nil for a log/exp tower.
 func newMixedExpProblemOver(f *AlgebraicFunction, D *polynomial.DiffOperator, field, k *polynomial.DifferentialField,
 	algebraicBase *mixedAlgebraicBase) (*mixedExpProblem, string) {
 	base, why := newRadicalMonomialProblem(f, D, field, polynomial.ExtensionExp)
@@ -126,7 +126,7 @@ func newMixedExpProblemOver(f *AlgebraicFunction, D *polynomial.DiffOperator, fi
 	}
 	p := &mixedExpProblem{globalAlgebraicPartProblem: base, x: field.BaseVar, algebraicBase: algebraicBase}
 	if algebraicBase != nil {
-		p.proofBlock = "k is an algebraic extension of Q(x), over which this case proves nothing"
+		p.proofBlock = "k has algebraic generators, over which this case proves nothing"
 	}
 	inputs := append([]*polynomial.RationalFunc{}, polyOverFieldCoefficients(p.radicand)...)
 	inputs = append(inputs, polyOverFieldCoefficients(f.Rep)...)
@@ -168,7 +168,7 @@ func newMixedExpProblemOver(f *AlgebraicFunction, D *polynomial.DiffOperator, fi
 }
 
 // canonical returns the representative of c ∈ k(θ) whose zero tests are decisions: c itself over a
-// log/exp tower, and the reduced form of mixedAlgebraicBase over an algebraic k.
+// log/exp tower, and the reduced form of mixedAlgebraicBase over a k with algebraic generators.
 func (p *mixedExpProblem) canonical(c *polynomial.RationalFunc) (*polynomial.RationalFunc, bool) {
 	if p.algebraicBase == nil {
 		return c, true
@@ -289,7 +289,7 @@ func (p *mixedExpProblem) solveOverBase(F, b *polynomial.RationalFunc) (gamma *p
 	}
 	if p.algebraicBase != nil {
 		if gamma, solved = p.algebraicBase.solve(F, b); !solved {
-			return nil, false, false, "the differential system over Q(x) gave no solution, which proves nothing here"
+			return nil, false, false, "the Risch equation over k gave no solution, which proves nothing over algebraic generators"
 		}
 		return gamma, true, false, ""
 	}

@@ -95,15 +95,15 @@ func caseAround(e ast.Expr, variable, pointExpr string) (value ast.Expr, err err
 	return value, err
 }
 
-func seriesByCases(e ast.Expr, variable, pointExpr, orderExpr string) (string, error) {
+func seriesByCases(e ast.Expr, variable, pointExpr, orderExpr string) (text string, ramification int, err error) {
 	value, err := caseAround(e, variable, pointExpr)
 	if err != nil {
-		return "", fmt.Errorf("no series: %w", err)
+		return "", 1, fmt.Errorf("no series: %w", err)
 	}
 	if !containsVariable(value, variable) {
-		return ast.Format(value), nil
+		return ast.Format(value), 1, nil
 	}
-	return SeriesExprString(ast.Format(value), variable, pointExpr, orderExpr)
+	return SeriesFractionalString(ast.Format(value), variable, pointExpr, orderExpr)
 }
 
 // ---- Laplace transforms ----

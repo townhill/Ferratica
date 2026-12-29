@@ -206,7 +206,7 @@ func (d *rdeDriver) cancelPrimGreedy(b0 *RationalFunc, c *PolyOverField, n int) 
 // is not a derivative in k (Lemma 6.3.2). So p is unique up to an additive constant, and its
 // degree decides the bound.
 func (d *rdeDriver) integratePrimitivePoly(w *PolyOverField, n int) (*PolyOverField, rdeDecision, error) {
-	w = normalizePolyOverFieldInput(w)
+	w = d.reduce(w)
 	if w.IsZero() {
 		return NewPolyOverFieldZero(), rdeSolved, nil
 	}
@@ -221,7 +221,10 @@ func (d *rdeDriver) integratePrimitivePoly(w *PolyOverField, n int) (*PolyOverFi
 		if wi == nil {
 			wi = rationalZero
 		}
-		fi := wi.Sub(NewRationalFuncFromInt(i + 1).Mul(eta).Mul(v[i+1])).Simplify()
+		fi, err := d.reduceFunctionRelations(wi.Sub(NewRationalFuncFromInt(i + 1).Mul(eta).Mul(v[i+1])).Simplify())
+		if err != nil {
+			return nil, rdeUndecided, err
+		}
 		vi, ci, dec, err := d.k.limitedIntegrate(fi, eta)
 		if err != nil {
 			return nil, rdeUndecided, err
@@ -245,7 +248,7 @@ func (d *rdeDriver) integratePrimitivePoly(w *PolyOverField, n int) (*PolyOverFi
 		}
 		p = p.Add(NewPolyOverFieldMonomial(d.t, coeff, i))
 	}
-	p = normalizePolyOverFieldInput(p)
+	p = d.reduce(p)
 	dp, err := d.D.DerivPolyOverField(p)
 	if err != nil {
 		return nil, rdeUndecided, err

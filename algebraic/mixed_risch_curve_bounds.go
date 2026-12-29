@@ -107,31 +107,40 @@ func (cv *mrCurve) normalBound(L mrOperator) (mxPoly, bool) {
 			E = E[1:]
 		}
 	}
-	falling := hzInt(1)
-	ind := make([]mxPoly, d+1)
+	q := make([]mxPoly, d+1)
 	for j, v := range P {
-		q, ok := mxExactDiv(v, factor)
-		if !ok {
+		if q[j], ok = mxExactDiv(v, factor); !ok {
 			return nil, false
 		}
-		h := mxMod(mxMul(mxMod(q, T), mxPow(dt, j)), T)
-		for k, c := range falling {
-			ind[k] = mxAdd(ind[k], mxScale(h, polynomial.NewRationalConst(c)))
-		}
-		falling = hzMul(falling, hzPoly{big.NewRat(-int64(j), 1), big.NewRat(-1, 1)})
 	}
-	roots, ok := mrPencilRoots(ind, mrAsPolynomial(T, cv.theta), cv.theta, cv.x)
+	orders, ok := cv.normalPoleOrders(q, dt, T)
 	if !ok {
 		return nil, false
 	}
-	for r, piece := range roots {
-		if r.Sign() <= 0 || !r.IsInt() {
-			continue
-		}
-		if !r.Num().IsInt64() || r.Num().Int64() > mrMaxExceptionalOrder {
+	if len(orders) == 0 {
+		return E, true
+	}
+	h := make([]mxPoly, d+1)
+	for j := range q {
+		h[j] = mxMod(mxMul(mxMod(q[j], T), mxPow(dt, j)), T)
+	}
+	for _, m := range orders {
+		if m > mrMaxExceptionalOrder {
 			return nil, false
 		}
-		E = mxLCM(E, mxPow(piece, int(r.Num().Int64())))
+		var v mxPoly
+		c := big.NewRat(1, 1)
+		for j := range h {
+			v = mxAdd(v, mxScale(h[j], polynomial.NewRationalConst(new(big.Rat).Set(c))))
+			c.Mul(c, big.NewRat(-m-int64(j), 1))
+		}
+		piece := mxGCD
+		if len(cv.baseField.Extensions) == 0 {
+			piece = func(a, b mxPoly) mxPoly { return mrThetaGCD(a, b, cv.x) }
+		}
+		if g := piece(T, v); mxDeg(g) > 0 {
+			E = mxLCM(E, mxPow(g, int(m)))
+		}
 	}
 	return E, true
 }
@@ -252,6 +261,9 @@ func mrIntegerRange(p hwPoly) (int, int, bool) {
 // m != 0. Thus the lowest x terms give a nonzero polynomial in m.
 func (cv *mrCurve) expBound(L mrOperator, zero bool) (int, bool) {
 	_, a, bound := L.edge(zero)
+	if len(cv.baseField.Extensions) > 0 {
+		return cv.towerExpBound(a, zero, bound)
+	}
 	P, ok := cv.witnessPlace()
 	if !ok {
 		return 0, false
@@ -299,6 +311,9 @@ func (cv *mrCurve) expBound(L mrOperator, zero bool) (int, bool) {
 // triangular recurrence in x with ordinary polynomial equations in θ.
 func (cv *mrCurve) logBound(L mrOperator) (int, bool) {
 	s, top, bound := L.edge(false)
+	if len(cv.baseField.Extensions) > 0 {
+		return cv.towerLogBound(L, s, top, bound)
+	}
 	// For degree > bound the leading coefficient solves the homogeneous
 	// top equation over Q(x). Its numerator degree bounds its P-order.
 	a, ok := mrClearRow(top, cv.x)

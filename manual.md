@@ -206,6 +206,29 @@ Solve $y'' - x y = 0$ as a series around $x=0$ up to $x^5$.
 
 ---
 
+### 4.1 Eigenvalue Problems: `sturm_liouville_solve`
+
+`sturm_liouville_solve(L, w, bc, x, a, b)` gives the eigenvalues and eigenfunctions of `L[y] = lambda*w*y` on `[a, b]`. `bc` has the condition at each end:
+
+| `L` | `w` | `bc` |
+|---|---|---|
+| `-k*y'' + q*y` with constant `k > 0` and `q` | constant, `> 0` | `dirichlet` (`y = 0`) or `neumann` (`y' = 0`) at each end |
+| `-((1-x^2)*y')'` on `[-1, 1]` | `1` | `[regular, regular]` (Legendre) |
+| `-(x*y')' + nu^2/x*y` on `[0, b]` | `x` | `[regular, dirichlet]` (Fourier-Bessel) |
+
+```console
+$ ferratica call "sturm_liouville_solve(-(diff(y(x),x,2)), 1, [dirichlet, neumann], x, 0, p)"
+...
+eigenvalues = ((2*n-1)*pi/(2*p))^2, n = 1, 2, 3, ...
+eigenfunctions = sin((2*n-1)*pi*x/(2*p))
+...
+conditions = p > 0
+```
+
+`normalization` is the integral of the weight times the square of the eigenfunction. The line `conditions` has the signs that are assumed for symbols. Another problem is `unsupported`.
+
+---
+
 ## 5. Classification & Inspection: `ode_classify`
 Sometimes you just want to know *what kind* of differential equation you're dealing with, or what special function family it belongs to, without spending the computational time to integrate it.
 
@@ -605,6 +628,25 @@ $ ferratica compile "round(5*x/2)" --vars x --points points.json
 *   **Speed.** Most calls take about a microsecond: 10,000 points of `Si(x)*cos(y)` take about 10 ms. `EllipticPi`, `polylog(s,x)` for a non-integer `s`, `zeta(s,x)` for `s <= 0`, `psi(n,x)` for `n <= -2` and some hypergeometric values next to a singular point are evaluated by `evalf`'s own evaluator, in 15 microseconds to 2 milliseconds, and up to 0.1 s for `Hypergeometric2F1` and `AppellF1`.
 *   **Rounding.** `round` takes a half to the even integer (`round(5/2)` is 2), `trunc` goes towards 0, `frac(x)` is `x - trunc(x)`, and `mod(x,m)` is `x - m*floor(x/m)`, with the sign of `m`, and `null` for `m = 0`.
 
+**Complex values.** With `--complex` the variables and the values are complex numbers, and the expression may contain `i`:
+
+```console
+$ cat points.json
+[[[1,2]],[[-2,0]],[1]]
+$ ferratica compile "(z-1)/(z^2+z+1)" --complex --vars z --points points.json
+[[0.32432432432432434, -0.054054054054054057], [-1, 0], [0, 0]]
+$ ferratica compile "sqrt(z)" --complex --vars z --points points.json
+[[1.272019649514069, 0.78615137775742328], [0, 1.4142135623730951], [1, 0]]
+$ ferratica compile "conj(gamma(z))" --complex --vars z --points points.json
+[[0.15190400267003712, -0.0198048801618552], null, [1, 0]]
+```
+
+*   **Points and values.** A coordinate is `[re, im]` or a number, so the file above has three points of one variable. Each value is `[re, im]`, or `null` where there is no finite value.
+*   **Functions.** Those of `compile`, `zeta(s)`, and `re`, `im`, `arg` and `conj` (or `conjugate`). `arg` is in `(-pi, pi]`, and `arg(0)` has no value. `floor` and `ceil` are those of the real part. `max`, `min`, `sign`, `heaviside`, `round`, `trunc`, `frac`, `mod` and the comparisons `<` and `<=` have no value where an argument is not real.
+*   **Branches.** The values are those of `evalf`, on the principal branches, and on a branch cut too: `sqrt(z)` is `1.4142135623730951*i` at `-2`, however the expression comes to that point. There is no negative zero. Nothing is simplified, so `sqrt(z^2)` is not `z`.
+*   **Accuracy.** The elementary functions agree with `evalf` to 5e-16. `gamma`, `factorial`, `loggamma`, `zeta(s)`, `erf`, `erfc`, `erfi`, and `besselj(n,z)` and `besseli(n,z)` for an integer `n`, agree to 1e-12 except next to their zeros. The other functions are evaluated by `evalf`.
+*   **Speed.** An elementary function takes 0.04 to 0.25 microseconds a call, the special functions just named 0.2 to 5, and the others 0.1 to 1 milliseconds, up to 30 for `polylog(s,z)` with a non-integer `s` and for `Hypergeometric2F1`. All processors are used. Where rounding leaves open on which side of a cut an argument is, or whether a divisor is 0, `evalf` evaluates the whole expression at that point.
+
 ### 6.7 Curve Fitting: `fit`
 
 `fit` finds the parameters of a model for which the sum of the squares of (value − model) over given points is smallest.
@@ -735,7 +777,7 @@ An expression with symbols needs `--eval-points`, a JSON list of points:
 
 A coordinate in quotes is the exact number that it writes: a decimal number (`"0.1"` is 1/10), a fraction or an expression without symbols. `["re", "im"]` is a complex number. A number without quotes is the 64-bit number nearest to it.
 
-**Functions.** All those of `compile` except `round`, `trunc`, `frac` and `mod`, and also `binomial(n,k)`, `atan2(y,x)` and `zeta(s)`, which `compile`, `nsolve` and `nintegrate` do not evaluate. The Bessel functions `besselj(n,x)`, `bessely(n,x)`, `besseli(n,x)` and `besselk(n,x)` take any real order `n`. `besselj_zero(n,k)` and `bessely_zero(n,k)` are the `k`-th positive zeros of `besselj(n,x)` and `bessely(n,x)`, for `k = 1, 2, 3, ...`; the zero of `besselj(n,x)` at `x = 0` does not count. `evalf "besselj_zero(0,1)" --digits 30` is `2.40482555769577276862163187933`. In `compile` the order and the index of a zero have to be numbers. `100!` is `factorial(100)`, and `1e-7` is the exact number 1/10000000, in every command; `2e` and `2e - 7`, with a space, hold Euler's number. `integrate --eval-points` evaluates an antiderivative in the same way, to 25 digits.
+**Functions.** All those of `compile` except `round`, `trunc`, `frac` and `mod`, and also `binomial(n,k)`, `atan2(y,x)` and `zeta(s)`, which `compile`, `nsolve` and `nintegrate` do not evaluate (`compile --complex` has `zeta(s)`). `re(z)`, `im(z)`, `arg(z)` and `conj(z)`, also written `conjugate(z)`, are the parts of a complex number: `arg` is in `(-pi, pi]`, and `arg(0)` has no value. `floor` and `ceil` are those of the real part. The Bessel functions `besselj(n,x)`, `bessely(n,x)`, `besseli(n,x)` and `besselk(n,x)` take any real order `n`. `besselj_zero(n,k)` and `bessely_zero(n,k)` are the `k`-th positive zeros of `besselj(n,x)` and `bessely(n,x)`, for `k = 1, 2, 3, ...`; the zero of `besselj(n,x)` at `x = 0` does not count. `evalf "besselj_zero(0,1)" --digits 30` is `2.40482555769577276862163187933`. In `compile` the order and the index of a zero have to be numbers. `100!` is `factorial(100)`, and `1e-7` is the exact number 1/10000000, in every command; `2e` and `2e - 7`, with a space, hold Euler's number. `integrate --eval-points` evaluates an antiderivative in the same way, to 25 digits.
 
 ---
 
@@ -1395,6 +1437,15 @@ Expand a function as a power series around a point.
 1 + x + 1/2*x^2 + 1/6*x^3 + 1/24*x^4 + 1/120*x^5
 ```
 
+On the command line, `ferratica series` also expands in fractional powers at a branch point of roots. The result holds the terms with exponents up to and including the order, and JSON adds `ramification`, the `q` of the exponents `n/q`, which is absent when all of them are integers:
+
+```text
+$ ferratica series "sqrt(x)*exp(x)" x 0 4
+x^(1/2) + x^(3/2) + 1/2*x^(5/2) + 1/6*x^(7/2)
+```
+
+Such a series is the function, with principal roots, on both sides of the point. `sqrt(x^2+x^3)`, which is `x*sqrt(1+x)` for `x > 0` and `-x*sqrt(1+x)` for `x < 0`, is declined, and so is a logarithm of `x`.
+
 ### Limits: `limit`
 Compute exact symbolic limits, including at infinity.
 
@@ -1433,6 +1484,18 @@ abs(x - 1)
 ```
 
 `--time-limit` stops a computation that has not finished (20s unless given; 0 means no limit). The computation also stops when it has taken 2 GiB of memory. Either way the limit is `unsupported`, which says nothing about it. So is a limit that was found only under a condition on a symbol (`sqrt(a*x^2+1)/x` at `oo` needs `a != 0`; the reason names the condition), and one where the function is unbounded and not real (`sqrt(x)` at `-oo`).
+
+When a limit depends on the sign of a symbol, the limit under each condition follows the reason:
+
+```console
+$ ferratica limit "(1+k)*(-1+x)/1000" k oo
+unsupported: unable to determine limit symbolically: it was found only under a condition on the symbols (x > 1)
+  x > 1: oo
+  x < 1: -oo
+  x = 1: 0
+```
+
+The status stays `unsupported`, and JSON adds `cases`, a list of objects with `condition`, `result`, `condition_latex` and `result_latex`. A condition is in the syntax of `--assume`, and several are joined by `and`: `a*x+b*x^2` at `oo` has the case `b = 0 and a > 0`. The symbols are real numbers. `cases_complete` is `false` when the cases do not cover all their values, because a limit was not found or the time ran out, and absent when they do. The time limit holds for the limit and its cases together. The entries of a list have no cases.
 
 The variable approaches along the real axis at a real point. Square roots, logarithms and fractional powers use principal complex values. For negative real `x`, `sqrt(x) = i*sqrt(-x)`, so the left limit at zero is `0`.
 

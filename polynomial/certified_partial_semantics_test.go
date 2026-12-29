@@ -55,7 +55,8 @@ func TestCertifiedPartialOutcomeIsProvedNonElementary(t *testing.T) {
 
 // End to end: the reported integrand and variations. Each has an elementary part and a remainder the
 // algebraic core certifies, so Status is partial and Semantics is the proof; the uncertified control
-// keeps partial_residual and the undecided text.
+// keeps partial_residual and the undecided text. log(x^2)/2 is log(x) for x > 0 only, and (x^x)' =
+// x^x*(log(x) + 1), so the control has no verdict that holds for every x.
 func TestCertifiedPartialOutcomeEndToEnd(t *testing.T) {
 	for _, tc := range []struct {
 		integrand string
@@ -65,7 +66,7 @@ func TestCertifiedPartialOutcomeEndToEnd(t *testing.T) {
 		{"RootOf(y^2-x^3-1,y)", IntegrationSemanticProvedNonElementary, nonElementaryIntegralSentinel},
 		{"x*RootOf(y^2-x^3-1,y)", IntegrationSemanticProvedNonElementary, nonElementaryIntegralSentinel},
 		{"(1+x+x^4)^(1/3)", IntegrationSemanticProvedNonElementary, nonElementaryIntegralSentinel},
-		{"exp(exp(x))+log(x)", IntegrationSemanticPartialResidual, UndecidedIntegralText},
+		{"x^x*(log(x^2)/2+1)+log(x)", IntegrationSemanticPartialResidual, UndecidedIntegralText},
 	} {
 		text, _, outcome, err := IntegrateStringWithRenderModeOutcome(tc.integrand, "x", AlgebraicLogDisplayMode(""), OutputSyntaxText)
 		if err != nil || outcome == nil {
@@ -101,7 +102,7 @@ func TestStepsReportNamesTheShippedProof(t *testing.T) {
 		t.Errorf("VERDICT does not point at the certificate:\n%s", tail(text, 600))
 	}
 	// Control: an undecided integral keeps the plain "Not decided" verdict.
-	rep, err = IntegrateSteps("exp(exp(x))+log(x)", "x", AlgebraicLogDisplayMode(""))
+	rep, err = IntegrateSteps("x^x*(log(x^2)/2+1)+log(x)", "x", AlgebraicLogDisplayMode(""))
 	if err != nil || rep == nil {
 		t.Fatalf("IntegrateSteps control: %v", err)
 	}

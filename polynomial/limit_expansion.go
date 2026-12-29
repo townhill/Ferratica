@@ -65,7 +65,22 @@ func limitByGrowth(expr, variable string, negInfinity bool) (string, error) {
 	if err != nil {
 		return "", errLimitUndetermined
 	}
-	parsed = mapExprAST(parsed, func(n ast.Expr) ast.Expr {
+	return limitExpanded(factorialsAsGamma(parsed, variable), nil, variable, "", negInfinity, func() *dfEnv {
+		v := newDfEnv()
+		v.until = time.Now().Add(limitGrowthBudget)
+		v.keepAbs = true
+		x := dfSymbolForm(dfVariableName)
+		if negInfinity {
+			x = v.neg(x)
+		}
+		v.know(x, dfPos)
+		return v
+	})
+}
+
+// factorialsAsGamma writes the factorials and binomial coefficients that depend on the variable with Gamma.
+func factorialsAsGamma(expr ast.Expr, variable string) ast.Expr {
+	return mapExprAST(expr, func(n ast.Expr) ast.Expr {
 		call, ok := n.(*ast.CallExpr)
 		if !ok || !containsVariable(n, variable) {
 			return n
@@ -82,21 +97,19 @@ func limitByGrowth(expr, variable string, negInfinity bool) (string, error) {
 		}
 		return n
 	})
-	return limitExpanded(parsed, nil, variable, "", negInfinity, func() *dfEnv {
-		v := newDfEnv()
-		v.until = time.Now().Add(limitGrowthBudget)
-		v.keepAbs = true
-		x := dfSymbolForm(dfVariableName)
-		if negInfinity {
-			x = v.neg(x)
-		}
-		v.know(x, dfPos)
-		return v
-	})
 }
 
 // limitExpanded is the work of limitByExpansion and limitByGrowth; newEnv gives the facts.
 func limitExpanded(expr, point ast.Expr, variable, dir string, negInfinity bool, newEnv func() *dfEnv) (string, error) {
+	return limitExpandedBy(expr, point, variable, dir, negInfinity, newEnv, func(v *dfEnv, expr ast.Expr, at *dfForm, direction int64) dsLimit {
+		return v.limit(v.fromAST(expr), dfVariableName, at, direction)
+	})
+}
+
+// limitExpandedBy asks take for the limit of expr, a function of dfVariableName, at a point or for a nil
+// point at infinity, from the right or at +oo for the direction 1 and from the left or at -oo for -1.
+func limitExpandedBy(expr, point ast.Expr, variable, dir string, negInfinity bool, newEnv func() *dfEnv,
+	take func(v *dfEnv, expr ast.Expr, at *dfForm, direction int64) dsLimit) (string, error) {
 	if point != nil && (!isProvablyRealValuedExpr(point) || containsVariable(point, variable)) {
 		return "", errLimitUndetermined
 	}
@@ -134,7 +147,7 @@ func limitExpanded(expr, point ast.Expr, variable, dir string, negInfinity bool,
 			if point != nil {
 				at = v.fromAST(point)
 			}
-			out = v.limit(v.fromAST(expr), dfVariableName, at, direction)
+			out = take(v, expr, at, direction)
 		})
 		switch {
 		case !ok:
@@ -201,7 +214,10 @@ func limitConditionError(v *dfEnv, restore func(string) string) error {
 	if _, ok := dfTry(func() { _, relations = v.conditions() }); !ok || len(relations) == 0 {
 		return errLimitCondition
 	}
-	return fmt.Errorf("%w (%s)", errLimitCondition, restore(strings.Join(relations, ", ")))
+	for i, relation := range relations {
+		relations[i] = restore(relation)
+	}
+	return &limitConditional{relations} // limit_cases.go
 }
 
 // limitIsAlgebraicIn reports whether expr depends on the variable only through + - * /, rational
@@ -311,14 +327,20 @@ func limitHasParameter(value ast.Expr) bool {
 	return false
 }
 
+// limitStepText is what the steps say about a limit found by an expansion.
+type limitStepText struct{ title, description string }
+
+var limitExpansionStep = limitStepText{"Expansion in fractional powers",
+	"Divided by the leading power under each root, with the sign of the variable, and expanded every root on its principal branch."}
+
 // limitWithExpansion is a limit at a finite point by the rules, or else by expansion. The rules without
 // the series search come first, so that a limit they find keeps its form. The series search comes last:
 // it can take long, and it finds no function that has only an expansion in fractional powers.
-func limitWithExpansion(traceCtx *limitTraceContext, rules func(*limitTraceContext) (string, error), expansion func() (string, error)) (string, error) {
+func limitWithExpansion(traceCtx *limitTraceContext, rules func(*limitTraceContext) (string, error), expansion func() (string, limitStepText, error)) (string, error) {
 	if traceCtx != nil && traceCtx.disableComplexHeuristics { // the probe of laurent_series.go
 		return rules(traceCtx)
 	}
-	expanded, expansionErr := expansion()
+	expanded, step, expansionErr := expansion()
 	notReal := errors.Is(expansionErr, errLimitNotReal)
 	if expansionErr != nil && !notReal {
 		out, err := rules(traceCtx)
@@ -338,6 +360,6 @@ func limitWithExpansion(traceCtx *limitTraceContext, rules func(*limitTraceConte
 	if notReal {
 		return "", expansionErr
 	}
-	traceLimitStep(traceCtx, "Expansion in fractional powers", "Divided by the leading power under each root, with the sign of the variable, and expanded every root on its principal branch.", expanded)
+	traceLimitStep(traceCtx, step.title, step.description, expanded)
 	return expanded, nil
 }

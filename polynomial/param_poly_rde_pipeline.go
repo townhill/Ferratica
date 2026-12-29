@@ -67,6 +67,7 @@ func ParamRdeBoundDegreeProper(a, b *PolyOverField, qList []*PolyOverField, D *D
 	if err != nil {
 		return -1, err
 	}
+	d.noteFunctionGenerators(append(polyCoefficients(a), polyCoefficients(b)...)...)
 	cSyn := NewPolyOverFieldZero()
 	if dc >= 0 {
 		cSyn = NewPolyOverFieldMonomial(fieldVar, rationalOne, dc)

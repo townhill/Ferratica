@@ -57,6 +57,9 @@ type tsEngine struct {
 	// logarithm is the text of the logarithm of the variable, which bessel_limit.go has among the constants for a limit
 	// from one side, and "" elsewhere.
 	logarithm string
+	// ramification is q for a series in u = (x - point)^(1/q) (series_fractional.go), and 0 elsewhere.
+	ramification int
+	nearCut      bool // set by series_fractional.go
 }
 
 func (t *tsEngine) constant(p *spPoly) *tsSeries {
@@ -293,6 +296,9 @@ func (t *tsEngine) kernel(name string, args ...*spPoly) (*spPoly, error) {
 	for i, a := range args {
 		texts[i], _ = t.reduce(a).format(t.g)
 	}
+	if (name == "log" || name == "ln") && len(texts) == 1 && texts[0] == "e" && t.variable != "e" {
+		return spConst(big.NewRat(1, 1)), nil
+	}
 	gi, err := t.g.intern(name+"("+strings.Join(texts, ", ")+")", false, true)
 	if err != nil {
 		return nil, err
@@ -469,7 +475,10 @@ func (t *tsEngine) evalPower(n *ast.BinaryExpr, env map[string]*tsSeries) (*tsSe
 		}
 	}
 	if !exponentFree {
-		// u^v = exp(v*log(u)).
+		// u^v = exp(v*log(u)), and e^v = exp(v).
+		if base, ok := n.Left.(*ast.Symbol); ok && base.Name == "e" && env["e"] == nil {
+			return t.eval(ast.NewCall("exp", n.Right), env)
+		}
 		return t.eval(ast.NewCall("exp", ast.NewMul(n.Right, ast.NewCall("log", n.Left))), env)
 	}
 	r, err := spFromAST(n.Right, t.g, true)
@@ -483,6 +492,16 @@ func (t *tsEngine) evalPower(n *ast.BinaryExpr, env map[string]*tsSeries) (*tsSe
 	if t.logarithmIn(base) {
 		return nil, errSeriesDeclined
 	}
+	if t.ramification > 0 {
+		if value, rational := rationalConstant(n.Right); rational {
+			return t.rationalPower(base, value)
+		}
+	}
+	return t.powerOfUnit(base, r)
+}
+
+// powerOfUnit is base^r for a series with a constant term that is not 0.
+func (t *tsEngine) powerOfUnit(base *tsSeries, r *spPoly) (*tsSeries, error) {
 	g, err := t.regular(base)
 	if err != nil {
 		return nil, err
@@ -496,7 +515,14 @@ func (t *tsEngine) evalPower(n *ast.BinaryExpr, env map[string]*tsSeries) (*tsSe
 		return nil, err
 	}
 	var p0 *spPoly
-	if one := spConst(big.NewRat(1, 1)); spEqual(t.reduce(g[0]), one) {
+	if t.ramification > 0 && len(r.terms) == 1 && r.terms[""] != nil {
+		if p0, _, err = t.powerOfNumber(t.reduce(g[0]), new(big.Rat).SetFrac(r.terms[""], r.den)); err != nil {
+			return nil, err
+		}
+	}
+	if p0 != nil {
+		// a number: the other series write 4^(1/2)
+	} else if one := spConst(big.NewRat(1, 1)); spEqual(t.reduce(g[0]), one) {
 		p0 = one
 	} else {
 		baseText, _ := t.reduce(g[0]).format(t.g)
@@ -568,6 +594,10 @@ func (t *tsEngine) evalCall(n *ast.CallExpr, env map[string]*tsSeries) (*tsSerie
 		return t.eval(ast.NewDiv(one, call("sinh")), env)
 	case "sqrt":
 		return t.eval(ast.NewPower(u, ast.NewNumberLiteral(big.NewRat(1, 2))), env)
+	case "cbrt":
+		if t.ramification > 0 {
+			return t.eval(ast.NewPower(u, ast.NewNumberLiteral(big.NewRat(1, 3))), env)
+		}
 	}
 	arg, err := t.eval(u, env)
 	if err != nil {
@@ -624,6 +654,9 @@ func (t *tsEngine) evalCall(n *ast.CallExpr, env map[string]*tsSeries) (*tsSerie
 		if err := t.nonzero(g0); err != nil {
 			return nil, err
 		}
+		if t.ramification > 0 && !t.principalPower(arg, big.NewRat(1, 2)) { // on the cut, and not known to be real
+			return nil, errSeriesDeclined
+		}
 		q, err := t.logDerivative(arg)
 		if err != nil {
 			return nil, err
@@ -635,6 +668,9 @@ func (t *tsEngine) evalCall(n *ast.CallExpr, env map[string]*tsSeries) (*tsSerie
 			}
 		}
 		return t.integrate(l0, q, arg.prec)
+	}
+	if t.ramification > 0 && !t.awayFromCut(n.Callee.Name, g0) {
+		t.nearCut = true
 	}
 	// f(g)' = f'(g) * g', with f' taken from the differentiator on a placeholder.
 	if t.depth++; t.depth > 12 {
@@ -676,6 +712,16 @@ func (t *tsEngine) evalCall(n *ast.CallExpr, env map[string]*tsSeries) (*tsSerie
 				f0 = spConst(r)
 			}
 		}
+		if t.ramification > 0 {
+			call, err := parseStandaloneExpr(n.Callee.Name + "(" + g0Text + ")")
+			if err == nil {
+				if exact, ok := exactInverseTrigValue(call); ok { // asin(1) = pi/2
+					if value, err := spFromAST(exact, t.g, true); err == nil {
+						f0 = value
+					}
+				}
+			}
+		}
 	}
 	return t.integrate(f0, integrand, arg.prec)
 }
@@ -683,10 +729,16 @@ func (t *tsEngine) evalCall(n *ast.CallExpr, env map[string]*tsSeries) (*tsSerie
 // SeriesExprString returns the series of expr about variable = point through
 // (variable - point)^order, without an order term. A regular expansion is computed by
 // power-series arithmetic; everything else (poles, an expansion at infinity, a coefficient whose
-// vanishing is undecided) goes to SeriesString.
+// vanishing is undecided) goes to SeriesString, and at a branch point of roots to fractionalSeries.
 //
 // Of a function by cases it is the series of the case that applies around the point.
 func SeriesExprString(expr, variable, pointExpr, orderExpr string) (string, error) {
+	text, _, err := SeriesFractionalString(expr, variable, pointExpr, orderExpr)
+	return text, err
+}
+
+// SeriesFractionalString is SeriesExprString with the q of the exponents n/q, which is 1 when all are integers.
+func SeriesFractionalString(expr, variable, pointExpr, orderExpr string) (text string, ramification int, err error) {
 	if e, ok := readCases(expr); ok {
 		return seriesByCases(e, variable, pointExpr, orderExpr)
 	}
@@ -694,13 +746,16 @@ func SeriesExprString(expr, variable, pointExpr, orderExpr string) (string, erro
 	if err != nil {
 		if parsed, parseErr := parseStandaloneExpr(expr); parseErr == nil {
 			if e, ok := stepsAsCases(parsed, "abs", "sign", "max", "min", "heaviside"); ok {
-				if byCases, casesErr := seriesByCases(e, variable, pointExpr, orderExpr); casesErr == nil {
-					return byCases, nil
+				if byCases, q, casesErr := seriesByCases(e, variable, pointExpr, orderExpr); casesErr == nil {
+					return byCases, q, nil
 				}
 			}
 		}
+		if text, q, fractionalErr := fractionalSeries(expr, variable, pointExpr, orderExpr); fractionalErr == nil {
+			return text, q, nil
+		}
 	}
-	return out, err
+	return out, 1, err
 }
 
 func seriesExprString(expr, variable, pointExpr, orderExpr string) (string, error) {
@@ -782,7 +837,16 @@ func (t *tsEngine) format(s *tsSeries, order int) string {
 			continue
 		}
 		power := ""
+		exponent := big.NewRat(int64(k), int64(max(t.ramification, 1)))
+		if t.ramification > 1 {
+			if exponent.IsInt() {
+				power = seriesPower(h, exponent.Num().Int64())
+			} else {
+				power = fmt.Sprintf("%s^(%s)", h, exponent.RatString())
+			}
+		}
 		switch {
+		case t.ramification > 1:
 		case k == 1:
 			power = h
 		case k > 1:
@@ -811,7 +875,7 @@ func (t *tsEngine) format(s *tsSeries, order int) string {
 		switch {
 		case power == "":
 			b.WriteString(text)
-		case k < 0:
+		case k < 0 && exponent.IsInt():
 			b.WriteString(text + "/" + power)
 		case text == "1":
 			b.WriteString(power)
@@ -823,4 +887,15 @@ func (t *tsEngine) format(s *tsSeries, order int) string {
 		return "0"
 	}
 	return b.String()
+}
+
+// seriesPower writes h^abs(n), and nothing for n = 0.
+func seriesPower(h string, n int64) string {
+	switch n = absInt64(n); n {
+	case 0:
+		return ""
+	case 1:
+		return h
+	}
+	return fmt.Sprintf("%s^%d", h, n)
 }

@@ -4307,16 +4307,20 @@ func integrateQuadraticPolynomial(f *AlgebraicFunction, ext *AlgebraicExtension,
 		// the integrator's assumption that coefficients are free of the integration variable.
 		var aNum, aDen *polynomial.PolyOverField
 
+		// Integrate reads its input in the top generator of aField, which need not be ext.BaseVar: the
+		// base x of sqrt(x) under a tangent made it mix polynomials in x and in tan(x) and panic.
+		aVar := aField.GetTopVariable()
+
 		// Create 1 as PolyMV for helpers
 		onePoly := polynomial.NewPolyConst(big.NewRat(1, 1))
 
 		// Extract Numerator of A as PolyOverField
 		aNumRf := polynomial.NewRationalFunc(A.Num, onePoly)
-		aNum = polynomial.RationalFuncToPolyOverField(aNumRf, ext.BaseVar)
+		aNum = polynomial.RationalFuncToPolyOverField(aNumRf, aVar)
 
 		// Extract Denominator of A as PolyOverField
 		aDenRf := polynomial.NewRationalFunc(A.Den, onePoly)
-		aDen = polynomial.RationalFuncToPolyOverField(aDenRf, ext.BaseVar)
+		aDen = polynomial.RationalFuncToPolyOverField(aDenRf, aVar)
 
 		// Recursively integrate A in the subfield
 		subResult, err := polynomial.Integrate(aNum, aDen, aField)

@@ -86,9 +86,11 @@ func TestPullbackAndIBPPendingReview23vv(t *testing.T) {
 	}
 }
 
-// Every integrand of the family is answered by a pre-exact route on the pending path (not by the
-// exact core) and the answer checks out: this is the end-to-end statement of TestLogInverseTrigPullbackFamilies
-// without the cost of the whole family.
+// Every integrand of the family is answered by a pre-exact route (not by the exact core) and the answer
+// checks out: this is the end-to-end statement of TestLogInverseTrigPullbackFamilies without the cost of
+// the whole family. The routes are not allowlisted; their answers, a radical of a log or an inverse
+// trigonometric function of a radical, used to ship pending review and are now proved by the
+// kernel-substitution certificate (Ferratica-l006o).
 func TestLogInverseTrigPullbackRoutesShip23vv(t *testing.T) {
 	cases := []struct{ expr, method string }{
 		{"b/((a+b*x)*sqrt(c^2-log(a+b*x)^2))", "primitive-log-algebraic-pullback"},
@@ -124,9 +126,9 @@ func TestLogInverseTrigPullbackRoutesShip23vv(t *testing.T) {
 				t.Errorf("%s: shipped by %s, want %s", c.expr, engineOf23vv(r.o), c.method)
 			}
 			if v := r.o.Certificate.Verification; v == nil || !v.Valid || v.IsSkipped() ||
-				strings.Contains(v.Details, "refuted:") ||
-				!strings.Contains(v.Details, "legacy theorem text accepted pending review") {
-				t.Errorf("%s: expected a pending-review record, got %+v", c.expr, v)
+				strings.Contains(v.Details, "refuted:") || v.PendingReview ||
+				!strings.Contains(v.Details, "kernel-substitution certificate") {
+				t.Errorf("%s: expected the kernel-substitution certificate, got %+v", c.expr, v)
 			}
 			if good, why := pin23vvAnswerChecks(c.expr, r.o.Formatted, "x"); !good {
 				t.Errorf("%s: shipped %q does not check out: %s", c.expr, r.o.Formatted, why)

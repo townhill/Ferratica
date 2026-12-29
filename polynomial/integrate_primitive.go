@@ -37,6 +37,10 @@ type IntegratePrimitiveResult struct {
 	// the box, p.160) and not a certificate passed up from the polynomial part or from the
 	// subfield integration of its residual, which prove a statement about another integrand.
 	residueCriterionFailed bool
+
+	// coefficientFieldProof is the verdict proved for the remainder p - Dq in k
+	// (coefficient_field_proof.go).
+	coefficientFieldProof string
 }
 
 // IntegratePrimitive integrates an element f ∈ k(t) where t is a primitive
@@ -108,12 +112,18 @@ func IntegratePrimitiveWithField(fNum, fDen *PolyOverField, D *DiffOperator, fie
 	var logParts []LogPart
 	var isElementary bool
 	var residueCert *NoSolutionCertificate
+	residueDecided := false // by functionResidueReduce
 	if logPart, ok := tryLogarithmicDerivative(hNum, hDen, D); ok {
 		// We still must integrate the polynomial quotient r (from the original division),
 		// e.g. (t+1)/(x*t) = 1/x + 1/(x*t) where 1/x integrates to t in the log tower.
 		logParts = splitLogPartContent([]LogPart{logPart}, D)
 		isElementary = true
 		recordPrimitiveLogDerivativeShortcut(rec, logPart)
+	} else if exact := residueReduceAtPoints(hNum, hDen, D, field, hDen.Var); exact != nil {
+		logParts, isElementary, residueCert = exact.parts, exact.elementary, exact.cert
+		hNum, hDen = exact.num, exact.den
+		g1Num, g1Den = exact.rationalPart(g1Num, g1Den, hDen.Var)
+		residueDecided = true
 	} else {
 		// Step 2 (continued): (g_2, β) <- ResidueReduce(h, D)
 		// ResidueReduce returns logarithmic parts and a boolean indicating if elementary. The
@@ -130,6 +140,15 @@ func IntegratePrimitiveWithField(fNum, fDen *PolyOverField, D *DiffOperator, fie
 			return nil, fmt.Errorf("IntegratePrimitive: ResidueReduce failed: %w", err)
 		}
 		if !isElementary {
+			if exact := functionResidueReduce(hNum, hDen, D, field, hDen.Var); exact != nil {
+				// Over a k with an algebraic function generator only the exact reduction decides.
+				logParts, isElementary, residueCert = exact.parts, exact.elementary, exact.cert
+				hNum, hDen = exact.num, exact.den
+				g1Num, g1Den = exact.rationalPart(g1Num, g1Den, hDen.Var)
+				residueDecided = true
+			}
+		}
+		if !isElementary && !residueDecided {
 			hNum, logParts, isElementary, residueCert, err = confirmResidueCriterionInField(hNum, hDen, D, field, logParts, residueCert)
 			if err != nil {
 				return nil, fmt.Errorf("IntegratePrimitive: ResidueReduce failed: %w", err)
@@ -142,7 +161,11 @@ func IntegratePrimitiveWithField(fNum, fDen *PolyOverField, D *DiffOperator, fie
 
 	// Step 3: if β = 0 then return (g_1 + g_2, 0)
 	if !isElementary {
-		// The integral is not elementary: the residue criterion fails (Theorem 5.6.1(ii)).
+		// The integral is not elementary: the residue criterion fails (Theorem 5.6.1(ii)). Without a
+		// certificate the failure is only a decline.
+		if !residueDecided {
+			residueCert = residueCertificateInField(residueCert, hNum, hDen, D, field)
+		}
 		return &IntegratePrimitiveResult{
 			GNum:                   g1Num,
 			GDen:                   g1Den,
@@ -231,6 +254,8 @@ func IntegratePrimitiveWithField(fNum, fDen *PolyOverField, D *DiffOperator, fie
 				Elementary:  false,
 				LogParts:    logParts,
 				Certificate: subfieldResidualCertificate(field, baseResult),
+
+				coefficientFieldProof: provenInCoefficientField(baseResult),
 			}, nil
 		}
 	}

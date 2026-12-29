@@ -36,6 +36,8 @@ type IntegrateHypertangentResult struct {
 	// (the coupled system (5.20), Theorem 5.10.3); nil for the other verdicts, which are not yet
 	// recorded as certificates (Ferratica-nesgr).
 	Certificate *NoSolutionCertificate
+	// coefficientFieldProof is the verdict proved for the remainder in k (coefficient_field_proof.go).
+	coefficientFieldProof string
 }
 
 // IntegrateHypertangentPolynomialResult holds the result of polynomial integration
@@ -209,9 +211,29 @@ func IntegrateHypertangent(fNum, fDen *PolyOverField, field *DifferentialField, 
 	dg2Den := NewPolyOverFieldConst(rationalOne)
 	if !hNum.IsZero() {
 		// The field is passed only in a derivation run, so that ResidueReduce records its step.
-		lps, isElem, residueCert, rerr := residueReduceCertified(hNum, hDen, D, recordingField(field))
-		if rerr != nil {
-			return nil, hypertangentDecline("ResidueReduce failed: %v", rerr)
+		var lps []LogPart
+		var isElem bool
+		var residueCert *NoSolutionCertificate
+		atPoints := residueReduceAtPoints(hNum, hDen, D, field, fieldVar)
+		if atPoints != nil {
+			lps, isElem, residueCert = atPoints.parts, atPoints.elementary, atPoints.cert
+			hNum, hDen = atPoints.num, atPoints.den
+			g1Num, g1Den = atPoints.rationalPart(g1Num, g1Den, fieldVar)
+		} else {
+			var rerr error
+			if lps, isElem, residueCert, rerr = residueReduceCertified(hNum, hDen, D, recordingField(field)); rerr != nil {
+				return nil, hypertangentDecline("ResidueReduce failed: %v", rerr)
+			}
+		}
+		if !isElem && atPoints == nil {
+			// Over a k with an algebraic function generator only the exact reduction decides.
+			if exact := functionResidueReduce(hNum, hDen, D, field, fieldVar); exact != nil {
+				lps, isElem, residueCert = exact.parts, exact.elementary, exact.cert
+				hNum, hDen = exact.num, exact.den
+				g1Num, g1Den = exact.rationalPart(g1Num, g1Den, fieldVar)
+			} else {
+				residueCert = residueCertificateInField(residueCert, hNum, hDen, D, field)
+			}
 		}
 		logParts = lps
 		if !isElem {
@@ -244,6 +266,9 @@ func IntegrateHypertangent(fNum, fDen *PolyOverField, field *DifferentialField, 
 	// cross-multiplied fraction before testing that; an uncancelled hDen*Dg2Den is what made the
 	// old reduceToHypertangentElement reject every such p.
 	hm2Num, hm2Den := addRationalFunctions(hNum, hDen, dg2Num.Neg(), dg2Den)
+	if q, inField := polynomialInFunctionField(hm2Num, hm2Den, D, field, fieldVar); inField {
+		hm2Num, hm2Den = q, NewPolyOverFieldConst(rationalOne)
+	}
 	hm2Num, hm2Den, err = hypertangentReduceFraction(hm2Num, hm2Den)
 	if err != nil {
 		return nil, err
@@ -370,7 +395,7 @@ func IntegrateHypertangent(fNum, fDen *PolyOverField, field *DifferentialField, 
 		// without a certified reason is only a descriptive outcome -- the exact algebraic core, for
 		// one, returns NonElementaryPart with an empty reason when it merely fails (nested radicals
 		// such as sqrt(x+sqrt(x)), which are elementary), and the service treats such a bare
-		// algebraic-core answer as unsupported, not proved (isUncertifiedExactCoreAlgebraicMiss).
+		// algebraic-core answer as unsupported, not proved (isRemainderWithoutProof).
 		// Lifting it through this route would launder that miss into a hypertangent "proof":
 		// sqrt(x+sqrt(x))+cos(x) came back proved_non_elementary (lead review of
 		// Ferratica-rhzgu). So the k-part is attached -- and with it its NonElementaryPart and
@@ -382,6 +407,7 @@ func IntegrateHypertangent(fNum, fDen *PolyOverField, field *DifferentialField, 
 		if strings.TrimSpace(baseResult.NonElementaryReason) != "" {
 			result.BaseResult = baseResult
 		}
+		result.coefficientFieldProof = provenInCoefficientField(baseResult)
 		return result, nil
 	}
 	result.BaseResult = baseResult

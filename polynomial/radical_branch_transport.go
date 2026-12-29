@@ -285,6 +285,17 @@ func recordTransportedAnswer(outcome *IntegrationOutcome, prior, out string, exa
 	}
 }
 
+// outcomeCarriesRadicalTransportAcceptance reports an answer that recordTransportedAnswer accepted by the
+// principal-branch complex-AD identity test without an exact certificate. Its status is not upgraded and its
+// record may read skipped (a refuted pre-transport record is retired), but it is not an unchecked answer.
+func outcomeCarriesRadicalTransportAcceptance(outcome *IntegrationOutcome) bool {
+	if outcome == nil || outcome.Certificate == nil {
+		return false
+	}
+	reason := outcome.Certificate.Reason
+	return strings.Contains(reason, radicalTransportNumericNote) || strings.Contains(reason, radicalTransportRootSumNumericNote)
+}
+
 // describePreTransportVerification words what the pre-transport Verification said about the
 // pre-transport string prior, for Certificate.Reason. refuted reports a decisive failure (Valid
 // false and not a skip). The note is empty when there was no record. When exact, a fresh record
@@ -968,14 +979,24 @@ func radicalTransportParams(variable string, exprs ...ast.Expr) []string {
 	}
 	var params []string
 	for s := range syms {
-		switch strings.ToLower(s) {
-		case strings.ToLower(variable), "pi", "e", "i":
+		if strings.EqualFold(s, variable) || isEvaluatorConstantName(s) {
 			continue
 		}
 		params = append(params, s)
 	}
 	sort.Strings(params)
 	return params
+}
+
+// isEvaluatorConstantName reports a symbol that cdEval and the 256-bit evaluator read as a number, in any letter case.
+// It must not be bound to a sample value: EulerGamma*log(x) in an answer for Ei(b*x)/x is right for Euler's constant
+// only (Ferratica-2j83o).
+func isEvaluatorConstantName(name string) bool {
+	switch strings.ToLower(name) {
+	case "pi", "e", "i", "eulergamma":
+		return true
+	}
+	return false
 }
 
 // radicalTransportBindings returns two bindings covering EVERY parameter: distinct positive
@@ -1161,7 +1182,13 @@ func halfPowerRadicandOf(b *ast.BinaryExpr) (ast.Expr, int64, bool) {
 	return b.Left, q.Num().Int64(), true
 }
 
+// sqrtRadicandRational returns the element of F = Q(params)(x) that radicand equals as a value, or nil. The builder
+// reads (x^3)^(1/3) as x, which is right for some x only, so a radicand with such a root has no element
+// (holdsChosenRoot): cancelling (x^3)^(1/3)/x to 1 made x+((x^3)^(1/3)-x)/1000 the derivative of x^2/2.
 func sqrtRadicandRational(radicand ast.Expr, variable string, params []string) *RationalFunc {
+	if holdsChosenRoot(radicand) {
+		return nil
+	}
 	fb := NewFieldBuilderWithParams(variable, params)
 	rf, err := fb.BuildNormalized(radicand)
 	if err != nil || rf == nil || rf.IsZero() || fb.Field == nil || len(fb.Field.Extensions) > 0 {

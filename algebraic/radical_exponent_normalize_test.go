@@ -7,6 +7,7 @@ package algebraic
 // of reach, so the check differentiates with AlgebraicFunction.Deriv, which needs no basis).
 
 import (
+	"fmt"
 	"math/big"
 	"strings"
 	"testing"
@@ -199,38 +200,95 @@ func TestRadicalExponentNormalizationTransportExact(t *testing.T) {
 		if err != nil {
 			t.Fatalf("case %d: Integrate: %v", i, err)
 		}
-		if res == nil || !res.IsElementary {
-			t.Fatalf("case %d: expected an elementary result, got %+v", i, res)
+		reTestRequireAntiderivative(t, fmt.Sprintf("case %d", i), res, f, D)
+	}
+}
+
+// reTestRequireAntiderivative checks in f's own field that D(rational part) + sum c*D(v)/v = f.
+func reTestRequireAntiderivative(t *testing.T, name string, res *IntegrationResult, f *AlgebraicFunction, D *polynomial.DiffOperator) {
+	t.Helper()
+	if res == nil || !res.IsElementary {
+		t.Fatalf("%s: expected an elementary result, got %+v", name, res)
+	}
+	if res.RationalPart != nil && res.RationalPart.Extension != f.Extension {
+		t.Fatalf("%s: the rational part is not expressed over the ORIGINAL model", name)
+	}
+	sum := NewAlgebraicFunction(polynomial.NewPolyOverFieldZero(), f.Extension)
+	if res.RationalPart != nil && res.RationalPart.Rep != nil && !res.RationalPart.Rep.IsZero() {
+		dg, err := res.RationalPart.Deriv(D)
+		if err != nil {
+			t.Fatalf("%s: D(rational part): %v", name, err)
 		}
-		if res.RationalPart != nil && res.RationalPart.Extension != ext {
-			t.Fatalf("case %d: the rational part is not expressed over the ORIGINAL model", i)
+		sum = sum.Add(dg)
+	}
+	for _, lt := range res.LogTerms {
+		if lt.CoeffPoly != nil || lt.IsArctan || lt.IsArcsin || lt.Coeff == nil || lt.Argument == nil {
+			t.Fatalf("%s: unexpected log term shape %s", name, lt.String())
 		}
-		sum := NewAlgebraicFunction(polynomial.NewPolyOverFieldZero(), ext)
-		if res.RationalPart != nil && res.RationalPart.Rep != nil && !res.RationalPart.Rep.IsZero() {
-			dg, err := res.RationalPart.Deriv(D)
+		dv, err := lt.Argument.Deriv(D)
+		if err != nil {
+			t.Fatalf("%s: D(log argument): %v", name, err)
+		}
+		inv, err := lt.Argument.Inv()
+		if err != nil {
+			t.Fatalf("%s: 1/(log argument): %v", name, err)
+		}
+		sum = sum.Add(dv.Mul(inv).Scale(lt.Coeff))
+	}
+	diff := sum.Add(f.Scale(polynomial.NewRationalConst(big.NewRat(-1, 1))))
+	if !reTestIsZero(diff) {
+		t.Fatalf("%s: transported antiderivative does not differentiate to f; residual %v", name, diff.Rep)
+	}
+}
+
+// A quotient as radicand: y is not integral over K[x], and the derivative of log(x + y) was declined on the
+// model y^3 = (x^2+1)/(x^2+2) although it is below the guard (Ferratica-zm7jq).
+func TestQuotientRadicandGetsAnIntegralGenerator(t *testing.T) {
+	quotient := func(num, den *polynomial.PolyOverField) *polynomial.RationalFunc {
+		return reTestRF(num).Div(reTestRF(den)).Simplify()
+	}
+	x, one := reTestRF(reTestPoly(0, 1)), polynomial.NewRationalOne()
+	D := polynomial.CreateBaseDiffOperator("x")
+	for _, tc := range []struct {
+		name string
+		n    int
+		F    *polynomial.RationalFunc
+		// the antiderivative is log(c + y)
+		c *polynomial.RationalFunc
+	}{
+		{"((x^2+1)/(x^2+2))^(1/3)", 3, quotient(reTestPoly(1, 0, 1), reTestPoly(2, 0, 1)), x},
+		{"((x^4+16)/(4x^2))^(1/3)", 3, quotient(reTestPoly(16, 0, 0, 0, 1), reTestPoly(0, 0, 4)), x},
+		{"((x+1)/x^3)^(1/4)", 4, quotient(reTestPoly(1, 1), reTestPoly(0, 0, 0, 1)), one},
+		{"(1/(x^2+2))^(1/3)", 3, quotient(reTestPoly(1), reTestPoly(2, 0, 1)), x},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ext := reTestExt(tc.n, tc.F)
+			if integralBasisModelTooLargeError(ext) != nil {
+				t.Fatal("the model is meant to be below the guard")
+			}
+			plan, ok := planRadicalExponentNormalization(ext, D)
+			if !ok {
+				t.Fatal("no change of generator")
+			}
+			if polyMVContainsVar(plan.newRad.Den, "x") {
+				t.Fatalf("the new radicand %s is no polynomial", plan.newRad)
+			}
+			v := reTestElem(ext, tc.c, 0).Add(reTestElem(ext, one, 1))
+			dv, err := v.Deriv(D)
 			if err != nil {
-				t.Fatalf("case %d: D(rational part): %v", i, err)
+				t.Fatal(err)
 			}
-			sum = sum.Add(dg)
-		}
-		for _, lt := range res.LogTerms {
-			if lt.CoeffPoly != nil || lt.IsArctan || lt.IsArcsin || lt.Coeff == nil || lt.Argument == nil {
-				t.Fatalf("case %d: unexpected log term shape %s", i, lt.String())
-			}
-			dv, err := lt.Argument.Deriv(D)
+			inv, err := v.Inv()
 			if err != nil {
-				t.Fatalf("case %d: D(log argument): %v", i, err)
+				t.Fatal(err)
 			}
-			inv, err := lt.Argument.Inv()
+			f := dv.Mul(inv)
+			res, err := Integrate(f, nil, D)
 			if err != nil {
-				t.Fatalf("case %d: 1/(log argument): %v", i, err)
+				t.Fatal(err)
 			}
-			sum = sum.Add(dv.Mul(inv).Scale(lt.Coeff))
-		}
-		diff := sum.Add(f.Scale(polynomial.NewRationalConst(big.NewRat(-1, 1))))
-		if !reTestIsZero(diff) {
-			t.Fatalf("case %d: transported antiderivative does not differentiate to f; residual %v", i, diff.Rep)
-		}
+			reTestRequireAntiderivative(t, tc.name, res, f, D)
+		})
 	}
 }
 

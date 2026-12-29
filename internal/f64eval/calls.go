@@ -106,7 +106,7 @@ func (c *compiler) multiCall(n *ast.CallExpr) (known bool, err error) {
 	}
 	kernel := fn.kernel
 	if kernel == nil {
-		if c.elsewhere == nil {
+		if !c.target.hasElsewhere() {
 			return true, &UnsupportedError{fmt.Sprintf("the function %s has no float64 kernel", name)}
 		}
 		kernel = func(args []float64, elsewhere evaluator) float64 { return elsewhere(args) }
@@ -146,27 +146,44 @@ func (c *compiler) listCall(n *ast.CallExpr) error {
 	return c.emitCall(name, layout, generalizedPFQ(p), args)
 }
 
-// emitCall emits the arguments and the call, or folds it when they are all constants.
+// emitCall emits the arguments and the call.
 func (c *compiler) emitCall(name, layout string, kernel multiKernel, args []ast.Expr) error {
 	for _, a := range args {
 		if err := c.compile(a); err != nil {
 			return err
 		}
 	}
-	n := len(args)
+	c.target.callN(name, layout, kernel, len(args))
+	return nil
+}
+
+func (c *realTarget) hasElsewhere() bool { return c.elsewhere != nil }
+
+// callN emits the call, or folds it when the arguments are all constants.
+func (c *realTarget) callN(name, layout string, kernel multiKernel, n int) {
 	call := &callN{arity: n, kernel: kernel, elsewhere: elsewhereCall(c.elsewhere, name, layout, n),
 		absoluteError: absoluteErrors[strings.ToLower(name)]}
-	c.depth -= n - 1
-	if c.constTail(n) {
-		code := c.p.code
-		values := make([]float64, n)
-		for i := range values {
-			values[i] = code[len(code)-n+i].k
-		}
-		c.p.code = append(code[:len(code)-n], instr{op: opConst, k: call.value(values)})
-		return nil
+	if values, ok := c.constants(n); ok {
+		c.replace(n, call.value(values))
+		return
 	}
+	c.depth -= n - 1
 	c.p.code = append(c.p.code, instr{op: opCallN, arg: int32(len(c.p.calls))})
 	c.p.calls = append(c.p.calls, call)
-	return nil
+}
+
+func (c *realTarget) constants(n int) ([]float64, bool) {
+	if !c.constTail(n) {
+		return nil, false
+	}
+	values := make([]float64, n)
+	for i, in := range c.p.code[len(c.p.code)-n:] {
+		values[i] = in.k
+	}
+	return values, true
+}
+
+func (c *realTarget) replace(n int, v float64) {
+	c.depth -= n - 1
+	c.p.code = append(c.p.code[:len(c.p.code)-n], instr{op: opConst, k: v})
 }

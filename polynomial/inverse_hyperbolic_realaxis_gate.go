@@ -153,19 +153,11 @@ func ihRealAxisAccept(expr, answer, variable string, params []string) (bool, str
 		}
 		answerExprs = append(answerExprs, aast)
 	} else {
-		one := ast.NewNumberLiteral(big.NewRat(1, 1))
-		for _, b := range rsBlocks {
-			for _, part := range []ast.Expr{b.rootPoly, b.coeff, b.arg} {
-				if part != nil {
-					answerExprs = append(answerExprs, substituteSymbolAST(cloneExprAST(part), b.zVar, one))
-				}
-			}
-		}
-		rest := mustParseOrNil(strings.ReplaceAll(rsTemplate, "%s", "0"))
-		if rest == nil {
+		parts, ok := rootSumParts(rsTemplate, rsBlocks)
+		if !ok {
 			return false, "answer did not parse"
 		}
-		answerExprs = append(answerExprs, rest)
+		answerExprs = parts
 	}
 	seen := map[string]bool{}
 	for _, name := range collectFreeParams(iast, variable) {
@@ -228,6 +220,25 @@ func ihRealAxisAccept(expr, answer, variable string, params []string) (bool, str
 		return false, "no real-axis sample was evaluable"
 	}
 	return true, ""
+}
+
+// rootSumParts returns the expressions of an answer with root sums, the bound variables replaced by 1: together they hold
+// the symbols of the answer.
+func rootSumParts(template string, blocks []numericRootSumBlock) ([]ast.Expr, bool) {
+	var parts []ast.Expr
+	one := ast.NewNumberLiteral(big.NewRat(1, 1))
+	for _, b := range blocks {
+		for _, part := range []ast.Expr{b.rootPoly, b.coeff, b.arg} {
+			if part != nil {
+				parts = append(parts, substituteSymbolAST(cloneExprAST(part), b.zVar, one))
+			}
+		}
+	}
+	rest := mustParseOrNil(strings.ReplaceAll(template, "%s", "0"))
+	if rest == nil {
+		return nil, false
+	}
+	return append(parts, rest), true
 }
 
 // ihRealAxisRoundingBound is the 256-bit residual below which a float64 mismatch on the axis is rounding: the

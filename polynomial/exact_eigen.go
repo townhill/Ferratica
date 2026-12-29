@@ -1,6 +1,7 @@
 package polynomial
 
 import (
+	"errors"
 	"fmt"
 	"math/big"
 	"sort"
@@ -125,6 +126,9 @@ func (c *exCtx) factorOverK(coef []*RationalFunc, unknown string, candidates ...
 			return nil, err
 		}
 		irreducible, budget := len(rest) == 3 && irreducibleQuadratic(num, gi), exRootFactorBudget
+		if irreducible && c.otherOrderFirst && nonlinearInManySymbols(num) {
+			return nil, &factorOverKDeclined{len(rest) - 1, errors.New("the unknowns are eliminated in another order first")}
+		}
 		if irreducible && c.quadraticsByProof {
 			factors = []spPolyFactor{{poly: num, mult: 1}}
 		} else {

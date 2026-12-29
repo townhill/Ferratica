@@ -38,7 +38,7 @@ func tryIntegrateClausenPhase13Direct(parsed ast.Expr, originalExpr, variable st
 	if displayCore := buildClausenPhase13DisplayCoreTerm(candidate); displayCore != coreTerm {
 		display := formatSpecialTermWithScale("("+displayCore+")", scaleStr)
 		display = normalizeKeptPatternResult(display)
-		if display != "" && display != "0" && display != "Non-elementary integral" {
+		if display != "" && display != "0" && display != "Non-elementary integral" && clausenAnswerCertified(originalExpr, display, variable) {
 			return display, true
 		}
 	}
@@ -54,7 +54,44 @@ func tryIntegrateClausenPhase13Direct(parsed ast.Expr, originalExpr, variable st
 	if formatted == "" || formatted == "0" || formatted == "Non-elementary integral" {
 		return "", false
 	}
+	if !clausenAnswerCertified(originalExpr, formatted, variable) {
+		return "", false
+	}
 	return formatted, true
+}
+
+// clausenAnswerCertified reports whether a Clausen answer is certified on the principal branch and not refuted
+// anywhere on the real line (Ferratica-lowhx), the acceptance of the trig-linear chart
+// (integrate_trig_linear_chart.go). On the real line Cl_2 = Im Li_2(e^(i theta)) (NIST Handbook 25.12.7) and
+// D Cl_2(theta) = -ln|2 sin(theta/2)| (25.12.9 with 2 pi periodicity). VerifyByDifferentiation reads Cl_2 through
+// the builder's rule -ln(2 sin(theta/2)) (builder_special.go), which a differential field cannot tell from the
+// absolute value, so it accepted (-1/2)*Cl_2(2*x) - x*log(2) for log(sin(x)): that answer misses the i*pi of the
+// principal log wherever sin(x) < 0, i.e. on half of the real line. Every integrand this route matches,
+// log(c*sin(u)), log(c*cos(u)) and log(c*(sin(u) + cos(u))) with u affine, has a sign-changing argument, so its
+// Clausen form is right only on part of the line, and only a principal-branch evaluation of Cl_2 sees that
+// (cdClausen2Of, evalClausen2). Both checks are needed: the certificate samples |x| < 0.75
+// (hypergeometricVerifyPoints), where sin(x) + cos(x) > 0, so it alone certifies the wrong Clausen answer for
+// log(sin(x) + cos(x)); the refuter samples the real line from -6.3 to 7.9 (radicalTransportSamples). An
+// answer that fails either is declined, and the integrand goes on to the later routes: the
+// exponential-polylogarithm route (integrate_exp_polylog.go) answers the whole family, certified.
+func clausenAnswerCertified(integrand, answer, variable string) bool {
+	if !verifyHypergeometricAnswerByComplexAD(integrand, answer, variable).Certifies() {
+		return false
+	}
+	ia, errs := parser.Parse(integrand)
+	if len(errs) > 0 || ia == nil {
+		return false
+	}
+	aa, errs := parser.Parse(answer)
+	if len(errs) > 0 || aa == nil {
+		return false
+	}
+	params, _, ok := hypergeometricFreeParams(variable, ia, aa)
+	if !ok {
+		return false
+	}
+	refuted, _ := preExactIndependentRefutationLimits(integrand, answer, variable, params, preExactVetoLimits)
+	return !refuted
 }
 
 // tryClausenPhase13FallbackFromLogSineObstruction handles non-elementary
@@ -110,11 +147,14 @@ func tryClausenPhase13FallbackFromLogSineObstruction(integrand, variable string,
 			}
 			ver := VerifyByDifferentiation(integrand, formatted, variable)
 			// Advisory gate (Ferratica-m3xp8): a skipped verification still accepts; not labelled verified.
+			// The branch-aware check decides (clausenAnswerCertified, Ferratica-lowhx).
 			if ver.AcceptsUncertified() {
-				if display := formatDirectClausenPhase13Display(candidate, "1", variable); display != "" {
+				if display := formatDirectClausenPhase13Display(candidate, "1", variable); display != "" && clausenAnswerCertified(integrand, display, variable) {
 					return display, true
 				}
-				return formatted, true
+				if clausenAnswerCertified(integrand, formatted, variable) {
+					return formatted, true
+				}
 			}
 		}
 
@@ -151,11 +191,14 @@ func tryClausenPhase13FallbackFromLogSineObstruction(integrand, variable string,
 			}
 			ver := VerifyByDifferentiation(integrand, formatted, variable)
 			// Advisory gate (Ferratica-m3xp8): a skipped verification still accepts; not labelled verified.
+			// The branch-aware check decides (clausenAnswerCertified, Ferratica-lowhx).
 			if ver.AcceptsUncertified() {
-				if display := formatDirectClausenPhase13Display(candidate, scaleStr, variable); display != "" {
+				if display := formatDirectClausenPhase13Display(candidate, scaleStr, variable); display != "" && clausenAnswerCertified(integrand, display, variable) {
 					return display, true
 				}
-				return formatted, true
+				if clausenAnswerCertified(integrand, formatted, variable) {
+					return formatted, true
+				}
 			}
 		}
 	}

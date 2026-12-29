@@ -239,6 +239,7 @@ type digitsRun struct {
 	unbound      string
 	openDivisor  bool // a divisor may be 0
 	holdsExact   bool // this run holds digitsExact
+	ballsOnly    bool // the exact side is not asked: the equation solver, which it may use itself, is running
 	shared       map[digitsKey]*digitsNode
 	blocks       []*digitsBlock
 	turns        int          // the bits of the largest angle
@@ -406,8 +407,11 @@ func exprSize(e ast.Expr) int {
 
 // isZero reports that e is proved to be 0. It is asked only when a first evaluation could not tell e from 0.
 func (d *digitsRun) isZero(e ast.Expr) bool {
-	if e == nil || d.round < 2 || exprSize(e) > maxExactNodes {
+	if e == nil || d.ballsOnly || d.round < 2 || exprSize(e) > maxExactNodes {
 		return false
+	}
+	if known, ok := d.partIsZero(e); ok {
+		return known
 	}
 	text := ast.Format(e)
 	known, seen := d.zeros[text]
@@ -432,7 +436,7 @@ func (d *digitsRun) isInteger(e ast.Expr, n *big.Int) bool {
 
 // isReal reports that e is proved to be real.
 func (d *digitsRun) isReal(e ast.Expr) bool {
-	if e == nil || d.round < 2 || exprSize(e) > maxExactNodes {
+	if e == nil || d.ballsOnly || d.round < 2 || exprSize(e) > maxExactNodes {
 		return false
 	}
 	text := ast.Format(e)
@@ -441,6 +445,11 @@ func (d *digitsRun) isReal(e ast.Expr) bool {
 		return known
 	}
 	d.reals[text] = false // while it is being decided
+	if holdsParts(e) {
+		known = d.withPartsIsReal(e)
+		d.reals[text] = known
+		return known
+	}
 	d.exactly(func() {
 		v := newDfEnv()
 		dfTry(func() {
@@ -538,8 +547,12 @@ func (d *digitsRun) compare(comparison ast.Expr, last bool) pwTruth {
 	if near {
 		comparison = d.shortComparison(comparison)
 	}
-	if truth := decideConstants(comparison); truth != pwOpen || !last {
-		return truth
+	if comparison = d.withoutParts(comparison); comparison != nil {
+		if truth := decideConstants(comparison); truth != pwOpen || !last {
+			return truth
+		}
+	} else if !last {
+		return pwOpen
 	}
 	fail(ball.Precision, "whether it holds is not decided")
 	return pwOpen
@@ -621,7 +634,11 @@ func (d *digitsRun) exactPart(root *digitsNode, a ball.Real) *big.Rat {
 	if root.e == nil || exprSize(root.e) > maxExactNodes || !d.isReal(root.e) {
 		return nil
 	}
-	simple, err := SimplifyAutoString(ast.Format(root.e))
+	e := d.withoutParts(root.e)
+	if e == nil {
+		return nil
+	}
+	simple, err := SimplifyAutoString(ast.Format(e))
 	if err != nil {
 		return nil
 	}
@@ -788,7 +805,10 @@ type digitsNode struct {
 	block  int
 	inRoot bool // it holds the root of the enclosing sum
 
-	self, conjugate digitsSigned
+	self, conjugate, conj digitsSigned
+
+	partCall string // re, im, arg or conj for a call of it (answer_digits_parts.go)
+	parts    bool   // such a call is in it
 
 	// The value of the latest evaluation. safe: no function in it was evaluated on its branch cut, so that the value
 	// of the conjugate expression is the conjugate value.

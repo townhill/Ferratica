@@ -41,6 +41,18 @@ const (
 	ExtensionTi2
 )
 
+// isElementaryMonomial reports a transcendental generator that is elementary over the field below it and
+// that the builder adjoins only after the structure theorems (Bronstein, Ch. 9) show it independent. The
+// inverse functions are arctangents of radicals, so they are primitives with an elementary integral.
+func (t ExtensionType) isElementaryMonomial() bool {
+	switch t {
+	case ExtensionLog, ExtensionExp, ExtensionTan, ExtensionArctan, ExtensionArccot,
+		ExtensionArcsin, ExtensionArccos, ExtensionArcsec, ExtensionArccsc:
+		return true
+	}
+	return false
+}
+
 // Extension represents a single step in the differential field tower.
 // K_i = K_{i-1}(t)
 type Extension struct {

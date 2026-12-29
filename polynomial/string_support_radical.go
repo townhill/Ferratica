@@ -318,11 +318,7 @@ func integrateAffineRadicalQuotientLCMWithOrientation(parsed ast.Expr, baseVar s
 		return normalizeKeptPatternResult(out), true
 	}
 
-	tSub := ast.NewPower(
-		ast.NewDiv(affineLinearFormAST(bForm, baseVar), affineLinearFormAST(aForm, baseVar)),
-		ast.NewNumberLiteral(big.NewRat(1, int64(n))),
-	)
-	antiX := substituteSymbolAST(antiAst, tVar, tSub)
+	antiX := substituteRadicalQuotientPowers(antiAst, tVar, n, affineLinearFormAST(aForm, baseVar), affineLinearFormAST(bForm, baseVar))
 	antiX = rewriteNestedRationalPowers(antiX)
 	antiX = rewriteSameBaseRationalPowerProducts(antiX)
 	antiX = rewriteHalfPowersToSqrtAST(antiX)
@@ -610,13 +606,61 @@ func ratAST(r *big.Rat) ast.Expr {
 	return ast.NewNumberLiteral(new(big.Rat).Set(r))
 }
 
+// substituteRadicalQuotientPowers puts t = B^(1/n)/A^(1/n) back into an answer in t, each power t^k as B^(k/n)/A^(k/n).
+// The integrand is a rational function of these two radicals, so the answer holds for the principal values at every x.
+// The single radical (B/A)^(1/n) differs from t by a locally constant root of unity (Corless-Jeffrey, The Unwinding Number,
+// Thm 3 p.30), which is not 1 for A < 0, and the integrand need not be invariant under the change (Ferratica-uvrv3).
+func substituteRadicalQuotientPowers(e ast.Expr, tVar string, n int, aBase, bBase ast.Expr) ast.Expr {
+	raise := func(base ast.Expr, k int64) ast.Expr {
+		if k == int64(n) {
+			return base
+		}
+		return ast.NewPower(base, ast.NewNumberLiteral(big.NewRat(k, int64(n))))
+	}
+	power := func(k int64) ast.Expr {
+		if k < 0 {
+			return ast.NewDiv(raise(aBase, -k), raise(bBase, -k))
+		}
+		return ast.NewDiv(raise(bBase, k), raise(aBase, k))
+	}
+	isT := func(e ast.Expr) bool {
+		s, ok := e.(*ast.Symbol)
+		return ok && s.Name == tVar
+	}
+	var walk func(ast.Expr) ast.Expr
+	walk = func(e ast.Expr) ast.Expr {
+		if isT(e) {
+			return power(1)
+		}
+		switch t := e.(type) {
+		case *ast.UnaryExpr:
+			return &ast.UnaryExpr{Op: t.Op, Expr: walk(t.Expr)}
+		case *ast.CallExpr:
+			args := make([]ast.Expr, len(t.Args))
+			for i, a := range t.Args {
+				args[i] = walk(a)
+			}
+			return &ast.CallExpr{Callee: t.Callee, Args: args}
+		case *ast.BinaryExpr:
+			if t.Op == ast.BinaryPow && isT(t.Left) {
+				if k, ok := ratOfExpr(t.Right); ok && k.IsInt() && k.Num().IsInt64() && k.Sign() != 0 {
+					return power(k.Num().Int64())
+				}
+			}
+			return &ast.BinaryExpr{Op: t.Op, Left: walk(t.Left), Right: walk(t.Right)}
+		}
+		return e
+	}
+	return walk(e)
+}
+
 func backSubstituteAffineQuotientAuxVarString(raw, auxVar, baseVar string, n int, aForm, bForm affineRadicalLinearForm) string {
 	if strings.TrimSpace(raw) == "" || auxVar == "" || baseVar == "" || n <= 0 {
 		return strings.TrimSpace(raw)
 	}
 	aText := stripOuterParens(formatExpr(affineLinearFormAST(aForm, baseVar)))
 	bText := stripOuterParens(formatExpr(affineLinearFormAST(bForm, baseVar)))
-	repl := fmt.Sprintf("((%s)/(%s))^(1/%d)", bText, aText, n)
+	repl := fmt.Sprintf("((%s)^(1/%d)/(%s)^(1/%d))", bText, n, aText, n)
 	return ApplyVarSubstitutions(raw, map[string]string{auxVar: repl})
 }
 

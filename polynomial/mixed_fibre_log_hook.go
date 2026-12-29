@@ -18,7 +18,8 @@ import (
 //
 // When they fail on the integrand itself, the algebraic part is removed first (Ferratica-l50jz,
 // algebraic/mixed_exponential_algebraic_base.go): Hermite reduction on the same curve over θ, and
-// differential systems over Q(x) whose size that file bounds. No residue norm is formed there either.
+// Risch equations over the field below θ, which end in differential systems over Q(x) whose size that
+// file bounds. No residue norm is formed there either.
 
 // MixedFibreLogIntegrator integrates fNum/fDen on the radical curve minimalPoly in curveVar over
 // theta = exp(eta) by those steps alone. handled=true is an antiderivative verified exactly on

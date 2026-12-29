@@ -75,13 +75,17 @@ func TestQuadraticReciprocalRespectsTowerDerivationFpqoh(t *testing.T) {
 	}
 }
 
-// End to end: the core must not offer a candidate for these. The public answer stays a decline for
-// the inverse sines, whose integrands leave the algebraic core, while 1/sqrt(1-log(x)^2) is now
+// End to end: the core must not offer a candidate for these. 1/sqrt(1-log(x)^2) is
 // PROVED non-elementary by the logarithmic mixed case (Bronstein 1990): on y² = 1 − θ², θ = log x,
 // every τ_p is zero (the finite poles θ = ±1 are ramified and the integrand is y-odd; at infinity
 // f = 1/y ~ −i/θ gives a = −i = (−i·x)', so τ = 0), and (S_log2) asks for B ∈ k[θ] with
 // B' + θ/(x(θ²−1))·B = −1/(θ²−1), where the leading coefficients force b_(d−1)' = −(d+1)·b_d/x
 // unless B = 0, which fails. So ∫ e^u/√(1−u²) du, u = log x, is not elementary.
+//
+// The inverse sines are proved by the same case. By parts, ∫ asin(log x) dx =
+// x·asin(log x) − ∫ dx/√(1 − log(x)²), so asin(log x) has an elementary integral exactly when
+// 1/√(1 − log(x)²) has one; acos = π/2 − asin, and asin(2 log x) is the same with the curve
+// y² = 1 − 4θ². The core reaches the verdict on the integrand of the radical, through (S_log2).
 func TestInverseSineOfLogHasNoWrongCandidateFpqoh(t *testing.T) {
 	report, err := polynomial.IntegrateSteps("1/sqrt(1-log(x)^2)", "x", polynomial.AlgebraicLogDisplayExplicit)
 	if err != nil {
@@ -108,8 +112,13 @@ func TestInverseSineOfLogHasNoWrongCandidateFpqoh(t *testing.T) {
 		if strings.Contains(text, "ASSEMBLE") {
 			t.Errorf("%s: the core assembled a candidate:\n%s", expr, text)
 		}
-		if report.ShipText != polynomial.UndecidedIntegralText {
-			t.Errorf("%s: public answer %q, want %q", expr, report.ShipText, polynomial.UndecidedIntegralText)
+		if report.ShipText != "Non-elementary integral" {
+			t.Errorf("%s: public answer %q, want the proved verdict", expr, report.ShipText)
+		}
+		if o, oerr := polynomial.IntegrateExpr(expr, "x", nil); oerr != nil || o == nil || o.ExactResult == nil ||
+			o.Semantics != polynomial.IntegrationSemanticProvedNonElementary ||
+			!strings.Contains(o.ExactResult.NonElementaryReason, "logarithmic mixed case") {
+			t.Errorf("%s: want proved_non_elementary from the logarithmic mixed case, got %+v (err %v)", expr, o, oerr)
 		}
 	}
 	// The sibling with the factor D(log x) = 1/x is elementary and must still be answered.

@@ -10,7 +10,7 @@ package polynomial
 //     numerator or factor BEFORE it looks at the other operand: 0/sin(0)^3,
 //     0/tan(0), 0*exp(1/0) and 0/0 all "evaluate" to 0. A limit is a statement
 //     about a punctured neighbourhood, so the value at the point is relevant only
-//     where the expression is defined there (limitExprProvablyUndefinedAtPoint).
+//     where the expression is defined there (limitExprUndefinedAtPoint).
 //  2. The exact 0^q for q > 0 was left as the text "sqrt(0)", which no later rule
 //     recognised as zero (foldKnownZeroValues).
 //  3. L'Hopital's rule was applied as an equivalence. It is an implication
@@ -35,41 +35,56 @@ import (
 // limitSubexprVanishesAtPoint reports whether expr is provably 0 at
 // variable = point. expr must already be known to be defined there.
 func limitSubexprVanishesAtPoint(expr ast.Expr, variable string, point ast.Expr) bool {
-	sub := foldKnownZeroValues(substituteSymbolAST(cloneExprAST(expr), variable, cloneExprAST(point)))
+	sub := limitValueAtPoint(expr, variable, point)
 	if r, ok := evalNumericRationalConstant(sub); ok {
 		return r.Sign() == 0
 	}
 	// sub no longer contains the variable, so the substitution inside
 	// evalExprAtPointStatus is a no-op and only the zero test runs.
-	return limitEvalStatus(sub, variable, point) == pointEvaluationZero
+	return limitEvalStatus(sub, variable, point) == pointEvaluationZero || constantProvedZeroByIdentity(sub)
 }
 
-// limitExprProvablyUndefinedAtPoint reports whether some subexpression of expr
-// is provably undefined at variable = point: a division by a quantity that is 0
+func limitValueAtPoint(expr ast.Expr, variable string, point ast.Expr) ast.Expr {
+	return foldKnownZeroValues(substituteSymbolAST(cloneExprAST(expr), variable, cloneExprAST(point)))
+}
+
+// limitSubexprSeemsZeroAtPoint is limitSubexprVanishesAtPoint, or evidence of a zero that nothing
+// proves: a constant that vanishes at 200 of 256 bits (constantZeroVerdict). The field takes log(6),
+// log(2) and log(3) for independent, and atan(1/2)+atan(1/3)-pi/4 for a number other than 0, so that
+// w/(log(6)-log(2)-log(3)+w) at 0 was read as 0/c = 0 and not as 1 (Gruntz, Diss. ETH 11432, 1996,
+// section 7.2). It may only refuse a value, never give one.
+func limitSubexprSeemsZeroAtPoint(expr ast.Expr, variable string, point ast.Expr) bool {
+	return limitSubexprVanishesAtPoint(expr, variable, point) || constantSeemsZero(limitValueAtPoint(expr, variable, point))
+}
+
+// limitExprUndefinedAtPoint reports whether some subexpression of expr
+// is undefined at variable = point: a division by a quantity that is 0
 // there, a non-positive power of 0, log of 0, or a pole of tan, sec, cot, csc,
 // coth, csch, zeta, or of gamma, digamma and polygamma, or the logarithmic singularity of Ei, Ci,
 // Chi and li. It never claims an expression is defined; an unknown function,
 // or a zero test the field cannot decide, is left to the caller as before.
-func limitExprProvablyUndefinedAtPoint(expr ast.Expr, variable string, point ast.Expr) bool {
+// A quantity that vanishes at 200 bits counts as 0 (limitSubexprSeemsZeroAtPoint):
+// every caller withholds a value on true, and concludes nothing else from it.
+func limitExprUndefinedAtPoint(expr ast.Expr, variable string, point ast.Expr) bool {
 	if expr == nil {
 		return false
 	}
 	switch n := expr.(type) {
 	case *ast.UnaryExpr:
-		return n != nil && limitExprProvablyUndefinedAtPoint(n.Expr, variable, point)
+		return n != nil && limitExprUndefinedAtPoint(n.Expr, variable, point)
 	case *ast.BinaryExpr:
 		if n == nil {
 			return false
 		}
-		if limitExprProvablyUndefinedAtPoint(n.Left, variable, point) ||
-			limitExprProvablyUndefinedAtPoint(n.Right, variable, point) {
+		if limitExprUndefinedAtPoint(n.Left, variable, point) ||
+			limitExprUndefinedAtPoint(n.Right, variable, point) {
 			return true
 		}
 		switch n.Op {
 		case ast.BinaryDiv:
-			return limitSubexprVanishesAtPoint(n.Right, variable, point)
+			return limitSubexprSeemsZeroAtPoint(n.Right, variable, point)
 		case ast.BinaryPow:
-			if !limitSubexprVanishesAtPoint(n.Left, variable, point) {
+			if !limitSubexprSeemsZeroAtPoint(n.Left, variable, point) {
 				return false
 			}
 			// 0^e is defined only for e > 0.
@@ -84,7 +99,7 @@ func limitExprProvablyUndefinedAtPoint(expr ast.Expr, variable string, point ast
 			return false
 		}
 		for _, arg := range n.Args {
-			if limitExprProvablyUndefinedAtPoint(arg, variable, point) {
+			if limitExprUndefinedAtPoint(arg, variable, point) {
 				return true
 			}
 		}
@@ -99,22 +114,22 @@ func limitExprProvablyUndefinedAtPoint(expr ast.Expr, variable string, point ast
 		one := ast.NewNumberLiteral(big.NewRat(1, 1))
 		switch strings.ToLower(strings.TrimSpace(n.Callee.Name)) {
 		case "log", "ln":
-			return limitSubexprVanishesAtPoint(arg, variable, point)
+			return limitSubexprSeemsZeroAtPoint(arg, variable, point)
 		case "tan", "sec", "cot", "csc", "coth", "csch":
 			return limitTrigCallPoleAtPoint(n, variable, point)
 		case "ei", "ci", "chi", "e1", "expint":
 			// Logarithmic singularity at 0: Ei(x) = gamma + ln|x| + ... (NIST Handbook 6.6.1,
 			// 6.6.2, 6.6.6), and the same for Ci and Chi.
-			return limitSubexprVanishesAtPoint(arg, variable, point)
+			return limitSubexprSeemsZeroAtPoint(arg, variable, point)
 		case "li":
 			// li(x) = Ei(ln x) (NIST Handbook 6.2.8) is singular at 1.
-			return limitSubexprVanishesAtPoint(ast.NewSub(cloneExprAST(arg), one), variable, point)
+			return limitSubexprSeemsZeroAtPoint(ast.NewSub(cloneExprAST(arg), one), variable, point)
 		case "zeta":
 			// The Riemann zeta function has its only pole at 1 (NIST Handbook 25.2(i)).
-			return limitSubexprVanishesAtPoint(ast.NewSub(cloneExprAST(arg), one), variable, point)
+			return limitSubexprSeemsZeroAtPoint(ast.NewSub(cloneExprAST(arg), one), variable, point)
 		case "atanh", "arctanh":
-			return limitSubexprVanishesAtPoint(ast.NewSub(cloneExprAST(arg), one), variable, point) ||
-				limitSubexprVanishesAtPoint(ast.NewAdd(cloneExprAST(arg), one), variable, point)
+			return limitSubexprSeemsZeroAtPoint(ast.NewSub(cloneExprAST(arg), one), variable, point) ||
+				limitSubexprSeemsZeroAtPoint(ast.NewAdd(cloneExprAST(arg), one), variable, point)
 		}
 		return false
 	default:
@@ -128,7 +143,7 @@ func limitExprProvablyUndefinedAtPoint(expr ast.Expr, variable string, point ast
 func limitSeriesHasUndefinedConstant(series ast.Expr, variable string, point ast.Expr) bool {
 	found := false
 	mapExprAST(cloneExprAST(series), func(n ast.Expr) ast.Expr {
-		if !found && n != nil && !containsSymbolName(n, variable) && limitExprProvablyUndefinedAtPoint(n, variable, point) {
+		if !found && n != nil && !containsSymbolName(n, variable) && limitExprUndefinedAtPoint(n, variable, point) {
 			found = true
 		}
 		return n

@@ -51,10 +51,8 @@ package polynomial
 // in x for every answer the pipeline emits (the derivative then sees log only through v'/v,
 // which is exact), so the response is zero on the corpus and nothing is lost there.
 //
-// pi and e are pinned to their float64 values here exactly as in rsEval and in the field builder
-// (the symbol `e` is Euler's number, Ferratica memory "Symbol e is Euler in the builder"),
-// so the two evaluators agree on every constant and the identity D(answer) = integrand is checked
-// as an identity in those constants.
+// pi and e (the symbol `e` is Euler's number, as in rsEval and in the field builder) are read at the working precision,
+// see evalNode.
 //
 // BRANCHES. Square roots, logarithms and rational powers are the principal branches (Corless-
 // Jeffrey 1996, p.28: -pi < arg z <= pi, closed on the top of the cut). A rational power l^(p/q) is
@@ -272,6 +270,9 @@ type rsBigEnv struct {
 	jitter        float64
 	jitterPattern int
 	liftSeq       int
+	// liftShift, when not 0, moves every lifted value v by liftShift*(1+|v|), with weights between 1/2 and 3/2
+	// (liftsMatter).
+	liftShift float64
 	// roundJitterExp is the size of a rounding pass (rsRoundErrBoundExp), 0 in an ordinary evaluation;
 	// roundSeq counts the values scaled so far.
 	roundJitterExp int
@@ -287,13 +288,9 @@ type rsBigEnv struct {
 	// rsBigTransMax fall back to the lift; within that range sinh, cosh and their quotients are
 	// exact in BOTH environments (evalHyperbolicCall, Ferratica-hcfu5).
 	extended bool
-	// hyp2f1 admits Hypergeometric2F1(a, b, c, z) as an exact kernel (special_function_hyp2f1_big.go). Only
-	// the abstract-function check turns it on (afSample): with it on, the independent refuters could
-	// confirm at 256 bits what they now leave undecided, which changes shipped answers (see the note in
-	// special_function_hyp2f1_big.go).
-	hyp2f1 bool
-	// appellMemo, when not nil, keeps the values of bigAppellF1G1 by their exact arguments (bigAppellMemo).
-	appellMemo bigAppellMemo
+	// kernels, when not nil, keeps the values of bigAppellF1G1 by their exact arguments and counts the work of the ball
+	// kernels (bigKernelMemo).
+	kernels *bigKernelMemo
 	// liftCalls sends a call this evaluator declines to the float64 evaluator cdEval and widens its value
 	// (liftCall, answer_numeric_eval.go). Only the value evaluator of that file sets it: a lifted call has no
 	// derivative, so every symbol must be a constant there.
@@ -317,6 +314,8 @@ type rsBigEnv struct {
 	// the number was computed, as cdEval does in its real-axis mode. Off for every caller except the
 	// confirmation of a real-axis refutation (verifyComplexADAtHighPrecisionRealAxis, Ferratica-7j1i5).
 	realAxis bool
+	// axisNoise replaces cdRealAxisNoise in real-axis mode when it is not 0.
+	axisNoise float64
 	// wideExp evaluates exp, sinh and cosh of a real argument up to rsBigWideExpMax by the exact kernel
 	// instead of lifting them, whose float64 value overflows. Only AnswerEvaluator.EvalReal sets it.
 	wideExp bool
@@ -326,16 +325,21 @@ type rsBigEnv struct {
 }
 
 // rsBigSnapRealAxis is cdSnapRealAxis at 256 bits, with the same bound cdRealAxisNoise: the argument given
-// there (a genuine part of a node at a real point is never 13 orders of magnitude below the node) does not
-// depend on the precision, and a value lifted from complex128 carries float64 noise here too.
+// there (a genuine part of a node at a real point is rarely 13 orders of magnitude below the node) does not
+// depend on the precision, and a value lifted from complex128 carries float64 noise here too. Terms that cancel
+// do have such parts: a refutation repeats the evaluation with a finer bound (axisNoise, real_line_refuter.go).
 func rsBigSnapRealAxis(z rsBigComplex) rsBigComplex {
+	return rsBigSnapRealAxisWithin(z, cdRealAxisNoise)
+}
+
+func rsBigSnapRealAxisWithin(z rsBigComplex, noise float64) rsBigComplex {
 	if z.re == nil || z.im == nil {
 		return z
 	}
 	if z.im.Sign() == 0 { // the real part is then as large as z
 		return rsBigComplex{z.re, rsBFloat()}
 	}
-	bound := rsBFloat().Mul(rsBigAbs(z), rsBFloat().SetFloat64(cdRealAxisNoise))
+	bound := rsBFloat().Mul(rsBigAbs(z), rsBFloat().SetFloat64(noise))
 	re, im := z.re, z.im
 	if im.Sign() == 0 || rsBFloat().Abs(im).Cmp(bound) <= 0 {
 		im = rsBFloat()
@@ -460,6 +464,9 @@ func (env *rsBigEnv) lift(a rsBigComplex, fn func(complex128) complex128) (rsBig
 	v := fn(c)
 	if env.jitter != 0 {
 		v *= complex(1+env.jitter*rsLiftWeight(env.jitterPattern, env.liftSeq), 0)
+	}
+	if env.liftShift != 0 {
+		v += complex(env.liftShift*(1+cmplx.Abs(v))*(1+rsLiftWeight(0, env.liftSeq)/2), 0)
 	}
 	env.liftSeq++
 	return rsBigFromComplex(v)
@@ -953,7 +960,11 @@ func (env *rsBigEnv) eval(e ast.Expr) (rsBigDual, bool) {
 		out = env.jitterRounding(out)
 	}
 	if ok && env.realAxis {
-		out = rsBigDual{rsBigSnapRealAxis(out.v), rsBigSnapRealAxis(out.d)}
+		noise := env.axisNoise
+		if noise == 0 {
+			noise = cdRealAxisNoise
+		}
+		out = rsBigDual{rsBigSnapRealAxisWithin(out.v, noise), rsBigSnapRealAxisWithin(out.d, noise)}
 	}
 	if ok && env.shared != nil {
 		env.shared.keep(e, out)
@@ -987,6 +998,8 @@ func (env *rsBigEnv) evalNode(e ast.Expr) (rsBigDual, bool) {
 			return rsBigDualConst(rsBigReal(rsBFloat().Set(rsTransConsts().pi))), true
 		case "e":
 			return rsBigDualConst(rsBigReal(rsBFloat().Set(rsKExp(rsWF().SetInt64(1))))), true
+		case "eulergamma":
+			return rsBigDualConst(rsBigReal(bigEulerGamma(rsBigPrec))), true
 		}
 		return rsBigDual{}, false
 	case *ast.UnaryExpr:
@@ -1051,14 +1064,14 @@ func (env *rsBigEnv) evalCallNode(n *ast.CallExpr) (rsBigDual, bool) {
 		}
 		return rsBigDualConst(w), true
 	}
-	if env.extended && n.Callee != nil && len(n.Args) == 2 && isUpperGammaSpelling(n.Callee.Name) {
+	if env.extended && n.Callee != nil && len(n.Args) == 2 &&
+		(isUpperGammaSpelling(n.Callee.Name) || strings.EqualFold(n.Callee.Name, "gammainc")) {
 		return env.evalGammaUpper(n)
 	}
-	if env.extended && n.Callee != nil && len(n.Args) == 3 && isKummerMSpelling(n.Callee.Name) {
-		return env.evalKummerMShifted(n) // rootsum_highprec_kummer.go
-	}
-	if env.extended && n.Callee != nil && len(n.Args) == 2 && strings.EqualFold(n.Callee.Name, "polylog") {
-		return env.evalPolylog(n)
+	if env.extended {
+		if out, handled, ok := env.evalBallKernelCall(n); handled {
+			return out, ok // special_function_ball_kernels_big.go
+		}
 	}
 	if isE, ok := ellipticBigCall(n); ok && env.extended {
 		return env.evalEllipticFE(n, isE) // special_function_elliptic_big.go
@@ -1066,12 +1079,12 @@ func (env *rsBigEnv) evalCallNode(n *ast.CallExpr) (rsBigDual, bool) {
 	if env.extended && ellipticBigPiCall(n) {
 		return env.evalEllipticPi(n) // special_function_elliptic_big.go
 	}
-	if env.hyp2f1 && n.Callee != nil && len(n.Args) == 4 {
+	if env.extended && n.Callee != nil && len(n.Args) == 4 {
 		if name := strings.ToLower(n.Callee.Name); name == "hypergeometric2f1" || name == "hyp2f1" {
 			return env.evalHyp2F1(n)
 		}
 	}
-	if env.hyp2f1 && n.Callee != nil && len(n.Args) == 6 && strings.EqualFold(n.Callee.Name, "AppellF1") {
+	if env.extended && n.Callee != nil && len(n.Args) == 6 && strings.EqualFold(n.Callee.Name, "AppellF1") {
 		return env.evalAppellF1(n)
 	}
 	if n.Callee == nil || len(n.Args) != 1 {
@@ -1179,6 +1192,18 @@ func (env *rsBigEnv) evalCall(name string, a rsBigDual) (rsBigDual, bool) {
 			return rsBigDual{}, false
 		}
 		return env.evalExtendedCall(name, a)
+	case "cl_2", "cl2", "clausen2", "clausen":
+		if !env.extended {
+			return rsBigDual{}, false
+		}
+		return env.evalClausen2(a) // special_function_polylog_big.go
+	case "li2", "li_2", "dilog", "dilogarithm", "acot", "arccot", "asec", "arcsec", "acsc", "arccsc",
+		"fresnels", "fresnelc", "lambertw", "lambert_w", "productlog":
+		if !env.extended {
+			return rsBigDual{}, false
+		}
+		out, _, ok := env.evalVetoKernelCall(name, a) // special_function_veto_kernels_big.go
+		return out, ok
 	case "sqrt":
 		s := rsBigSqrt(a.v)
 		if a.d.isZero() {
@@ -1295,7 +1320,7 @@ func (env *rsBigEnv) evalCall(name string, a rsBigDual) (rsBigDual, bool) {
 			return rsBigDual{}, false
 		}
 		return rsBigDual{v, d}, true
-	case "asech", "arcsech", "acsch", "arccsch":
+	case "asech", "arcsech", "arsech", "acsch", "arccsch", "arcsch":
 		// arcsech z = arccosh(1/z), arccsch z = arcsinh(1/z) (NIST Handbook 4.37.7, 4.37.8).
 		w, ok := rsBigDiv(one, a.v)
 		if !ok {
@@ -1306,7 +1331,7 @@ func (env *rsBigEnv) evalCall(name string, a rsBigDual) (rsBigDual, bool) {
 			return rsBigDual{}, false
 		}
 		reciprocal := rsBigDual{w, rsBigSub(rsBigZero(), dw)}
-		if name == "asech" || name == "arcsech" {
+		if name == "asech" || name == "arcsech" || name == "arsech" {
 			return env.evalCall("acosh", reciprocal)
 		}
 		return env.evalCall("asinh", reciprocal)

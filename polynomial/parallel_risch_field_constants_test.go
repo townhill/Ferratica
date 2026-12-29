@@ -49,7 +49,7 @@ func buildHeuristicRequest(t *testing.T, expr string) (*FieldBuilder, *RationalF
 		t.Fatalf("build %q: %v", expr, err)
 	}
 	return builder, rf, func() (*parallelRischPipelineResult, bool) {
-		return tryParallelRischPipeline(parsed, "x", builder, rf, time.Now().Add(2*time.Minute), false)
+		return tryParallelRischPipeline(parsed, "x", builder, rf, time.Now().Add(2*time.Minute), coreOpen)
 	}
 }
 

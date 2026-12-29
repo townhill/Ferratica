@@ -322,7 +322,7 @@ type preExactRefuteLimits struct {
 	// bigSamples bounds how many float64-flagged samples are re-examined at 256 bits (each costs at most
 	// five 256-bit evaluations: the value, two rounding passes and two passes of the lift sensitivity); < 0 is
 	// unlimited. When the budget is spent without a confirmation the answer is inconclusive. As many samples
-	// that show only rounding noise (three evaluations each) are not charged.
+	// that show only rounding noise (three evaluations each) are not charged. preExactKernelBudget is a second bound.
 	bigSamples int
 	// skipTransport skips re-examining the radical-transported string (the final answer has already
 	// been transported by IntegrateExpr, and the transport costs a field-sized pass).
@@ -377,7 +377,23 @@ func preExactIndependentRefutationOutcome(expr, formatted, variable string, para
 		if why := rootSumDividesByHiddenZero(formatted, params); why != "" {
 			return refutedBy(undefinedAnswerWitness + why)
 		}
+		if body, blocks, err := rsBuildEnvExpr(formatted); err == nil {
+			if iAST, errs := parser.Parse(expr); len(errs) == 0 && iAST != nil {
+				if why := answerUnprovedAtCofunctionSum(body, blocks, iAST, variable); why != "" {
+					return refutedBy(undefinedAnswerWitness + why)
+				}
+				if why := rootSumUndefinedAtConstants(body, blocks, iAST, variable, params); why != "" {
+					return refutedBy(undefinedAnswerWitness + why)
+				}
+			}
+		}
 		refuted, detail := preExactRefuteRootSum(expr, formatted, variable)
+		if !refuted {
+			refuted, detail = rootSumRefutedOnRealLine(expr, formatted, variable)
+		}
+		if !refuted {
+			return rootSumRefutedBySmallDifference(expr, formatted, variable)
+		}
 		return preExactRefuterReport{refuted: refuted, detail: detail}
 	}
 	if containsNonParserDisplayNotation(formatted) {
@@ -396,7 +412,16 @@ func preExactIndependentRefutationOutcome(expr, formatted, variable string, para
 	}
 	if exprHasRealVariableSemantics(aAST) || exprHasRealVariableSemantics(iAST) ||
 		answerCarriesSquareSignCarrier(formatted, variable) {
-		return preExactRefuterReport{}
+		// The proof that a constant divisor is 0 takes no samples, so it also reads answers with abs and sign.
+		if why := answerHoldsZeroConstantDivisor(aAST, append([]string{variable}, params...)); why != "" {
+			return refutedBy(undefinedAnswerWitness + why)
+		}
+		// These are answers for real x, so only real x can refute them (Ferratica-uvrv3).
+		aAST, iAST = rewriteHyperbolicReciprocals(aAST), rewriteHyperbolicReciprocals(iAST)
+		if rep := preExactRealLineReport(aAST, iAST, variable, params); rep.refuted {
+			return rep
+		}
+		return refutedBySmallDifferenceOnRealLine(aAST, iAST, variable, params)
 	}
 	// ONE notation (Ferratica-2je1n, Ferratica-h65e2): cbrt is the PRINCIPAL cube
 	// root, of constants too, which is how cdEval, the 256-bit evaluator and the CLI's evalf read it.
@@ -413,6 +438,19 @@ func preExactIndependentRefutationOutcome(expr, formatted, variable string, para
 	// which no sample can show: every sample is undefined and skipped (identical_zero_divisor.go,
 	// Ferratica-occw3; the affine descent's log term at a root shared by the radicand).
 	if why := answerDividesByIdenticalZero(aAST); why != "" {
+		return refutedBy(undefinedAnswerWitness + why)
+	}
+	// An answer computed with arctan(u) + arccot(u) as a free constant must be defined at its values, pi/2 and -pi/2
+	// (cofunction_sum_divisor.go).
+	if why := answerUnprovedAtCofunctionSum(aAST, nil, iAST, variable); why != "" {
+		return refutedBy(undefinedAnswerWitness + why)
+	}
+	// A division by sin(pi), cos(pi) + 1 or another constant that is proved to be 0 (exact_integrand_constants.go), and
+	// divisors that are 0 for every x > 0 or every x < 0 (divisor_zero_on_interval.go; Ferratica-55txl).
+	if why := answerHoldsZeroConstantDivisor(aAST, append([]string{variable}, params...)); why != "" {
+		return refutedBy(undefinedAnswerWitness + why)
+	}
+	if why := shippedAnswerUndefinedOnHalfLine(formatted, expr, aAST, iAST, variable, params, limits); why != "" {
 		return refutedBy(undefinedAnswerWitness + why)
 	}
 	// The evaluators have no coth, sech or csch; they are exact reciprocals of cosh/sinh, so rewrite
@@ -448,12 +486,9 @@ func exprHasRealVariableSemantics(e ast.Expr) bool {
 		}
 		switch n := e.(type) {
 		case *ast.CallExpr:
-			if n.Callee != nil {
-				switch strings.ToLower(n.Callee.Name) {
-				case "abs", "sgn", "sign", "signum":
-					found = true
-					return
-				}
+			if hasSignSemantics(n) {
+				found = true
+				return
 			}
 			for _, a := range n.Args {
 				walk(a)
@@ -467,6 +502,17 @@ func exprHasRealVariableSemantics(e ast.Expr) bool {
 	}
 	walk(e)
 	return found
+}
+
+func hasSignSemantics(c *ast.CallExpr) bool {
+	if c == nil || c.Callee == nil {
+		return false
+	}
+	switch strings.ToLower(c.Callee.Name) {
+	case "abs", "sgn", "sign", "signum":
+		return true
+	}
+	return false
 }
 
 // preExactRefuteRootSum refutes a rendered root-sum answer when verifyRenderedRootSumNumeric
@@ -497,30 +543,56 @@ func preExactRefuteParsedLimits(aAST, iAST ast.Expr, variable string, hint []str
 // (preExactRefuterReport): per binding it counts the samples where the integrand has a value in the
 // comparison range, and those of them where the answer has none. The refutation itself is unchanged.
 func preExactRefuteParsedReport(aAST, iAST ast.Expr, variable string, hint []string, limits preExactRefuteLimits) preExactRefuterReport {
-	var rep preExactRefuterReport
-	bigBudget := limits.bigSamples
-	freeNoisy := limits.bigSamples // how many samples that show only rounding noise are not charged
+	rep := preExactRefuteOffAxis(aAST, iAST, variable, hint, limits)
+	if rep.refuted {
+		return rep
+	}
+	// None of the points above is real, and an answer can be wrong on the real line alone (real_line_refuter.go).
+	if real := preExactRealLineReport(aAST, iAST, variable, hint); real.refuted {
+		return real
+	}
+	if small := refutedBySmallDifference(aAST, iAST, variable, hint); small.refuted {
+		return small
+	}
+	return rep
+}
+
+func preExactRealLineReport(aAST, iAST ast.Expr, variable string, hint []string) preExactRefuterReport {
+	names := preExactRefuterParams(aAST, iAST, variable, hint)
+	for _, binding := range radicalTransportBindings(names) {
+		if x, residual, wrong := refutedOnRealLine(aAST, iAST, variable, binding, false); wrong {
+			return preExactRefuterReport{refuted: true, detail: realLineWitness(variable, x, residual, binding, names)}
+		}
+	}
+	return preExactRefuterReport{}
+}
+
+// preExactRefuterParams is the parameters to bind: the free symbols of both sides, then the caller's hint.
+func preExactRefuterParams(aAST, iAST ast.Expr, variable string, hint []string) []string {
 	names := radicalTransportParams(variable, iAST, aAST)
 	have := map[string]bool{}
 	for _, n := range names {
 		have[n] = true
 	}
 	for _, h := range hint {
-		// pi, e and i are the constants everywhere in this package (the builder reads the symbol e
+		// pi, e, i and EulerGamma are the constants everywhere in this package (the builder reads the symbol e
 		// as Euler's number, and cdEval and the 256-bit evaluator pin it to math.E). A caller's
 		// declared parameter list can name e -- RUBI's parameter e -- but binding it to an
 		// arbitrary value here would turn exp-spelled answers for e^(2*x) into false refutations.
 		// An identity that holds with e = Euler's number is a valid instantiation of one that
 		// holds for every e, so the refuter can only miss, never invent, a disagreement.
-		switch strings.ToLower(h) {
-		case "pi", "e", "i":
-			continue
-		}
-		if h != "" && !have[h] && !strings.EqualFold(h, variable) {
+		if h != "" && !have[h] && !strings.EqualFold(h, variable) && !isEvaluatorConstantName(h) {
 			names = append(names, h)
 			have[h] = true
 		}
 	}
+	return names
+}
+
+func preExactRefuteOffAxis(aAST, iAST ast.Expr, variable string, hint []string, limits preExactRefuteLimits) preExactRefuterReport {
+	var rep preExactRefuterReport
+	budget := preExactBigBudget{samples: limits.bigSamples, freeNoisy: limits.bigSamples}
+	names := preExactRefuterParams(aAST, iAST, variable, hint)
 	for _, binding := range radicalTransportBindings(names) {
 		// informative counts the samples where the integrand has a value in the comparison range;
 		// undefinedAt holds those of them where the answer has no value (firstWhy names the first reason).
@@ -546,32 +618,15 @@ func preExactRefuteParsedReport(aAST, iAST ast.Expr, variable string, hint []str
 			if preExactSampleNearCut(aAST, iAST, variable, binding, x) {
 				continue
 			}
-			if bigBudget == 0 {
+			if budget.spent() {
 				// The 256-bit budget is spent without a confirmation: inconclusive. This binding's count
 				// is incomplete and the later bindings' are not taken, so no unexamined verdict is added.
 				return rep
 			}
-			if bigBudget > 0 {
-				bigBudget--
-			}
 			sample, ok := preExactBigCompare(aAST, iAST, variable, binding, x)
-			if !ok {
+			rb, confirmed := budget.confirms(sample, ok)
+			if !confirmed {
 				continue
-			}
-			rb, ok := sample.rel()
-			if !ok || rb <= preExactRefuterBigTol {
-				continue // the 256-bit evaluator could not decide, or the float64 gap was conditioning
-			}
-			if sample.isRoundingNoise() {
-				if bigBudget >= 0 && freeNoisy > 0 {
-					freeNoisy--
-					bigBudget++
-				}
-				continue // rounding noise of the 256-bit evaluator: the sample says nothing
-			}
-			if sens, okS := sample.liftSensitivity(); !okS ||
-				rb <= sens*rsLiftErrBound/rsLiftJitter {
-				continue // explainable by the lifted transcendental values: ambiguous, not a refutation
 			}
 			return preExactRefuterReport{refuted: true, detail: fmt.Sprintf("principal-branch complex AD: |D(answer) - integrand|/|integrand| = %.3g at %s = %s%s (float64 %.3g, confirmed at 256 bits)",
 				rb, variable, formatComplexFloat(x, 4), formatPreExactBinding(binding, names), rel)}
@@ -579,7 +634,7 @@ func preExactRefuteParsedReport(aAST, iAST ast.Expr, variable string, hint []str
 		if rep.unexamined || informative == 0 || len(undefinedAt) < informative {
 			continue
 		}
-		confirmed, decided, note := preExactUndefinedConfirmed(aAST, iAST, variable, binding, names, undefinedAt, &bigBudget)
+		confirmed, decided, note := preExactUndefinedConfirmed(aAST, iAST, variable, binding, names, undefinedAt, &budget.samples)
 		if !decided {
 			return rep // the 256-bit budget is spent: inconclusive, as in the loop above
 		}
@@ -771,7 +826,10 @@ const (
 // |D(answer) - integrand| / |integrand| in float64 complex AD. The integrand is read first, so a sample
 // where neither side has a value is skipped, never charged to the answer.
 func preExactFloatSample(aAST, iAST ast.Expr, variable string, binding map[string]complex128, x complex128) (rel float64, status preExactSampleStatus, why string) {
-	env := preExactEvalEnv(variable, binding, x)
+	return preExactFloatSampleIn(aAST, iAST, variable, preExactEvalEnv(variable, binding, x))
+}
+
+func preExactFloatSampleIn(aAST, iAST ast.Expr, variable string, env map[string]complex128) (rel float64, status preExactSampleStatus, why string) {
 	want, err := cdEval(iAST, variable, env)
 	if err != nil || !preExactFiniteComplex(want.v) {
 		return 0, preExactSampleSkipped, ""
@@ -828,20 +886,95 @@ func preExactSampleNearCut(aAST, iAST ast.Expr, variable string, binding map[str
 // preExactBigSample is one sample compared at 256 bits with the extended function set.
 type preExactBigSample struct {
 	answer, integrand ast.Expr
+	blocks            []numericRootSumBlock // the root sums that answer refers to, and their roots at the binding
+	roots             []rsBlockRoots
 	variable          string
 	binding           map[string]complex128
 	x                 complex128
-	diff              rsBigComplex // D(answer) - integrand
-	den               *big.Float   // |integrand|
+	diff              rsBigComplex   // D(answer) - integrand
+	den               *big.Float     // |integrand|
+	memo              *bigKernelMemo // what the passes at this sample share
+	realAxis          bool           // x is real and every cut is read from above (rsBigEnv.realAxis)
+	axisNoise         float64        // rsBigEnv.axisNoise
+	ofValues          bool           // answer itself is compared with integrand, not its derivative
 }
 
 // preExactBigCompare evaluates both sides at x. ok=false when either has no value there, or the integrand is 0.
 func preExactBigCompare(aAST, iAST ast.Expr, variable string, binding map[string]complex128, x complex128) (preExactBigSample, bool) {
-	diff, den, ok := rsBigDiffExt(aAST, iAST, nil, nil, binding, variable, x, 0, 0, true)
-	if !ok {
-		return preExactBigSample{}, false
+	return preExactBigCompareMode(aAST, iAST, variable, binding, x, false)
+}
+
+func preExactBigCompareMode(aAST, iAST ast.Expr, variable string, binding map[string]complex128, x complex128, realAxis bool) (preExactBigSample, bool) {
+	sample := preExactBigSample{answer: aAST, integrand: iAST, variable: variable, binding: binding, x: x, memo: newBigKernelMemo(), realAxis: realAxis}
+	ok := sample.evaluate()
+	return sample, ok
+}
+
+// evaluate sets diff and den.
+func (s *preExactBigSample) evaluate() (ok bool) {
+	s.diff, s.den, ok = s.perturbed(func(*rsBigEnv) {})
+	return ok
+}
+
+// perturbed evaluates the sample with a perturbation of the evaluator.
+func (s preExactBigSample) perturbed(perturb func(env *rsBigEnv)) (diff rsBigComplex, den *big.Float, ok bool) {
+	configure := func(env *rsBigEnv) {
+		env.extended, env.kernels, env.realAxis, env.axisNoise = true, s.memo, s.realAxis, s.axisNoise
+		perturb(env)
 	}
-	return preExactBigSample{answer: aAST, integrand: iAST, variable: variable, binding: binding, x: x, diff: diff, den: den}, true
+	if s.ofValues {
+		got, want, ok := rsBigBothSides(s.answer, s.integrand, s.blocks, s.roots, s.binding, s.variable, s.x, configure)
+		if !ok {
+			return rsBigComplex{}, nil, false
+		}
+		den = rsBigAbs(want.v)
+		return rsBigSub(got.v, want.v), den, den.Sign() != 0
+	}
+	return rsBigDiffWith(s.answer, s.integrand, s.blocks, s.roots, s.binding, s.variable, s.x, configure)
+}
+
+// preExactBigBudget is the 256-bit work left to one refutation: samples (< 0 is unlimited), samples that show only
+// rounding noise and are not charged, and the kernel work.
+type preExactBigBudget struct {
+	samples, freeNoisy int
+	kernels            preExactKernelBudget
+}
+
+func (b *preExactBigBudget) spent() bool { return b.samples == 0 || b.kernels.spent() }
+
+// confirms reports whether a sample evaluated at 256 bits (ok) is a disagreement that neither the roundings nor the
+// lifted values explain, and how large it is. It charges the sample.
+func (b *preExactBigBudget) confirms(sample preExactBigSample, ok bool) (rel float64, confirmed bool) {
+	if b.samples > 0 {
+		b.samples--
+	}
+	if !ok {
+		b.kernels.charge(sample, false)
+		return 0, false
+	}
+	rel, ok = sample.rel()
+	if !ok || rel <= preExactRefuterBigTol {
+		b.kernels.charge(sample, ok)
+		return 0, false // the 256-bit evaluator could not decide, or the float64 gap was conditioning
+	}
+	if sample.isRoundingNoise() {
+		b.kernels.charge(sample, false)
+		if b.samples >= 0 && b.freeNoisy > 0 {
+			b.freeNoisy--
+			b.samples++
+		}
+		return 0, false // rounding noise of the 256-bit evaluator: the sample says nothing
+	}
+	if sample.isLiftingError(rel) {
+		b.kernels.charge(sample, false)
+		return 0, false // explainable by the lifted transcendental values: ambiguous, not a refutation
+	}
+	return rel, true
+}
+
+func (s preExactBigSample) isLiftingError(rel float64) bool {
+	sensitivity, ok := s.liftSensitivity()
+	return !ok || rel <= sensitivity*rsLiftErrBound/rsLiftJitter
 }
 
 // rel is the relative disagreement |D(answer) - integrand| / |integrand|.
@@ -859,7 +992,7 @@ func (s preExactBigSample) rel() (float64, bool) {
 func (s preExactBigSample) liftSensitivity() (float64, bool) {
 	worst := 0.0
 	for pattern := 0; pattern < 2; pattern++ {
-		pert, _, ok := rsBigDiffExt(s.answer, s.integrand, nil, nil, s.binding, s.variable, s.x, rsLiftJitter, pattern, true)
+		pert, _, ok := s.perturbed(func(env *rsBigEnv) { env.jitter, env.jitterPattern = rsLiftJitter, pattern })
 		if !ok {
 			return 0, false
 		}
@@ -891,7 +1024,7 @@ func (s preExactBigSample) isRoundingNoise() bool {
 
 // roundingMovement is how far D(answer) - integrand moves in a rounding pass of size 2^jitterExp.
 func (s preExactBigSample) roundingMovement(jitterExp int) (*big.Float, bool) {
-	pert, _, ok := rsBigDiffRounding(s.answer, s.integrand, s.binding, s.variable, s.x, jitterExp)
+	pert, _, ok := s.perturbed(func(env *rsBigEnv) { env.roundJitterExp = jitterExp })
 	if !ok {
 		return nil, false
 	}
@@ -2142,10 +2275,11 @@ func acceptLastResortPreExact(opts *IntegrateOptions, method, theorem, expr, for
 	return dec.Verification, dec.Accepted
 }
 
-// exactFieldCertificateForShippedString tries the two exact field certificates of the string that
-// would ship, in the order acceptPreExactCandidate step (3a) always used: the radical tower
-// certificate (preExactExactFieldCertificate), then the radical-free transcendental one
-// (preExactTranscendentalFieldCertificate). how names the tower for the acceptance reason. It is
+// exactFieldCertificateForShippedString tries the exact certificates of the string that would ship,
+// in the order acceptPreExactCandidate step (3a) always used: the radical tower certificate
+// (preExactExactFieldCertificate), then the radical-free transcendental one
+// (preExactTranscendentalFieldCertificate), and last the kernel-substitution certificate
+// (kernelSubstitutionCertificate). how names the tower for the acceptance reason. It is
 // also the upgrade path of a sampled instantiation pass in the post-exact-core heuristic branch of
 // integrateExprPipeline (Ferratica-ngb1i).
 func exactFieldCertificateForShippedString(expr, formatted, variable string) (cert *VerificationResult, how string, ok bool) {
@@ -2154,6 +2288,11 @@ func exactFieldCertificateForShippedString(expr, formatted, variable string) (ce
 	}
 	if cert, ok := preExactTranscendentalFieldCertificate(expr, formatted, variable); ok {
 		return cert, "radical-free transcendental tower", true
+	}
+	// A radical of a transcendental function, which neither tower above admits
+	// (kernel_substitution_certificate.go, Ferratica-l006o).
+	if cert, ok := kernelSubstitutionCertificate(expr, formatted, variable); ok {
+		return cert, "function calls as opaque symbols, radicals reduced modulo Y^N = B", true
 	}
 	return nil, "", false
 }

@@ -41,7 +41,7 @@ type hepSub struct {
 	beta           ast.Expr
 	mus            []string
 	muExpr         []ast.Expr
-	ok             bool
+	units          []hepUnit // integrate_hyperbolic_exp_power_units.go
 }
 
 var hepHyp = map[string]bool{"sinh": true, "cosh": true, "tanh": true, "coth": true, "sech": true, "csch": true}
@@ -177,6 +177,9 @@ func (h *hepSub) rewrite(e ast.Expr) (ast.Expr, bool) {
 		if !ok1 || !ok2 {
 			return nil, false
 		}
+		if n.Op == ast.BinaryPow {
+			return h.unitPower(n, l), true
+		}
 		return &ast.BinaryExpr{Op: n.Op, Left: l, Right: r}, true
 	case *ast.CallExpr:
 		name := strings.ToLower(n.Callee.Name)
@@ -257,6 +260,24 @@ func (h *hepSub) back(e ast.Expr) ast.Expr {
 }
 
 func hyperbolicExpPowerSubstitutionFallbackOutcome(expr, variable string, failed *IntegrationOutcome, opts *IntegrateOptions, user Tracer) (*IntegrationOutcome, bool) {
+	return hyperbolicExpPowerSubstitution(expr, variable, failed, opts, user, hepOtherExponentials)
+}
+
+// hyperbolicPowerSubstitutionFallbackOutcome is the same substitution for what the route above leaves alone: non-integer
+// powers of hyperbolic expressions whose split has a unit, with no other exponential beside them. It runs next to the
+// circular rotation, after every route that finds an elementary answer or a shorter form. With halfInteger false it takes
+// the integrands without a half-integer power, before the rotation: one 2F1 for sech(u)^p or (b*sinh(u))^(1/3), where the
+// rotation has Appell's F1. With halfInteger true it takes the others, after the rotation, which writes sqrt(b*sinh(u)) in
+// Legendre's elliptic integrals. Until the units were carried (Ferratica-2j83o) most of these 2F1 answers were
+// not certified.
+func hyperbolicPowerSubstitutionFallbackOutcome(expr, variable string, failed *IntegrationOutcome, opts *IntegrateOptions, user Tracer, halfInteger bool) (*IntegrationOutcome, bool) {
+	if halfInteger {
+		return hyperbolicExpPowerSubstitution(expr, variable, failed, opts, user, hepHalfIntegerPowers)
+	}
+	return hyperbolicExpPowerSubstitution(expr, variable, failed, opts, user, hepOtherPowers)
+}
+
+func hyperbolicExpPowerSubstitution(expr, variable string, failed *IntegrationOutcome, opts *IntegrateOptions, user Tracer, want hepFamily) (*IntegrationOutcome, bool) {
 	// Not inside a derivative-divides image: that pre-existing route then answered requests (tanh(a+b*log(x))^p, whose
 	// image is exp(u/b)*tanh(u)^p) that its image used to decline, ahead of the routes that own them
 	// (the Appell F1 hyperbolic-log route, tanh_log_power_appell_b16_test.go; route_reentry_guard.go).
@@ -307,7 +328,7 @@ func hyperbolicExpPowerSubstitutionFallbackOutcome(expr, variable string, failed
 		}
 	}
 	img, okR := h.rewrite(parsed)
-	if !okR || containsVariable(img, variable) {
+	if !okR || containsVariable(img, variable) || h.family() != want {
 		return nil, false
 	}
 	img = ast.NewDiv(img, ast.NewMul(cloneExprAST(alpha), ast.NewVar(sVar)))
@@ -318,11 +339,14 @@ func hyperbolicExpPowerSubstitutionFallbackOutcome(expr, variable string, failed
 		params = extractSymbolicParams(parsed, variable)
 	}
 	params = append(params, h.mus...)
+	for _, u := range h.units {
+		params = append(params, u.name)
+	}
 	ans, okI := hepIntegrateImage(img, sVar, params)
 	if !okI {
 		return nil, false
 	}
-	back := h.back(ans)
+	back := h.writePowers(h.back(h.withUnits(ans)))
 	for i, m := range h.mus {
 		back = substituteSymbolAST(back, m, h.muExpr[i])
 	}
@@ -482,8 +506,8 @@ func hepNormalize(e ast.Expr, sVar string) ast.Expr {
 					return collect(v.Left, new(big.Rat).Mul(mult, r))
 				}
 				if bb, ok := v.Left.(*ast.BinaryExpr); ok && (bb.Op == ast.BinaryMul || bb.Op == ast.BinaryDiv) && !containsVariable(v.Right, sVar) {
-					// (a/b)^nu = a^nu/b^nu and (a b)^nu = a^nu b^nu: value-exact where the principal powers add (the answer is checked
-					// against the original integrand, so a branch where they do not makes the route decline).
+					// (a/b)^nu = a^nu/b^nu and (a b)^nu = a^nu b^nu: exact up to a locally constant unit, which the image of a power of
+					// the integrand carries (hepSub.unitPower).
 					l := ast.NewPower(cloneExprAST(bb.Left), cloneExprAST(v.Right))
 					r := ast.NewPower(cloneExprAST(bb.Right), cloneExprAST(v.Right))
 					if bb.Op == ast.BinaryMul {
@@ -492,7 +516,7 @@ func hepNormalize(e ast.Expr, sVar string) ast.Expr {
 					return collect(ast.NewDiv(l, r), mult)
 				}
 				if bp, ok := v.Left.(*ast.BinaryExpr); ok && bp.Op == ast.BinaryPow && !containsVariable(v.Right, sVar) {
-					// (s^r)^nu = s^(r nu) for a rational r (value-exact as above).
+					// (s^r)^nu = s^(r nu) for a rational r (up to a unit, as above).
 					if sy, okS := bp.Left.(*ast.Symbol); okS && sy.Name == sVar {
 						if r, okR := ratOfExpr(bp.Right); okR {
 							sExp = append(sExp, ast.NewMul(ast.NewNumberLiteral(new(big.Rat).Mul(mult, r)), cloneExprAST(v.Right)))

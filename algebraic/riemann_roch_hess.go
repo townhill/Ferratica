@@ -927,62 +927,73 @@ func hessInfinityPlacesAll(ext *AlgebraicExtension, inf *hessModel) (*hessPlaceS
 // Lattices
 // ---------------------------------------------------------------------------------------
 
-// hzLatticeBasis returns a basis (n vectors over Q[z]) of the lattice spanned by gens, which
-// must have rank n. Echelon form by Euclidean elimination over Q[z].
-func hzLatticeBasis(gens [][]hzPoly, n int) ([][]hzPoly, bool) {
-	rows := make([][]hzPoly, len(gens))
-	for i, g := range gens {
-		rows[i] = make([]hzPoly, n)
-		for c := 0; c < n; c++ {
-			if c < len(g) {
-				rows[i][c] = hzTrim(g[c])
+// hzLatticeBasisModulo returns the reduced Hermite form of the lattice M spanned by gens and d*e_1, ...,
+// d*e_n over Q[z]: n rows, row c zero before column c, monic pivot p_c dividing d, and every entry right
+// of a pivot of lower degree than the pivot of its column. That form is unique, so its coefficients are as
+// large as the lattice needs and no larger.
+//
+// The generators are inserted one at a time into the form of d*I. A generator whose entry in column c is a
+// multiple of p_c is reduced by row c; otherwise row c and the generator are replaced by
+// (s*g + t*b, (p_c/h)*g - (g_c/h)*b), with h = s*g_c + t*p_c = gcd(g_c, p_c), a unimodular change. Since
+// d*e_j lies in M throughout, entries of the generator may be taken modulo d as well.
+//
+// Elimination of all generators at once swelled: y^4 = (x+1)/x^3 has 90 generators of four columns modulo
+// a power of degree 30, and the rational coefficients reached 30,000 bits before the plain Euclidean
+// elimination finished. Most of the generators are Q-combinations that lie in the Q[z]-span of the
+// earlier ones, and are found so by exact division.
+func hzLatticeBasisModulo(gens [][]hzPoly, n int, d hzPoly) [][]hzPoly {
+	dm := hzMonic(d)
+	basis := make([][]hzPoly, n)
+	for c := range basis {
+		basis[c] = make([]hzPoly, n)
+		basis[c][c] = dm
+	}
+	// reduce subtracts multiples of the rows from..n-1 to bring row's entries below their pivots.
+	reduce := func(row []hzPoly, from int) {
+		for c := from; c < n; c++ {
+			quo, _, _ := hzDivMod(row[c], basis[c][c])
+			if hzIsZero(quo) {
+				continue
+			}
+			for k := c; k < n; k++ {
+				row[k] = hzSub(row[k], hzMul(quo, basis[c][k]))
 			}
 		}
 	}
-	basis := make([][]hzPoly, 0, n)
-	for col := 0; col < n; col++ {
-		for {
-			best, nz := -1, 0
-			for i, r := range rows {
-				if hzIsZero(r[col]) {
-					continue
-				}
-				nz++
-				if best < 0 || hzDeg(r[col]) < hzDeg(rows[best][col]) {
-					best = i
-				}
-			}
-			if best < 0 {
-				return nil, false
-			}
-			if nz == 1 {
-				break
-			}
-			piv := rows[best]
-			for i, r := range rows {
-				if i == best || hzIsZero(r[col]) {
-					continue
-				}
-				quo, _, _ := hzDivMod(r[col], piv[col])
-				for c := 0; c < n; c++ {
-					r[c] = hzSub(r[c], hzMul(quo, piv[c]))
-				}
-			}
+	for _, g0 := range gens {
+		g := make([]hzPoly, n)
+		for c := 0; c < n && c < len(g0); c++ {
+			g[c] = hzMod(hzTrim(g0[c]), dm)
 		}
-		for i, r := range rows {
-			if !hzIsZero(r[col]) {
-				piv := r
-				inv := new(big.Rat).Inv(hzLead(piv[col]))
-				for c := 0; c < n; c++ {
-					piv[c] = hzScale(piv[c], inv)
-				}
-				basis = append(basis, piv)
-				rows = append(rows[:i], rows[i+1:]...)
-				break
+		for col := 0; col < n; col++ {
+			if hzIsZero(g[col]) {
+				continue
 			}
+			b := basis[col]
+			if quo, rem, _ := hzDivMod(g[col], b[col]); hzIsZero(rem) {
+				for c := col; c < n; c++ {
+					g[c] = hzMod(hzSub(g[c], hzMul(quo, b[c])), dm)
+				}
+				continue
+			}
+			h, s, t := hzExtGCD(g[col], b[col])
+			u, _, _ := hzDivMod(b[col], h)
+			v, _, _ := hzDivMod(g[col], h)
+			pivot := make([]hzPoly, n)
+			rest := make([]hzPoly, n)
+			for c := col; c < n; c++ {
+				pivot[c] = hzAdd(hzMul(s, g[c]), hzMul(t, b[c]))
+				rest[c] = hzMod(hzSub(hzMul(u, g[c]), hzMul(v, b[c])), dm)
+			}
+			reduce(pivot, col+1)
+			basis[col] = pivot
+			for r := 0; r < col; r++ {
+				reduce(basis[r], col)
+			}
+			g = rest
 		}
 	}
-	return basis, true
+	return basis
 }
 
 // hessConstrain intersects the lattice spanned by cols (cols[c][j] = coefficient of omega_j in
@@ -1044,16 +1055,7 @@ func hessConstrain(cols [][]hzPoly, conds []hessCond, q hzPoly) ([][]hzPoly, err
 		}
 		gens = append(gens, g)
 	}
-	qR := hzPow(q, Rmax)
-	for c := 0; c < n; c++ {
-		g := make([]hzPoly, n)
-		g[c] = qR
-		gens = append(gens, g)
-	}
-	basis, ok := hzLatticeBasis(gens, n)
-	if !ok {
-		return nil, fmt.Errorf("internal: constrained lattice does not have full rank")
-	}
+	basis := hzLatticeBasisModulo(gens, n, hzPow(q, Rmax))
 	newCols := make([][]hzPoly, n)
 	for r := 0; r < n; r++ {
 		col := make([]hzPoly, len(cols[0]))

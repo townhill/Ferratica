@@ -98,7 +98,9 @@ func dependentLogSpecializationDefect(answer, variable string, params []string) 
 	// that solve does not return (RUBI 3.3 row 94, log(g*(a+b*x+c*x^2)^n)/(d+e*x+f*x^2)). Like the
 	// length bound above this is a cost bound on WHICH answers get the extra check, never a
 	// verdict: the answer stays subject to the other acceptance checks.
-	if strings.Contains(answer, "polylog(") {
+	// Both spellings, polylog(2, z) and PolyLog(2, z): the second went past this guard, and RUBI 3 row 615,
+	// (h*x)^(1/2)*(a+b*log(c*(d+e*x^2)^p))/(f+g*x), took between 9 s and more than 150 s (Ferratica-2j83o).
+	if strings.Contains(strings.ToLower(answer), "polylog(") {
 		return "", false
 	}
 	parsed, errs := parser.Parse(answer)

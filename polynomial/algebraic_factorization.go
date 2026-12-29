@@ -141,13 +141,23 @@ func FactorOverNumberField(f *PolyOverField, minPoly *PolyOverField, algVar, mai
 	// Source (not in the repo image set): B.M. Trager, "Algebraic Factoring and Rational
 	// Function Integration", SYMSAC '76, pp. 219-226; also H. Cohen, "A Course in
 	// Computational Algebraic Number Theory", Algorithm 3.6.4.
-	if len(factors) == 1 && factors[0].Degree() == f.Degree() && f.Degree() >= 2 && minPoly.Degree() >= 2 {
-		if shifted, ok := factorViaSquarefreeNorm(f, minPoly, algVar, mainVar); ok && len(shifted) > 1 {
-			return shifted, nil
-		}
+	// The same holds for each factor of a list that did split: z^3 - 8 over Q(omega) came back as
+	// (z - 2)(z^2 + 2z + 4) (Ferratica-4zyj5). Only a squarefree N(f) proves the factors
+	// above irreducible.
+	if minPoly.Degree() < 2 || (len(factors) > 1 && isSquarefreeOverQ(normF)) {
+		return factors, nil
 	}
-
-	return factors, nil
+	var out []*PolyOverField
+	for _, g := range factors {
+		if g.Degree() >= 2 {
+			if split, ok := factorViaSquarefreeNorm(g, minPoly, algVar, mainVar); ok && len(split) > 1 {
+				out = append(out, split...)
+				continue
+			}
+		}
+		out = append(out, g)
+	}
+	return out, nil
 }
 
 // factorViaSquarefreeNorm implements the substitution step of Trager's norm-based

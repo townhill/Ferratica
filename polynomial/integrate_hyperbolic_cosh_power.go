@@ -84,6 +84,7 @@ func (t hcpTriple) plus(o hcpTriple) hcpTriple {
 // hcpBase is A = a0 + R0*cosh(w) with w affine in x, every field a source text.
 type hcpBase struct {
 	A, a0, R0, w, w1 string
+	recip            string // 1/A as the integrand spells it, when its square root is the one the integrand has
 	memo             map[int]hcpTriple
 }
 
@@ -102,7 +103,19 @@ func (b *hcpBase) apr() string {
 }
 
 func (b *hcpBase) nroot() string {
-	return "(sqrt(" + b.A + ")/sqrt((" + b.A + ")/" + b.apr() + "))"
+	return "(" + b.power(big.NewRat(1, 2)) + "/sqrt((" + b.A + ")/" + b.apr() + "))"
+}
+
+// power is A^m for a half-integer m, in the square root the integrand is written with: sqrt(A), or 1/sqrt(1/A) when
+// recip is set. The derivative of the answer holds for either root, because (1/sqrt(1/A))^2 = A.
+func (b *hcpBase) power(m *big.Rat) string {
+	if b.recip != "" {
+		return "(" + b.recip + ")^" + hcpRat(new(big.Rat).Neg(m))
+	}
+	if m.Cmp(big.NewRat(1, 2)) == 0 {
+		return "sqrt(" + b.A + ")"
+	}
+	return "(" + b.A + ")^" + hcpRat(m)
 }
 
 // delta is a0^2 - R0^2.
@@ -115,7 +128,7 @@ func (b *hcpBase) delta() string {
 
 // tm is R0*sinh(w)*A^m.
 func (b *hcpBase) tm(m *big.Rat) string {
-	return "(" + b.R0 + ")*sinh(" + b.w + ")*(" + b.A + ")^" + hcpRat(m)
+	return "(" + b.R0 + ")*sinh(" + b.w + ")*" + b.power(m)
 }
 
 // J returns int A^(n/2) dw (n odd) as elem + e*E + f*F, E and F the elliptic calls in w.
@@ -185,6 +198,8 @@ type hcpFactors struct {
 	arg   ast.Expr
 	sum   ast.Expr
 	sumEx *big.Rat
+	// cschRoot: a fractional power of csch(u) occurs, so the integrand's square root is sqrt(csch(u)), not sqrt(sinh(u)).
+	cschRoot bool
 }
 
 func newHcpFactors() *hcpFactors {
@@ -262,6 +277,7 @@ func hcpCollect(e ast.Expr, variable string, mult *big.Rat, f *hcpFactors) bool 
 			if !f.addArg(n.Args[0]) {
 				return false
 			}
+			f.cschRoot = f.cschRoot || (name == "csch" && !mult.IsInt())
 			dual := map[string]string{"csch": "sinh", "sech": "cosh"}[name]
 			f.hyp[dual].Sub(f.hyp[dual], mult)
 			return true
@@ -439,15 +455,19 @@ func hcpAnswer(parsed ast.Expr, variable string) (string, bool) {
 		return "", false
 	}
 	q := new(big.Rat).Add(m, one)
-	cq := "(" + name + "(" + strings.TrimSpace(formatExpr(f.arg)) + "))^" + hcpRat(q)
 	base := &hcpBase{A: "(" + name + "(" + strings.TrimSpace(formatExpr(f.arg)) + "))", a0: "0", R0: "1", w: un.u, w1: un.alpha}
 	if name == "sinh" {
 		base.R0, base.w = "(-i)", un.u+"+i*pi/2"
 		base.w1 = un.alpha
+		if f.cschRoot {
+			// sqrt(csch(u)) = -1/sqrt(sinh(u)) for real u < 0 (Corless-Jeffrey p.32, Ferratica-uvrv3). For
+			// cosh(u) > 0 the two roots agree.
+			base.recip = "csch(" + strings.TrimSpace(formatExpr(f.arg)) + ")"
+		}
 	}
 	qa := "(" + hcpRat(q) + "*" + un.alpha + ")"
 	k := hcpHalfIndex(q)
-	return "(" + coef + ")*(" + variable + "*" + cq + "/" + qa + "-(" + base.Answer(k) + ")/" + qa + ")", true
+	return "(" + coef + ")*(" + variable + "*" + base.power(q) + "/" + qa + "-(" + base.Answer(k) + ")/" + qa + ")", true
 }
 
 func hyperbolicCoshPowerFallbackOutcome(expr, variable string, failed *IntegrationOutcome, opts *IntegrateOptions, user Tracer) (*IntegrationOutcome, bool) {

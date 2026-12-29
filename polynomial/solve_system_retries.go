@@ -19,9 +19,11 @@ import (
 //     hold where its conditions do, and each condition is decided at the value of the function. A linear
 //     system for which that is too much goes to the arithmetic of linsolve (systemConstants.solveLinear).
 //   - When a polynomial in the last unknown could not be factored over the field of the parameters, the
-//     unknowns are eliminated in another order, or in the same one with a quadratic proved irreducible.
+//     unknowns are eliminated in another order, or in the same one with a quadratic proved irreducible. So they are
+//     for a quadratic in many symbols (nonlinearInManySymbols): the other order often needs fewer conditions. For
+//     y = m*x and an ellipse it finds x first, and the solutions hold for m = 0 too.
 func SolveSystemStrings(equations, vars []string) (*SystemSolution, error) {
-	res, err := solveSystemOnce(equations, vars, systemOptions{})
+	res, err := solveSystemOnce(equations, vars, systemOptions{otherOrderFirst: true})
 	var input *ExactInputError
 	if err == nil || errors.As(err, &input) {
 		return res, err
@@ -41,11 +43,18 @@ func SolveSystemStrings(equations, vars []string) (*SystemSolution, error) {
 }
 
 // systemOptions are what the forms of a system differ in: rootTexts and maxTerms are those of exSystem, and
-// quadraticsByProof that of exCtx.
+// quadraticsByProof and otherOrderFirst those of exCtx.
 type systemOptions struct {
 	rootTexts         func(br exBranch, k int, constant string) (roots []string, ok bool)
 	maxTerms          int
 	quadraticsByProof bool
+	otherOrderFirst   bool
+}
+
+// nonlinearInManySymbols reports that p has four symbols or more and is linear in none of them.
+func nonlinearInManySymbols(p *spPoly) bool {
+	vars, degs := spVarDegrees(p)
+	return len(vars) >= 4 && !slices.Contains(degs, 1)
 }
 
 // factorOverKDeclined is the error of factorOverK for a polynomial that could not be factored.

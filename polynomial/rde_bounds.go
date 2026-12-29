@@ -121,7 +121,7 @@ func rdeBoundDegreePrimWithField(a, b, c *PolyOverField, D *DiffOperator, fieldV
 	if d.info.Type != MonomialTypePrimitive {
 		return nil, fmt.Errorf("RdeBoundDegreePrim: %s is not a primitive monomial (type %v)", fieldVar, d.info.Type)
 	}
-	n, err := d.degreeBound(a, b, c)
+	n, err := d.degreeBound(d.reduce(a), d.reduce(b), d.reduce(c))
 	if err != nil {
 		if errors.Is(err, ErrRischDEUndecided) || errors.Is(err, errRischDEAlgebraicCoefficientField) {
 			return nil, fmt.Errorf("RdeBoundDegreePrim: %w", err)

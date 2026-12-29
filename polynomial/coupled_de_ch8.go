@@ -71,6 +71,9 @@ type NoSolutionCertificate struct {
 	// Inner is the certificate of the sub-problem whose failure this step turned into its own,
 	// e.g. the coupled system (5.20) inside IntegrateHypertangentReduced.
 	Inner *NoSolutionCertificate
+	// coefficientFieldProof is the verdict proved for the integrand of the coefficient field, when this
+	// is its certificate (coefficient_field_proof.go).
+	coefficientFieldProof string
 }
 
 func (c *NoSolutionCertificate) String() string {

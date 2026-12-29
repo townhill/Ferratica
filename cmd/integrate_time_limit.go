@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"fmt"
+	"strings"
 	"time"
 
 	"ferratica/polynomial"
@@ -20,20 +21,26 @@ import (
 // (checked at stage boundaries, so one long exact operation overruns it), and a request that carries it is
 // routed as a nested one and skips route chains (IntegrateOptions.isNestedIntegrationRequest), so it would change
 // answers that arrive in time. The search runs in a goroutine that the process abandons at the limit; the
-// command then returns and the process exits. Under --trace and --steps the search prints as it goes, so the
-// default limit is not applied there (an explicit --time-limit is).
+// command then returns and the process exits. Under --trace, and under --steps with text output, the default
+// limit is not applied (an explicit --time-limit is). With --steps the answer is found first, and the derivation
+// has the time that is left (stepsWithinTimeLimit).
 
 // timeLimitNote is the note printed with the undecided answer of a stopped search.
 func timeLimitNote(limit time.Duration) string {
 	return fmt.Sprintf("Note: the search was stopped at the time limit of %s (--time-limit; 0 means no limit). This is not a verdict.", limit)
 }
 
-// integrateTimeLimit returns the limit of this run: the flag's value, or none for a traced run that did not set it.
+// integrateTimeLimit returns the limit of this run: the flag's value, or none for a traced run, or one that
+// prints steps as text, that did not set it.
 func integrateTimeLimit(cmd *cobra.Command) time.Duration {
-	if (traceFlag != "" || stepsFlag) && (cmd == nil || !cmd.Flags().Changed("time-limit")) {
+	if (traceFlag != "" || stepsFlag && !integrateJSONOutput()) && (cmd == nil || !cmd.Flags().Changed("time-limit")) {
 		return 0
 	}
 	return timeLimitFlag
+}
+
+func integrateJSONOutput() bool {
+	return strings.EqualFold(strings.TrimSpace(outputSyntaxFlag), "json")
 }
 
 // answerWithinTimeLimit runs answer and returns what it returns, or the undecided text with timeLimitNote when

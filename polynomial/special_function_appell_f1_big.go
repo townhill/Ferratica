@@ -267,6 +267,15 @@ func bigAppellF1G1Cut(al, be, bp, X, Y bigC, prec uint, onCut bool) (bigC, bool)
 	return g, true
 }
 
+// bigKernelMemo is what the evaluations of one certificate or sample share: the values of Appell's F1, and the work that
+// the kernels of package ball have taken (preExactKernelBudget).
+type bigKernelMemo struct {
+	appell   bigAppellMemo
+	ballWork int64
+}
+
+func newBigKernelMemo() *bigKernelMemo { return &bigKernelMemo{appell: bigAppellMemo{}} }
+
 // bigAppellMemo keeps values of bigAppellF1G1 at rsBigPrec by the EXACT bits of (al, be, bp, X, Y). The kernel
 // is a pure function of those arguments: it reads nothing of the environment, and in particular not the
 // jitter of the lift-sensitivity pass. So a hit returns the very value a second evaluation would compute.
@@ -292,17 +301,17 @@ func bigAppellMemoKey(args ...bigC) string {
 	return b.String()
 }
 
-// appellF1G1 is bigAppellF1G1 at rsBigPrec through env.appellMemo. The stored value is copied out, so a
+// appellF1G1 is bigAppellF1G1 at rsBigPrec through env.kernels. The stored value is copied out, so a
 // caller cannot alter it.
 func (env *rsBigEnv) appellF1G1(al, be, bp, X, Y bigC) (bigC, bool) {
-	if env.appellMemo == nil {
+	if env.kernels == nil {
 		return bigAppellF1G1Cut(al, be, bp, X, Y, rsBigPrec, env.cutValues)
 	}
 	key := bigAppellMemoKey(al, be, bp, X, Y)
-	entry, hit := env.appellMemo[key]
+	entry, hit := env.kernels.appell[key]
 	if !hit {
 		entry.value, entry.ok = bigAppellF1G1Cut(al, be, bp, X, Y, rsBigPrec, env.cutValues)
-		env.appellMemo[key] = entry
+		env.kernels.appell[key] = entry
 	}
 	if !entry.ok {
 		return bigC{}, false
@@ -312,7 +321,7 @@ func (env *rsBigEnv) appellF1G1(al, be, bp, X, Y bigC) (bigC, bool) {
 
 // evalAppellF1 is AppellF1(al, be, bp, ga, X, Y) with ga = al+1 in the 256-bit environment, and its
 // derivative F_X X' + F_Y Y' with F_X = al be/(al+1) F1(al+1; be+1, bp; al+2; X, Y) (and F_Y alike), which
-// stay in the gamma = alpha+1 family. Admitted only under rsBigEnv.hyp2f1.
+// stay in the gamma = alpha+1 family.
 func (env *rsBigEnv) evalAppellF1(n *ast.CallExpr) (rsBigDual, bool) {
 	var args [6]rsBigDual
 	for i, e := range n.Args {
@@ -334,6 +343,9 @@ func (env *rsBigEnv) evalAppellF1(n *ast.CallExpr) (rsBigDual, bool) {
 	if !ok {
 		return rsBigDual{}, false
 	}
+	if d, ok := env.appellF1ScalingDerivative(al, be, bp, f, args[4], args[5]); ok {
+		return rsBigDual{out(f), d}, true
+	}
 	deriv := bigCInt(rsBigPrec, 0)
 	al1 := al.add(one)
 	if !args[4].d.isZero() && !be.isZero() {
@@ -353,4 +365,48 @@ func (env *rsBigEnv) evalAppellF1(n *ast.CallExpr) (rsBigDual, bool) {
 		deriv = deriv.add(c.mul(g).mul(in(args[5].d)))
 	}
 	return rsBigDual{out(f), out(deriv)}, true
+}
+
+const (
+	// appellScalingToleranceExp: X'/X and Y'/Y that agree to 2^-180 are one number. A rounding pass (rsBigEnv.roundJitterExp)
+	// moves each by a few units of 2^-200.
+	appellScalingToleranceExp = -180
+	// appellScalingMinExp bounds |X| and |Y| below, by 2^-16: the difference in the formula loses that many bits.
+	appellScalingMinExp = -16
+)
+
+// appellF1ScalingDerivative is the derivative of f = F1(al; be, bp; al+1; X, Y) when X and Y are multiples of ONE function,
+// X'/X = Y'/Y = r, as in every answer with the arguments k1*x^n and k2*x^n. It needs no other value of F1, where the
+// general formula needs two. From t^al*F1(tX, tY) = al*int_0^t v^(al-1)*(1-vX)^(-be)*(1-vY)^(-bp) dv (NIST Handbook
+// 16.15.1 with gamma = al+1, v = tu), the derivative at t = 1 gives
+//
+//	X*F_X + Y*F_Y = al*((1-X)^(-be)*(1-Y)^(-bp) - F),      and f' = r*(X*F_X + Y*F_Y).
+//
+// Both sides are analytic in al and in the cut plane, so it holds without the condition Re al > 0 of the integral. It is
+// declined on the cut [1, inf), where the powers are read by the convention of bigAppellF1G1Cut.
+func (env *rsBigEnv) appellF1ScalingDerivative(al, be, bp, f bigC, X, Y rsBigDual) (rsBigComplex, bool) {
+	one := rsBigOne()
+	for _, z := range []rsBigDual{X, Y} {
+		if z.v.isZero() || rsBigAbs(z.v).MantExp(nil) < appellScalingMinExp || z.v.im.Sign() == 0 && z.v.re.Cmp(one.re) >= 0 {
+			return rsBigComplex{}, false
+		}
+	}
+	rate, okX := rsBigDiv(X.d, X.v)
+	other, okY := rsBigDiv(Y.d, Y.v)
+	if !okX || !okY || rate.isZero() {
+		return rsBigComplex{}, false
+	}
+	if gap := rsBigAbs(rsBigSub(rate, other)); gap.Sign() != 0 && gap.MantExp(nil) > rsBigAbs(rate).MantExp(nil)+appellScalingToleranceExp {
+		return rsBigComplex{}, false
+	}
+	logX, okX := env.bigLog(rsBigSub(one, X.v))
+	logY, okY := env.bigLog(rsBigSub(one, Y.v))
+	if !okX || !okY {
+		return rsBigComplex{}, false
+	}
+	powers, ok := env.bigExp(rsBigNeg(rsBigAdd(rsBigMul(rsBigFromBigC(be), logX), rsBigMul(rsBigFromBigC(bp), logY))))
+	if !ok {
+		return rsBigComplex{}, false
+	}
+	return rsBigMul(rsBigMul(rate, rsBigFromBigC(al)), rsBigSub(powers, rsBigFromBigC(f))), true
 }

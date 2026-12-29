@@ -596,12 +596,11 @@ func (c *compiler) besselZero(n *ast.CallExpr, zero func(ball.Ctx, ball.Complex,
 			return err
 		}
 	}
-	if !c.constTail(2) {
+	numbers, ok := c.target.constants(2)
+	if !ok {
 		return &UnsupportedError{name + "(n, k) has a float64 evaluation only for numbers n and k"}
 	}
-	c.depth--
-	code := c.p.code
-	order, index := code[len(code)-2].k, code[len(code)-1].k
+	order, index := numbers[0], numbers[1]
 	value := math.NaN()
 	if finite(order) && finite(index) {
 		const work = 5e9 // that of evalf
@@ -613,6 +612,6 @@ func (c *compiler) besselZero(n *ast.CallExpr, zero func(ball.Ctx, ball.Complex,
 			return &UnsupportedError{fmt.Sprintf("%s(%v, %v): %s", name, order, index, stopped.Reason)}
 		}
 	}
-	c.p.code = append(code[:len(code)-2], instr{op: opConst, k: value})
+	c.target.replace(2, value)
 	return nil
 }

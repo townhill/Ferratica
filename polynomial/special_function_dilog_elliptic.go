@@ -44,7 +44,7 @@ package polynomial
 // analytic in phi off the curves {phi : m sin(phi)^2 in [1, +inf)}, where it is DISCONTINUOUS (the principal
 // root of D changes sign) and within rounding of which it is declined, with D_phi E the principal root and
 // equal to the integral 19.2.5 along the straight path from 0 whenever D stays off the closed negative real
-// axis on the path; see special_function_elliptic_f_pi.go. A real m is unchanged, bit for bit. m = 1 is E(phi | 1) = sin(phi) on the strip, taken directly because
+// axis on the path; see special_function_elliptic_f_pi.go. A real m keeps the convention above. m = 1 is E(phi | 1) = sin(phi) on the strip, taken directly because
 // R_F(0, 0, 1) is infinite at phi = pi/2.
 
 import (
@@ -292,11 +292,13 @@ func ellipticEOnStrip(p complex128, m complex128) (complex128, bool) {
 		return s, true
 	}
 	x := cmplxPlusZeroImag(c * c)
-	if imag(x) == 0 && real(x) < 0 {
-		return 0, false // Re p = +-pi/2 off the real axis: c^2 is on Carlson's cut
+	if real(x) < 0 && math.Abs(imag(x)) <= ellipticCutBand*math.Abs(real(x)) {
+		// Re p = +-pi/2 off the real axis: c^2 is on, or within rounding of, Carlson's cut. cos(pi/2) = 6e-17 in floating
+		// point, and its sign chose the side (Ferratica-uvrv3).
+		return 0, false
 	}
 	d := cmplxPlusZeroImag(1 - m*s*s)
-	if ellipticOnCutForComplexParameter(d, m) {
+	if ellipticOnUndecidedCut(d, m) {
 		return 0, false
 	}
 	rf, ok := cmplxCarlsonRF(x, d, 1)
@@ -353,7 +355,38 @@ func cdEvalEllipticE(n *ast.CallExpr, variable string, env map[string]complex128
 	if !ok {
 		return cdual{}, cdUndefined{"elliptic_e outside the evaluator's range"}
 	}
-	s := cmplx.Sin(phi.v)
-	slope := cmplx.Sqrt(cmplxPlusZeroImag(1 - m*s*s))
+	slope := cmplx.Sqrt(ellipticRadicand(phi.v, m))
 	return cdual{val, slope * phi.d}, nil
+}
+
+// cdClausen2Of lifts Clausen's integral Cl_2 to dual numbers (Ferratica-lowhx).
+//
+// For real theta, Cl_2(theta) = sum sin(n theta)/n^2 = Im Li_2(e^(i theta)) (NIST Handbook 25.12.7, extended by
+// 2 pi periodicity) = -int_0^theta ln(2 sin(x/2)) dx on [0, 2 pi] (25.12.9). So on the real line
+// D Cl_2(theta) = -ln|2 sin(theta/2)|: the absolute value matters wherever sin(theta/2) < 0. Since Li_2 is real
+// on (-inf, 1), Li_2(conj z) = conj Li_2(z), and
+//
+//	Cl_2(theta) = (Li_2(e^(i theta)) - Li_2(e^(-i theta))) / (2i)
+//
+// is the analytic continuation of the real function into each strip between the cuts Re theta in 2 pi Z,
+// where e^(+-i theta) meets [1, inf). Its derivative, -(ln(1 - e^(i theta)) + ln(1 - e^(-i theta)))/2, is
+// the continuation of -ln|2 sin(theta/2)|, NOT of the builder's -ln(2 sin(theta/2)) (builder_special.go): a
+// differential field cannot tell ln(s) from ln|s|, so this evaluator is what lets the principal-branch
+// check see an answer whose Cl_2 term misses the i pi of a negative sine.
+func cdClausen2Of(u cdual) (cdual, error) {
+	iu := complex(0, 1) * u.v
+	e1, e2 := cmplx.Exp(iu), cmplx.Exp(-iu)
+	if cmplx.Abs(e1-1) < 1e-12 {
+		return cdual{}, cdUndefined{"Clausen function at its branch point"}
+	}
+	l1, err := cdDilogOf(cdual{e1, complex(0, 1) * e1 * u.d})
+	if err != nil {
+		return cdual{}, err
+	}
+	l2, err := cdDilogOf(cdual{e2, complex(0, -1) * e2 * u.d})
+	if err != nil {
+		return cdual{}, err
+	}
+	twoI := complex(0, 2)
+	return cdual{(l1.v - l2.v) / twoI, (l1.d - l2.d) / twoI}, nil
 }

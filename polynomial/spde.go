@@ -46,7 +46,16 @@ func SPDEWithField(
 	n int,
 	field *DifferentialField,
 ) (*SPDEResult, error) {
-	return spdeWithFieldWeightBudget(a, b, c, D, fieldVar, n, field, 0)
+	res, err := spdeWithFieldWeightBudget(a, b, c, D, fieldVar, n, field, 0)
+	if err != nil || res.HasSolution {
+		return res, err
+	}
+	// Ferratica-cwp38: without its relation a generator is read as a free symbol, which proves
+	// nothing (rde_function_relations.go).
+	if gen := unknownFunctionRelation(D, field, a, b, c); gen != "" {
+		return nil, rdeUndecidedError("SPDE: no solution found, but the relation of the algebraic generator %s is not known", gen)
+	}
+	return res, nil
 }
 
 // spdeInputWeightExceeds reports whether the coefficient weight of (a, b, c) is above limit.
@@ -81,32 +90,19 @@ func spdeWithFieldWeightBudget(
 	a = normalizePolyOverFieldInput(a)
 	b = normalizePolyOverFieldInput(b)
 	c = normalizePolyOverFieldInput(c)
-	var err error
-	if field != nil && field.HasAlgebraicConstants() {
-		a, err = reducePolyOverFieldForExactArithmetic(a, field)
-		if err != nil {
-			return nil, err
-		}
-		b, err = reducePolyOverFieldForExactArithmetic(b, field)
-		if err != nil {
-			return nil, err
-		}
-		c, err = reducePolyOverFieldForExactArithmetic(c, field)
-		if err != nil {
-			return nil, err
-		}
+	arith, err := newRDEPolyArith(D, field, fieldVar, append(append(polyCoefficients(a), polyCoefficients(b)...), polyCoefficients(c)...)...)
+	if err != nil {
+		return nil, err
 	}
-	divide := func(dividend, divisor *PolyOverField) (*PolyOverField, *PolyOverField, error) {
-		if field != nil && field.HasAlgebraicConstants() {
-			return PolyDivideModuloField(dividend, divisor, field)
-		}
-		return PolyDivide(dividend, divisor)
+	reduce, divide := arith.reduce, arith.divide
+	if a, err = reduce(a); err != nil {
+		return nil, err
 	}
-	reduce := func(p *PolyOverField) (*PolyOverField, error) {
-		if field != nil && field.HasAlgebraicConstants() {
-			return reducePolyOverFieldForExactArithmetic(p, field)
-		}
-		return p, nil
+	if b, err = reduce(b); err != nil {
+		return nil, err
+	}
+	if c, err = reduce(c); err != nil {
+		return nil, err
 	}
 
 	// Base case: n < 0 means no solution of non-negative degree
@@ -133,12 +129,7 @@ func spdeWithFieldWeightBudget(
 	}
 
 	// Step 1: g = gcd(a, b)
-	var g *PolyOverField
-	if field != nil && field.HasAlgebraicConstants() {
-		g, err = PolyGCDModuloField(a, b, field)
-	} else {
-		g, err = PolyGCD(a, b)
-	}
+	g, err := arith.gcd(a, b)
 	if err != nil {
 		return nil, fmt.Errorf("SPDE: error computing gcd: %w", err)
 	}
@@ -227,7 +218,7 @@ func spdeWithFieldWeightBudget(
 	// Find r, z such that b*r + a*z = c with deg(r) < deg(a)
 	// gcd(a, b) = 1 here, so b*r + a*z = c always has a solution; a failure is internal and
 	// proves nothing about the equation (CLAUDE.md: declining is not a proof).
-	r, z, err := ExtendedEuclideanWithField(b, a, c, field)
+	r, z, err := arith.extendedEuclidean(b, a, c)
 	if err != nil {
 		return nil, fmt.Errorf("%w: SPDE: ExtendedEuclidean(b, a, c) failed: %v", ErrRischDEUndecided, err)
 	}

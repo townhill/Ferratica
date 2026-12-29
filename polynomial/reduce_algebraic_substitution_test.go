@@ -80,3 +80,53 @@ func TestSubstituteInPolyOverField_RewritesLinearFractionalPowers(t *testing.T) 
 		t.Fatalf("unexpected linear-fractional substitution\nwant coeff: %s\ngot coeff:  %s", wantCoeff, gotCoeff)
 	}
 }
+
+// Ferratica-zm7jq. For y^2 = x + 5 the variable x is y^2 - 5. The shortcut for a radicand that is a
+// variable took x + 5 for x and wrote y^2 for x, which changed the integrand.
+func TestSubstituteInPolyOverField_RadicandWithConstantTermIsNotAVariable(t *testing.T) {
+	for _, radicand := range []string{"x+5", "x-1/2", "3*x+5", "x+a", "a*x+5", "x", "2*x"} {
+		fb := NewFieldBuilder("x")
+		old := rjcsr3RF(t, fb, radicand)
+		y := NewPolyVar("y")
+		newRat := NewRationalFunc(y.Mul(y), polyOne)
+		for _, src := range []string{"x", "x^2+3*x+1", "1/(x+1)", "x*(x+7)", "x/(x^2+2)"} {
+			f := rjcsr3RF(t, fb, src)
+			p := NewPolyOverFieldMonomial("z", f, 1).Add(NewPolyOverFieldConst(rationalOne))
+			got := substituteInPolyOverField(p, old, newRat)
+			// Reading y^2 as the radicand again must give the polynomial back.
+			back := getCoeffAtDegree(got, 1)
+			value, ok := substitutePolySquare(back, "y", old)
+			if !ok {
+				t.Fatalf("y^2 = %s, coefficient %s: odd power of y in %s", radicand, src, back)
+			}
+			if !value.Sub(f).Simplify().IsZero() {
+				t.Errorf("y^2 = %s: %s became %s, which is %s", radicand, src, back, value)
+			}
+		}
+	}
+}
+
+// substitutePolySquare writes u for y^2 in r. ok is false when an odd power of y occurs.
+func substitutePolySquare(r *RationalFunc, y string, u *RationalFunc) (*RationalFunc, bool) {
+	part := func(p *PolyMV) (*RationalFunc, bool) {
+		q := convertPolyMVToPolyOverField(p, y)
+		sum := rationalZero
+		for j := 0; j <= q.Degree(); j++ {
+			c := coeffAtPolyOverField(q, j)
+			if c.IsZero() {
+				continue
+			}
+			if j%2 == 1 {
+				return nil, false
+			}
+			sum = sum.Add(c.Mul(rationalFuncPow(u, j/2)))
+		}
+		return sum, true
+	}
+	num, okN := part(r.Num)
+	den, okD := part(r.Den)
+	if !okN || !okD {
+		return nil, false
+	}
+	return num.Div(den).Simplify(), true
+}

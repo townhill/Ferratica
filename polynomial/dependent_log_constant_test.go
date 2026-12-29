@@ -381,6 +381,10 @@ func TestDependentLogSpecializationSkipsPolylogAnswers(t *testing.T) {
 		"log(1 + x)*log(x) + polylog(2, -x)",
 		"log(x)*log(1 - a*x) + log(a*x)*log(2) + polylog(2, a*x)",
 	}
+	// The other spelling, which most routes print, went past the guard (RUBI 3 row 615, Ferratica-2j83o).
+	for _, answer := range answers {
+		answers = append(answers, strings.ReplaceAll(answer, "polylog(", "PolyLog("))
+	}
 	for _, answer := range answers {
 		if defect, bad := dependentLogSpecializationDefect(answer, "x", []string{"a", "b", "c", "d", "e", "f", "g", "n"}); bad {
 			t.Fatalf("polylog answer %.60s... reported a specialization defect: %s", answer, defect)

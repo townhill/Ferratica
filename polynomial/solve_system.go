@@ -161,7 +161,7 @@ func readSystem(equations, vars []string, options systemOptions) (*systemReading
 		return nil, exInputErr("no equations")
 	}
 	s := &exSystem{c: newExCtx(), isVar: map[int]int{}, rootTexts: options.rootTexts, maxTerms: options.maxTerms}
-	s.c.quadraticsByProof = options.quadraticsByProof
+	s.c.quadraticsByProof, s.c.otherOrderFirst = options.quadraticsByProof, options.otherOrderFirst
 	for _, v := range vars {
 		v = strings.TrimSpace(v)
 		if !isStandaloneIdentifier(v) || exIsNumberSymbol(v) || v == "i" || v == "I" {

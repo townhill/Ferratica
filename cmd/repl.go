@@ -206,7 +206,7 @@ Commands:
   laguerre_l(n[, x]) - Exact Laguerre polynomial L_n(x)
   besselj_series(nu, x, N) - Truncated power series for BesselJ(nu, x)
   bessely_series(n, x, N) - Truncated power/log series for BesselY(n, x)
-  sturm_liouville_solve(L, w, bc, x, a, b) - Classical Sturm-Liouville recognizer
+  sturm_liouville_solve(L, w, bc, x, a, b) - Eigenvalues and eigenfunctions; bc is a list of two of dirichlet, neumann, regular
   orthogonal_expand(f, basis, x, a, b, N) - Orthogonal-series coefficient formulas
   fourier_legendre(f, x, N) - Fourier-Legendre expansion on [-1,1]
   fourier_bessel(f, x, N[, alpha]) - Fourier-Bessel expansion on [0,1]

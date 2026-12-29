@@ -143,7 +143,9 @@ func TestDecideRationalPowerTowerThetaClassMz37d(t *testing.T) {
 	}
 }
 
-// Out-of-class power towers with theta keep their elementary answers or stay Undecided.
+// Out-of-class power towers with theta keep their elementary answers. The class criterion draws no verdict
+// for the others: x^x*log(x) = (x^x)' - x^x and x^x + log(x+1) are proved by the exact core's Risch equation,
+// and an integrand whose divisor or coefficient depends on the branch of the logarithm stays undecided.
 func TestPowerTowerThetaOutsideA0IsNeverAProofMz37d(t *testing.T) {
 	for _, expr := range []string{"x^x*(1+log(x))+log(x)", "exp(x*log(x))*(log(x)+1)+1/x"} {
 		out := qxvo9Outcome(t, expr, nil)
@@ -151,7 +153,13 @@ func TestPowerTowerThetaOutsideA0IsNeverAProofMz37d(t *testing.T) {
 			t.Fatalf("%s: status %q (formatted %q), want the elementary answer", expr, out.Status, out.Formatted)
 		}
 	}
-	for _, expr := range []string{"x^x*log(x)", "x^x+log(x+1)", "x^x+1/(log(4*x)-2*log(2*x)+log(x))"} {
+	for _, expr := range []string{"x^x*log(x)", "x^x+log(x+1)"} {
+		out := qxvo9Outcome(t, expr, nil)
+		if out.Semantics != IntegrationSemanticProvedNonElementary || out.Certificate == nil || out.Certificate.Engine != "exact-core" {
+			t.Fatalf("%s: semantics %q, certificate %#v; want the exact core's proof", expr, out.Semantics, out.Certificate)
+		}
+	}
+	for _, expr := range []string{"x^x+1/(log(4*x)-2*log(2*x)+log(x))", "x^x*(log(x^2)/2+1)", "x^x*(log(2*x)-log(x))"} {
 		out := qxvo9Outcome(t, expr, nil)
 		if out.Status == IntegrationStatusNonElementary || out.Semantics == IntegrationSemanticProvedNonElementary {
 			t.Fatalf("%s: undecided input reported as a verdict: %#v", expr, out.Certificate)

@@ -604,11 +604,11 @@ func (v *dfEnv) powInt(u *dfForm, n int64) *dfForm {
 		}
 		return dfRatForm(dfRatPowInt(q, n))
 	}
+	if len(u.terms) == 1 && n <= 4096 && n >= -4096 && (u.terms[0].c.Num().BitLen()+u.terms[0].c.Denom().BitLen())*max(int(n), int(-n)) <= 1<<16 {
+		return v.termPowInt(u.terms[0], n) // a sum in it meets the limit below
+	}
 	if n > dfPowerLimit || n < -dfPowerLimit {
 		v.fail("an exponent is too large")
-	}
-	if len(u.terms) == 1 {
-		return v.termPowInt(u.terms[0], n)
 	}
 	if n > 0 {
 		out := u

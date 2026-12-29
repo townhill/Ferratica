@@ -151,16 +151,9 @@ func TestPowerTowerRationalBaseExponentIsProvedByDecidedRDEFgvm3(t *testing.T) {
 // is undecided rather than integrated.
 func TestPowerTowerOutsideDecidedClassIsNeverAProofFgvm3(t *testing.T) {
 	for _, expr := range []string{
-		"x^sin(x)",
-		"log(x)^x",
-		"x^log(x)",
-		"sin(x)^x",
-		"x^(a*x)",
 		"x^(pi*x)",
-		"x^sqrt(x)",
 		"(x^2)^(1/log(x))",
 		"exp(log(x^2)*(1/log(x)))",
-		"x^(x^100)",
 	} {
 		t.Run(expr, func(t *testing.T) {
 			out := fgvm3Outcome(t, expr)
@@ -181,6 +174,24 @@ func TestPowerTowerOutsideDecidedClassIsNeverAProofFgvm3(t *testing.T) {
 				t.Fatalf("%s: public text %q (%v), want %q", expr, pub, err, UndecidedIntegralText)
 			}
 		})
+	}
+}
+
+// Towers outside the class of the criterion that the exact core decides: u^w = exp(w*log(u)) needs v with
+// Dv + D(w*log(u))*v = 1, and D(w*log(u)) has positive degree in the logarithm at the top of the coefficient
+// field, so the leading terms of a polynomial v cannot cancel (Bronstein Lemma 6.5.1(i), p.206).
+func TestPowerTowerOutsideDecidedClassIsProvedByTheCoreFgvm3(t *testing.T) {
+	for _, expr := range []string{"x^sin(x)", "log(x)^x", "x^log(x)", "sin(x)^x", "x^(a*x)", "x^sqrt(x)", "x^(x^100)"} {
+		out := fgvm3Outcome(t, expr)
+		if out.Semantics != IntegrationSemanticProvedNonElementary || out.Certificate == nil || out.Certificate.Engine != "exact-core" {
+			t.Errorf("%s: semantics %q, certificate %#v; want the exact core's proof", expr, out.Semantics, out.Certificate)
+		}
+	}
+	// The same towers with the factor that makes them exact derivatives.
+	for _, expr := range []string{"x^log(x)*log(x)/x", "log(x)^x*(log(log(x))+1/log(x))", "x^sqrt(x)*(log(x)+2)/sqrt(x)"} {
+		if out := fgvm3Outcome(t, expr); out.Semantics != IntegrationSemanticProvedElementary {
+			t.Errorf("%s: semantics %q (%q), want the elementary answer", expr, out.Semantics, out.Formatted)
+		}
 	}
 }
 

@@ -47,7 +47,8 @@ func decodeVerificationJSON(t *testing.T, out string) verificationJSONObject {
 
 // semanticsValues are the values "semantics" can take (polynomial.IntegrationSemanticStatus).
 var semanticsValues = map[string]bool{
-	"proved_elementary": true, "elementary_pending_review": true, "certified_special_function": true,
+	"proved_elementary": true, "elementary_pending_review": true, "special_function_pending_review": true,
+	"certified_special_function": true,
 	"certified_abelian_integral": true, "proved_non_elementary": true, "partial_residual": true,
 	"unsupported_special_function": true, "unsupported": true,
 }
@@ -70,11 +71,18 @@ func TestIntegrateJSONVerificationFields(t *testing.T) {
 	}{
 		{"verified antiderivative", "x*exp(x)", "antiderivative", true, false, "proved_elementary", "verified"},
 		{"certified special function", "sin(x^2)", "antiderivative", true, false, "certified_special_function", "verified"},
-		{"unverified antiderivative", "arctan(x+sqrt(x^2+1))", "antiderivative", false, true, "unsupported", "skipped"},
+		// The answer is right (its derivative agrees numerically) but holds a sum over the roots of a
+		// parametric quadratic, which no exact certificate covers.
+		{"unverified antiderivative", "x*exp(x)-c*(2*exp(2*x)*sin(x)+exp(2*x)*cos(x))/(2+exp(2*x)*sin(x))", "antiderivative", false, true, "unsupported", "skipped"},
+		// Certified since the formal-generator certificate (Ferratica-cwp38; it was "unsupported").
+		{"arctan of a radical", "arctan(x+sqrt(x^2+1))", "antiderivative", true, false, "proved_elementary", "verified"},
 		// Certified since the skipped-answer upgrade admits a log in the integrand (it was "unsupported").
 		{"log of a radical", "log(x+sqrt(x^2+1))", "antiderivative", true, false, "proved_elementary", "verified"},
 		{"asinh", "asinh(x)", "antiderivative", true, false, "proved_elementary", "verified"},
-		{"pending review", "1/(1+4*x^4)^(1/4)", "antiderivative", false, true, "elementary_pending_review", "*"},
+		// A root sum over a*z^4 = 1, which no exact certificate reads (Ferratica-l006o certified the
+		// former example, the Chebyshev answer of 1/(1+4*x^4)^(1/4), below).
+		{"pending review", "1/(x*(a+b*x^4)^(1/4))", "antiderivative", false, true, "elementary_pending_review", "*"},
+		{"Chebyshev binomial with sqrt(2) in its constants", "1/(1+4*x^4)^(1/4)", "antiderivative", true, false, "proved_elementary", "verified"},
 		{"non-elementary", "x^x", "non_elementary", false, false, "proved_non_elementary", ""},
 		// The mixed-case log part with algebraic residues (Ferratica-klnpt): ±√(1 ± √2) on
 		// y² = x² + log(x), and a genus-1 control whose residue divisor over Q[z]/(quartic) has no
@@ -99,7 +107,9 @@ func TestIntegrateJSONVerificationFields(t *testing.T) {
 		{"nested radical over a logarithm, non-elementary", "1/((log(x)-1)*sqrt(x+sqrt(x+log(x))))", "non_elementary", false, false, "proved_non_elementary", ""},
 		{"nested radical over an exponential, non-elementary", "1/((exp(x)-1)*sqrt(x+sqrt(x+exp(x))))", "non_elementary", false, false, "proved_non_elementary", ""},
 		{"nested radical tower that is not a field", "sqrt(x^2+log(x)+2*x*sqrt(log(x)))/x", "antiderivative", true, false, "proved_elementary", "verified"},
-		{"undecided", "exp(sin(x))", "undecided", false, false, "unsupported", ""},
+		{"exponential of a sine, non-elementary", "exp(sin(x))", "non_elementary", false, false, "proved_non_elementary", ""},
+		{"exponential of a sine times exp(2x), non-elementary", "exp(sin(x))*exp(2*x)", "non_elementary", false, false, "proved_non_elementary", ""},
+		{"undecided", "x^x*(log(x^2)/2+1)", "undecided", false, false, "unsupported", ""},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -140,7 +150,7 @@ func TestIntegrateJSONVerificationFields(t *testing.T) {
 // TestIntegrateJSONVerificationMatchesTheOutcome: the three fields are read from the outcome that the
 // text and the note come from, and an answer with a note is never reported verified.
 func TestIntegrateJSONVerificationMatchesTheOutcome(t *testing.T) {
-	for _, expr := range []string{"x*exp(x)", "log(x+sqrt(x^2+1))", "arctan(x+sqrt(x^2+1))", "1/(1+4*x^4)^(1/4)", "exp(x^3)", "x^x"} {
+	for _, expr := range []string{"x*exp(x)", "log(x+sqrt(x^2+1))", "arctan(x+sqrt(x^2+1))", "1/(1+4*x^4)^(1/4)", "1/(x*(a+b*x^4)^(1/4))", "exp(x^3)", "x^x"} {
 		evalTestFlags(t)
 		outputSyntaxFlag = "json"
 		var runErr error

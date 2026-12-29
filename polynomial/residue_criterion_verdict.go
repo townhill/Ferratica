@@ -1,6 +1,8 @@
 package polynomial
 
 import (
+	"maps"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -23,9 +25,11 @@ import (
 //
 //  1. The arithmetic. deg_z(r_n) > 0 is decided exactly by SplitFactor's gcd over k when k is a
 //     purely transcendental tower over Q(params). Over an algebraic extension the coefficients are
-//     not reduced modulo its minimal polynomial, so a special factor can look normal; and over Q(i)
-//     the builder accepts exp(i*arctan(a*x)) as a monomial although it is algebraic
-//     (Ferratica-j41ys). Such fields are not decided here.
+//     not reduced modulo its minimal polynomial, so a special factor can look normal: there only a
+//     certificate from the exact reduction counts (residue_reduce_function_field.go), and only when
+//     the radicals are proved to define a field. Over Q(i) the builder accepts exp(i*arctan(a*x))
+//     as a monomial although it is algebraic (Ferratica-j41ys). Such fields are not decided
+//     here.
 //
 //  2. The constants. The proof holds for the integrand as an element of k(t), with every constant
 //     symbol an indeterminate. The declared parameters are indeterminates by definition (generic
@@ -43,6 +47,9 @@ import (
 //     run again on the integrand at c = 0, and the proof is kept only if it fails there too;
 //     - two or more builder constants may be algebraically dependent (log 6 = log 2 + log 3),
 //     and a constant of unknown class may be algebraic, so either declines.
+//     A generator of the tower with derivative 0, tan(1) say, is a builder constant too, and several
+//     tangents of independent functions of the parameters are independent (constant_generators.go,
+//     Ferratica-s180n).
 //
 // A declined check leaves the outcome as it was: the certificate stays a display for steps mode and
 // the public text stays "Undecided". Declining is not a proof of anything (CLAUDE.md, conventions).
@@ -115,26 +122,26 @@ func hyperexpPolynomialProofFor(fNum, fDen *PolyOverField, field *DifferentialFi
 	if top == nil || top.Type != ExtensionExp {
 		return ""
 	}
-	// CLAUDE.md §7 override (scope): the core's certificate is shipped as it stands only when every
-	// generator below t is algebraic, k = K(x)(theta_1, ..., theta_r). With a logarithm or another
-	// exponential below t the tower's constants can include the locally constant differences of
-	// logarithms (log(x^2) - 2*log(x), Corless-Jeffrey eq. 5), which the core identifies:
-	// x^x*(log(x^2)/2+1) has the antiderivative x^x for Re x > 0. Such a tower is accepted only
-	// with NO builder constant at all, and then only through an
-	// independent recheck of one coefficient equation in its own field
-	// (hyperexp_coefficient_normal_pole.go, Ferratica-s8fvi). A tangent or any other
-	// generator below t still declines; the correct wider version would recheck every Chapter 6
-	// certificate kind in its coefficient field. Towers outside both keep the decided class of
-	// power_tower_rde.go (Ferratica-fgvm3, -mz37d) and are otherwise Undecided.
+	// With a logarithm or another exponential below t the tower's constants can include the locally
+	// constant differences of logarithms (log(x^2) - 2*log(x), Corless-Jeffrey eq. 5), which the core
+	// identifies: x^x*(log(x^2)/2+1) has the antiderivative x^x for Re x > 0. Such a tower is accepted
+	// only with NO builder constant at all. The core's certificate is then a statement about k itself:
+	// every "no solution" of Chapters 6 and 7 is decided or reported as undecided
+	// (Ferratica-cwp38, -3jlr, -uj1wd). Where a simple normal pole of a coefficient gives a
+	// shorter proof (hyperexp_coefficient_normal_pole.go, Ferratica-s8fvi), that one is shown.
+	//
+	// CLAUDE.md §7 override (scope): a generator of any other kind below t (a special function) declines,
+	// because the builder does not certify those to be independent monomials.
 	transcendentalBelow := false
+	constantBelow := constantGenerators(field, field.DerivOp)
 	for _, ext := range field.Extensions {
 		if ext == nil {
 			return ""
 		}
-		if ext == top || ext.Type == ExtensionAlgebraic {
+		if ext == top || ext.Type == ExtensionAlgebraic || constantBelow[ext.Var] != nil {
 			continue
 		}
-		if ext.Type != ExtensionLog && ext.Type != ExtensionExp {
+		if !ext.Type.isElementaryMonomial() {
 			return ""
 		}
 		transcendentalBelow = true
@@ -148,9 +155,15 @@ func hyperexpPolynomialProofFor(fNum, fDen *PolyOverField, field *DifferentialFi
 			return ""
 		}
 		if fieldHasAlgebraicExtension(field) {
-			return hyperexpMixedRadicalProof(fNum, fDen, field)
+			if proof := hyperexpMixedRadicalProof(fNum, fDen, field); proof != "" {
+				return proof
+			}
+			if !RadicalTowerIsCertifiedField(field) {
+				return ""
+			}
+		} else if proof := hyperexpCoefficientNormalPoleProof(fNum, fDen, field); proof != "" {
+			return proof
 		}
-		return hyperexpCoefficientNormalPoleProof(fNum, fDen, field)
 	}
 	if !genericProofCoversBuilderConstants(inIntegrand, inDerivation, field) {
 		return ""
@@ -190,7 +203,8 @@ func mixedProofBlockedByConstants(field *DifferentialField, fNum, fDen *PolyOver
 // genericProofCoversBuilderConstants reports whether a proof that treats every constant symbol as an
 // indeterminate holds at the actual values of the builder's constants (point 2 of the comment at
 // the top of this file): none occurs in the integrand, in the derivation or in the defining
-// polynomial of an algebraic generator, or exactly one does and its values are transcendental.
+// polynomial of an algebraic generator, or the values of those that do are known to be algebraically
+// independent (DifferentialField.indeterminatesAtTheirValues).
 // inIntegrand and inDerivation come from residueCriterionBuilderConstants.
 func genericProofCoversBuilderConstants(inIntegrand, inDerivation []string, field *DifferentialField) bool {
 	if field == nil || field.DerivOp == nil || field.FreeParameters == nil {
@@ -202,45 +216,35 @@ func genericProofCoversBuilderConstants(inIntegrand, inDerivation []string, fiel
 	}
 	// An algebraic generator's defining polynomial is part of the field too, and its constants
 	// need not show in the generator's derivative: y^2 = a + b*(c1 + t) has Dy = b*Dt/(2*y).
-	for _, ext := range field.Extensions {
-		if ext == nil || ext.Type != ExtensionAlgebraic || ext.MinimalPoly == nil {
-			continue
-		}
-		vars := map[string]bool{}
-		addPolyOverFieldCoefficientVariables(ext.MinimalPoly, vars)
-		for v := range vars {
-			switch {
-			case v == field.BaseVar || field.GetExtension(v) != nil || field.FreeParameters.IsDeclared(v):
-			case field.DerivOp.ConstantVars[v]:
-				constants[v] = true
-			default:
-				return false
-			}
-		}
+	inRadicals, ok := radicalBuilderConstants(field)
+	if !ok {
+		return false
 	}
-	switch len(constants) {
-	case 0:
-		return true
-	case 1:
-		for c := range constants {
-			if class, dependent := field.FreeParameters.dependentLogConstantClassOf(c); dependent && class == dependentLogConstantTranscendental {
-				return true
-			}
-		}
+	for _, c := range inRadicals {
+		constants[c] = true
 	}
-	return false
+	return field.indeterminatesAtTheirValues(slices.Collect(maps.Keys(constants)))
 }
 
 // residueCriterionProofAtConstants is the shared check. failsAtZero reruns the criterion with a
 // may-vanish constant set to 0; nil declines that class.
 func residueCriterionProofAtConstants(fNum, fDen *PolyOverField, D *DiffOperator, field *DifferentialField, cert *NoSolutionCertificate, failsAtZero func(c string) bool) string {
 	if cert == nil || fNum == nil || fDen == nil || fDen.IsZero() || D == nil || field == nil ||
-		field.FreeParameters == nil || fieldHasAlgebraicExtension(field) {
+		field.FreeParameters == nil {
 		return ""
 	}
 	inIntegrand, inDerivation, ok := residueCriterionBuilderConstants(fNum, fDen, D, field)
 	if !ok {
 		return ""
+	}
+	if fieldHasAlgebraicExtension(field) {
+		// The certificate was decided by exact arithmetic modulo the radicals, or on an h that no
+		// radical reaches (functionResidueReduce, residueCertificateInField). It is a statement about
+		// k(t) when the radicals define a field.
+		if field.HasAlgebraicConstants() || !RadicalTowerIsCertifiedField(field) || !genericProofCoversBuilderConstants(inIntegrand, inDerivation, field) {
+			return ""
+		}
+		return cert.String()
 	}
 	constants := map[string]bool{}
 	for _, c := range inIntegrand {
@@ -249,39 +253,29 @@ func residueCriterionProofAtConstants(fNum, fDen *PolyOverField, D *DiffOperator
 	for _, c := range inDerivation {
 		constants[c] = true
 	}
-	switch len(constants) {
-	case 0:
+	names := slices.Collect(maps.Keys(constants))
+	if field.indeterminatesAtTheirValues(names) {
 		return cert.String()
-	case 1:
-	default:
+	}
+	if len(names) != 1 {
 		return ""
 	}
-	var c string
-	for name := range constants {
-		c = name
-	}
-	class, dependent := field.FreeParameters.dependentLogConstantClassOf(c)
-	if !dependent {
+	c := names[0]
+	if class, dependent := field.FreeParameters.dependentLogConstantClassOf(c); !dependent || class != dependentLogConstantMayVanish {
 		return ""
 	}
-	switch class {
-	case dependentLogConstantTranscendental:
-		return cert.String()
-	case dependentLogConstantMayVanish:
-		// The derivation is not specialized below, so c must occur in the integrand only.
-		if len(inDerivation) > 0 || failsAtZero == nil || !failsAtZero(c) {
-			return ""
-		}
-		return cert.String() + "; it fails also where the locally constant term " + c + " is 0"
-	default:
+	// The derivation is not specialized below, so c must occur in the integrand only.
+	if len(inDerivation) > 0 || failsAtZero == nil || !failsAtZero(c) {
 		return ""
 	}
+	return cert.String() + "; it fails also where the locally constant term " + c + " is 0"
 }
 
 // residueCriterionBuilderConstants returns the builder constants (constant symbols that are not
-// declared parameters) occurring in the integrand and in the derivatives of x and of the tower's
-// generators. ok is false when a symbol is neither x, a generator, a declared parameter nor a
-// registered constant: nothing is known about it.
+// declared parameters, and generators of the tower with derivative 0, constant_generators.go)
+// occurring in the integrand and in the derivatives of x and of the tower's generators. ok is false
+// when a symbol is neither x, a generator, a declared parameter nor a registered constant: nothing
+// is known about it.
 func residueCriterionBuilderConstants(fNum, fDen *PolyOverField, D *DiffOperator, field *DifferentialField) (inIntegrand, inDerivation []string, ok bool) {
 	tower := map[string]bool{field.BaseVar: true}
 	for _, ext := range field.Extensions {
@@ -289,10 +283,13 @@ func residueCriterionBuilderConstants(fNum, fDen *PolyOverField, D *DiffOperator
 			tower[ext.Var] = true
 		}
 	}
+	generators := constantGenerators(field, D)
 	classify := func(names map[string]bool) ([]string, bool) {
 		var out []string
 		for v := range names {
 			switch {
+			case generators[v] != nil:
+				out = append(out, v)
 			case tower[v] || field.FreeParameters.IsDeclared(v):
 			case D.ConstantVars[v]:
 				out = append(out, v)

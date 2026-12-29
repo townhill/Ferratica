@@ -429,11 +429,12 @@ func TestKnownBugs(t *testing.T) {
 			contains:  "π/2",
 			notEqual:  "Non-elementary",
 		},
-		// Cofunction identity: arctan(x) + arccot(x) = π/2 (constant),
-		// integral = π/2 * x. Previously threw "algebraically dependent" field error.
+		// arctan(x) + arccot(x) is π/2 for x > 0 and −π/2 for x < 0 (arccot(x) = arctan(1/x), NIST 4.23.9),
+		// so π/2*x was wrong for x < 0 (Ferratica-hei75); the answer keeps the locally constant sum.
+		// Previously threw "algebraically dependent" field error.
 		{
 			integrand: "arctan(x)+arccot(x)",
-			contains:  "π/2",
+			contains:  "arccot(x)",
 			notEqual:  "Non-elementary",
 		},
 		// arcsin(x)*arccos(x) previously threw "algebraically dependent" field error.
@@ -489,10 +490,11 @@ func TestCofunctionIdentityResolution(t *testing.T) {
 			wantSub:   "π/2",
 		},
 		{
+			// Not π/2: arctan(x) + arccot(x) = −π/2 for x < 0 (Ferratica-hei75).
 			name:      "arctan_plus_arccot",
 			integrand: "arctan(x)+arccot(x)",
-			wantPi:    true,
-			wantSub:   "π/2",
+			wantPi:    false,
+			wantSub:   "arccot(x)",
 		},
 		{
 			name:      "arcsin_times_arccos_no_crash",

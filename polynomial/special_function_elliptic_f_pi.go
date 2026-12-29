@@ -34,7 +34,8 @@ package polynomial
 //
 // across which the principal root of D changes sign, and (declined) on the lines Re phi = pi/2 + k pi off the
 // real axis. For a non-real m a point within rounding of such a curve is DECLINED (ellipticCutBand); the real-m
-// convention (+i sqrt|D| on the real segments) is unchanged, bit for bit: a real m takes the same arithmetic.
+// convention (+i sqrt|D| on the real segments) is unchanged, and a real m is declined only where rounding noise in
+// D would choose the side (ellipticOnUndecidedCut).
 // The quasi-period rule F(phi + k pi) = F(phi) + 2k F(pi/2) is kept: the integrand is pi-periodic and for a
 // non-real m the real path never meets D <= 0. Declined as before: m = 1 beyond F on the strip, R_J where
 // 1 - n s^2 is on the closed negative real axis (poles on the path, Cauchy principal values), and every
@@ -320,7 +321,7 @@ func ellipticFPiOnStrip(p, n complex128, m complex128, withPi bool) (complex128,
 		return cmplxAtanh(s), true
 	}
 	d := cmplxPlusZeroImag(1 - m*s*s)
-	if ellipticOnCutForComplexParameter(d, m) {
+	if ellipticOnUndecidedCut(d, m) {
 		return 0, false
 	}
 	rf, ok := cmplxCarlsonRF(x, d, 1)
@@ -347,10 +348,19 @@ func cmplxEllipticFPi(phi, n complex128, m float64, withPi bool) (complex128, bo
 	return cmplxEllipticFPiComplexM(phi, n, complex(m, 0), withPi)
 }
 
-// ellipticOnCutForComplexParameter reports D on, or within rounding of, the closed negative real axis for a
-// NON-REAL m: the discontinuity of the file comment. A real m keeps its convention.
-func ellipticOnCutForComplexParameter(d, m complex128) bool {
-	return imag(m) != 0 && real(d) <= 0 && math.Abs(imag(d)) <= ellipticCutBand*math.Abs(real(d))
+// ellipticOnUndecidedCut reports D on, or within rounding of, the closed negative real axis where no convention
+// decides the side: for a non-real m the discontinuity of the file comment, and for a real m a D whose imaginary
+// part is rounding noise. A real m with D exactly real keeps its convention.
+func ellipticOnUndecidedCut(d, m complex128) bool {
+	return (imag(m) != 0 || imag(d) != 0) && real(d) <= 0 && math.Abs(imag(d)) <= ellipticCutBand*math.Abs(real(d))
+}
+
+// ellipticRadicand is D = 1 - m*sin(phi)^2, whose principal root is the derivative of the integrals. It is computed at
+// the angle in the strip, as the value is: at phi = i*y - pi the rounding error of sin(phi) would choose the sign of the
+// root of a negative D (Ferratica-uvrv3).
+func ellipticRadicand(phi, m complex128) complex128 {
+	s := cmplx.Sin(phi - complex(math.Ceil(real(phi)/math.Pi-0.5)*math.Pi, 0))
+	return cmplxPlusZeroImag(1 - m*s*s)
 }
 
 // cmplxEllipticFPiComplexM is cmplxEllipticFPi for a complex parameter m; see the file comment.
@@ -455,8 +465,7 @@ func cdEvalEllipticF(n *ast.CallExpr, variable string, env map[string]complex128
 	if !ok {
 		return cdual{}, cdUndefined{"elliptic_f outside the evaluator's range"}
 	}
-	s := cmplx.Sin(phi.v)
-	root := cmplx.Sqrt(cmplxPlusZeroImag(1 - m*s*s))
+	root := cmplx.Sqrt(ellipticRadicand(phi.v, m))
 	if root == 0 {
 		return cdual{}, cdUndefined{"elliptic_f at a branch point of its integrand"}
 	}
@@ -482,7 +491,7 @@ func cdEvalEllipticPi(call *ast.CallExpr, variable string, env map[string]comple
 		return cdual{}, cdUndefined{"elliptic_pi outside the evaluator's range"}
 	}
 	s := cmplx.Sin(phi.v)
-	root := cmplx.Sqrt(cmplxPlusZeroImag(1 - m*s*s))
+	root := cmplx.Sqrt(ellipticRadicand(phi.v, m))
 	q := 1 - n*s*s
 	if root == 0 || q == 0 {
 		return cdual{}, cdUndefined{"elliptic_pi at a pole of its integrand"}

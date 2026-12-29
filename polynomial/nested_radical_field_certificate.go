@@ -88,21 +88,41 @@ func fieldHasNestedRadicand(field *DifferentialField, eliminated map[string]bool
 }
 
 // RadicalTowerIsCertifiedField certifies that the algebraic generators of field generate a FIELD over
-// Q(x, t_1, …, t_m), with the logarithms and exponentials t_i of the tower taken as indeterminates.
-// Whether the t_i are independent as functions is a separate question for the caller. true is a
-// proof; false is a decline, given also for a generator that is not a radical y^n = a and for a
-// constant symbol in a radicand.
+// Q(params)(x, t_1, …, t_m), with the elementary monomials t_i of the tower and the declared parameters
+// taken as indeterminates. Whether the t_i are independent as functions is a separate question for the
+// caller. true is a proof; false is a decline, given also for a generator that is not a radical y^n = a and
+// for a constant symbol in a radicand that is not a declared parameter (log 2, pi).
 func RadicalTowerIsCertifiedField(field *DifferentialField) bool {
-	if field == nil || field.HasAlgebraicConstants() {
+	gens, ok := radicalTowerGenerators(field)
+	return ok && nestedRadicalGensFormField(gens)
+}
+
+// radicalTowerExcludesSqrtMinusOne certifies that the algebraic generators of field generate a field that
+// does not contain sqrt(-1): adjoining w with w^2 = -1 still gives a field, so -1 is not a square in it.
+// false is a decline; sqrt(x) and sqrt(-x) together do contain sqrt(-1).
+func radicalTowerExcludesSqrtMinusOne(field *DifferentialField) bool {
+	gens, ok := radicalTowerGenerators(field)
+	if !ok {
 		return false
+	}
+	w := &nestedRadicalGen{name: "sqrt(-1)", index: 2, radicand: rationalOne.Neg(), deps: map[string]bool{}}
+	return nestedRadicalGensFormField(append([]*nestedRadicalGen{w}, gens...))
+}
+
+func radicalTowerGenerators(field *DifferentialField) ([]*nestedRadicalGen, bool) {
+	if field == nil || field.HasAlgebraicConstants() {
+		return nil, false
 	}
 	indeterminates := map[string]bool{field.BaseVar: true}
 	for _, ext := range field.Extensions {
-		if ext != nil && (ext.Type == ExtensionLog || ext.Type == ExtensionExp) {
+		if ext != nil && ext.Type.isElementaryMonomial() {
 			indeterminates[ext.Var] = true
 		}
 	}
-	return nestedRadicalTowerIsField(field, indeterminates, nil)
+	for _, p := range field.FreeParameters.Declared() {
+		indeterminates[p] = true
+	}
+	return collectNestedRadicalGens(field, indeterminates, nil)
 }
 
 // nestedRadicalTowerIsField certifies that the algebraic generators of field (those in eliminated
@@ -110,9 +130,10 @@ func RadicalTowerIsCertifiedField(field *DifferentialField) bool {
 // comment; false is a decline.
 func nestedRadicalTowerIsField(field *DifferentialField, allowed, eliminated map[string]bool) bool {
 	gens, ok := collectNestedRadicalGens(field, allowed, eliminated)
-	if !ok {
-		return false
-	}
+	return ok && nestedRadicalGensFormField(gens)
+}
+
+func nestedRadicalGensFormField(gens []*nestedRadicalGen) bool {
 	var baseRadicands []*RationalFunc
 	var built []*nestedRadicalGen
 	for _, g := range gens {

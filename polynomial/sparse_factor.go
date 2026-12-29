@@ -13,8 +13,8 @@ import (
 // Factorization of multivariate polynomials (and rational functions) over Q for the command line,
 // and the multivariate gcd.
 //
-// Method: Kronecker's. For a primitive f in Z[x_1..x_n] with every partial degree below M, the
-// substitution x_i -> t^(M^(i-1)) is injective on monomials, so it maps f to a primitive F in
+// Method: Kronecker's. For a primitive f in Z[x_1..x_n] with partial degrees d_i, the
+// substitution x_i -> t^((d_1+1)*...*(d_(i-1)+1)) is injective on the monomials within these degrees, so it maps f to a primitive F in
 // Z[t], and every factorization f = g*h to F = G*H. Hence each irreducible factor of f maps to the
 // product of a sub-multiset of the irreducible factors of F. The factors of F come from the
 // certified univariate factorizer; a sub-multiset S is a factor of f exactly when the decoded
@@ -24,8 +24,10 @@ import (
 // smaller sub-multiset and would have been hit first. If no proper sub-multiset hits, what is left
 // of f is irreducible.
 //
+// Before that, a variable is taken out for each grading of f (sparse_factor_grading.go).
+//
 // The recombination is exponential in the number of univariate factors and the image degree grows
-// like M^n, so two guardrails apply (CLAUDE.md §7 override; no tracking bead yet): the image
+// like the product of the d_i + 1, so two guardrails apply (CLAUDE.md §7 override; no tracking bead yet): the image
 // degree is capped at factorKroneckerDegreeCap and the number of tested sub-multisets at
 // factorRecombinationCap. Past either, and whenever the univariate factorization is not certified
 // irreducible, the result is ErrFactorDeclined: never an unproven "irreducible". The complete
@@ -187,6 +189,11 @@ func FactorExprString(expr string) (*FactorResult, error) {
 	if err != nil {
 		return nil, err
 	}
+	return factorFraction(frac, g)
+}
+
+// factorFraction factors a quotient of polynomials in the generators of g.
+func factorFraction(frac *spFraction, g *spGens) (*FactorResult, error) {
 	if frac.num.isZero() {
 		return &FactorResult{Unit: "0", Factors: []FactorTerm{}, Text: "0"}, nil
 	}
@@ -199,6 +206,11 @@ func FactorExprString(expr string) (*FactorResult, error) {
 		return nil, err
 	}
 	unit.Quo(unit, denUnit)
+	return factorResult(unit, "", factors, denFactors, g), nil
+}
+
+// factorResult writes unit * (product of factors) / (product of denFactors). unitText, when not empty, is the unit in place of unit.
+func factorResult(unit *big.Rat, unitText string, factors, denFactors []spPolyFactor, g *spGens) *FactorResult {
 	// Cancel the common factors: the same irreducible prints the same.
 	type entry struct {
 		text string
@@ -236,6 +248,9 @@ func FactorExprString(expr string) (*FactorResult, error) {
 		return ea.text < eb.text
 	})
 	res := &FactorResult{Unit: unit.RatString(), Factors: []FactorTerm{}}
+	if unitText != "" {
+		res.Unit = unitText
+	}
 	var num, den []string
 	for _, e := range entries {
 		if e.mult == 0 {
@@ -261,6 +276,15 @@ func FactorExprString(expr string) (*FactorResult, error) {
 	one := big.NewRat(1, 1)
 	var b strings.Builder
 	switch {
+	case unitText != "":
+		// A product is read from the left, so only a sum needs parentheses.
+		if strings.Contains(unitText, " ") {
+			unitText = "(" + unitText + ")"
+		}
+		b.WriteString(unitText)
+		if len(num) > 0 {
+			b.WriteString("*")
+		}
 	case len(num) == 0:
 		b.WriteString(unit.RatString())
 	case unit.Cmp(one) == 0:
@@ -276,7 +300,7 @@ func FactorExprString(expr string) (*FactorResult, error) {
 		b.WriteString("/" + d)
 	}
 	res.Text = b.String()
-	return res, nil
+	return res
 }
 
 // spFactorize returns the unit and the irreducible factors (primitive, integer coefficients,
@@ -340,14 +364,16 @@ func spFactorize(p *spPoly, g *spGens) (*big.Rat, []spPolyFactor, error) {
 		return unit, append(out, spPolyFactor{f, 1}), nil
 	}
 
+	allVars := vars
+	f, grading := spGradingReduce(f, allVars)
+	vars, degs = spVarDegrees(f)
+
 	// One variable: the univariate factorizer directly (Kronecker with n = 1 is the identity).
-	M := 0
-	for _, d := range degs {
-		if d+1 > M {
-			M = d + 1
-		}
+	radix := make([]int, len(degs))
+	for j, d := range degs {
+		radix[j] = d + 1
 	}
-	image, err := spKroneckerImage(f, vars, M)
+	image, err := spKroneckerImage(f, vars, radix)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -357,13 +383,14 @@ func spFactorize(p *spPoly, g *spGens) (*big.Rat, []spPolyFactor, error) {
 	}
 	tested := 0
 	for len(pool) > 0 {
-		g1, h1, rest, err := spKroneckerSplit(f, image, pool, vars, M, &tested)
+		g1, h1, rest, err := spKroneckerSplit(f, image, pool, vars, radix, &tested)
 		if err != nil {
 			return nil, nil, err
 		}
 		if g1 == nil { // no proper sub-multiset is a factor: f is irreducible
 			g1, h1, rest = f, nil, nil
 		}
+		g1 = spGradingRestore(g1, allVars, grading)
 		// Give the factor a positive leading term; the sign goes to the cofactor, or to the unit.
 		if spPrimitiveScale(g1, g).Sign() < 0 {
 			g1 = g1.neg()
@@ -387,7 +414,7 @@ func spFactorize(p *spPoly, g *spGens) (*big.Rat, []spPolyFactor, error) {
 			break
 		}
 		f, pool = h1, rest
-		if image, err = spKroneckerImage(f, vars, M); err != nil {
+		if image, err = spKroneckerImage(f, vars, radix); err != nil {
 			return nil, nil, err
 		}
 	}
@@ -427,17 +454,17 @@ func spVarDegrees(f *spPoly) (vars, degs []int) {
 	return vars, degs
 }
 
-// spKroneckerImage maps an integer polynomial f to its image under vars[i] -> t^(M^i), as the list
+// spKroneckerImage maps an integer polynomial f to its image under vars[i] -> t^(radix[0]*...*radix[i-1]), as the list
 // of coefficients by degree.
-func spKroneckerImage(f *spPoly, vars []int, M int) ([]*big.Int, error) {
+func spKroneckerImage(f *spPoly, vars, radix []int) ([]*big.Int, error) {
 	weight := map[int]int{}
 	w := 1
-	for _, gi := range vars {
+	for j, gi := range vars {
 		weight[gi] = w
 		if w > factorKroneckerDegreeCap {
 			return nil, fmt.Errorf("%w: the Kronecker image has degree above %d", ErrFactorDeclined, factorKroneckerDegreeCap)
 		}
-		w *= M
+		w *= radix[j]
 	}
 	top := 0
 	degOf := func(k string) int {
@@ -468,7 +495,7 @@ func spKroneckerImage(f *spPoly, vars []int, M int) ([]*big.Int, error) {
 
 // spKroneckerDecode inverts spKroneckerImage; ok is false when a digit exceeds the partial degree
 // bound, i.e. the univariate polynomial is not the image of a divisor of the polynomial bounded.
-func spKroneckerDecode(image []*big.Int, vars, bound []int, M int) (*spPoly, bool) {
+func spKroneckerDecode(image []*big.Int, vars, bound, radix []int) (*spPoly, bool) {
 	p := spZero()
 	exp := make([]int, len(vars))
 	for d, c := range image {
@@ -477,11 +504,11 @@ func spKroneckerDecode(image []*big.Int, vars, bound []int, M int) (*spPoly, boo
 		}
 		e := d
 		for j := range vars {
-			exp[j] = e % M
+			exp[j] = e % radix[j]
 			if exp[j] > bound[j] {
 				return nil, false
 			}
-			e /= M
+			e /= radix[j]
 		}
 		if e != 0 {
 			return nil, false
@@ -494,7 +521,7 @@ func spKroneckerDecode(image []*big.Int, vars, bound []int, M int) (*spPoly, boo
 // spKroneckerSplit looks for an irreducible factor of f among the sub-multisets of pool that
 // contain pool[0], smallest first. It returns the factor, the cofactor and the cofactor's pool,
 // or a nil factor when f is irreducible.
-func spKroneckerSplit(f *spPoly, image []*big.Int, pool [][]*big.Int, vars []int, M int, tested *int) (g1, h1 *spPoly, rest [][]*big.Int, err error) {
+func spKroneckerSplit(f *spPoly, image []*big.Int, pool [][]*big.Int, vars, radix []int, tested *int) (g1, h1 *spPoly, rest [][]*big.Int, err error) {
 	_, bound := spVarDegreesFor(f, vars)
 	n := len(pool)
 	choice := make([]int, 0, n)
@@ -506,7 +533,7 @@ func spKroneckerSplit(f *spPoly, image []*big.Int, pool [][]*big.Int, vars []int
 				err = fmt.Errorf("%w: more than %d recombinations of the univariate factors", ErrFactorDeclined, factorRecombinationCap)
 				return true
 			}
-			cand, ok := spKroneckerDecode(prod, vars, bound, M)
+			cand, ok := spKroneckerDecode(prod, vars, bound, radix)
 			if !ok {
 				return false
 			}
@@ -514,7 +541,7 @@ func spKroneckerSplit(f *spPoly, image []*big.Int, pool [][]*big.Int, vars []int
 			if !exact {
 				return false
 			}
-			cof, ok := spKroneckerDecode(quo, vars, bound, M)
+			cof, ok := spKroneckerDecode(quo, vars, bound, radix)
 			if !ok {
 				return false
 			}

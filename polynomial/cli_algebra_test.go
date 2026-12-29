@@ -620,6 +620,13 @@ func TestSeriesPowerEngine(t *testing.T) {
 		"sin(x)":            "x - 1/6*x^3",
 		"x^5":               "0",
 		"(exp(x)-1-x)/x^2":  "1/2 + 1/6*x + 1/24*x^2 + 1/120*x^3",
+		// log(e) is 1, and e^u is exp(u).
+		"e^x":            "1 + x + 1/2*x^2 + 1/6*x^3",
+		"e^(1+x)":        "exp(1) + exp(1)*x + 1/2*exp(1)*x^2 + 1/6*exp(1)*x^3",
+		"e^(log(1+x)/x)": "exp(1) - 1/2*exp(1)*x + 11/24*exp(1)*x^2 - 7/16*exp(1)*x^3",
+		"(1+x)^(1/x)":    "exp(1) - 1/2*exp(1)*x + 11/24*exp(1)*x^2 - 7/16*exp(1)*x^3",
+		"log(e+x)":       "1 + 1/e*x - 1/2/e^2*x^2 + 1/3/e^3*x^3",
+		"2^x":            "1 + log(2)*x + 1/2*log(2)^2*x^2 + 1/6*log(2)^3*x^3",
 	} {
 		if got, err := seriesPowerEngineString(expr, "x", "0", "3"); err != nil || got != want {
 			t.Errorf("series(%s) = %q, %v; want %q", expr, got, err, want)

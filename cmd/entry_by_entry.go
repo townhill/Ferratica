@@ -68,11 +68,21 @@ func entryByEntry(op algebraOp) algebraOp {
 	}
 }
 
+func gcdInt(a, b int) int {
+	for b != 0 {
+		a, b = b, a%b
+	}
+	return a
+}
+
 func joinEntries(list string, parts []*algebraJSON, out *algebraJSON) {
 	out.Direction, out.Method = parts[0].Direction, parts[0].Method
 	var conditions, notes []string
 	undefined := false
 	for i, part := range parts {
+		if q := max(part.Ramification, 1) * max(out.Ramification, 1); q > 1 {
+			out.Ramification = q / gcdInt(max(part.Ramification, 1), max(out.Ramification, 1))
+		}
 		undefined = undefined || part.Result == "undefined"
 		if part.Method != out.Method {
 			out.Method = ""

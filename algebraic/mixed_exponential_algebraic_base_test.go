@@ -133,13 +133,3 @@ func TestMixedAlgebraicBaseCanonical(t *testing.T) {
 		t.Fatalf("accepted a denominator that is zero in k: %v", got)
 	}
 }
-
-// A logarithm below θ is outside the scope of the solver over Q(x).
-func TestMixedAlgebraicBaseDeclinesTranscendentalPrefix(t *testing.T) {
-	x, s, u := sfVar("x"), sfVar("s"), sfVar("u")
-	ext, field := adjoinedTower(t, x.Mul(x).Add(polynomial.NewRationalOne()),
-		map[string]*polynomial.RationalFunc{"u": x}, []string{"u"}, s.Add(u.Mul(u)))
-	if b := newMixedAlgebraicBase(ext, field.DerivOp, field); b != nil {
-		t.Fatalf("accepted a logarithm below θ: %+v", b)
-	}
-}

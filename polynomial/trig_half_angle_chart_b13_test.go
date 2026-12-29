@@ -369,3 +369,21 @@ func TestCarrierRouteDeclinesRefutedTrial(t *testing.T) {
 		t.Fatalf("answer not certified: %s\nanswer: %s", describeVerificationState(v), answer)
 	}
 }
+
+// The answer of the tangent carrier must be right off the real line too. With the radical carried as
+// sqrt(tan(x)^2*(tan(x)^2-1))/tan(x) the derivative is right at every real x and has the wrong sign at
+// 0.3+0.4i (Ferratica-zm7jq).
+func TestCarrierRoutePrefersTheVariantRightOffTheRealLine(t *testing.T) {
+	for _, integrand := range []string{"sqrt(1-cot(x)^2)", "sqrt(1-cot(2*x)^2)", "3*sqrt(1-cot(x)^2)", "sqrt(4-cot(x)^2)"} {
+		answer, err := IntegrateString(integrand, "x")
+		if err != nil {
+			t.Fatalf("%s: %v", integrand, err)
+		}
+		if v := verifyHypergeometricAnswerByComplexAD(integrand, answer, "x"); !v.Certifies() {
+			t.Errorf("%s: not certified off the real line: %s\nanswer: %s", integrand, describeVerificationState(v), answer)
+		}
+		if got := verifyRenderedAnswerNumeric(integrand, answer, "x"); got == renderedMismatch {
+			t.Errorf("%s: refuted at real x: %s", integrand, answer)
+		}
+	}
+}

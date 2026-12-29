@@ -151,7 +151,7 @@ func formatParallelRischPipelineResult(res *parallelRischPipelineResult, variabl
 // further, so the Step C candidate/combination solve below had no way to notice an
 // abandoned bounded worker's expired window (Ferratica-xn9i). Zero deadline
 // (unbounded requests) makes every checkpoint downstream a no-op.
-func tryParallelRischPipeline(parsed ast.Expr, variable string, builder *FieldBuilder, rf *RationalFunc, deadline time.Time, elementaryObstructed bool) (*parallelRischPipelineResult, bool) {
+func tryParallelRischPipeline(parsed ast.Expr, variable string, builder *FieldBuilder, rf *RationalFunc, deadline time.Time, finding coreFinding) (*parallelRischPipelineResult, bool) {
 	if parsed == nil || variable == "" || builder == nil || builder.Field == nil || rf == nil {
 		return nil, false
 	}
@@ -160,7 +160,8 @@ func tryParallelRischPipeline(parsed ast.Expr, variable string, builder *FieldBu
 	// terms, logs and algebraic splitting constants (§10.2), or elementary
 	// combinations of the harvested kernels. A proved Liouville obstruction
 	// excludes every such candidate. An undecided core has no such implication.
-	if elementaryObstructed {
+	// Once the core has certified an answer only another spelling is left to find (core_finding.go).
+	if !finding.leavesSearchOpen(rf, builder.Field) {
 		return nil, false
 	}
 	// The tangent-chart certificate (or the same certificate read off an image in the variable) is such a
@@ -264,8 +265,8 @@ func tryParallelRischPipeline(parsed ast.Expr, variable string, builder *FieldBu
 // is not changed by the rewrite, which returns a field of its own. An integrand with no call outside
 // the function, cos(coth(x/3))*csch(x/3)^2 written through exp(x/6), is searched on builder's field,
 // where the search may adjoin constants as it does in tryParallelRischPipeline.
-func tryParallelRischOverHyperbolicRewrite(parsed ast.Expr, variable string, builder *FieldBuilder, rf *RationalFunc, deadline time.Time, elementaryObstructed bool) (*parallelRischPipelineResult, bool) {
-	if elementaryObstructed || builder == nil || builder.Field == nil || rf == nil ||
+func tryParallelRischOverHyperbolicRewrite(parsed ast.Expr, variable string, builder *FieldBuilder, rf *RationalFunc, deadline time.Time, finding coreFinding) (*parallelRischPipelineResult, bool) {
+	if builder == nil || builder.Field == nil || rf == nil || !finding.leavesSearchOpen(rf, builder.Field) ||
 		!exprHasFunctionOfHyperbolicCall(parsed, variable) || integrationDeadlinePassed(deadline) ||
 		tangentCertificateProvesNonElementary(parsed, variable, builder) ||
 		fieldHasExtensionType(builder.Field, ExtensionAlgebraic) || fieldHasNestedCircularTrigTower(builder.Field) {

@@ -67,6 +67,14 @@ type Ctx struct {
 // NewCtx is a context with a budget of work, in units of about one multiplication of 64-bit words.
 func NewCtx(prec uint, work int64) Ctx { return Ctx{prec, &work} }
 
+// Left is the work that is left, 0 once the budget is spent.
+func (c Ctx) Left() int64 {
+	if c.work == nil || *c.work < 0 {
+		return 0
+	}
+	return *c.work
+}
+
 // more is the context with extra bits of precision and the same budget.
 func (c Ctx) more(extra float64) Ctx {
 	if extra < 0 || math.IsNaN(extra) {

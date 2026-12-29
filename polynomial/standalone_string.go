@@ -933,8 +933,8 @@ func seriesTaylorString(parsed ast.Expr, variable string, point ast.Expr, order 
 			return "", fmt.Errorf("series coefficient at order %d is undefined: division by zero at the expansion point", k)
 		}
 		// The same holds for a pole of a named function: tan at a zero of cos, Gamma at a
-		// non-positive integer, zeta at 1 (limitExprProvablyUndefinedAtPoint).
-		if limitExprProvablyUndefinedAtPoint(currentAST, variable, point) {
+		// non-positive integer, zeta at 1 (limitExprUndefinedAtPoint).
+		if limitExprUndefinedAtPoint(currentAST, variable, point) {
 			return "", fmt.Errorf("series coefficient at order %d is undefined: a pole at the expansion point", k)
 		}
 		evalExpr := ast.Format(evalAtPoint)

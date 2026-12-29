@@ -107,13 +107,29 @@ func tryIntegrateSquareFactorRadicalReduction(expr ast.Expr, variable string, pa
 		if !ok {
 			continue
 		}
-		if verifyAntiderivativeNumeric(integrandStr, res, variable, params) {
-			return res, true
-		}
 		// Sign-carrying candidate: sqrt(Q) → sqrt(P)/(±S) restores the ORIGINAL radical,
 		// exact on both branch components for a primitive odd in sqrt(Q).
 		carried, carriedOK := squareFactorCarryRadicals(res, targets, sign, variable, expr)
-		if carriedOK && carried != "" && squareFactorCarriedCandidateVerifies(integrandStr, carried, variable, params) {
+		carriedVerifies := func() bool {
+			return carriedOK && carried != "" && squareFactorCarriedCandidateVerifies(integrandStr, carried, variable, params)
+		}
+		// A root-sum primitive is returned in the carried form when that verifies: the direct one,
+		// F(x, sqrt(Q)), is right only where sign·S > 0, and the numeric check below accepts it from
+		// samples on that side alone. Until the residue polynomial was printed with polynomial
+		// coefficients the direct root sum did not evaluate, so the carried form was already the answer
+		// (TestSquareFactorRadicalRouteRootSum).
+		//
+		// CLAUDE.md §7 override (scope): the same preference is right for a primitive without a root
+		// sum. There the direct form stays first, as shipped; changing it alters the printed answer of
+		// rows that pass today and needs a corpus comparison first.
+		rootSum := answerHasRootSum(res)
+		if rootSum && carriedVerifies() {
+			return carried, true
+		}
+		if verifyAntiderivativeNumeric(integrandStr, res, variable, params) {
+			return res, true
+		}
+		if !rootSum && carriedVerifies() {
 			return carried, true
 		}
 	}

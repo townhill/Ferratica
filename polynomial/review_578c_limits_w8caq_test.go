@@ -189,7 +189,7 @@ func Test578c_w8caq_UnresolvedAbsSignDeclinesQuicklyAndNeverLies(t *testing.T) {
 		{"abs(a*x)", "2", []string{"2*abs(a)"}},
 		{"abs(x)", "a", []string{"abs(a)"}},
 		{"x^2*sign(sin(x))", "0", []string{"0"}},
-		{"abs(x)+abs(sin(x))", "5", []string{"5+sin(5)"}},
+		{"abs(x)+abs(sin(x))", "5", []string{"5-sin(5)"}}, // sin(5) < 0
 		{"sign(abs(x))", "0", []string{"1"}},
 		{"sign(sqrt(x^2))", "0", []string{"1"}},
 		{"abs(sqrt(x^2))", "0", []string{"0"}},

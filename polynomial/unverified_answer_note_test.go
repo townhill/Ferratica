@@ -39,12 +39,14 @@ func TestUnverifiedAnswerNoteEndToEnd(t *testing.T) {
 		{"x*exp(x)", ""},
 		// Ferratica-x6img: sqrt(x)*sqrt(x+1), 1/(sqrt(1+x)*sqrt(1-x)) and exp(x^2) are now certified
 		// (the exact field certificate and the exact Kummer M rule), so they carry
-		// no note. The exemplars below are still uncertified: a fourth root with a separate square root, a WhittakerM answer, and
-		// an arcsin answer the verifier cannot certify.
+		// no note, and so is the Chebyshev answer of 1/(1+4*x^4)^(1/4) (the kernel-substitution certificate,
+		// Ferratica-l006o). The exemplars below are still uncertified: a root sum with parameters, a
+		// WhittakerM answer, and an arcsin answer the verifier cannot certify.
 		{"sqrt(x)*sqrt(x+1)", ""},
 		{"1/(sqrt(1+x)*sqrt(1-x))", ""},
 		{"exp(x^2)", ""},
-		{"1/(1+4*x^4)^(1/4)", unverifiedPendingReviewNote},
+		{"1/(1+4*x^4)^(1/4)", ""},
+		{"1/(x*(a+b*x^4)^(1/4))", unverifiedPendingReviewNote},
 		{"exp(x^3)", unverifiedPendingReviewNote}, // observed: WhittakerM answer, pending review
 		{"1/(sqrt(1+x)*sqrt(3-x))", unverifiedGenericNote},
 	}
@@ -146,7 +148,8 @@ func TestIntegrateStringWithRenderModeOutcome(t *testing.T) {
 	}{
 		{"x*exp(x)", IntegrationSemanticProvedElementary, true},
 		{"x^x", IntegrationSemanticProvedNonElementary, false},
-		{"1/(1+4*x^4)^(1/4)", IntegrationSemanticElementaryPendingReview, false},
+		{"1/(1+4*x^4)^(1/4)", IntegrationSemanticProvedElementary, true},
+		{"1/(x*(a+b*x^4)^(1/4))", IntegrationSemanticElementaryPendingReview, false},
 	}
 	for _, tc := range cases {
 		text, note, outcome, err := IntegrateStringWithRenderModeOutcome(tc.expr, "x", AlgebraicLogDisplayExplicit, OutputSyntaxText)

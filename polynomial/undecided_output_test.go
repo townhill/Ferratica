@@ -18,11 +18,11 @@ func TestPublicTextSeparatesVerdictsFromDeclines(t *testing.T) {
 	}{
 		{"x^x", IntegrationStatusNonElementary, "Non-elementary integral"}, // proved by the decided hyperexponential Risch DE (power_tower_rde.go, Ferratica-fgvm3)
 		{"erf(FresnelC(x))", IntegrationStatusUnsupported, UndecidedIntegralText},
-		// exp(exp(x))/x was the partial example here until Ferratica-mz37d decided it
-		// (exp_of_exp_rde.go: a_1 = 1/x lies in Q(x)); log(x) is outside Q(x)(exp(x)), so this
-		// one stays a partial_residual without a certificate.
-		{"exp(exp(x))/x", IntegrationStatusNonElementary, "Non-elementary integral"},
-		{"exp(exp(x))+log(x)", IntegrationStatusPartial, UndecidedIntegralText}, // partial_residual, no certificate
+		{"exp(exp(x))/x", IntegrationStatusNonElementary, "Non-elementary integral"},      // Ferratica-mz37d
+		{"exp(exp(x))+log(x)", IntegrationStatusNonElementary, "Non-elementary integral"}, // Ferratica-zm7jq
+		// A partial_residual without a certificate. It has the antiderivative x^x + x*log(x) - x where
+		// log(x^2) = 2*log(x), so no proof can ever ship for it.
+		{"x^x*(log(x^2)/2+1)+log(x)", IntegrationStatusPartial, UndecidedIntegralText},
 	} {
 		out, err := IntegrateExpr(tc.integrand, "x", DefaultIntegrateOptions())
 		if err != nil {

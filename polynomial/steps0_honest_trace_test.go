@@ -237,7 +237,7 @@ func TestTraceLabelsAreNotOverclaimsDucgu(t *testing.T) {
 	if !tr.hasStepPrefix("Input|Rational function entering the pipeline|") || tr.hasStepPrefix("Input|Initial rational integrand") {
 		t.Errorf("pipeline input label: %v", tr.steps)
 	}
-	trace, answer := richTrace(t, "x*exp(2*x)+exp(x)*log(x)", false)
+	trace, answer := richTrace(t, "x*exp(2*x)+x^x*(log(x^2)/2+1)", false)
 	if answer != UndecidedIntegralText {
 		t.Skipf("the additive-decomposition case now has an answer (%q); pick another undecided integrand", answer)
 	}
@@ -255,7 +255,7 @@ func TestTraceResultIsTheRequestsAnswerDucgu(t *testing.T) {
 	for _, expr := range []string{"exp(sqrt(x))", "x^2", "1/(x^3-1)", "x*sqrt(1-x^2)", "sqrt(x^2+2*x+5)", "exp(x)/x", "x*exp(2*x)+exp(x)*log(x)"} {
 		trace, answer := richTrace(t, expr, false)
 		want := fmt.Sprintf("∫ %s dx = %s", expr, answer)
-		if answer != UndecidedIntegralText {
+		if !IsNoElementaryAnswerOutput(answer) {
 			want += " + C"
 		}
 		if got := resultLine(trace); got != want {

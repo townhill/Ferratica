@@ -6,6 +6,7 @@ import (
 	"maps"
 	"math"
 	"math/big"
+	"math/cmplx"
 	"slices"
 	"strings"
 
@@ -241,7 +242,8 @@ func (s *eqSolver) offsetIsPeriod(p *spPoly, g *spGens, notZero func(ast.Expr) e
 func negativeSlope(p *spPoly, g *spGens) bool {
 	text, _ := p.format(g)
 	if value, ok := systemValue(text, nil); ok {
-		return real(value) < -1e-10 || math.Abs(real(value)) <= 1e-10 && imag(value) < 0
+		noise := 1e-10 * cmplx.Abs(value)
+		return real(value) < -noise || math.Abs(real(value)) <= noise && imag(value) < 0
 	}
 	return strings.HasPrefix(text, "-")
 }

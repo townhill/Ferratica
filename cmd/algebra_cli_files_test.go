@@ -492,7 +492,7 @@ func TestAlgebraCLIExprFileHelp(t *testing.T) {
 	}
 	for _, c := range rootCmd.Commands() {
 		switch c.Name() {
-		case "repl", "demo", "help", "completion":
+		case "repl", "demo", "help", "completion", "commands": // take no expression
 			continue
 		}
 		if !strings.Contains(c.Long, "@path") {

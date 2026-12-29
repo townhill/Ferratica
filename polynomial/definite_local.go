@@ -209,27 +209,46 @@ func (d *dsEnv) requireLeading(s *dsSeries) {
 
 // compare orders two terms by size: 1 when a/b tends to infinity, -1 when it tends to 0, 0 when it
 // is bounded away from both.
+//
+// The size of a/b is decided by the largest term of
+//
+//	log|a/b| = Re(a.q - b.q) + (b.p - a.p)*M + (a.l - b.l)*log(M) + (a.m - b.m)*log(log(M)),
+//
+// which is Lemma 3.6 of D. Gruntz, On Computing Limits in a Symbolic Manipulation System, Diss. ETH
+// 11432 (1996), pp. 34-35: f grows slower than g when log|f|/log|g| tends to 0. An exponential that
+// tends to infinity is not larger than every power of t: exp(sqrt(M))*t tends to 0, because sqrt(M) is
+// smaller than M. The terms of a polar argument tend to infinity faster than log(log(M)) does (exp
+// takes a multiple of log(M) as a power of M), so the last term counts only without them.
 func (d *dsEnv) compare(a, b dsTerm) int {
+	var rate dsTerm // the largest real term of a.q - b.q
+	growth := 0
 	if a.q != nil || b.q != nil {
-		if s := d.growth(d.polarDifference(a.q, b.q)); s != 0 {
-			return s
-		}
+		rate, growth = d.growth(d.polarDifference(a.q, b.q))
+	}
+	if growth != 0 && d.compare(rate, dsTerm{p: dfZeroForm, l: dfOneRat, m: dsZeroRat}) > 0 {
+		return growth
 	}
 	if gap := d.v.sub(b.p, a.p); !gap.isZero() {
 		if s := d.v.chooseSign(gap); s != 0 {
 			return s
 		}
 	}
+	if growth != 0 && d.compare(rate, dsTerm{p: dfZeroForm, l: dsZeroRat, m: dfOneRat}) > 0 {
+		return growth
+	}
 	if s := a.l.Cmp(b.l); s != 0 {
 		return s
+	}
+	if growth != 0 {
+		return growth
 	}
 	return a.m.Cmp(b.m)
 }
 
-// growth is the sign of the real part of a polar argument.
-func (d *dsEnv) growth(q *dsPolar) int {
+// growth is the largest term of a polar argument with a nonzero real part, and the sign of that part.
+func (d *dsEnv) growth(q *dsPolar) (dsTerm, int) {
 	if q == nil {
-		return 0
+		return dsTerm{}, 0
 	}
 	for _, t := range q.terms {
 		re, _, ok := d.v.parts(t.c)
@@ -239,9 +258,11 @@ func (d *dsEnv) growth(q *dsPolar) int {
 		if re.isZero() {
 			continue
 		}
-		return d.v.chooseSign(re)
+		if s := d.v.chooseSign(re); s != 0 {
+			return t, s
+		}
 	}
-	return 0
+	return dsTerm{}, 0
 }
 
 // oscillates reports whether exp(q) has a phase that tends to infinity.
@@ -658,8 +679,18 @@ func (d *dsEnv) exp(s *dsSeries) *dsSeries {
 			v.fail("an exponential of an exponential stands at a singular point")
 		case size == 0:
 			constant = v.add(constant, t.c)
-		case t.p.isZero() && t.l.Cmp(dfOneRat) == 0 && t.m.Sign() == 0 && v.isReal(t.c):
-			front.p = v.sub(front.p, t.c) // exp(c*M) = t^(-c)
+		case t.p.isZero() && t.l.Cmp(dfOneRat) == 0 && t.m.Sign() == 0:
+			// exp(c*M) = t^(-c) for a real c. The imaginary part of c is a phase, and stays in the
+			// exponential, so that no term of a polar argument with a real part is a multiple of M.
+			re, im, ok := v.parts(t.c)
+			if !ok {
+				v.fail("an exponential with a complex rate could not be expanded")
+			}
+			front.p = v.sub(front.p, re)
+			if !im.isZero() {
+				t.c = v.mul2(dfImagUnit, im)
+				polar = append(polar, t)
+			}
 		case t.p.isZero() && t.l.Sign() == 0 && t.m.Cmp(dfOneRat) == 0:
 			q, ok := t.c.rat()
 			if !ok {
@@ -868,6 +899,7 @@ func (d *dsEnv) callAt(a *dfAtom, u *dfForm, s *dsSeries) *dsSeries {
 	if len(small.terms) == 0 && len(small.err) == 0 {
 		return d.constant(value)
 	}
+	args = append([]*dfForm(nil), args...) // value may hold the slice
 	args[place] = dfSymbolForm(dfLocalName)
 	derivative, known := v.callDerivative(a.name, args)
 	if !known {

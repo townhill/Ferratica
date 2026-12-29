@@ -58,6 +58,12 @@ type rdeDriver struct {
 	// boundS and polyS are the open "rde.bound" and "rde.poly" steps of a derivation run; nil
 	// everywhere else, so the shipped run records nothing.
 	boundS, polyS *DerivationStep
+	// functions is the exact arithmetic of k when the equation being solved mentions an algebraic
+	// function generator, nil otherwise (rde_function_relations.go).
+	functions *algebraicFieldArith
+	// above holds t and the generators above it, for the single-step entry points: their data are
+	// refused when a coefficient mentions one (rischDEChapter6 refuses f and g itself).
+	above map[string]bool
 }
 
 // noSolution records the certificate of a decided "no solution" (the first one is kept) and returns
@@ -81,8 +87,10 @@ func (d *rdeDriver) undecided(format string, args ...any) {
 
 func (d *rdeDriver) decided() bool { return len(d.reasons) == 0 }
 
-// reduce reduces p modulo the algebraic relations of the field (algebraic constants), so that
-// the degree and zero tests of the loops below are exact.
+// reduce reduces p modulo the algebraic relations of the field, those of the algebraic constants and
+// of the algebraic function generators p mentions (rde_function_relations.go), so that the degree and
+// zero tests of the loops below are exact. A failed reduction is recorded as undecided: the
+// tests on the unreduced p prove nothing.
 //
 // When the problem has algebraic constants every coefficient is put in the normal form of
 // constant_tower_normal_form.go (the same form rdeCoeffField.norm returns), so that a polynomial
@@ -90,17 +98,73 @@ func (d *rdeDriver) decided() bool { return len(d.reasons) == 0 }
 // polynomials the normal form declines.
 func (d *rdeDriver) reduce(p *PolyOverField) *PolyOverField {
 	p = normalizePolyOverFieldInput(p)
-	if d.k != nil {
+	if v := d.mentionsAbove(p); v != "" {
+		d.undecided("coefficient mentions %s, which is not in k(%s)", v, d.t)
+		return p
+	}
+	if gen := unknownFunctionRelation(d.D, d.field, p); gen != "" {
+		d.undecided("the relation of the algebraic generator %s is not known", gen)
+		return p
+	}
+	if d.k != nil && d.functions == nil && functionGeneratorInPolys(nil, d.field, p) == "" {
 		if normal, ok := d.k.constantTower().normalizePoly(p); ok {
 			return normal
 		}
 	}
-	if d.field != nil && d.field.HasAlgebraicConstants() {
-		if r, err := reducePolyOverFieldForExactArithmetic(p, d.field); err == nil && r != nil {
-			return normalizePolyOverFieldInput(r)
+	var r *PolyOverField
+	var err error
+	if d.functions != nil {
+		if err = d.coverRelations(p); err == nil {
+			r, err = d.functions.canonPoly(p)
+		}
+	} else {
+		r, err = noCancelReduce(p, d.field)
+	}
+	if err != nil {
+		d.undecided("%v", err)
+		return p
+	}
+	return r
+}
+
+// coverRelations extends d.functions when p mentions an algebraic generator that f, g and Dt do not reach:
+// the solution of a problem in k (a logarithmic-derivative witness) can bring one in, and canon would read
+// it as a free symbol.
+func (d *rdeDriver) coverRelations(p *PolyOverField) error {
+	have := map[string]bool{}
+	for _, rel := range d.functions.relations {
+		have[rel.v] = true
+	}
+	missing := false
+	for v := range reachableVariables(d.D, polyCoefficients(p)...) {
+		if v != d.t && !have[v] && algebraicRelationOf(d.field, v) != nil {
+			have[v], missing = true, true
 		}
 	}
-	return p
+	if !missing {
+		return nil
+	}
+	arith, err := newAlgebraicFieldArith(d.field, have, d.t)
+	if err != nil {
+		return err
+	}
+	d.functions = arith
+	return nil
+}
+
+// mentionsAbove returns a generator above t that a coefficient of p mentions, or "".
+func (d *rdeDriver) mentionsAbove(p *PolyOverField) string {
+	if len(d.above) == 0 {
+		return ""
+	}
+	for _, c := range polyCoefficients(p) {
+		for _, v := range rdeSortedVariables(c) {
+			if v != d.t && d.above[v] {
+				return v
+			}
+		}
+	}
+	return ""
 }
 
 // rdeDerivationVanishesEverywhere reports that D maps every registered variable to 0.
@@ -165,7 +229,16 @@ func rischDEChapter6(f, g *RationalFunc, D *DiffOperator, field *DifferentialFie
 	}
 	if info.Type == MonomialTypeAlgebraic {
 		// A certified radical generator is solved by the basis split (Ferratica-a4ra7).
-		if v, dec, reason, cert, err, handled := rdeSolveOverRadical(f, g, D, field, t, depth); handled {
+		v, dec, reason, cert, err, handled := rdeSolveOverRadical(f, g, D, field, t, depth)
+		if handled && err == nil && dec != rdeUndecided {
+			return v, dec, reason, cert, nil
+		}
+		// k(t) itself is an algebraic coefficient field (rde_algebraic_coefficient_hook.go).
+		whole := &rdeCoeffField{D: D, field: field, rootD: D, rootField: field, top: t, depth: depth}
+		if v, dec, cert, ok := whole.solveRDEAlgebraic(f, g); ok {
+			return v, dec, "", cert, nil
+		}
+		if handled {
 			return v, dec, reason, cert, err
 		}
 		return nil, rdeUndecided, fmt.Sprintf("%s is algebraic: Chapter 6 needs a monomial", t), nil, nil
@@ -255,17 +328,37 @@ func newRDEDriverForStep(D *DiffOperator, field *DifferentialField, t string) (*
 	if info.Type == MonomialTypeNonlinear && info.Delta < 2 {
 		return nil, rdeUndecidedError("D(%s) = %v is linear but not hyperexponential", t, D.VarDeriv[t])
 	}
-	k, _, err := newRDECoeffField(D, field, t, 0)
+	k, above, err := newRDECoeffField(D, field, t, 0)
 	if err != nil {
 		return nil, fmt.Errorf("%w: coefficient field below %s: %v", ErrRischDEUndecided, t, err)
 	}
-	return &rdeDriver{D: D, field: field, t: t, info: info, k: k}, nil
+	if field == nil {
+		above = nil // D alone does not order the tower
+	}
+	return &rdeDriver{D: D, field: field, t: t, info: info, k: k, above: above}, nil
 }
 
 // solve runs the five steps of p.181. A rdeDecidedNoSolution return is only a proof when
 // d.decided() also holds; rischDEChapter6 enforces that. Each step is recorded by its stepX
 // method (steps_rde.go) in a derivation run.
 func (d *rdeDriver) solve(f, g *RationalFunc) (*RationalFunc, rdeDecision, error) {
+	if gen := unknownFunctionRelationIn(d.D, d.field, f, g, d.D.VarDeriv[d.t]); gen != "" {
+		return nil, rdeUndecided, rdeUndecidedError("the relation of the algebraic generator %s is not known", gen)
+	}
+	functions, err := functionFieldArith(d.D, d.field, d.t, f, g)
+	if err != nil {
+		return nil, rdeUndecided, err
+	}
+	d.functions = functions
+	if functions != nil {
+		if f, err = functions.cancel(f, d.t); err != nil {
+			return nil, rdeUndecided, err
+		}
+		if g, err = functions.cancel(g, d.t); err != nil {
+			return nil, rdeUndecided, err
+		}
+	}
+
 	// Step 1a: weak normalization (Theorem 6.1.1, WeakNormalizer p.183).
 	qw, fBar, gBar, err := d.stepWeak(f, g)
 	if err != nil {
@@ -351,6 +444,13 @@ func (d *rdeDriver) weakNormalizer(f *RationalFunc) (*PolyOverField, error) {
 		return one, nil
 	}
 	t := d.t
+	if d.functions != nil {
+		q, ok, err := d.functionWeakNormalizer(d.functions, f)
+		if err == nil && !ok {
+			d.undecided("weak normalizer: positive integer roots of the resultant not determined")
+		}
+		return q, err
+	}
 	fNum := convertPolyMVToPolyOverField(f.Num, t)
 	fDen := convertPolyMVToPolyOverField(f.Den, t)
 	if fDen.Degree() <= 0 {
@@ -667,7 +767,7 @@ func (d *rdeDriver) degreeBoundPrim(a, b *PolyOverField, da, db, dc int, alpha f
 			// beta <- -lc(a*Dz + b*z)/(z*lc(a)); it matters only when deg(a*Dz + b*z) = deg(a) - 1
 			// (proof of Lemma 6.3.3 (iii)).
 			dz := d.k.D.DerivRationalFunc(z)
-			B := normalizePolyOverFieldInput(a.Mul(NewPolyOverFieldConst(dz)).Add(b.Mul(NewPolyOverFieldConst(z))))
+			B := d.reduce(a.Mul(NewPolyOverFieldConst(dz)).Add(b.Mul(NewPolyOverFieldConst(z))))
 			if !B.IsZero() && B.Degree() == da-1 {
 				beta := B.LeadingCoeff().Neg().Div(z.Mul(a.LeadingCoeff())).Simplify()
 				m, dec2, err := d.k.limitedIntegralIndex(beta, eta)

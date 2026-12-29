@@ -14,8 +14,6 @@ import (
 // certificate now admits log, ln and asinh in the integrand on that path
 // (preExactExactFieldCertificateWith).
 
-const logIntegrandUpgradeReason = "skipped verification replaced by an exact field certificate"
-
 func TestLogIntegrandSkippedAnswerIsCertified(t *testing.T) {
 	cases := []struct{ expr, formatted string }{
 		{"log(x+sqrt(x^2+1))", "x*log(x + sqrt(x^2 + 1)) - sqrt(x^2 + 1)"},
@@ -42,10 +40,10 @@ func TestLogIntegrandSkippedAnswerIsCertified(t *testing.T) {
 			t.Errorf("%s: status=%v semantics=%v certificate=%+v", c.expr, o.Status, o.Semantics, o.Certificate)
 			continue
 		}
-		// The answer must have come through the skipped-answer upgrade: without the algebraic core
-		// linked, another route answers and this test would say nothing about the fix.
-		if !strings.Contains(o.Certificate.Reason, logIntegrandUpgradeReason) {
-			t.Errorf("%s: not certified by the skipped-answer upgrade: %q", c.expr, o.Certificate.Reason)
+		// The exact core now checks these answers in the tower ring (tower_ring_check.go), so none is
+		// skipped. The certificate that upgrades a skip must still admit the logarithm in the integrand.
+		if cert, ok := preExactExactFieldCertificateWith(c.expr, c.formatted, "x", true); !ok || !cert.Certifies() {
+			t.Errorf("%s: the exact field certificate does not certify the answer: %+v", c.expr, cert)
 		}
 	}
 }

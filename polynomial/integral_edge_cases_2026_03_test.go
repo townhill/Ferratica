@@ -549,16 +549,16 @@ func TestEdge_TrueNonElementary(t *testing.T) {
 }
 
 func TestEdge_ClausenShiftedLogSine(t *testing.T) {
-	// These cases are now handled by the Clausen fallback, but the
-	// log(sin(x)+cos(x)) normalization path still takes longer under the
-	// parallel shard gate than it does in isolation.
+	// The Clausen fallback's answers for these are right only where sin(x+pi/4) > 0, so it declines them
+	// (Ferratica-lowhx) and the exponential-polylogarithm route answers. The timeout covers the
+	// parallel shard gate.
 	timeout := 45 * time.Second
 	cases := []struct {
 		expr string
 		want string
 	}{
-		{"log(sqrt(2)*sin(x+pi/4))", "Cl_2("},
-		{"log(sin(x)+cos(x))", "Cl_2("},
+		{"log(sqrt(2)*sin(x+pi/4))", "polylog("},
+		{"log(sin(x)+cos(x))", "polylog("},
 	}
 	for _, tc := range cases {
 		tc := tc

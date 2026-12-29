@@ -1545,9 +1545,9 @@ func appellF1FallbackOutcomeFor(expr, variable string, failed *IntegrationOutcom
 	}
 	if hyperbolicLog {
 		reason += " The integrand C*x^m*T(c0+b*log(x))^p, T = tanh or coth, was first rewritten exactly through " +
-			"W = exp(2*(c0+b*log(x))) = exp(2*c0)*x^(2*b) (an identity of values): tanh = (W-1)/(W+1), coth = (W+1)/(W-1), and " +
-			"T^p = (W-1)^(+-p)*(W+1)^(-+p) with the unwinding unit exp(2*pi*i*p*K) equal to 1 because Im(W-1) = Im(W+1) forces " +
-			"K = 0 (Corless-Jeffrey, The Unwinding Number, Thm 1 p.30). Lemma A is formal in the exponent n = 2*b (d/dx x^(m+1+nN) = " +
+			"W = exp(2*(c0+b*log(x))) = exp(2*c0)*x^(2*b) (an identity of values): tanh = (W-1)/(W+1), coth = (-1-W)/(1-W), and " +
+			"tanh^p = (W-1)^p*(W+1)^(-p), coth^p = (-1-W)^p*(1-W)^(-p) with the unwinding unit exp(2*pi*i*p*K) equal to 1 because the two bases " +
+			"have the same imaginary part and the first is the smaller, so that K = 0 (Corless-Jeffrey, The Unwinding Number, Thm 1 p.30). Lemma A is formal in the exponent n = 2*b (d/dx x^(m+1+nN) = " +
 			"(m+1+nN) x^(m+nN) for every constant n), with s = (m+1)/n assumed not a nonpositive integer for generic parameters."
 	}
 	if failed != nil {
@@ -1567,7 +1567,7 @@ func appellF1FallbackOutcomeFor(expr, variable string, failed *IntegrationOutcom
 	tracePushBoth(structured, user, "Post-Failure Special Function")
 	methodText, methodName := "Detected C*x^m*(A1+B1*x^n)^p*(A2+B2*x^n)^q with no elementary route and emitted its Appell F1 antiderivative.", "appell-f1-binomial-product"
 	if hyperbolicLog {
-		methodText = "Detected C*x^m*T(c0+b*log(x))^p, T = tanh or coth, with no elementary route; rewrote it through W = exp(2*theta) = exp(2*c0)*x^(2*b) as the two-binomial product (W-1)^(+-p)*(W+1)^(-+p) (the unwinding unit is 1) and emitted its Appell F1 antiderivative."
+		methodText = "Detected C*x^m*T(c0+b*log(x))^p, T = tanh or coth, with no elementary route; rewrote it through W = exp(2*theta) = exp(2*c0)*x^(2*b) as a product of powers of W-1 and W+1 (tanh) or -1-W and 1-W (coth), the unwinding unit being 1, and emitted its Appell F1 antiderivative."
 		methodName = "appell-f1-hyperbolic-log-power"
 	}
 	if linQuadForm != "" {

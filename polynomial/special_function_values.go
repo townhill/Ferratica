@@ -156,6 +156,11 @@ func cmplxLogGamma(z complex128) (complex128, bool) {
 	return v, !cmplx.IsNaN(v) && !cmplx.IsInf(v)
 }
 
+// cmplxPolyGammaLostDigits is the ratio of the largest term of the recurrence to the value beyond which
+// cmplxPolyGamma declines: at a negative half-integer and even n the terms cancel in pairs near 2^n * n!, and
+// fewer than eight digits would be left (none at psi(30, -7/2)).
+const cmplxPolyGammaLostDigits = 1e8
+
 // cmplxPolyGamma is psi^(n)(z) for n >= 0 (digamma at n = 0). The recurrence
 // psi^(n)(z+1) = psi^(n)(z) + (-1)^n n! z^(-n-1) (NIST 5.15.5) moves z above cmplxShiftRealPart, where
 // the asymptotic series 5.11.2 (n = 0) and 5.15.8 (n >= 1) are summed.
@@ -168,9 +173,11 @@ func cmplxPolyGamma(n int, z complex128) (complex128, bool) {
 	if n%2 == 1 {
 		sign = -1
 	}
-	shift := complex(0, 0)
+	shift, largest := complex(0, 0), 0.0
 	for real(z) < cmplxShiftRealPart {
-		shift += complex(sign*fact, 0) * cmplx.Pow(z, complex(float64(-n-1), 0))
+		term := complex(sign*fact, 0) * cmplx.Pow(z, complex(float64(-n-1), 0))
+		largest = math.Max(largest, cmplx.Abs(term))
+		shift += term
 		z++
 	}
 	var v complex128
@@ -192,6 +199,9 @@ func cmplxPolyGamma(n int, z complex128) (complex128, bool) {
 		v = complex(-sign, 0) * sum
 	}
 	v -= shift
+	if largest > cmplxPolyGammaLostDigits*cmplx.Abs(v) {
+		return 0, false
+	}
 	return v, !cmplx.IsNaN(v) && !cmplx.IsInf(v)
 }
 
@@ -227,9 +237,12 @@ func cmplxTanhSinh01(g func(t float64) (complex128, bool)) (complex128, bool) {
 }
 
 // cmplxPolyGammaNegative is the iterated primitive of lnGamma for n <= -2 with zero constants at the
-// origin, psi^(-m)(z) = 1/(m-2)! * integral_0^z (z-t)^(m-2) lnGamma(t) dt, m = -n (Cauchy's formula for
-// repeated integration). D psi^(n)(z) = psi^(n+1)(z) holds by construction, and the ray from 0 to z
-// stays off the cut for z off the negative real axis.
+// origin, psi^(-m)(z) = 1/(m-2)! * integral_0^z (z-w)^(m-2) lnGamma(w) dw, m = -n (Cauchy's formula for
+// repeated integration). D psi^(n)(z) = psi^(n+1)(z) holds by construction. lnGamma is analytic off the cut
+// (-inf, 0], so every path in the cut plane gives the same value: the ray from 0 to z for Re z >= 0, and otherwise
+// the segments from 0 to p = +-i*|z| and from p to z, on the side of z. The ray would pass close to the poles
+// -1, -2, ... when z is near the axis, and the quadrature loses its digits there (Ferratica-2j83o); of the
+// two segments only the end z can be near a pole, where the double-exponential rule keeps its precision.
 func cmplxPolyGammaNegative(n int, z complex128) (complex128, bool) {
 	if n > -2 || n < -20 || cmplx.Abs(z) < 1e-13 {
 		return 0, false
@@ -238,21 +251,37 @@ func cmplxPolyGammaNegative(n int, z complex128) (complex128, bool) {
 		return 0, false
 	}
 	m := -n
-	scale := complex(1/math.Gamma(float64(m-1)), 0) * cmplx.Pow(z, complex(float64(m-1), 0))
-	logZ := cmplx.Log(z)
+	corner := z
+	if real(z) < 0 {
+		corner = complex(0, math.Copysign(cmplx.Abs(z), imag(z)))
+	}
+	logCorner := cmplx.Log(corner)
+	power := complex(float64(m-2), 0)
 	v, ok := cmplxTanhSinh01(func(t float64) (complex128, bool) {
-		// lnGamma(w) = lnGamma(1+w) - ln w with ln(t*z) = ln t + ln z on the ray, so a tiny w near the
+		// lnGamma(w) = lnGamma(1+w) - ln w with ln(t*p) = ln t + ln p on the ray, so a tiny w near the
 		// pole at 0 loses nothing.
-		lg, ok := cmplxLogGamma(1 + complex(t, 0)*z)
+		w := complex(t, 0) * corner
+		lg, ok := cmplxLogGamma(1 + w)
 		if !ok {
 			return 0, false
 		}
-		return complex(math.Pow(1-t, float64(m-2)), 0) * (lg - complex(math.Log(t), 0) - logZ), true
+		return cmplx.Pow(z-w, power) * (lg - complex(math.Log(t), 0) - logCorner), true
 	})
 	if !ok {
 		return 0, false
 	}
-	v *= scale
+	v *= corner
+	if corner != z {
+		rest, ok := cmplxTanhSinh01(func(t float64) (complex128, bool) {
+			lg, ok := cmplxLogGamma(corner + complex(t, 0)*(z-corner))
+			return cmplx.Pow(complex(1-t, 0)*(z-corner), power) * lg, ok
+		})
+		if !ok {
+			return 0, false
+		}
+		v += rest * (z - corner)
+	}
+	v *= complex(1/math.Gamma(float64(m-1)), 0)
 	return v, !cmplx.IsNaN(v) && !cmplx.IsInf(v)
 }
 

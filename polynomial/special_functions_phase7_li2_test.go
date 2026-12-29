@@ -16,7 +16,9 @@ func TestSpecialFunctionsPhase7_Li2Fallback(t *testing.T) {
 		{name: "Li2PlusVariant", expr: "log(x+1)/x", wantToken: "Li_2(", minCount: 1},
 		{name: "Li2QuadraticArg", expr: "log(1-x^2)/x", wantToken: "Li_2(", minCount: 1},
 		{name: "Li2DifferenceFamily", expr: "(log(1+2*x)-log(1+3*x))/x", wantToken: "Li_2(", minCount: 2},
-		{name: "Li2DifferenceViaLogQuotient", expr: "log((1+2*x)/(1+3*x))/x", wantToken: "Li_2(", minCount: 2},
+		// Not Li_2(-3*x) - Li_2(-2*x) alone: the logarithm of the quotient is off by 2*pi*i from the difference of the
+		// logarithms for -1/2 < x < -1/3 (Ferratica-uvrv3).
+		{name: "Li2DifferenceViaLogQuotient", expr: "log((1+2*x)/(1+3*x))/x", wantToken: "polylog(2,", minCount: 2},
 		{name: "Li2DifferenceNegativeShift", expr: "(log(1-2*x)-log(1-3*x))/x", wantToken: "Li_2(", minCount: 2},
 		{name: "Li2ByParts_LogOverOnePlus", expr: "log(x)/(1+x)", wantToken: "Li_2(", minCount: 1},
 		{name: "Li2ByParts_LogOverOneMinus", expr: "log(x)/(1-x)", wantToken: "Li_2(", minCount: 1},

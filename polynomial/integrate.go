@@ -532,46 +532,11 @@ func Integrate(fNum, fDen *PolyOverField, field *DifferentialField, tracers ...T
 		return withTrigArg(attachSubstitutions(tanResult), nil)
 	}
 
-	// 3. Check if this is an algebraic extension
+	// 3. Check if this is an algebraic extension. A proof from any of its routes is checked at the values of the
+	// builder's constants (algebraic_proof_constants.go).
 	if topExt.Type == ExtensionAlgebraic {
-		tracer.AddStep("Method Selection",
-			fmt.Sprintf("Algebraic extension %s. Use algebraic integration techniques.", topVar), "")
-
-		// Add reduction-to-rational trace for sqrt(tan(x)) case
-		addAlgebraicReductionTrace(field, topExt, tracer)
-
-		// A radical compositum over a transcendental monomial u (tan, exp), D(u) = h(u) != 1:
-		// Trager App. A.1 over F = K(u), integrating f/h with d/du (Ferratica-s3bey).
-		// The two splits below require D(baseVar) = 1 and every extension algebraic.
-		if monoRes, handled, monoErr := integrateRadicalCompositumOverMonomialBase(fNum, fDen, field, tracer); handled {
-			return withTrigArg(attachSubstitutions(monoRes), monoErr)
-		}
-
-		if isoRes, handled, isoErr := integrateSqrtCompositumByIsotypicComponents(fNum, fDen, field, tracer); handled {
-			return withTrigArg(attachSubstitutions(isoRes), isoErr)
-		}
-
-		if isoRes, handled, isoErr := integrateRadicalCompositumByIsotypicComponents(fNum, fDen, field, tracer); handled {
-			return withTrigArg(attachSubstitutions(isoRes), isoErr)
-		}
-
-		// Radicals over a transcendental tower: monomial terms that are exact inside their own
-		// isotypic component (integrate_radical_tower_exact_terms.go, Ferratica-2w6kl).
-		if exactRes, handled, exactErr := integrateRadicalTowerExactTerms(fNum, fDen, field, tracer); handled {
-			return withTrigArg(attachSubstitutions(exactRes), exactErr)
-		}
-
-		algRes, algErr := integrateAlgebraicWrapper(fNum, fDen, topExt, field, tracer)
-		// The core neither integrated nor proved: when the algebraic generator does not depend on
-		// the exponential below it, F(t)(y) = F(y)(t) and the hyperexponential case decides
-		// (integrate_radical_below_monomial.go, Ferratica-aw8mu).
-		if algErr != nil || algRes == nil || (!algRes.IsElementary && algRes.NonElementaryCertificate == nil &&
-			strings.TrimSpace(algRes.NonElementaryReason) == "") {
-			if below, handled := integrateRadicalBelowTopMonomial(fNum, fDen, field, tracer); handled {
-				return withTrigArg(attachSubstitutions(below), nil)
-			}
-		}
-		return withTrigArg(attachSubstitutions(algRes), algErr)
+		algRes, algErr := integrateAlgebraicCase(fNum, fDen, field, topExt, tracer)
+		return withTrigArg(attachSubstitutions(proofAtConstantValues(algRes, fNum, fDen, field, tracer)), algErr)
 	}
 
 	// 3b. Quick check for exponential extensions: Is the integrand exactly D(t)?
@@ -1304,7 +1269,11 @@ func integrateInSubfield(fNum, fDen *PolyOverField, field *DifferentialField, tr
 			if err != nil {
 				return nil, err
 			}
-			return combineIntegrationResults(constRes, depRes), nil
+			if constRes != nil && depRes != nil && constRes.IsElementary && depRes.IsElementary ||
+				summandsAreIndependent(depNum, depDen, subField) {
+				return combineIntegrationResults(constRes, depRes), nil
+			}
+			// The two parts can cancel, so nothing found for one of them is a statement about the sum.
 		}
 	}
 
@@ -2425,6 +2394,8 @@ func integratePrimitiveWrapper(fNum, fDen *PolyOverField, D *DiffOperator, field
 		mainRes.NonElementaryCertificate = result.Certificate
 		if result.residueCriterionFailed {
 			mainRes.residueCriterionProof = residueCriterionProofFor(fNum, fDen, D, field, result.Certificate)
+		} else {
+			mainRes.residueCriterionProof = liftedCoefficientFieldProof(result.coefficientFieldProof, fNum, fDen, field)
 		}
 	}
 
@@ -2462,6 +2433,8 @@ func integrateHyperexpWrapper(fNum, fDen *PolyOverField, field *DifferentialFiel
 			mainRes.residueCriterionProof = hyperexpResidueCriterionProofFor(fNum, fDen, field, result.residueCriterionCert)
 		} else if mainRes.hasProvedHyperexponentialObstruction(field) {
 			mainRes.residueCriterionProof = hyperexpPolynomialProofFor(fNum, fDen, field, result.Certificate)
+		} else if result.Certificate != nil {
+			mainRes.residueCriterionProof = liftedCoefficientFieldProof(result.Certificate.coefficientFieldProof, fNum, fDen, field)
 		}
 	}
 	return mainRes, nil
@@ -3027,6 +3000,8 @@ func integrateHypertanWrapper(fNum, fDen *PolyOverField, field *DifferentialFiel
 	if result.BaseResult != nil {
 		lifted := liftIntegrationResultAsConstant(result.BaseResult)
 		mainRes = combineIntegrationResults(mainRes, lifted)
+	} else if !result.IsElementary {
+		mainRes.residueCriterionProof = liftedCoefficientFieldProof(result.coefficientFieldProof, fNum, fDen, field)
 	}
 
 	return mainRes, nil
@@ -3470,6 +3445,69 @@ func polyMVDependencyWeightExcept(p *PolyMV, field *DifferentialField, skipVar s
 		}
 	}
 	return best
+}
+
+// integrateAlgebraicCase integrates fNum/fDen when the top generator topExt is algebraic: the routes that split a
+// field of several radicals first, then the algebraic core, then the routes for a radical over a transcendental tower.
+func integrateAlgebraicCase(fNum, fDen *PolyOverField, field *DifferentialField, topExt *Extension, tracer Tracer) (*IntegrationResult, error) {
+	topVar := topExt.Var
+	tracer.AddStep("Method Selection",
+		fmt.Sprintf("Algebraic extension %s. Use algebraic integration techniques.", topVar), "")
+
+	// Add reduction-to-rational trace for sqrt(tan(x)) case
+	addAlgebraicReductionTrace(field, topExt, tracer)
+
+	// A radical compositum over a transcendental monomial u (tan, exp), D(u) = h(u) != 1:
+	// Trager App. A.1 over F = K(u), integrating f/h with d/du (Ferratica-s3bey).
+	// The two splits below require D(baseVar) = 1 and every extension algebraic.
+	if monoRes, handled, monoErr := integrateRadicalCompositumOverMonomialBase(fNum, fDen, field, tracer); handled {
+		return monoRes, monoErr
+	}
+
+	if isoRes, handled, isoErr := integrateSqrtCompositumByIsotypicComponents(fNum, fDen, field, tracer); handled {
+		return isoRes, isoErr
+	}
+
+	if isoRes, handled, isoErr := integrateRadicalCompositumByIsotypicComponents(fNum, fDen, field, tracer); handled {
+		return isoRes, isoErr
+	}
+
+	// Radicals over a transcendental tower: monomial terms that are exact inside their own
+	// isotypic component (integrate_radical_tower_exact_terms.go, Ferratica-2w6kl).
+	if exactRes, handled, exactErr := integrateRadicalTowerExactTerms(fNum, fDen, field, tracer); handled {
+		return exactRes, exactErr
+	}
+
+	// Over any other tower: the powers of the top radical that are exact in the field itself
+	// (integrate_top_radical_exact.go, Ferratica-uj1wd).
+	exactFirst := radicalCurveNeedsRischDE(field)
+	if exactFirst {
+		if exactRes, handled := integrateTopRadicalExactly(fNum, fDen, field, tracer); handled {
+			return exactRes, nil
+		}
+	}
+
+	algRes, algErr := integrateAlgebraicWrapper(fNum, fDen, topExt, field, tracer)
+	// The core neither integrated nor proved: when the algebraic generator does not depend on
+	// the exponential below it, F(t)(y) = F(y)(t) and the hyperexponential case decides
+	// (integrate_radical_below_monomial.go, Ferratica-aw8mu).
+	if algErr != nil || algRes == nil || (!algRes.IsElementary && algRes.NonElementaryCertificate == nil &&
+		strings.TrimSpace(algRes.NonElementaryReason) == "") {
+		if below, handled := integrateRadicalBelowTopMonomial(fNum, fDen, field, tracer); handled {
+			return below, nil
+		}
+		// Several radicals over the tower: one simple radical field per term
+		// (integrate_radical_tower_components.go, Ferratica-uj1wd).
+		if split, handled := integrateRadicalTowerByComponents(fNum, fDen, field, tracer); handled {
+			return split, nil
+		}
+		if !exactFirst {
+			if exactRes, handled := integrateTopRadicalExactly(fNum, fDen, field, tracer); handled {
+				return exactRes, nil
+			}
+		}
+	}
+	return algRes, algErr
 }
 
 // integrateAlgebraicWrapper handles integration over algebraic extensions.

@@ -78,6 +78,7 @@ var latexCommands = func() map[string]bool {
 // attachLaTeX fills the _latex fields of a successful result of the subcommand named. A result of the
 // REPL command of that name (gradient without --vars), known by its arguments, has none.
 func attachLaTeX(command string, out *algebraJSON) {
+	attachLimitCasesLaTeX(out) // limit_cli.go
 	if out.Status != "ok" || !latexCommands[command] || out.Arguments != nil {
 		return
 	}

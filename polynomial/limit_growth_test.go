@@ -43,3 +43,15 @@ func TestLimitByGrowth(t *testing.T) {
 		t.Errorf("k*(x-1): %q, %v", got, err)
 	}
 }
+
+// A function at a finite limit of its argument keeps the argument.
+func TestLimitByGrowthKeepsArguments(t *testing.T) {
+	for _, c := range [][2]string{
+		{"erf(sqrt(n^2+n)-n)", "erf(1/2)"}, {"erfi(tanh(n))", "erfi(1)"}, {"Si(sqrt(n^2+n)-n)", "Si(1/2)"},
+		{"Ei(1+1/n)", "Ei(1)"}, {"erf(1/n+2)*erfi(1/n+3)", "erf(2)*erfi(3)"}, {"arctan(sqrt(n^2+n)-n)", "arctan(1/2)"},
+	} {
+		if got, err := limitByGrowth(c[0], "n", false); err != nil || got != c[1] {
+			t.Errorf("limit of %s: %q, %v, want %s", c[0], got, err, c[1])
+		}
+	}
+}

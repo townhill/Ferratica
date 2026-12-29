@@ -193,6 +193,14 @@ func (d *rdeDriver) positiveIntegerRootCandidates(d1, a, dd1 *PolyOverField) ([]
 		}
 		return positive, rdeSolved
 	}
+	return intersectRootCandidates(len(vars), specialized)
+}
+
+// intersectRootCandidates intersects the candidate sets of up to rdeRootCandidateSpecializations
+// admissible specialization points of numVars variables. specialized returns rdeSolved with the
+// positive integer roots at a point, rdeUndecided when the point is not admissible, and
+// rdeDecidedNoSolution when the roots cannot be determined at all.
+func intersectRootCandidates(numVars int, specialized func(attempt int) ([]*big.Int, rdeDecision)) ([]int, bool) {
 	// kept is the intersection so far, in the order of the first admissible point; a later point
 	// that cannot be used leaves it as it is (each admissible point alone gives a superset).
 	var kept []*big.Int
@@ -215,7 +223,7 @@ func (d *rdeDriver) positiveIntegerRootCandidates(d1, a, dd1 *PolyOverField) ([]
 		}
 		admissible++
 		// Without transcendental variables every point is the identity, and an empty set stays empty.
-		if len(vars) == 0 || len(kept) == 0 {
+		if numVars == 0 || len(kept) == 0 {
 			break
 		}
 	}

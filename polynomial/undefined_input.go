@@ -3,6 +3,8 @@ package polynomial
 import (
 	"errors"
 	"fmt"
+	"math/big"
+	"strings"
 
 	"ferratica/ast"
 )
@@ -110,4 +112,58 @@ func CheckExpressionDefinedString(expr string) error {
 		return nil
 	}
 	return checkExprDefinedSomewhere(parsed)
+}
+
+// checkIntegrandDefinedSomewhere is checkExprDefinedSomewhere for the integrator, whose field builder reads Pi and PI as
+// free symbols: 1/(x*sin(Pi)) is defined. The simplifier reads them as pi, so the check it uses does the same.
+func checkIntegrandDefinedSomewhere(e ast.Expr) error {
+	free := independentSymbols(e)
+	err := checkExprDefinedSomewhere(free)
+	if err == nil {
+		// sin(a-a) is sin(0), and dividing by it is dividing by 0.
+		if valued, changed := valuesAtZeroArguments(free); changed && checkExprDefinedSomewhere(valued) != nil {
+			err = fmt.Errorf("%w: division by zero in %s", ErrUndefinedInput, ast.Format(free))
+		}
+	}
+	if err == nil {
+		return nil
+	}
+	reason := strings.TrimPrefix(err.Error(), ErrUndefinedInput.Error())
+	names := map[string]bool{}
+	collectFreeSymbols(e, names)
+	for name := range names {
+		if renamed, ok := builderFreeSymbolName(name); ok {
+			reason = strings.ReplaceAll(reason, renamed, name)
+		}
+	}
+	return fmt.Errorf("%w%s", ErrUndefinedInput, reason)
+}
+
+// valuesAtZeroArguments returns e with the calls whose argument cancels to 0 replaced by their value there, if it is in the
+// tables of exactCallValues.
+func valuesAtZeroArguments(e ast.Expr) (ast.Expr, bool) {
+	changed := false
+	out := mapExprAST(e, func(n ast.Expr) ast.Expr {
+		call, ok := n.(*ast.CallExpr)
+		if !ok || call.Callee == nil || len(call.Args) != 1 || !exprIsIdenticallyZero(call.Args[0]) {
+			return n
+		}
+		value, ok := exactCallValues(ast.NewCall(call.Callee.Name, ast.NewNumberLiteral(new(big.Rat))))
+		if !ok {
+			return n
+		}
+		changed = true
+		return value
+	})
+	return out, changed
+}
+
+// checkIntegrandTextDefined is checkIntegrandDefinedSomewhere on a text. One that does not parse is left to the parser of
+// the pipeline.
+func checkIntegrandTextDefined(expr string) error {
+	parsed, err := parseStandaloneExpr(expr)
+	if err != nil || parsed == nil {
+		return nil
+	}
+	return checkIntegrandDefinedSomewhere(parsed)
 }

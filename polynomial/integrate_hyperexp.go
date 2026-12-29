@@ -394,7 +394,12 @@ func integrateHyperexpResiduePhase(
 	var isElem bool
 	var residueCert *NoSolutionCertificate
 	var rrErr error
-	if rf := recordingField(field); rf != nil {
+	atPoints := residueReduceAtPoints(hNumForResidue, hDenForResidue, D, field, fieldVar)
+	if atPoints != nil {
+		rationalLogParts, isElem, residueCert = atPoints.parts, atPoints.elementary, atPoints.cert
+		hNumForResidue, hDenForResidue = atPoints.num, atPoints.den
+		gNum, gDen = atPoints.rationalPart(gNum, gDen, fieldVar)
+	} else if rf := recordingField(field); rf != nil {
 		rationalLogParts, isElem, residueCert, rrErr = residueReduceCertified(hNumForResidue, hDenForResidue, D, rf)
 	} else {
 		rationalLogParts, isElem, residueCert, rrErr = residueReduceHyperexpFn(hNumForResidue, hDenForResidue, D)
@@ -410,6 +415,17 @@ func integrateHyperexpResiduePhase(
 			return nil, fmt.Errorf("IntegrateHyperexponentialWithField: ResidueReduce was not decided within its work budget: %w: %w", ErrRischDEUndecided, rrErr)
 		}
 		return nil, fmt.Errorf("IntegrateHyperexponentialWithField: ResidueReduce failed: %w", rrErr)
+	}
+
+	if !isElem && atPoints == nil {
+		// Over a k with an algebraic function generator only the exact reduction decides.
+		if exact := functionResidueReduce(hNumForResidue, hDenForResidue, D, field, fieldVar); exact != nil {
+			rationalLogParts, isElem, residueCert = exact.parts, exact.elementary, exact.cert
+			hNumForResidue, hDenForResidue = exact.num, exact.den
+			gNum, gDen = exact.rationalPart(gNum, gDen, fieldVar)
+		} else {
+			residueCert = residueCertificateInField(residueCert, hNumForResidue, hDenForResidue, D, field)
+		}
 	}
 
 	logParts := append(polyLogParts, rationalLogParts...)
@@ -546,6 +562,12 @@ func integrateHyperexpLogResidual(
 			residual = NewPolyOverFieldZero()
 		} else {
 			pQuot, pRem, divErr := PolyDivide(pNum, pDen)
+			if divErr != nil || pRem == nil || !pRem.IsZero() || pQuot == nil {
+				// h - Dg2 can be a polynomial only modulo the relations of k.
+				if q, inField := polynomialInFunctionField(pNum, pDen, D, field, fieldVar); inField {
+					pQuot, pRem, divErr = q, NewPolyOverFieldZero(), nil
+				}
+			}
 			if divErr != nil || pRem == nil || !pRem.IsZero() || pQuot == nil {
 				// Theorem 5.6.1 guarantees h - Dg2 ∈ k[t] for the ResidueReduce output. A proper
 				// remainder means these log parts are not that output: decline, it proves nothing.
@@ -2045,7 +2067,7 @@ func fallbackCoupledIntegrate(c *RationalFunc, n int, field *DifferentialField, 
 					LogParts:     allLogParts,
 					ExpLogParts:  allExpLogParts,
 					IsElementary: false,
-					Certificate:  subResult.NonElementaryCertificate,
+					Certificate:  coefficientFieldCertificate(subResult),
 				}, nil
 			}
 			// For n != 0, ∫c ∉ elementary(k) says nothing about ∫c·t^n.

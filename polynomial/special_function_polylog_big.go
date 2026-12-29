@@ -212,3 +212,49 @@ func (env *rsBigEnv) evalPolylog(n *ast.CallExpr) (rsBigDual, bool) {
 	}
 	return rsBigDual{value, rsBigMul(factor, z.d)}, true
 }
+
+// evalClausen2 is Clausen's Cl_2 at 256 bits, in the continuation of cdClausen2Of (Ferratica-lowhx):
+//
+//	Cl_2(theta) = (Li_2(e^(i theta)) - Li_2(e^(-i theta))) / (2i),  D Cl_2 = -(log(1 - e^(i theta)) + log(1 - e^(-i theta)))/2
+//
+// (NIST Handbook 25.12.7 and 25.12.9: on the real line Cl_2 = Im Li_2(e^(i theta)) and D Cl_2 = -ln|2 sin(theta/2)|).
+// Both Li_2 values come from bigPolylog, so nothing is lifted from complex128. A theta with e^(+-i theta) near the
+// unit circle (|Im theta| < about 0.01) is outside bigPolylog's range and declines: "256-bit evaluation
+// unavailable", never a mismatch.
+func (env *rsBigEnv) evalClausen2(a rsBigDual) (rsBigDual, bool) {
+	iTheta := rsBigMul(rsBigComplex{rsBFloat(), rsBFloat().SetInt64(1)}, a.v)
+	e1, ok := env.bigExp(iTheta)
+	if !ok {
+		return rsBigDual{}, false
+	}
+	e2, ok := env.bigExp(rsBigNeg(iTheta))
+	if !ok {
+		return rsBigDual{}, false
+	}
+	l1, ok := env.bigPolylog(2, e1)
+	if !ok {
+		return rsBigDual{}, false
+	}
+	l2, ok := env.bigPolylog(2, e2)
+	if !ok {
+		return rsBigDual{}, false
+	}
+	twoI := rsBigComplex{rsBFloat(), rsBFloat().SetInt64(2)}
+	value, ok := rsBigDiv(rsBigSub(l1, l2), twoI)
+	if !ok {
+		return rsBigDual{}, false
+	}
+	if a.d.isZero() {
+		return rsBigDual{value, rsBigZero()}, true
+	}
+	g1, ok := env.bigLog(rsBigSub(rsBigOne(), e1))
+	if !ok {
+		return rsBigDual{}, false
+	}
+	g2, ok := env.bigLog(rsBigSub(rsBigOne(), e2))
+	if !ok {
+		return rsBigDual{}, false
+	}
+	slope := rsBigScale(rsBigAdd(g1, g2), rsBFloat().SetFloat64(-0.5))
+	return rsBigDual{value, rsBigMul(slope, a.d)}, true
+}

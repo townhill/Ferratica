@@ -181,42 +181,42 @@ func TestBppfGroupTermsByCandidates(t *testing.T) {
 }
 
 // The 256-bit Appell kernel through the memo gives the bits it gives without, and is computed once per
-// distinct argument tuple.
+// distinct argument tuple: one for each distinct F1 whose arguments are proportional, whose derivative needs no other
+// value (appellF1ScalingDerivative), and three for any other, with its two derivative kernels.
 func TestBigAppellMemoIsExactAndShared(t *testing.T) {
-	answer := mustParseOrNil("x^2*AppellF1(m + 1, 1/2, 1/2, m + 2, c*x, (-c)*x) + 3*x*AppellF1(m + 1, 1/2, 1/2, m + 2, c*x, (-c)*x) + AppellF1(m + 3, 1/2, 1/2, m + 4, c*x, (-c)*x)")
-	integrand := mustParseOrNil("x^m")
-	if answer == nil || integrand == nil {
-		t.Fatalf("parse")
-	}
-	for _, params := range []map[string]complex128{
-		{"m": complex(0.7, 0), "c": complex(0.9, 0.3)},
-		{"m": complex(-1.6, 0.4), "c": complex(2.3, -1.1)}, // |c*x| > 1/2: the continuation along the ray
-	} {
-		x := complex(0.41, 0.23)
-		plain, plainDen, ok := rsBigDiffExtKernels(answer, integrand, nil, nil, params, "x", x, 0, 0, true, true)
-		if !ok {
-			t.Fatalf("plain evaluation failed at %v", params)
+	for _, c := range []struct {
+		second string // the second argument; the first is c*x
+		values int
+	}{{"(-c)*x", 2}, {"(-c)*x^2", 6}} {
+		answer := mustParseOrNil(strings.ReplaceAll("x^2*AppellF1(m + 1, 1/2, 1/2, m + 2, c*x, Y) + "+
+			"3*x*AppellF1(m + 1, 1/2, 1/2, m + 2, c*x, Y) + AppellF1(m + 3, 1/2, 1/2, m + 4, c*x, Y)", "Y", c.second))
+		integrand := mustParseOrNil("x^m")
+		if answer == nil || integrand == nil {
+			t.Fatalf("parse")
 		}
-		memo := bigAppellMemo{}
-		for pass := 0; pass < 3; pass++ {
-			jitter, pattern := 0.0, 0
-			if pass > 0 {
-				jitter, pattern = rsLiftJitter, pass
+		for _, params := range []map[string]complex128{
+			{"m": complex(0.7, 0), "c": complex(0.9, 0.3)},
+			{"m": complex(-1.6, 0.4), "c": complex(2.3, -1.1)}, // |c*x| > 1/2: the continuation along the ray
+		} {
+			x := complex(0.41, 0.23)
+			memo := newBigKernelMemo()
+			for pass := 0; pass < 3; pass++ {
+				jitter, pattern := 0.0, 0
+				if pass > 0 {
+					jitter, pattern = rsLiftJitter, pass
+				}
+				want, wantDen, okW := rsBigDiffExtMemo(answer, integrand, params, "x", x, jitter, pattern, nil, false)
+				got, gotDen, okG := rsBigDiffExtMemo(answer, integrand, params, "x", x, jitter, pattern, memo, false)
+				if !okW || !okG {
+					t.Fatalf("pass %d failed at %v", pass, params)
+				}
+				if got.re.Cmp(want.re) != 0 || got.im.Cmp(want.im) != 0 || gotDen.Cmp(wantDen) != 0 {
+					t.Errorf("pass %d at %v: memo changed the value", pass, params)
+				}
 			}
-			want, wantDen, okW := rsBigDiffExtKernels(answer, integrand, nil, nil, params, "x", x, jitter, pattern, true, true)
-			got, gotDen, okG := rsBigDiffExtKernelsMemo(answer, integrand, nil, nil, params, "x", x, jitter, pattern, true, true, memo)
-			if !okW || !okG {
-				t.Fatalf("pass %d failed at %v", pass, params)
+			if len(memo.appell) != c.values {
+				t.Errorf("second argument %s: memo holds %d kernel values at %v, want %d", c.second, len(memo.appell), params, c.values)
 			}
-			if got.re.Cmp(want.re) != 0 || got.im.Cmp(want.im) != 0 || gotDen.Cmp(wantDen) != 0 {
-				t.Errorf("pass %d at %v: memo changed the value", pass, params)
-			}
-		}
-		_ = plain
-		_ = plainDen
-		// Two distinct F1, each with its two derivative kernels: 6 tuples, however often they are asked for.
-		if len(memo) != 6 {
-			t.Errorf("memo holds %d kernel values at %v, want 6", len(memo), params)
 		}
 	}
 	// The key is the exact value: one ulp apart is another entry.

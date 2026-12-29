@@ -179,13 +179,21 @@ func TestPreExactRefuter23vv_WrongAnswersAreRefuted(t *testing.T) {
 	}
 }
 
+// sec(x)^(3/2) = -cos(x)^(-3/2) for real x with cos(x) < 0 (Corless-Jeffrey p.32), and nowhere else. This answer was in the
+// list of correct ones below until the refuter also read real points (Ferratica-uvrv3).
+func TestPreExactRefuter23vv_ReciprocalRootIsRefutedOnTheRealLine(t *testing.T) {
+	if refuted, detail := preExactIndependentRefutation("sin(x)^5/cos(x)^(5/2)", "(2/3)*sec(x)^(3/2) + 4*cos(x)^(1/2) + (-2/5)*cos(x)^(5/2)", "x", nil); !refuted || !strings.Contains(detail, "real line") {
+		t.Errorf("not refuted on the real line: %v, %s", refuted, detail)
+	}
+}
+
 func TestPreExactRefuter23vv_CorrectAnswersAreNotRefuted(t *testing.T) {
 	cases := []struct{ name, expr, answer string }{
 		{"sech", "1/cosh(x)", "2*arctan(exp(x))"},
 		{"x csc^2", "x*csc(x)^2", "-1*x*cot(x) + log(sin(x))"},
 		{"scaled csc^2", "(x/3+1)*csc(2*x)^2", "(-1/6)*(3 + x)*cot(2*x) + (1/12)*log(sin(2*x))"},
 		{"dependent log", "1/(x*log(x)*log(2*x))", "(1/log(2))*log(log(x)/log(2*x))"},
-		{"tan^(3/2) neighbour", "sin(x)^5/cos(x)^(5/2)", "(2/3)*sec(x)^(3/2) + 4*cos(x)^(1/2) + (-2/5)*cos(x)^(5/2)"},
+		{"tan^(3/2) neighbour", "sin(x)^5/cos(x)^(5/2)", "(2/3)*cos(x)^(-3/2) + 4*cos(x)^(1/2) + (-2/5)*cos(x)^(5/2)"},
 		{"x^x", "x^x*(log(x)+1)", "x^x"},
 		{"exp log", "exp(x)*(log(x)+1/x)", "(log(x))*exp(x)"},
 		{"arcsin power", "arcsin(x)^2/sqrt(1-x^2)", "(1/3)*arcsin(x)^3"},
@@ -309,9 +317,13 @@ func TestExtractNumericRootSums23vv_CompactSpelling(t *testing.T) {
 
 func TestPreExactRefuter23vv_Guards(t *testing.T) {
 	// Real-variable semantics: abs/sgn/sign answers are not examined off the real axis.
-	for _, ans := range []string{"log(abs(x))+1", "sgn(x)*x", "sign(x)"} {
-		if refuted, _ := preExactIndependentRefutation("1/x", ans, "x", nil); refuted {
-			t.Errorf("%q has real-variable semantics and must not be refuted off the real axis", ans)
+	if refuted, why := preExactIndependentRefutation("1/x", "log(abs(x))+1", "x", nil); refuted {
+		t.Errorf("log(abs(x))+1 has real-variable semantics and must not be refuted off the real axis: %s", why)
+	}
+	// Real x can refute them (Ferratica-uvrv3).
+	for _, ans := range []string{"sgn(x)*x", "sign(x)", "log(abs(x))*sign(x)"} {
+		if refuted, why := preExactIndependentRefutation("1/x", ans, "x", nil); !refuted || !strings.Contains(why, "real line") {
+			t.Errorf("%q is wrong for 1/x at real x: refuted=%v %s", ans, refuted, why)
 		}
 	}
 	// Unparseable, empty and non-elementary answers are inconclusive.
@@ -491,7 +503,7 @@ func TestRsBigEnvExtended23vv(t *testing.T) {
 		one, _ := parser.Parse("1")
 		for _, x := range []complex128{complex(-1.7, 0.1), complex(0.35, -0.1), complex(2.3, 0.1), complex(1.1, 3.0)} {
 			// diff = D(expr) - 1, so D(expr) = diff + 1 (the integrand must be nonzero for the relative form).
-			diffExt, _, ok := rsBigDiffExt(e, one, nil, nil, nil, "x", x, 0, 0, true)
+			diffExt, _, ok := rsBigDiffExtMemo(e, one, nil, "x", x, 0, 0, nil, false)
 			if !ok {
 				t.Errorf("%s at %v: the extended evaluator declined", tc.name, x)
 				continue
@@ -506,7 +518,7 @@ func TestRsBigEnvExtended23vv(t *testing.T) {
 			if rel := cmplx.Abs(got-want.d) / (cmplx.Abs(want.d) + 1e-300); rel > 1e-10 {
 				t.Errorf("%s at %v: extended derivative %v, cdEval %v (relative difference %.3g)", tc.name, x, got, want.d, rel)
 			}
-			diffPlain, _, okPlain := rsBigDiffExt(e, one, nil, nil, nil, "x", x, 0, 0, false)
+			diffPlain, _, okPlain := rsBigDiff(e, one, nil, nil, nil, "x", x, 0, 0)
 			switch {
 			case tc.plain && !okPlain:
 				t.Errorf("%s at %v: the NON-extended evaluator declined (exact since Ferratica-hcfu5)", tc.name, x)
@@ -889,9 +901,18 @@ func TestPreExactExactFieldCertificate23vv(t *testing.T) {
 	}); d.Accepted {
 		t.Errorf("a wrong answer must not be accepted")
 	}
+	// A radical of an exp with a non-affine argument is outside the tower certificate's shape, and the
+	// kernel-substitution certificate proves it (Ferratica-l006o).
+	if cert, ok := preExactExactFieldCertificate("x*exp(x^2)/sqrt(1+exp(x^2))", "sqrt(1+exp(x^2))", "x"); ok {
+		t.Errorf("exp(x^2) under a radical: outside the tower certificate's shape, got %+v", cert)
+	}
+	if d := acceptPreExactCandidate(preExactAcceptance{
+		Method: notAllowed, TheoremDetails: "t", Expr: "x*exp(x^2)/sqrt(1+exp(x^2))", Formatted: "sqrt(1+exp(x^2))", Variable: "x",
+	}); !d.Accepted || d.Verification == nil || !strings.Contains(d.Verification.Details, "kernel-substitution certificate") {
+		t.Errorf("exp(x^2) under a radical: want the kernel-substitution certificate, got %+v", d.Verification)
+	}
 	// Out of the algebraic shape: not attempted, so a non-allowlisted route declines.
 	for _, tc := range []struct{ expr, answer string }{
-		{"x*exp(x^2)/sqrt(1+exp(x^2))", "sqrt(1+exp(x^2))"},        // exp carrier with a non-affine argument
 		{"1/(1+x^2)", "atan(x)+0*Si(x)"},                           // special function in the answer
 		{"x^(1/4)+sqrt(x+1)", "(4/5)*x^(5/4)+(2/3)*(x+1)^(3/2)"},   // even index with a separate square root
 		{"x^(1/3)+(x+1)^(1/3)", "(3/4)*x^(4/3)+(3/4)*(x+1)^(4/3)"}, // two odd radicals are not modelled
@@ -935,7 +956,7 @@ func TestPreExactExactFieldCertificate23vv(t *testing.T) {
 func TestPreExactRefuterReadsUnicodePiAsTheConstant23vv(t *testing.T) {
 	for _, tc := range []struct{ expr, answer string }{
 		{"arcsin(x)+arccos(x)", "π/2*x"},
-		{"arctan(x)+arccot(x)", "π/2*x"},
+		{"arcsec(x)+arccsc(x)", "π/2*x"},
 		{"sin(6*π)", "0"},
 		{"π", "π*x"},
 		{"cos(x)*π", "π*sin(x)"},
@@ -946,6 +967,8 @@ func TestPreExactRefuterReadsUnicodePiAsTheConstant23vv(t *testing.T) {
 	}
 	for _, tc := range []struct{ expr, answer string }{
 		{"arcsin(x)+arccos(x)", "π/3*x"},
+		// arctan(x) + arccot(x) is −π/2 for x < 0 (arccot(x) = arctan(1/x)), Ferratica-hei75.
+		{"arctan(x)+arccot(x)", "π/2*x"},
 		{"π", "2*π*x"},
 		{"cos(x)*π", "π*cos(x)"},
 	} {

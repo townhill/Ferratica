@@ -349,7 +349,7 @@ func TestHiddenZeroReadsSymbolsAsTheBuilderDoes(t *testing.T) {
 	}
 	for integrand, want := range map[string]string{
 		"1/(E-exp(1))":         "1/(E - exp(1))*x",
-		"1/(Pi-4*atan(1))":     "1/(Pi - 4*atan(1))*x",
+		"1/(Pi-4*atan(1))":     "1/(Pi - pi)*x", // Pi is a free symbol
 		"1/((x-E)*(x-exp(1)))": "1/(E - exp(1))*log(x - E) + (-1)/(E - exp(1))*log(x - exp(1))",
 	} {
 		out, err := IntegrateString(integrand, "x")

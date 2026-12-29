@@ -193,11 +193,18 @@ func TestSymbolicChebyshevBinomialRealLineWo3yb(t *testing.T) {
 
 // Numeric coefficients: main returns an error for (2+3/x^4)^(1/4) and no answer for
 // (2+3/x^(3/2))^(1/3)/sqrt(x); the hook decides both with explicit radicals, right on the real line.
+// Since the exact core changes the generator of a radicand with an x-denominator, it integrates the image
+// 2*(2+3/y^3)^(1/3) of the second row, so the nested linear-radical route answers it first, verified;
+// and the core answers the other rows. The hook replaced those answers while they were unverified; the
+// kernel-substitution certificate (Ferratica-l006o) now proves them exactly, so they ship as they
+// are, sums of logs with complex coefficients. Either way the answer must be right on the real line.
 func TestSymbolicChebyshevBinomialNumericCoefficientsWo3yb(t *testing.T) {
 	for _, row := range []string{
 		"(2+3/x^4)^(1/4)",
 		"(2+3/x^(3/2))^(1/3)/sqrt(x)",
 		"(-2+3/x^4)^(1/4)",
+		"(3+5/x^4)^(1/4)",
+		"(2-7/x^3)^(1/3)",
 	} {
 		row := row
 		t.Run(row, func(t *testing.T) {
@@ -206,8 +213,13 @@ func TestSymbolicChebyshevBinomialNumericCoefficientsWo3yb(t *testing.T) {
 				t.Fatalf("integrateStringOutcome(%q): %v", row, err)
 			}
 			got := publicIntegrationText(out)
-			if c := out.Certificate; c == nil || c.Method != symbolicChebyshevMethodWo3yb {
-				t.Fatalf("%q: certificate %+v (answer %.200s), want the post-decline symbolic Chebyshev substitution", row, c, got)
+			coreProved := func(c *IntegrationCertificate) bool {
+				return c.Method == "algebraic" && c.Verified && c.Verification != nil &&
+					strings.Contains(c.Verification.Details, "kernel-substitution certificate")
+			}
+			if c := out.Certificate; c == nil || (c.Method != symbolicChebyshevMethodWo3yb && !coreProved(c) &&
+				!(row == "(2+3/x^(3/2))^(1/3)/sqrt(x)" && c.Method == "nested-linear-radical-reparametrization" && c.Verified)) {
+				t.Fatalf("%q: certificate %+v (answer %.200s), want the symbolic Chebyshev substitution or a proved core answer", row, c, got)
 			}
 			if bad := wo3ybRealLineMismatches(t, row, got, nil, []float64{0.3, 1.1, 2.7, -0.4, -1.3, -3.1}); len(bad) > 0 {
 				t.Fatalf("%q: wrong on the real line:\n  %s\nanswer: %.300s", row, strings.Join(bad, "\n  "), got)

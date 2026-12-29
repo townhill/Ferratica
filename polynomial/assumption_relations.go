@@ -410,7 +410,7 @@ func (s assumptionState) restore() {
 // other, and records the signs of the symbols that follow from the comparisons. A contradiction may go
 // unnoticed; no point satisfies the assumptions then, and no answer is wrong at one.
 func deriveAssumptions(stated string) error {
-	conflict := fmt.Errorf("conflicting assumptions: %s contradicts the others", stated)
+	conflict := fmt.Errorf("%w: %s contradicts the others", errAssumptionConflict, stated)
 	v := newAssumptionEnv()
 	if why, ok := dfTry(v.knowAssumptions); !ok {
 		if why == dfContradiction || why == dfFactsContradict {

@@ -30,13 +30,15 @@ func TestStringAPIsSeparateVerdictsFromDeclines(t *testing.T) {
 		{"erf(FresnelC(x))", nil, false},
 		{"exp(exp(x))/x", nil, true}, // decided since mz37d (PR #236): exp-of-exp towers under factors
 		{"erf(FresnelS(x))", nil, false},
-		{"x^x*log(x)", nil, false},
+		{"x^x*log(x)", nil, true},          // Risch DE Dv + (log(x)+1)*v = log(x) over Q(x, log(x))
+		{"x^x*(log(x^2)/2+1)", nil, false}, // an exact derivative for x > 0 only
 		{"x^x", []string{"a"}, true},
 		{"x^x+a", []string{"a"}, true}, // decided verdict carried over K(x) terms (Ferratica-qxvo9)
 		{"x^x/a", []string{"a"}, true}, // and over constant factors
 		{"exp(exp(x))/(a*x)", []string{"a"}, true},
 		{"a*erf(FresnelC(x))", []string{"a"}, false},
-		{"a*x^x*log(x)", []string{"a"}, false},
+		{"a*x^x*log(x)", []string{"a"}, true},
+		{"a*x^x*(log(x^2)/2+1)", []string{"a"}, false},
 	} {
 		opts := DefaultIntegrateOptions()
 		opts.Params = tc.params

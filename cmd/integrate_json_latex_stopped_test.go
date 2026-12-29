@@ -130,7 +130,8 @@ func TestIntegrateJSONNoAnswerLaTeXWithoutAntiderivative(t *testing.T) {
 		limit  time.Duration
 		status string
 	}{
-		{"exp(x^2)*log(x)", 0, "undecided"},
+		{"x^x*(log(x^2)/2+1)", 0, "undecided"}, // elementary only where log(x^2) = 2*log(x)
+		{"exp(x^2)*log(x)", 0, "non_elementary"},
 		{"exp(x)/(x^2+1)^(1/3)", 0, ""}, // whatever the verdict, never an antiderivative
 		{"x*exp(x)", time.Nanosecond, "undecided"},
 		{"nosuchfunction(x)", 0, "error"},
@@ -159,9 +160,10 @@ func TestIntegrateJSONStoppedAtTimeLimit(t *testing.T) {
 		stopped bool
 	}{
 		{"x*exp(x)", time.Nanosecond, "undecided", true},
-		{"exp(x^2)*log(x)", time.Nanosecond, "undecided", true},
-		{"exp(x^2)*log(x)", 0, "undecided", false},
-		{"exp(x^2)*log(x)", time.Hour, "undecided", false},
+		{"x^x*(log(x^2)/2+1)", time.Nanosecond, "undecided", true},
+		{"x^x*(log(x^2)/2+1)", 0, "undecided", false},
+		{"x^x*(log(x^2)/2+1)", time.Hour, "undecided", false},
+		{"exp(x^2)*log(x)", time.Hour, "non_elementary", false},
 		{"x*exp(x)", 0, "antiderivative", false},
 		{"x*exp(x)", time.Hour, "antiderivative", false},
 		{"nosuchfunction(x)", 0, "error", false},

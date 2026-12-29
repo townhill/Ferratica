@@ -52,6 +52,11 @@ type integrateJSON struct {
 	Semantics string `json:"semantics,omitempty"`
 	// Verification is the verdict of the outcome's verification record; absent when it has none.
 	Verification *verificationJSON `json:"verification,omitempty"`
+	// Route names what produced the answer: the engine, its method and, where it gives one, its reason. It
+	// is the outcome's certificate; absent when there is none.
+	Route *polynomial.RouteJSON `json:"route,omitempty"`
+	// Steps is the derivation, with --steps only (polynomial.StepsAsJSON).
+	Steps *polynomial.StepsJSON `json:"steps,omitempty"`
 	// Residuals are the outcome's residual integrals, the part of the integrand left unintegrated,
 	// reported when Semantics is partial_residual; absent otherwise, and when the outcome records none.
 	Residuals []residualJSON `json:"residuals,omitempty"`
@@ -70,8 +75,7 @@ type integrateJSON struct {
 // verificationJSON is the "verification" object: the verdict of the answer's verification record, in
 // the string form of polynomial.VerificationVerdict (verified, refuted, inconclusive, skipped,
 // route-recomputation, pending-review, instantiated, numerically-consistent). It says how the answer
-// was checked, not which route produced it: the certificate's Method names the route, so it is not
-// reported.
+// was checked, not which route produced it, which is "route".
 type verificationJSON struct {
 	Verdict string `json:"verdict"`
 }
@@ -85,15 +89,16 @@ type residualJSON struct {
 }
 
 // reportOutcome sets the fields of out that describe the outcome its answer was computed from:
-// verified, semantics, verification and residuals. Every value is read from the outcome, nothing is computed
+// verified, semantics, route, verification and residuals. Every value is read from the outcome, nothing is computed
 // again. Call it after Status is set. A nil outcome (a search stopped at --time-limit) leaves verified
-// false and the other two absent.
+// false and the others absent.
 func (out *integrateJSON) reportOutcome(outcome *polynomial.IntegrationOutcome) {
 	out.Verified = out.Status == "antiderivative" && polynomial.AnswerVerified(outcome)
 	if outcome == nil {
 		return
 	}
 	out.Semantics = string(outcome.Semantics)
+	out.Route = polynomial.OutcomeRoute(outcome)
 	if out.Status == "antiderivative" {
 		out.addConditions(polynomial.AnswerConditions(outcome)) // the answer divides by these
 	}

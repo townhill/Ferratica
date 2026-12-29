@@ -290,8 +290,8 @@ func TestPackqProvablyUndefinedAtPoint(t *testing.T) {
 			t.Fatalf("parse %s: %v", tc.expr, err)
 		}
 		parsed = normalizeStandaloneExpr(parsed, "x")
-		if got := limitExprProvablyUndefinedAtPoint(parsed, "x", tc.point); got != tc.want {
-			t.Errorf("limitExprProvablyUndefinedAtPoint(%s at %s) = %v, want %v", tc.expr, ast.Format(tc.point), got, tc.want)
+		if got := limitExprUndefinedAtPoint(parsed, "x", tc.point); got != tc.want {
+			t.Errorf("limitExprUndefinedAtPoint(%s at %s) = %v, want %v", tc.expr, ast.Format(tc.point), got, tc.want)
 		}
 	}
 }

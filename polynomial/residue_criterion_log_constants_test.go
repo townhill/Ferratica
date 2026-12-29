@@ -16,7 +16,8 @@ func TestLogConstantResidueWitnessShippedqt94p(t *testing.T) {
 		{"1/((x+1)*(log(x)^2+(log(2)+log(3))*log(x)+log(2)*log(3)))", proof, "denominator expanded"},
 		{"1/((x+1)*(log(x)+log(3/2))*(log(x)+log(5)))", proof, "a rational argument: three logarithms in the base"},
 		{"1/((x+1)*(log(x)+log(2))*(log(x)+log(3))*(log(x)+log(5)))", proof, "three poles: a product of differences"},
-		{"1/((x+1)*(log(x)+log(2)))+1/((x+1)*(log(x)-log(2)))", proof, "poles at -log 2 and log 2"},
+		// One constant, which is transcendental: the proof for an indeterminate stands and there is no witness.
+		{"1/((x+1)*(log(x)+log(2)))+1/((x+1)*(log(x)-log(2)))", []string{"Theorem 5.6.1(ii)"}, "poles at -log 2 and log 2"},
 	})
 }
 
@@ -24,7 +25,6 @@ func TestLogConstantResidueWitnessShippedqt94p(t *testing.T) {
 // (Log(-2) = log 2 + i*pi), and elementary integrands keep their answers.
 func TestLogConstantResidueWitnessDeclinesqt94p(t *testing.T) {
 	for _, tc := range []struct{ integrand, note string }{
-		{"1/((x+1)*(log(x)+log(4))*(log(x)+2*log(2)))", "log 4 = 2*log 2: a double pole at the values"},
 		{"1/((x+1)*(log(x)+log(6))*(log(x)+log(2)+log(3)))", "log 6 = log 2 + log 3: a double pole at the values"},
 		{"1/((x+1)*(log(x)+log(-2))*(log(x)+log(3)))", "a logarithm of a negative number"},
 	} {
@@ -49,6 +49,31 @@ func TestLogConstantResidueWitnessDeclinesqt94p(t *testing.T) {
 		if !strings.Contains(got, tc.want) || got == nonElementaryText {
 			t.Errorf("%s: got %q, want an answer containing %q", tc.integrand, got, tc.want)
 		}
+	}
+}
+
+// log 4 = 2*log 2 is one constant c for the builder, so the double pole is read as one and the proof needs no witness: after
+// Hermite reduction 1/((x+1)*(log(x)+2*c)^2) has the residue x/(x+1)^2, and c is transcendental (Lindemann), so that the
+// proof for an indeterminate c stands (Ferratica-s180n).
+func TestDoublePoleAtOneLogConstantIsProvedWithoutWitness(t *testing.T) {
+	for _, integrand := range []string{
+		"1/((x+1)*(log(x)+log(4))*(log(x)+2*log(2)))",
+		"1/((x+1)*(log(x)+log(4))^2)",
+		"1/((x+1)*(log(x)+log(2))^2)",
+	} {
+		outcome, err := IntegrateExpr(integrand, "x", &IntegrateOptions{AllowSplit: true, AllowHeuristics: true, Verify: true})
+		if err != nil || outcome == nil || outcome.Status != IntegrationStatusNonElementary || outcome.Certificate == nil {
+			t.Errorf("%s: got %+v, %v; want a proof", integrand, outcome, err)
+			continue
+		}
+		if reason := outcome.Certificate.Reason; !strings.Contains(reason, "Theorem 5.6.1(ii)") || strings.Contains(reason, "coprime base") {
+			t.Errorf("%s: the reason is %q, want the residue criterion without a witness", integrand, reason)
+		}
+	}
+	// The same shape with an elementary integral keeps its answer.
+	got, err := IntegrateString("1/(x*(log(x)+log(4))*(log(x)+2*log(2)))", "x")
+	if err != nil || got == nonElementaryText || !strings.Contains(got, "log(") {
+		t.Errorf("1/(x*(log(x)+log(4))^2): got %q, %v", got, err)
 	}
 }
 

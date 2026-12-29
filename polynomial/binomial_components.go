@@ -793,7 +793,24 @@ func rationalFuncToAST(r *RationalFunc) (ast.Expr, bool) {
 // qualifying shared-radicand atoms, n < 3, or Trager's own d == 1 meaning the curve is already
 // absolutely irreducible), or a required step could not be completed to the exact standard
 // CLAUDE.md Section 4 demands -- this function never returns a guessed or partially verified answer.
+//
+// A root of a perfect power, R = c*T^n, is left to integrateOverConstantRatios: the root is T times a locally constant
+// n-th root of c, and the later routes integrate with that one constant, which is shorter than a sum over its values.
 func integrateOverBinomialComponents(expr, variable string, opts *IntegrateOptions, tracers ...Tracer) (*IntegrationOutcome, bool) {
+	return integrateOverComponentsOfBinomial(expr, variable, opts, false, tracers...)
+}
+
+// integrateOverConstantRatios is integrateOverBinomialComponents for R = c*T^n, with one integral for each value of the
+// constant R^(1/n)/T. It runs last: the route that integrates with the constant as a parameter
+// (integrate_constant_ratio_inner_radical.go) finds no answer for log(1+(x^3/(x+1)^3)^(1/3)).
+func integrateOverConstantRatios(expr, variable string, opts *IntegrateOptions, tracers ...Tracer) (*IntegrationOutcome, bool) {
+	if opts == nil || opts.nestedWork || routeFramesOnStack(integrateExprPipelineFuncName) > 1 {
+		return nil, false // a summand must not answer before the outermost request reaches the shorter route
+	}
+	return integrateOverComponentsOfBinomial(expr, variable, opts, true, tracers...)
+}
+
+func integrateOverComponentsOfBinomial(expr, variable string, opts *IntegrateOptions, constantRatio bool, tracers ...Tracer) (*IntegrationOutcome, bool) {
 	if strings.TrimSpace(expr) == "" || variable == "" {
 		return nil, false
 	}
@@ -846,7 +863,7 @@ func integrateOverBinomialComponents(expr, variable string, opts *IntegrateOptio
 	radicandRF = radicandRF.Simplify()
 
 	decomp, ok := computeBinomialDecomposition(radicandRF, variable, n)
-	if !ok {
+	if !ok || (decomp.m == 1) != constantRatio {
 		return nil, false
 	}
 
@@ -990,6 +1007,11 @@ func integrateOverBinomialComponents(expr, variable string, opts *IntegrateOptio
 	// Final acceptance gate (CLAUDE.md Section 4, defence in depth): principal-branch complex AD
 	// against the ORIGINAL integrand, regardless of how each component was individually accepted.
 	if !radicalTransportVerifies(answerStr, expr, variable, radicalTransportBindings(params)) {
+		return nil, false
+	}
+	// A component's answer may divide by a constant that is 0 on another component. Its idempotent is 0 there, and
+	// 0*(1/0) has no value: 1/(x-((x-20)^3)^(1/3)) has a term with 1/(kappa-1), and kappa = 1 for x > 20.
+	if noValueOnRealInterval(answerStr, expr, parsed, variable, []ast.Expr{TAST}) {
 		return nil, false
 	}
 

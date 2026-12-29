@@ -439,7 +439,8 @@ func TestIndeterminatesAtTheirValuesK4jxt(t *testing.T) {
 		{"log(2/3)*x", nil, 1, true},
 		{"pi*x+e", nil, 2, false},       // nothing is known about pi and e together
 		{"exp(1)*x-e*x", nil, 2, false}, // equal numbers under two names
-		{"exp(1)*x", nil, 1, false},     // not recorded as a known transcendental
+		{"exp(1)*x", nil, 1, true},      // exp(r) is transcendental for rational r != 0 (Lindemann)
+		{"exp(-2/3)*x", nil, 1, true},
 	} {
 		t.Run(tc.expr, func(t *testing.T) {
 			fb := build(tc.expr, tc.params...)

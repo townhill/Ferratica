@@ -33,17 +33,32 @@ import (
 // theorem yields rational r_i, and nothing here tests that the m_j are integers.
 //
 // "A derivative of an element of K" is established by the sufficient exact test
-// f in span_C{ 1 = Dx, Dt_i (i in L), Dt_i/t_i = Da_i (i in E) }; a C-combination of derivatives is
-// a derivative. When that test fails nothing is decided.
+// f in span_C{ 1 = Dx, Dt_i (i in L), Dt_i/t_i = Da_i (i in E), ... }; a C-combination of derivatives is
+// a derivative. The list also holds the derivatives of the arctangents, of the operands of the tangents, of
+// the radicals, and of the operand of every exponential and tangent of the whole problem that lies in K:
+// the exponential above K is where such an alpha comes from. When the test fails nothing is decided.
+//
+// Tangents and arctangents (Theorem 9.3.2(i), p.288): K a REAL elementary extension of C(x), that is, with
+// tangents and arctangents among the t_i, and sqrt(-1) not in K. The conclusion is the same: the tangents
+// and arctangents do not enter the sum.
+//
+// Radicals. "Elementary" allows algebraic t_i (Definition 5.1.3), and only the transcendental ones are
+// in L and E. When the radicals are certified to generate a FIELD over K0 = Q(params)(x, the monomials)
+// (RadicalTowerIsCertifiedField), the products of their powers below their indices are a K0-basis of K.
+// Every element is written in that basis with denominators in K0 (canonicalOverFunctions), and an identity
+// holds iff it holds for the coefficient of each basis product, exactly as for monomials in independent
+// symbols. Const(K) can then be larger than C, algebraic over it (sqrt(2*x)/sqrt(x)); the theorem is
+// applied with that field of constants, over which x and the t_i are still transcendental, and its
+// conclusion is the same relation with rational r_i.
 //
 // Hypotheses, each checked here; any failure declines (returns false):
 //
-//   - every generator of K above x is a logarithm or an exponential recorded as such in the tower,
-//     with the record re-verified by exact differentiation (Dt = Da/a, Dt/t = Da) and its operand
-//     in the field below the generator. Tangents, arctangents, other primitives, radicals,
-//     algebraic and nonlinear generators decline. (The theorem allows algebraic t_i; the Q-span
-//     test below does not.)
-//   - the problem has no algebraic constant and no algebraic generator.
+//   - every generator of K above x is a logarithm, an exponential, a tangent, an arctangent (arcsine, ...)
+//     or a radical recorded as such in the tower, with the record re-verified by exact differentiation
+//     (Dt = Da/a, Dt/t = Da, Dt/(t^2+1) = Da, ...) and its operand in the field below the generator.
+//     Other primitives, other algebraic and nonlinear generators decline.
+//   - with a tangent or an arctangent, sqrt(-1) is not in K (sqrtMinusOneExcluded).
+//   - the problem has no algebraic constant.
 //   - constants. The declared free parameters (ParameterRegistry, DifferentialField.FreeParameters)
 //     are indeterminates, algebraically independent over Q. Every other constant symbol is a
 //     number the builder named (log 2, log c, pi, exp(1), ...), and NOTHING is assumed about
@@ -81,13 +96,67 @@ import (
 // denominators; above the cap the refuter declines (never a verdict).
 const rdeStructureMaxTerms = 1 << 12
 
-// rdeStructureTower is the log/exp tower K = C(x)(t_1..t_n) of a coefficient field, as Theorem
-// 9.3.1 needs it.
+// rdeStructureTower is the elementary tower K = C(x)(t_1..t_n) of a coefficient field, as Theorems
+// 9.3.1 and 9.3.2 need it.
 type rdeStructureTower struct {
 	vars   map[string]bool // x and the generators
 	params map[string]bool // the declared free parameters: independent over Q
 	qBasis []*RationalFunc // Dt_i for the logarithms, Dt_i/t_i for the exponentials
-	dBasis []*RationalFunc // 1 = Dx and qBasis: derivatives of x, of the logarithms and of the a_i
+	dBasis []*RationalFunc // 1 = Dx, qBasis and other known derivatives of elements of K
+}
+
+// structureForm is r in the form the span tests read: canonical over the radicals, when it has any.
+func (k *rdeCoeffField) structureForm(r *RationalFunc) *RationalFunc {
+	if c, ok := k.canonicalOverFunctions(r); ok {
+		return c.Simplify()
+	}
+	return r.Simplify()
+}
+
+// structureGeneratorData checks the record of a generator t of an elementary tower against its derivative.
+// q is its entry in the sum of Theorem 9.3.1 (Dt for a logarithm, Dt/t for an exponential), nil for a tangent
+// or an arctangent, and d a derivative of an element of k(t).
+func (k *rdeCoeffField) structureGeneratorData(ext *Extension, info *MonomialInfo, a, da, dt *RationalFunc) (q, d *RationalFunc, ok bool) {
+	vanishes := func(r *RationalFunc) bool { return k.structureForm(r).IsZero() }
+	t := NewRationalFunc(NewPolyVar(ext.Var), polyOne)
+	switch ext.Type {
+	case ExtensionLog: // Dt = Da/a
+		if info.Type == MonomialTypePrimitive && vanishes(dt.Mul(a).Sub(da)) {
+			q = k.structureForm(dt)
+			return q, q, true
+		}
+	case ExtensionExp: // Dt/t = Da
+		lambda := dt.Div(t).Simplify()
+		if info.Type == MonomialTypeHyperexponential && vanishes(da.Sub(lambda)) {
+			q = k.structureForm(lambda)
+			return q, q, true
+		}
+	case ExtensionTan: // Dt/(t^2+1) = Da
+		if rdeIsTangent(info) && k.sqrtMinusOneExcluded() && vanishes(dt.Sub(t.Mul(t).Add(rationalOne).Mul(da))) {
+			return nil, k.structureForm(da), true
+		}
+	case ExtensionArctan, ExtensionArccot, ExtensionArcsin, ExtensionArccos, ExtensionArcsec, ExtensionArccsc:
+		// +-Dt = Du/(u^2+1) with u in k: u = a for the arctangent and arccotangent. For the arcsine and
+		// arccosine s = Da/Dt has s^2 = 1-a^2 and u = a/s; for the arcsecant and arccosecant
+		// s = Da/(a*Dt) has s^2 = a^2-1 and u = s.
+		if info.Type != MonomialTypePrimitive || !k.sqrtMinusOneExcluded() || da.IsZero() {
+			return nil, nil, false
+		}
+		square, dt2, da2 := a.Mul(a), dt.Mul(dt), da.Mul(da)
+		var residual *RationalFunc
+		switch ext.Type {
+		case ExtensionArcsin, ExtensionArccos:
+			residual = dt2.Mul(rationalOne.Sub(square)).Sub(da2)
+		case ExtensionArcsec, ExtensionArccsc:
+			residual = dt2.Mul(square).Mul(square.Sub(rationalOne)).Sub(da2)
+		default:
+			residual = dt2.Mul(square.Add(rationalOne).Mul(square.Add(rationalOne))).Sub(da2)
+		}
+		if vanishes(residual) {
+			return nil, k.structureForm(dt), true
+		}
+	}
+	return nil, nil, false
 }
 
 func (k *rdeCoeffField) extensionRecord(v string) *Extension {
@@ -102,14 +171,14 @@ func (k *rdeCoeffField) extensionRecord(v string) *Extension {
 	return nil
 }
 
-// structureTower returns the tower of k when every generator is a verified logarithm or
-// exponential over the generators below it, and nil otherwise.
+// structureTower returns the tower of k when every generator is a verified elementary generator over the
+// ones below it, and nil otherwise.
 func (k *rdeCoeffField) structureTower() *rdeStructureTower {
 	if k.structTried {
 		return k.structTower
 	}
 	k.structTried = true
-	if k.constant || k.base || k.top == "" || k.D == nil || !k.sqrtMinusOneExcluded() {
+	if k.constant || k.base || k.top == "" || k.D == nil || k.algebraicField() != nil {
 		return nil
 	}
 	type generator struct {
@@ -117,44 +186,50 @@ func (k *rdeCoeffField) structureTower() *rdeStructureTower {
 		operand *RationalFunc
 	}
 	var gens []generator
-	var qBasis []*RationalFunc
+	var qBasis, dBasis []*RationalFunc
+	hasRadical := false
 	level := k
 	for !level.base {
 		if level.constant || level.top == "" || level.D == nil {
 			return nil
 		}
-		sub, info, ok := level.sub()
-		if !ok || info == nil {
-			return nil
-		}
 		ext := k.extensionRecord(level.top)
 		dt := level.D.VarDeriv[level.top]
-		if ext == nil || ext.OpenDerivative || ext.Operand == nil || ext.Operand.IsZero() || dt == nil || dt.IsZero() {
+		if ext == nil || dt == nil || dt.IsZero() {
+			return nil
+		}
+		if ext.Type == ExtensionAlgebraic {
+			sub, _, err := newRDECoeffField(level.D, level.field, level.top, level.depth+1)
+			if err != nil || sub == nil {
+				return nil
+			}
+			hasRadical = true
+			gens = append(gens, generator{name: level.top})
+			dBasis = append(dBasis, k.structureForm(dt))
+			level = sub
+			continue
+		}
+		sub, info, ok := level.sub()
+		if !ok || info == nil || ext.OpenDerivative || ext.Operand == nil || ext.Operand.IsZero() {
 			return nil
 		}
 		da := level.D.DerivRationalFunc(ext.Operand)
 		if da == nil {
 			return nil
 		}
-		switch {
-		case info.Type == MonomialTypePrimitive && ext.Type == ExtensionLog:
-			// t = log(a): Dt = Da/a.
-			if !da.Div(ext.Operand).Sub(dt).Simplify().IsZero() {
-				return nil
-			}
-			qBasis = append(qBasis, dt.Simplify())
-		case info.Type == MonomialTypeHyperexponential && ext.Type == ExtensionExp:
-			// t = exp(a): Dt/t = Da.
-			lambda := dt.Div(NewRationalFunc(NewPolyVar(level.top), polyOne)).Simplify()
-			if !da.Sub(lambda).Simplify().IsZero() {
-				return nil
-			}
-			qBasis = append(qBasis, lambda)
-		default:
+		q, d, ok := k.structureGeneratorData(ext, info, ext.Operand, da, dt)
+		if !ok {
 			return nil
 		}
+		if q != nil {
+			qBasis = append(qBasis, q)
+		}
+		dBasis = append(dBasis, d)
 		gens = append(gens, generator{name: level.top, operand: ext.Operand})
 		level = sub
+	}
+	if hasRadical && !RadicalTowerIsCertifiedField(k.towerThroughTop()) {
+		return nil
 	}
 	x := level.top
 	if x == "" || level.D == nil || level.D.VarDeriv[x] == nil || !level.D.VarDeriv[x].IsOne() {
@@ -187,6 +262,9 @@ func (k *rdeCoeffField) structureTower() *rdeStructureTower {
 	above := map[string]bool{}
 	for _, g := range gens {
 		above[g.name] = true
+		if g.operand == nil {
+			continue // a radical: its radicand lies below it (collectNestedRadicalGens)
+		}
 		for _, v := range rdeSortedVariables(g.operand) {
 			if above[v] {
 				return nil
@@ -202,20 +280,53 @@ func (k *rdeCoeffField) structureTower() *rdeStructureTower {
 		}
 	}
 	tw.qBasis = qBasis
-	tw.dBasis = append([]*RationalFunc{rationalOne}, qBasis...)
+	tw.dBasis = []*RationalFunc{rationalOne}
+	for _, b := range append(dBasis, k.operandDerivativesAbove(tw)...) {
+		if k.structureElementInTower(tw, b) && rdeProvablyNonzero(b.Den, tw.vars, tw.params) {
+			tw.dBasis = append(tw.dBasis, b)
+		}
+	}
 	k.structTower = tw
 	return tw
+}
+
+// operandDerivativesAbove lists Da for the operands a in K of the exponentials and tangents of the problem
+// that are not generators of K.
+func (k *rdeCoeffField) operandDerivativesAbove(tw *rdeStructureTower) []*RationalFunc {
+	if k.rootField == nil {
+		return nil
+	}
+	var out []*RationalFunc
+	for _, ext := range k.rootField.Extensions {
+		if ext == nil || tw.vars[ext.Var] || ext.Operand == nil || (ext.Type != ExtensionExp && ext.Type != ExtensionTan) {
+			continue
+		}
+		inK := true
+		for _, v := range rdeSortedVariables(ext.Operand) {
+			inK = inK && (tw.vars[v] || k.structureSymbolIsConstant(v))
+		}
+		if !inK {
+			continue
+		}
+		if da := k.structureForm(k.D.DerivRationalFunc(ext.Operand)); !da.IsZero() {
+			out = append(out, da)
+		}
+	}
+	return out
 }
 
 // structureElementInTower reports that r is an element of C(x)(t_1..t_n) written in symbols the
 // span tests may read as independent: generators of the tower, x, and transcendental constants.
 func (k *rdeCoeffField) structureElementInTower(tw *rdeStructureTower, r *RationalFunc) bool {
-	if r == nil || r.Den == nil || r.Den.IsZero() || !k.pure(r) {
+	if r == nil || r.Den == nil || r.Den.IsZero() {
 		return false
 	}
 	for _, v := range rdeSortedVariables(r) {
 		if tw.vars[v] {
 			continue
+		}
+		if !k.varIsTranscendental(v) {
+			return false
 		}
 		// Not a generator of k: it must be a constant of the whole problem. A generator above k
 		// (nonzero derivative in the root derivation) is not an element of k.
@@ -312,7 +423,7 @@ func (k *rdeCoeffField) structureRefutesLogDerivative(alpha *RationalFunc, etas 
 	if tw == nil {
 		return false
 	}
-	alpha = alpha.Simplify()
+	alpha = k.structureForm(alpha)
 	if alpha.IsZero() {
 		return false
 	}
@@ -321,7 +432,7 @@ func (k *rdeCoeffField) structureRefutesLogDerivative(alpha *RationalFunc, etas 
 		if e == nil {
 			continue
 		}
-		if e = e.Simplify(); !e.IsZero() {
+		if e = k.structureForm(e); !e.IsZero() {
 			elems = append(elems, e)
 		}
 	}

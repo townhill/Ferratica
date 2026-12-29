@@ -55,7 +55,7 @@ func hyperbolicTowerSearchFallbackOutcome(expr, variable string, failed *Integra
 	if err != nil || rf == nil {
 		return nil, false
 	}
-	res, ok := tryParallelRischOverHyperbolicRewrite(parsed, variable, builder, rf, opts.integrationDeadline(), false)
+	res, ok := tryParallelRischOverHyperbolicRewrite(parsed, variable, builder, rf, opts.integrationDeadline(), coreOpen)
 	if !ok || res == nil {
 		return nil, false
 	}

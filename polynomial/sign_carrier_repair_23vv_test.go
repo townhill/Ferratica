@@ -252,10 +252,11 @@ func TestSignCarrierRepairEndToEnd23vv(t *testing.T) {
 			t.Errorf("%s: shipped %q does not check out: %s", expr, o.Formatted, why)
 		}
 	}
-	// A refuted candidate that CANNOT be repaired is still withheld.
+	// asin(log(x)) once had a refuted candidate that cannot be repaired. It has no elementary antiderivative:
+	// with u = log(x) by parts leaves exp(u)/sqrt(1-u^2). The core now proves that (Ferratica-zm7jq).
 	o, _ := IntegrateExpr("asin(log(x))", "x", nil)
-	if o == nil || o.Status == IntegrationStatusSuccess || publicIntegrationText(o) != UndecidedIntegralText {
-		t.Errorf("asin(log(x)) must stay withheld, got %+v", o)
+	if o == nil || classifyIntegrationOutcomeSemantics(o) != IntegrationSemanticProvedNonElementary {
+		t.Errorf("asin(log(x)) must be proved non-elementary, got %+v", o)
 	}
 }
 

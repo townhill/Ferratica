@@ -453,6 +453,14 @@ func TestCancelSameRadicandFactors(t *testing.T) {
 			xs:            []complex128{complex(1.3, 0.1), complex(1.3, -0.1), complex(-0.7, 0.1), complex(-0.7, -0.1)},
 		},
 		{
+			// (x^3)^(1/3)/x is a cube root of 1 that depends on x: exp(-2*pi*i/3) at -1.7 + 0.1*i.
+			name:        "a root of a perfect power is not its base",
+			in:          "(x^3)^(1/3)*x^2/x",
+			variable:    "x",
+			mustContain: []string{"(x^3)^(1/3)"},
+			xs:          []complex128{complex(1.3, 0.1), complex(-1.7, 0.1), complex(-1.7, -0.1), complex(0.2, 1.4)},
+		},
+		{
 			// Integer powers of the identical non-radical factor x cancel across the division
 			// (x^1 * x^-1 = x^0, dropped), leaving just the radical.
 			name:        "integer powers of the same factor cancel across a division",
@@ -567,6 +575,20 @@ func TestSqrtRadicandRationalRejectsTranscendentalConstants(t *testing.T) {
 		e, _ := parser.Parse(s)
 		if rf := sqrtRadicandRational(e, "x", []string{"a"}); rf == nil {
 			t.Fatalf("sqrtRadicandRational(%q) = nil, want a rational radicand", s)
+		}
+	}
+	// The builder reads these roots as x, -x or -2, which is not their principal value everywhere.
+	for _, s := range []string{"(x^3)^(1/3)", "cbrt(x^3)", "sqrt(x^2)", "((x+1)^2)^(1/2)*x", "x+(-8)^(1/3)", "cbrt(-1)*x",
+		"exp(log(x^3)/3)", "exp((1/2)*log(x^2))"} {
+		e, _ := parser.Parse(s)
+		if rf := sqrtRadicandRational(e, "x", nil); rf != nil {
+			t.Fatalf("sqrtRadicandRational(%q) = %s, which is another value for some x", s, rf)
+		}
+	}
+	for _, s := range []string{"sqrt(4)*x", "8^(1/3)+x", "exp(2*log(x))", "exp(-log(x))"} {
+		e, _ := parser.Parse(s)
+		if rf := sqrtRadicandRational(e, "x", nil); rf == nil {
+			t.Fatalf("sqrtRadicandRational(%q) = nil, want the rational value it has for every x", s)
 		}
 	}
 	// No answer may carry the builder's internal constant names.

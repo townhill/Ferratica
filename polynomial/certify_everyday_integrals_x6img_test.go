@@ -59,7 +59,9 @@ func TestX6imgVariations(t *testing.T) {
 			t.Errorf("%s: status=%v sem=%v verified=%v", e, o.Status, o.Semantics, o.Certificate.Verified)
 		}
 	}
-	special := []string{"x/(1+x^3)^(1/3)", "exp(2*x^2)", "3*exp(x^2)", "exp(x^2/2)", "exp(x)/sqrt(x)"}
+	// exp(x^2+x): its answer carries the constant exp(-1/4), which the exact check declines; the final
+	// branch-aware complex-AD check of special-function answers certifies it (Ferratica-ksb37).
+	special := []string{"x/(1+x^3)^(1/3)", "exp(2*x^2)", "3*exp(x^2)", "exp(x^2/2)", "exp(x)/sqrt(x)", "exp(x^2+x)"}
 	for _, e := range special {
 		o := x6imgIntegrate(t, e)
 		if o.Status != IntegrationStatusSuccess || o.Semantics != IntegrationSemanticCertifiedSpecialFunction || !o.Certificate.Verified {
@@ -69,8 +71,7 @@ func TestX6imgVariations(t *testing.T) {
 	// NOT certified, kept honest: the answer ships labelled pending review.
 	//   1/(1+x^5)^(1/5): the quintic residue towers carry nested constant radicals (several degree-2
 	//     constants beside the fifth root), outside the Kummer-independence check.
-	//   exp(x^2+x): the answer carries the constant exp(-1/4), which the exact check declines.
-	for _, e := range []string{"1/(1+x^5)^(1/5)", "exp(x^2+x)"} {
+	for _, e := range []string{"1/(1+x^5)^(1/5)"} {
 		o := x6imgIntegrate(t, e)
 		if o.Status != IntegrationStatusSuccess || o.Semantics != IntegrationSemanticElementaryPendingReview || o.Certificate.Verified {
 			t.Errorf("%s: status=%v sem=%v verified=%v", e, o.Status, o.Semantics, o.Certificate.Verified)

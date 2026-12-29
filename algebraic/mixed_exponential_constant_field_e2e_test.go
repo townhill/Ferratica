@@ -64,21 +64,36 @@ func TestMixedExponentialConstantFieldRejectsWrongNumerator(t *testing.T) {
 	}
 }
 
-// The builder carries e and exp(1), and e^2 and exp(2), as independent symbols. The logarithm
+// The builder carried e and exp(1), and e^2 and exp(2), as independent symbols. The logarithm
 // built over the constant field divides by their difference, which is 0, and the exact check of
 // D(R) = f is an identity in the symbols, so it passes: the answer came back certified as
 //
 //	Σ_{z: z^2 + 1/(e - exp(1)) = 0} z*log(...).
 //
-// The integrand is (e*x-2)*exp(-e*x/2), whose integral is -2*x*exp(-e*x/2). A constant other than
-// a rational number is accepted only when the constants of the field are independent at their
-// values (mixedConstantsAreIndeterminates).
+// The integrand is (e*x-2)*exp(-e*x/2), whose integral is -2*x*exp(-e*x/2). The differences are now
+// 0 before the field is built (Ferratica-55txl), and that integral is found.
+func TestMixedExponentialConstantFieldReadsZeroDifferences(t *testing.T) {
+	for expr, reduced := range map[string]string{
+		"(e*x-2)/sqrt((exp(1)-e)*x^2+exp(e*x))":   "(e*x-2)/sqrt(exp(e*x))",
+		"(e*x-2)/sqrt((exp(2)-e^2)*x^2+exp(e*x))": "(e*x-2)/sqrt(exp(e*x))",
+		"(x-2)/sqrt((exp(1)-e)*x^2+exp(x))":       "(x-2)/sqrt(exp(x))", // theta = exp(x): the monomial path
+	} {
+		t.Run(expr, func(t *testing.T) {
+			o := constantFieldOutcome(t, expr)
+			if o.Status != polynomial.IntegrationStatusSuccess || strings.Contains(o.Formatted, "log(") {
+				t.Fatalf("want -2*x*exp(-e*x/2) or its like, got %s: %s", o.Status, o.Formatted)
+			}
+			checkRenderedPrimitive(t, reduced, o.Formatted)
+		})
+	}
+}
+
+// A constant other than a rational number is accepted only when the constants of the field are
+// independent at their values (mixedConstantsAreIndeterminates).
 func TestMixedExponentialConstantFieldDeclinesRelatedConstants(t *testing.T) {
 	for _, expr := range []string{
-		"(e*x-2)/sqrt((exp(1)-e)*x^2+exp(e*x))",
-		"(e*x-2)/sqrt((exp(2)-e^2)*x^2+exp(e*x))",
-		"(x-2)/sqrt((exp(1)-e)*x^2+exp(x))", // theta = exp(x): the monomial path
-		"(x-2)/sqrt((pi-e)*x^2+exp(x))",     // nothing is known about pi and e together
+		"(x-2)/sqrt((pi-e)*x^2+exp(x))", // nothing is known about pi and e together
+		"(e*x-2)/sqrt((pi-e)*x^2+exp(e*x))",
 	} {
 		t.Run(expr, func(t *testing.T) {
 			o := constantFieldOutcome(t, expr)

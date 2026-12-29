@@ -128,7 +128,7 @@ func integrateBessel(expr, variable string, opts *IntegrateOptions, tracers ...T
 			"reduce to two orders; the antiderivative is 10.22.1, 10.22.5, 10.43.1 or a combination of the same shape, and was differentiated exactly.")
 	outcome.Semantics = IntegrationSemanticCertifiedSpecialFunction // in any spelling of the names
 	if !verified {
-		outcome.Semantics = IntegrationSemanticElementaryPendingReview
+		outcome.Semantics = IntegrationSemanticSpecialFunctionPendingReview // a Bessel answer claims no elementarity (Ferratica-ksb37)
 	}
 	for _, c := range conditions {
 		if c, err := restore(c); err == nil {

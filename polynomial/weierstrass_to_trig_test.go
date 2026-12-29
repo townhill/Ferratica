@@ -109,3 +109,27 @@ func TestSinPowers_Differentiation(t *testing.T) {
 	}
 	t.Fatalf("unexpected integral of sin^2: %s", res)
 }
+
+// Ferratica-zm7jq. A denominator with an odd power of t is not c*(1+t^2)^N. Only the even
+// coefficients were compared, so x*t^2 + 2*t + x passed and 1/(sin(x)+x) was printed as 1/x.
+func TestDetectOnePlusT2PowerRejectsOddTerms(t *testing.T) {
+	fb := NewFieldBuilder("x")
+	odd := func(c string, e int) *PolyOverField { return NewPolyOverFieldMonomial("t", rjcsr3RF(t, fb, c), e) }
+	for name, den := range map[string]*PolyOverField{
+		"t^2+(2/x)*t+1":    onePlusT2Power("t", 1).Add(odd("2/x", 1)),
+		"t^2+t+1":          onePlusT2Power("t", 1).Add(odd("1", 1)),
+		"(1+t^2)^2+x*t^3":  onePlusT2Power("t", 2).Add(odd("x", 3)),
+		"(1+t^2)^3+t^5-3t": onePlusT2Power("t", 3).Add(odd("1", 5)).Add(odd("-3", 1)),
+	} {
+		if n, _, ok := DetectOnePlusT2Power(den, "t"); ok {
+			t.Errorf("%s was taken for a constant multiple of (1+t^2)^%d", name, n)
+		}
+		scaled := den.Mul(NewPolyOverFieldConst(rjcsr3RF(t, fb, "x")))
+		if _, _, ok := DetectOnePlusT2Power(scaled, "t"); ok {
+			t.Errorf("x*(%s) was taken for a multiple of a power of 1+t^2", name)
+		}
+	}
+	if n, c, ok := DetectOnePlusT2Power(onePlusT2Power("t", 2).Mul(NewPolyOverFieldConst(rjcsr3RF(t, fb, "x"))), "t"); !ok || n != 2 || c.String() != "x" {
+		t.Errorf("x*(1+t^2)^2: ok=%v n=%d scalar=%v", ok, n, c)
+	}
+}

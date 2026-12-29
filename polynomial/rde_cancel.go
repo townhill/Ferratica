@@ -67,7 +67,7 @@ func polyRischDECancelPrim(b, c *PolyOverField, D *DiffOperator, fieldVar string
 	if derr != nil {
 		reason = derr.Error()
 	} else {
-		q, dec, err := d.cancelPrim(b0, c, n)
+		q, dec, err := d.cancelPrim(getCoeffAtDegree(d.reduce(b), 0), d.reduce(c), n)
 		if err != nil && errors.Is(err, errRischDEAlgebraicCoefficientField) {
 			return nil, err
 		}

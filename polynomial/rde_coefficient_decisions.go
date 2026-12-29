@@ -74,7 +74,10 @@ type rdeCoeffField struct {
 	rad      *rdeRadical // the certified radical data of top, or nil (see radicalTop)
 
 	structTried bool
-	structTower *rdeStructureTower // the verified log/exp tower of k, or nil (see structureTower)
+	structTower *rdeStructureTower // the verified elementary tower of k, or nil (see structureTower)
+
+	noImagTried bool
+	noImag      bool // sqrt(-1) is certified not to be in k (see sqrtMinusOneExcluded)
 }
 
 // constantTower returns the algebraic constant generators of the problem (the ConstantFieldSpec
@@ -350,6 +353,12 @@ func (k *rdeCoeffField) integerConstant(r *RationalFunc) (int, rdeDecision) {
 		}
 		return int(q.Num().Int64()), rdeSolved
 	}
+	if c, ok := k.canonicalOverFunctions(r); ok {
+		if rdeMentionsAlgebraicGenerator(c, k.functionField()) {
+			return 0, rdeDecidedNoSolution // the canonical form is unique, and an integer has no generator
+		}
+		return k.integerConstant(c)
+	}
 	if !k.pure(r) {
 		// With a single algebraic constant alpha, the power-basis representative is unique, so
 		// r is in Q iff that representative is a rational number. Algebraic constants of the field
@@ -384,9 +393,9 @@ func (k *rdeCoeffField) integerConstant(r *RationalFunc) (int, rdeDecision) {
 	return 0, rdeDecidedNoSolution
 }
 
-// algebraicField returns a field that carries the algebraic constants of the problem, or nil.
 // sqrtMinusOneExcluded reports that sqrt(-1) is certainly not in k: the problem's tower has no
-// algebraic constant and no algebraic function extension. The hypertangent descents of
+// algebraic constant, and its algebraic functions, if any, are radicals that generate a field without
+// sqrt(-1) (radicalTowerExcludesSqrtMinusOne). The hypertangent descents of
 // logDerivative and parametricLogDerivative need it. With sqrt(-1) in k0, s^2+1 splits as
 // (s+i)(s-i), each factor is special (D(s+i) = eta*(s+i)*(s-i)), and z = ((s+i)/(s-i))^e gives
 // Dz/z = 2*i*e*eta in k0 with z not in k0, so the descent would miss solutions.
@@ -394,14 +403,26 @@ func (k *rdeCoeffField) sqrtMinusOneExcluded() bool {
 	if k.algebraicField() != nil {
 		return false
 	}
-	for _, fld := range []*DifferentialField{k.rootField, k.field} {
-		if fld != nil && fieldHasExtensionType(fld, ExtensionAlgebraic) {
-			return false
+	if !k.noImagTried {
+		k.noImagTried, k.noImag = true, true
+		if fld := k.towerThroughTop(); fld != nil && fieldHasExtensionType(fld, ExtensionAlgebraic) {
+			k.noImag = radicalTowerExcludesSqrtMinusOne(fld)
 		}
 	}
-	return true
+	return k.noImag
 }
 
+// towerThroughTop is the tower of k: the tower of the problem without the generators above k's top. It is
+// the whole tower when the top is not one of its generators.
+func (k *rdeCoeffField) towerThroughTop() *DifferentialField {
+	fld := k.functionField()
+	if fld == nil || k.top == "" {
+		return fld
+	}
+	return fieldThroughGenerator(fld, k.top)
+}
+
+// algebraicField returns a field that carries the algebraic constants of the problem, or nil.
 func (k *rdeCoeffField) algebraicField() *DifferentialField {
 	for _, fld := range []*DifferentialField{k.rootField, k.field} {
 		if fld != nil && fld.HasAlgebraicConstants() {
@@ -409,6 +430,33 @@ func (k *rdeCoeffField) algebraicField() *DifferentialField {
 		}
 	}
 	return nil
+}
+
+// functionField is the field that records the relations of the algebraic function generators of k.
+func (k *rdeCoeffField) functionField() *DifferentialField {
+	if k.rootField != nil {
+		return k.rootField
+	}
+	return k.field
+}
+
+// canonicalOverFunctions returns the canonical form of r (algebraicFieldArith), and false when r
+// mentions no algebraic function generator or the form is not available.
+func (k *rdeCoeffField) canonicalOverFunctions(r *RationalFunc) (*RationalFunc, bool) {
+	field := k.functionField()
+	if field == nil || !rdeMentionsAlgebraicGenerator(r, field) {
+		return nil, false
+	}
+	used := map[string]bool{}
+	for _, v := range rdeSortedVariables(r) {
+		used[v] = true
+	}
+	arith, err := newAlgebraicFieldArith(field, used, "")
+	if err != nil {
+		return nil, false
+	}
+	c, err := arith.canon(r)
+	return c, err == nil
 }
 
 // rdeMentionsAlgebraicGenerator reports whether r mentions an algebraic (function) extension.
@@ -550,10 +598,10 @@ func (k *rdeCoeffField) logDerivative(f *RationalFunc) (*RationalFunc, rdeDecisi
 			return u, rdeSolved
 		}
 	}
-	if k.residuesRefuteLogDerivative(f, nil) {
+	if k.residuesRefuteLogDerivative(f, nil) || k.coefficientsRefuteLogDerivative(f, nil) {
 		return nil, rdeDecidedNoSolution
 	}
-	return nil, rdeUndecided
+	return k.logDerivativeAlgebraic(f)
 }
 
 // parametricLogDerivative decides alpha = m*eta + Dz/z for m in Z and z in k* (eq. (6.8)).
@@ -604,6 +652,15 @@ func (k *rdeCoeffField) parametricLogDerivativeWitness(alpha, eta *RationalFunc)
 		sub.refuteParametricLogDerivative(alpha, []*RationalFunc{eta, info.Lambda}) {
 		return 0, nil, rdeDecidedNoSolution
 	}
+	// Data that mention the top generator without a normal pole: compare coefficients.
+	if !k.freeOfTop(alpha, eta) {
+		if m, z, d, ok := k.coefficientsParametricLogDerivative(alpha, eta); ok {
+			return m, z, d
+		}
+		if k.coefficientsRefuteLogDerivative(alpha, []*RationalFunc{eta}) {
+			return 0, nil, rdeDecidedNoSolution
+		}
+	}
 	// Norm descent for a radical top (Bronstein Thm 3.2.4(ii), p.85): alpha = m*eta + Dz/z gives
 	// r*alpha = (r*m)*eta + Dw/w in k0 with w = N(z); a refutation in k0 (any integer) transfers.
 	if rad, ok := k.radicalTop(); ok && k.freeOfTop(alpha, eta) &&
@@ -619,7 +676,7 @@ func (k *rdeCoeffField) parametricLogDerivativeWitness(alpha, eta *RationalFunc)
 	if k.residuesRefuteLogDerivative(alpha, eta) {
 		return 0, nil, rdeDecidedNoSolution
 	}
-	return 0, nil, rdeUndecided
+	return k.parametricLogDerivativeAlgebraic(alpha, eta)
 }
 
 // rdeResidueRefutationResultantWork bounds the subresultant work of the one resultant that
@@ -675,6 +732,9 @@ func (k *rdeCoeffField) residuesRefuteLogDerivative(f *RationalFunc, etas ...*Ra
 		return false
 	}
 	t := k.top
+	if isAlgebraicFunctionGenerator(t, k.D, k.functionField()) {
+		return false // the argument needs k = k0(t) with t a monomial
+	}
 	reduce := func(r *RationalFunc) *RationalFunc {
 		if r == nil {
 			return nil
@@ -849,7 +909,9 @@ func rdeCoprimePartInT(B, E *PolyOverField) (*PolyOverField, bool) {
 //   - k = C(x), D = d/dx, C = Q(params) with transcendental parameters: rdeBaseRefuteParametricLogDerivative;
 //   - D = 0 on k: Dz/z = 0, so alpha = sum m_i*eta_i is a linear equation with integer unknowns
 //     (the end of the recursion on p.253); alpha outside the Q-span of the eta_i refutes it;
-//   - otherwise (alpha or an eta_i mentions s): the residue test residuesRefuteLogDerivative.
+//   - otherwise (alpha or an eta_i mentions s): the residue test residuesRefuteLogDerivative at the
+//     normal poles, or, when there are none, the comparison of coefficients in s
+//     (rde_log_derivative_coefficients.go).
 //
 // At every level above the base, the structure theorem is tried first (Thm 9.3.1,
 // structureRefutesLogDerivative): it is the complete method of Sect. 7.3 where it applies.
@@ -906,7 +968,7 @@ func (k *rdeCoeffField) refuteParametricLogDerivative(alpha *RationalFunc, etas 
 	if alpha.IsZero() {
 		return false
 	}
-	return k.residuesRefuteLogDerivative(alpha, live...)
+	return k.residuesRefuteLogDerivative(alpha, live...) || k.coefficientsRefuteLogDerivative(alpha, live)
 }
 
 // rdeBaseRefuteParametricLogDerivative refutes alpha = sum_i m_i*eta_i + Du/u, m_i in Z,
@@ -1113,7 +1175,11 @@ func (k *rdeCoeffField) limitedIntegrateMulti(f *RationalFunc, etas []*RationalF
 		}
 	}
 	if !k.base || !k.pure(append([]*RationalFunc{f}, etas...)...) {
-		return nil, nil, rdeUndecided, nil
+		v, cs, d := k.limitedIntegrateAlgebraic(f, etas)
+		if d == rdeUndecided {
+			v, cs, d = k.limitedIntegrateInTower(f, etas)
+		}
+		return v, cs, d, nil
 	}
 	// f = D(gf) + hf and eta_i = D(g_i) + h_i with every h simple and proper. Then
 	// Dv + sum c_i*eta_i = f iff D(v + sum c_i*g_i - gf) = hf - sum c_i*h_i, and a simple proper

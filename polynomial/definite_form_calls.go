@@ -26,6 +26,7 @@ var dfCallNames = map[string]string{
 	"abs": "abs", "sign": "sign", "sgn": "sign", "floor": "floor",
 	"erf": "erf", "erfc": "erfc", "erfi": "erfi", "fresnels": "FresnelS", "fresnelc": "FresnelC",
 	"si": "Si", "ci": "Ci", "shi": "Shi", "chi": "Chi", "ei": "Ei", "li": "li",
+	"lambertw": "LambertW", "lambert_w": "LambertW", "productlog": "LambertW",
 	"gamma": "Gamma", "digamma": "Digamma", "gammainc": "GammaInc", "polylog": "polylog", "dilog": "dilog", "li2": "dilog", "li_2": "dilog",
 	"ti_2": "Ti_2", "elliptic_e": "elliptic_e", "elliptic_f": "elliptic_f", "elliptic_pi": "elliptic_pi",
 	"hypergeometric1f1": "Hypergeometric1F1", "zeta": "zeta",
@@ -126,6 +127,11 @@ func (v *dfEnv) call(name string, args []*dfForm) *dfForm {
 	}
 	u := args[0]
 	switch name {
+	case "LambertW":
+		if u.isZero() {
+			return u
+		}
+		return plain()
 	case "sqrt":
 		return v.pow(u, dfHalfRat)
 	case "cbrt":
@@ -487,6 +493,8 @@ func (v *dfEnv) callDerivative(name string, args []*dfForm) (*dfForm, bool) {
 			return v.neg(v.mul(v.power(args[1], v.sub(args[0], one)), v.exp(v.neg(args[1])))), true
 		case "polylog":
 			return v.div(v.polylog(v.sub(args[0], one), args[1]), args[1]), true
+		case "PolyGamma":
+			return v.call(name, []*dfForm{v.add(args[0], one), args[1]}), true
 		case "besselj", "bessely", "besseli", "besselk":
 			return v.besselDerivative(name, args[0], args[1]), true
 		case "elliptic_f", "elliptic_e":
@@ -501,6 +509,9 @@ func (v *dfEnv) callDerivative(name string, args []*dfForm) (*dfForm, bool) {
 	if len(args) == 3 && name == "Hypergeometric1F1" {
 		return v.mul(v.div(args[0], args[1]),
 			v.call(name, []*dfForm{v.add(args[0], one), v.add(args[1], one), args[2]})), true
+	}
+	if len(args) == 4 && name == gruntzTailName { // limit_gruntz_functions.go
+		return v.call(name, []*dfForm{args[0], v.add(args[1], one), args[2], args[3]}), true
 	}
 	if len(args) != 1 {
 		return nil, false
@@ -573,6 +584,12 @@ func (v *dfEnv) callDerivative(name string, args []*dfForm) (*dfForm, bool) {
 		return v.inv(v.log(u)), true
 	case "Ti_2":
 		return v.div(f("arctan"), u), true
+	case "LambertW": // W*exp(W) = u
+		return v.inv(v.mul2(v.exp(f("LambertW")), v.add(one, f("LambertW")))), true
+	case "Gamma":
+		return v.mul2(f("Gamma"), f("Digamma")), true
+	case "Digamma":
+		return v.call("PolyGamma", []*dfForm{one, u}), true
 	case "abs":
 		return f("sign"), true
 	}

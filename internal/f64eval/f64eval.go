@@ -449,6 +449,14 @@ func CompileString(expr string, vars []string) (*Program, error) {
 
 // CompileStringWith is CompileString, with elsewhere for the calls that have no kernel here.
 func CompileStringWith(expr string, vars []string, elsewhere Elsewhere) (*Program, error) {
+	parsed, err := parseExpr(expr)
+	if err != nil {
+		return nil, err
+	}
+	return CompileWith(parsed, vars, elsewhere)
+}
+
+func parseExpr(expr string) (ast.Expr, error) {
 	if strings.TrimSpace(expr) == "" {
 		return nil, &SyntaxError{"empty expression"}
 	}
@@ -460,7 +468,7 @@ func CompileStringWith(expr string, vars []string, elsewhere Elsewhere) (*Progra
 		}
 		return nil, &SyntaxError{"parse error: " + strings.Join(msgs, "; ")}
 	}
-	return CompileWith(parsed, vars, elsewhere)
+	return parsed, nil
 }
 
 // Compile compiles a parsed expression with vars, in that order, as the arguments.
@@ -468,35 +476,24 @@ func Compile(e ast.Expr, vars []string) (*Program, error) { return CompileWith(e
 
 // CompileWith is Compile, with elsewhere for the calls that have no kernel here.
 func CompileWith(e ast.Expr, vars []string, elsewhere Elsewhere) (*Program, error) {
-	c := &compiler{
-		elsewhere: elsewhere,
-		p:         &Program{nvars: len(vars)},
-		vars:      make(map[string]int32, len(vars)),
-		funcIdx:   map[string]int32{},
-	}
-	for i, v := range vars {
-		if _, dup := c.vars[v]; dup {
-			return nil, fmt.Errorf("the variable %s is listed twice", v)
-		}
-		c.vars[v] = int32(i)
-	}
-	if err := c.compile(e); err != nil {
+	r := &realTarget{elsewhere: elsewhere, p: &Program{nvars: len(vars)}, funcIdx: map[string]int32{}}
+	if err := walk(e, vars, r); err != nil {
 		return nil, err
 	}
-	c.p.stack = make([]float64, c.maxDepth)
-	return c.p, nil
+	r.p.stack = make([]float64, r.maxDepth)
+	return r.p, nil
 }
 
-type compiler struct {
+// realTarget emits the code of a Program (walk.go).
+type realTarget struct {
 	p         *Program
 	elsewhere Elsewhere
-	vars      map[string]int32
 	funcIdx   map[string]int32
 	depth     int // stack depth after the code emitted so far
 	maxDepth  int
 }
 
-func (c *compiler) push(in instr) {
+func (c *realTarget) push(in instr) {
 	c.p.code = append(c.p.code, in)
 	c.depth++
 	if c.depth > c.maxDepth {
@@ -506,7 +503,7 @@ func (c *compiler) push(in instr) {
 
 // constTail reports whether the last n instructions are all constants. In postfix code, the
 // operands of an operator are constants exactly when they compiled to one constant each.
-func (c *compiler) constTail(n int) bool {
+func (c *realTarget) constTail(n int) bool {
 	code := c.p.code
 	if len(code) < n {
 		return false
@@ -520,7 +517,7 @@ func (c *compiler) constTail(n int) bool {
 }
 
 // binary emits op, or folds it when both operands are constants.
-func (c *compiler) binary(op opcode) {
+func (c *realTarget) binary(op opcode) {
 	c.depth--
 	if c.constTail(2) {
 		n := len(c.p.code)
@@ -533,7 +530,7 @@ func (c *compiler) binary(op opcode) {
 }
 
 // selection emits opSelect, or folds it when its three operands are constants.
-func (c *compiler) selection() {
+func (c *realTarget) selection() {
 	c.depth -= 2
 	if c.constTail(3) {
 		n := len(c.p.code)
@@ -546,7 +543,7 @@ func (c *compiler) selection() {
 }
 
 // unary emits op (opNeg, or opCall of funcs[arg]), or folds it on a constant operand.
-func (c *compiler) unary(op opcode, arg int32) {
+func (c *realTarget) unary(op opcode, arg int32) {
 	if c.constTail(1) {
 		last := &c.p.code[len(c.p.code)-1]
 		if op == opNeg {
@@ -559,188 +556,38 @@ func (c *compiler) unary(op opcode, arg int32) {
 	c.p.code = append(c.p.code, instr{op: op, arg: arg})
 }
 
-func (c *compiler) compile(e ast.Expr) error {
-	switch n := e.(type) {
-	case *ast.NumberLiteral:
-		if n.Value == nil {
-			return &SyntaxError{"a number without a value"}
-		}
-		v, _ := n.Value.Float64()
-		c.push(instr{op: opConst, k: v})
-	case *ast.ComplexLiteral:
-		if n.Imag != nil && n.Imag.Sign() != 0 {
-			return &UnsupportedError{"the imaginary unit i has no float64 value"}
-		}
-		v := 0.0
-		if n.Real != nil {
-			v, _ = n.Real.Float64()
-		}
-		c.push(instr{op: opConst, k: v})
-	case *ast.Symbol:
-		// A variable first, then the constants, as evalf binds them.
-		if i, ok := c.vars[n.Name]; ok {
-			c.push(instr{op: opVar, arg: i})
-			return nil
-		}
-		switch strings.ToLower(n.Name) {
-		case "pi":
-			c.push(instr{op: opConst, k: math.Pi})
-		case "e":
-			c.push(instr{op: opConst, k: math.E})
-		case "eulergamma":
-			c.push(instr{op: opConst, k: eulerGamma})
-		default:
-			return &UnboundError{Name: n.Name}
-		}
-	case *ast.UnaryExpr:
-		if err := c.compile(n.Expr); err != nil {
-			return err
-		}
-		switch n.Op {
-		case ast.UnaryPlus:
-		case ast.UnaryMinus:
-			c.unary(opNeg, 0)
-		default:
-			return &UnsupportedError{fmt.Sprintf("the operator %v has no float64 evaluation", n.Op)}
-		}
-	case *ast.BinaryExpr:
-		var op opcode
-		switch n.Op {
-		case ast.BinaryAdd:
-			op = opAdd
-		case ast.BinarySub:
-			op = opSub
-		case ast.BinaryMul:
-			op = opMul
-		case ast.BinaryDiv:
-			op = opDiv
-		case ast.BinaryPow:
-			op = opPow
-		default:
-			return &UnsupportedError{fmt.Sprintf("the operator %v has no float64 evaluation", n.Op)}
-		}
-		if err := c.compile(n.Left); err != nil {
-			return err
-		}
-		if err := c.compile(n.Right); err != nil {
-			return err
-		}
-		c.binary(op)
-	case *ast.CallExpr:
-		if n.Callee == nil {
-			return &UnsupportedError{"a call without a function name"}
-		}
-		if ast.IsListCall(n) {
-			return &UnsupportedError{"a list has no float64 value"}
-		}
-		if ast.IsPiecewiseCall(n) {
-			return c.cases(ast.PiecewiseCases(n))
-		}
-		name := strings.ToLower(n.Callee.Name)
-		if name == "max" || name == "min" {
-			op := opMax
-			if name == "min" {
-				op = opMin
-			}
-			return c.chain(op, n.Args)
-		}
-		fn, ok := realFunctions[name]
-		if !ok || len(n.Args) != 1 {
-			if known, err := c.multiCall(n); known {
-				return err
-			}
-		}
-		if !ok {
-			return &UnsupportedError{fmt.Sprintf("the function %s has no float64 evaluation", n.Callee.Name)}
-		}
-		if len(n.Args) != 1 {
-			return &UnsupportedError{fmt.Sprintf("%s takes one argument here, got %d", n.Callee.Name, len(n.Args))}
-		}
-		if err := c.compile(n.Args[0]); err != nil {
-			return err
-		}
-		idx, seen := c.funcIdx[name]
-		if !seen {
-			idx = int32(len(c.p.funcs))
-			c.p.funcs = append(c.p.funcs, fn)
-			kernelError := specialKernelError
-			if elementaryKernels[name] {
-				kernelError = elementaryKernelError
-			}
-			c.p.funcErrors = append(c.p.funcErrors, kernelError)
-			c.funcIdx[name] = idx
-		}
-		c.unary(opCall, idx)
-	default:
-		return &UnsupportedError{fmt.Sprintf("%T has no float64 evaluation", e)}
+func (c *realTarget) constant(re, im float64, _ bool) error {
+	if im != 0 {
+		return &UnsupportedError{"the imaginary unit i has no float64 value"}
 	}
+	c.push(instr{op: opConst, k: re})
 	return nil
 }
 
-// chain emits the operands with op between them, from the left.
-func (c *compiler) chain(op opcode, operands []ast.Expr) error {
-	if len(operands) == 0 {
-		return &UnsupportedError{"max and min need an argument"}
-	}
-	for i, a := range operands {
-		if err := c.operand(a); err != nil {
-			return err
+func (c *realTarget) none() { c.push(instr{op: opConst, k: math.NaN()}) }
+
+func (c *realTarget) variable(i int32) { c.push(instr{op: opVar, arg: i}) }
+
+func (c *realTarget) negate() { c.unary(opNeg, 0) }
+
+func (c *realTarget) knows(name string) bool { return realFunctions[name] != nil }
+
+func (c *realTarget) call(name string) {
+	idx, seen := c.funcIdx[name]
+	if !seen {
+		idx = int32(len(c.p.funcs))
+		c.p.funcs = append(c.p.funcs, realFunctions[name])
+		kernelError := specialKernelError
+		if elementaryKernels[name] {
+			kernelError = elementaryKernelError
 		}
-		if i > 0 {
-			c.binary(op)
-		}
+		c.p.funcErrors = append(c.p.funcErrors, kernelError)
+		c.funcIdx[name] = idx
 	}
-	return nil
+	c.unary(opCall, idx)
 }
 
-// operand compiles a value or a condition.
-func (c *compiler) operand(e ast.Expr) error {
-	if sign, left, right, ok := ast.ComparisonParts(e); ok {
-		how := comparisonOps[sign]
-		if how.swap {
-			left, right = right, left
-		}
-		if err := c.compile(left); err != nil {
-			return err
-		}
-		if err := c.compile(right); err != nil {
-			return err
-		}
-		c.binary(how.op)
-		return nil
-	}
-	if head, parts, ok := ast.ConnectiveParts(e); ok {
-		op := opAnd
-		if head == ast.OrHead {
-			op = opOr
-		}
-		return c.chain(op, parts)
-	}
-	return c.compile(e)
-}
-
-func (c *compiler) cases(cases []ast.Case) error {
-	selections := 0
-	for _, one := range cases {
-		if err := c.compile(one.Value); err != nil {
-			return err
-		}
-		if one.Condition == nil {
-			break
-		}
-		if err := c.operand(one.Condition); err != nil {
-			return err
-		}
-		selections++
-	}
-	if selections == len(cases) {
-		c.push(instr{op: opConst, k: math.NaN()})
-	}
-	for range selections {
-		c.selection()
-	}
-	return nil
-}
+func (c *realTarget) settle(ast.Expr) {}
 
 func applyBinary(op opcode, a, b float64) float64 {
 	switch op {
@@ -823,4 +670,34 @@ func (p *Program) Eval(args []float64) float64 {
 		}
 	}
 	return st[0]
+}
+
+// Signature is a function that a Program evaluates, with the numbers of arguments it takes, in
+// increasing order; nil stands for any number from one.
+type Signature struct {
+	Name      string
+	Arguments []int
+}
+
+// Signatures lists, sorted by name, the functions of Functions and FurtherNames.
+func Signatures() []Signature {
+	names := append(Functions(), furtherNames...)
+	sort.Strings(names)
+	out := make([]Signature, len(names))
+	for i, name := range names {
+		out[i].Name = name
+		if realFunctions[name] != nil {
+			out[i].Arguments = append(out[i].Arguments, 1)
+		}
+		if fn, ok := multiFunctions[name]; ok {
+			out[i].Arguments = append(out[i].Arguments, fn.arity)
+		}
+		if zeroFunctions[name] != nil {
+			out[i].Arguments = append(out[i].Arguments, 2) // the order and the index (besselZero)
+		}
+		if listFunctions[name] {
+			out[i].Arguments = append(out[i].Arguments, 3) // two lists and the argument (listCall)
+		}
+	}
+	return out
 }

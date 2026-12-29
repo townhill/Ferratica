@@ -469,7 +469,7 @@ func limitTrigCallPoleAtPoint(c *ast.CallExpr, variable string, point ast.Expr) 
 // limits are +-infinity with the sign of N(p)/D'(p) on the right and the opposite on the left, and
 // the two-sided limit does not exist. Anything else is not claimed.
 //
-// Direct substitution declines at such a point (limitExprProvablyUndefinedAtPoint) and the series
+// Direct substitution declines at such a point (limitExprUndefinedAtPoint) and the series
 // engine reads sec(x) about pi/2 as the value "sec(pi/2)"; this is the exact rule that was missing.
 func limitSimpleTrigPole(parsed ast.Expr, variable string, point ast.Expr, dir string) (string, bool, bool) {
 	call, factor, ok := limitSingleTrigCall(parsed)

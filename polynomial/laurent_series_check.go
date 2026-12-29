@@ -112,7 +112,7 @@ func principalValue256(expr ast.Expr) (rsBigComplex, bool) {
 	if !ok {
 		return rsBigComplex{}, false
 	}
-	env.extended, env.hyp2f1, env.cutValues = true, true, true
+	env.extended, env.cutValues, env.valueKernels = true, true, true
 	out, ok := env.evalTop(expr)
 	if !ok || out.v.re == nil || out.v.im == nil || out.v.re.IsInf() || out.v.im.IsInf() {
 		return rsBigComplex{}, false

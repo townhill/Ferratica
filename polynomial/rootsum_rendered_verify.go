@@ -354,6 +354,8 @@ func (env *rsEnv) rsEval(e ast.Expr) (rsDual, bool) {
 			return rsConst(complex(math.Pi, 0)), true
 		case "e":
 			return rsConst(complex(math.E, 0)), true
+		case "eulergamma":
+			return rsConst(complex(eulerGammaDigits, 0)), true
 		}
 		return rsDual{}, false
 	case *ast.UnaryExpr:
@@ -1017,67 +1019,46 @@ func rsClassifySample(aExpr, iExpr ast.Expr, blocks []numericRootSumBlock, roots
 // ambiguous, never as a mismatch.
 func rsBigDiff(aExpr, iExpr ast.Expr, blocks []numericRootSumBlock, roots []rsBlockRoots,
 	binding map[string]complex128, variable string, x complex128, jitter float64, pattern int) (diff rsBigComplex, den *big.Float, ok bool) {
-	return rsBigDiffExt(aExpr, iExpr, blocks, roots, binding, variable, x, jitter, pattern, false)
-}
-
-// rsBigDiffExt is rsBigDiff with the evaluator's extended function set switched on or off
-// (rsBigEnv.extended). Every pre-existing caller goes through rsBigDiff, i.e. extended=false.
-func rsBigDiffExt(aExpr, iExpr ast.Expr, blocks []numericRootSumBlock, roots []rsBlockRoots,
-	binding map[string]complex128, variable string, x complex128, jitter float64, pattern int, extended bool) (diff rsBigComplex, den *big.Float, ok bool) {
-	return rsBigDiffExtKernels(aExpr, iExpr, blocks, roots, binding, variable, x, jitter, pattern, extended, false)
-}
-
-// rsBigDiffExtKernels is rsBigDiffExt with the exact Hypergeometric2F1 kernel (special_function_hyp2f1_big.go)
-// optionally admitted. The complex-AD certificate turns it on only to RESOLVE a float64 residual it
-// cannot decide (verifyComplexADAtHighPrecision replaces a verdict only by a 256-bit pass), so it can
-// confirm an answer the float64 sweep leaves inconclusive through cancellation, and never refutes one.
-func rsBigDiffExtKernels(aExpr, iExpr ast.Expr, blocks []numericRootSumBlock, roots []rsBlockRoots,
-	binding map[string]complex128, variable string, x complex128, jitter float64, pattern int, extended, hyp2f1 bool) (diff rsBigComplex, den *big.Float, ok bool) {
-	return rsBigDiffExtKernelsMemo(aExpr, iExpr, blocks, roots, binding, variable, x, jitter, pattern, extended, hyp2f1, nil)
-}
-
-// rsBigDiffExtKernelsMemo is rsBigDiffExtKernels with the Appell F1 kernel values shared through memo (nil
-// for none) between the integrand and the answer, and between the calls that pass the same memo.
-func rsBigDiffExtKernelsMemo(aExpr, iExpr ast.Expr, blocks []numericRootSumBlock, roots []rsBlockRoots,
-	binding map[string]complex128, variable string, x complex128, jitter float64, pattern int, extended, hyp2f1 bool,
-	memo bigAppellMemo) (diff rsBigComplex, den *big.Float, ok bool) {
-	return rsBigDiffExtKernelsMemoMode(aExpr, iExpr, blocks, roots, binding, variable, x, jitter, pattern, extended, hyp2f1, memo, false)
-}
-
-// rsBigDiffExtKernelsMemoMode is rsBigDiffExtKernelsMemo with the evaluator's real-axis mode (rsBigEnv.realAxis)
-// switched on or off; realAxis is for a real x with the bindings of the real-axis gate, as cdRealAxisKey is.
-func rsBigDiffExtKernelsMemoMode(aExpr, iExpr ast.Expr, blocks []numericRootSumBlock, roots []rsBlockRoots,
-	binding map[string]complex128, variable string, x complex128, jitter float64, pattern int, extended, hyp2f1 bool,
-	memo bigAppellMemo, realAxis bool) (diff rsBigComplex, den *big.Float, ok bool) {
 	return rsBigDiffWith(aExpr, iExpr, blocks, roots, binding, variable, x, func(env *rsBigEnv) {
 		env.jitter, env.jitterPattern = jitter, pattern
-		env.extended = extended
-		env.hyp2f1 = hyp2f1
-		env.appellMemo = memo
+	})
+}
+
+// rsBigDiffExtMemo is rsBigDiff without root sums, with the evaluator's extended function set (rsBigEnv.extended).
+// memo (nil for none) shares the Appell F1 kernel values between the integrand and the answer, and between the calls
+// that pass the same memo. realAxis switches the evaluator's real-axis mode (rsBigEnv.realAxis) on; it is for a real x
+// with the bindings of the real-axis gate, as cdRealAxisKey is.
+func rsBigDiffExtMemo(aExpr, iExpr ast.Expr, binding map[string]complex128, variable string, x complex128,
+	jitter float64, pattern int, memo *bigKernelMemo, realAxis bool) (diff rsBigComplex, den *big.Float, ok bool) {
+	return rsBigDiffWith(aExpr, iExpr, nil, nil, binding, variable, x, func(env *rsBigEnv) {
+		env.jitter, env.jitterPattern = jitter, pattern
+		env.extended = true
+		env.kernels = memo
 		env.realAxis = realAxis
 	})
 }
 
-// rsBigDiffRounding is rsBigDiffExt with the extended function set in a rounding pass of size 2^jitterExp
-// (rsRoundErrBoundExp), without the lift jitter.
-func rsBigDiffRounding(aExpr, iExpr ast.Expr, binding map[string]complex128, variable string, x complex128, jitterExp int) (diff rsBigComplex, den *big.Float, ok bool) {
-	return rsBigDiffWith(aExpr, iExpr, nil, nil, binding, variable, x, func(env *rsBigEnv) {
-		env.extended = true
-		env.roundJitterExp = jitterExp
-	})
-}
-
-// rsBigDiffWith evaluates D(answer) - integrand and |integrand| at x, each side in its own environment
-// prepared by configure.
+// rsBigDiffWith evaluates D(answer) - integrand and |integrand| at x. ok=false also where the integrand is 0.
 func rsBigDiffWith(aExpr, iExpr ast.Expr, blocks []numericRootSumBlock, roots []rsBlockRoots,
 	binding map[string]complex128, variable string, x complex128, configure func(env *rsBigEnv)) (diff rsBigComplex, den *big.Float, ok bool) {
-	xb, ok := rsBigFromComplex(x)
+	got, want, ok := rsBigBothSides(aExpr, iExpr, blocks, roots, binding, variable, x, configure)
 	if !ok {
 		return rsBigComplex{}, nil, false
 	}
+	den = rsBigAbs(want.v)
+	return rsBigSub(got.d, want.v), den, den.Sign() != 0
+}
+
+// rsBigBothSides evaluates the answer and the integrand at x, each in its own environment prepared by configure.
+func rsBigBothSides(aExpr, iExpr ast.Expr, blocks []numericRootSumBlock, roots []rsBlockRoots,
+	binding map[string]complex128, variable string, x complex128, configure func(env *rsBigEnv)) (got, want rsBigDual, ok bool) {
+	xb, ok := rsBigFromComplex(x)
+	if !ok {
+		return got, want, false
+	}
 	iEnv, ok := newRsBigEnv(binding)
 	if !ok {
-		return rsBigComplex{}, nil, false
+		return got, want, false
 	}
 	aEnv, _ := newRsBigEnv(binding)
 	aEnv.blocks = blocks
@@ -1090,19 +1071,11 @@ func rsBigDiffWith(aExpr, iExpr ast.Expr, blocks []numericRootSumBlock, roots []
 	iEnv.syms[variable] = rsBigDual{xb, rsBigOne()}
 	aEnv.syms[variable] = rsBigDual{xb, rsBigOne()}
 
-	want, ok := iEnv.evalTop(iExpr)
-	if !ok {
-		return rsBigComplex{}, nil, false
+	if want, ok = iEnv.evalTop(iExpr); !ok {
+		return got, want, false
 	}
-	got, ok := aEnv.evalTop(aExpr)
-	if !ok {
-		return rsBigComplex{}, nil, false
-	}
-	den = rsBigAbs(want.v)
-	if den.Sign() == 0 {
-		return rsBigComplex{}, nil, false
-	}
-	return rsBigSub(got.d, want.v), den, true
+	got, ok = aEnv.evalTop(aExpr)
+	return got, want, ok
 }
 
 // rsBigRel returns |D(answer) - integrand| / |integrand| at one sample in 256-bit arithmetic.

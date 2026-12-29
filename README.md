@@ -225,11 +225,11 @@ An answer can be followed by a note:
 For example:
 
 ```console
-$ ./ferratica integrate "exp(sin(x))" x
+$ ./ferratica integrate "log(log(x))/(x+1)" x
 Undecided: no elementary antiderivative found
-$ ./ferratica integrate "arctan(x+sqrt(x^2+1))" x
-x*arctan(x + sqrt(x^2 + 1)) - (-1/2)*log((sqrt(x^2 + 1) - x)/((sqrt(x^2 + 1) - x)^2 + 1))
-Note: unverified: the verifier skipped this answer or could not certify it.
+$ ./ferratica integrate "1/(x*(a+b*x^4)^(1/4))" x
+(1/4)*(Σ_{z: a*z^4 - 1 = 0} z*log(z*(b*(x^4) + a)^(1/4) - 1))
+Note: unverified (pending review): no check of this answer passed.
 ```
 
 Some points to keep in mind:
@@ -1106,7 +1106,7 @@ Parameters are treated as generic. An answer can fail at special values, such as
 | `1/log(x)` | `li(x)` |
 | `sin(x)/x` | `Si(x)` |
 | `cos(x)/x` | `Ci(x)` |
-| `exp(-x^2)` | `(sqrt(pi)/2)*erf((2*x)/(2))` |
+| `exp(-x^2)` | `(sqrt(pi)/2)*erf(x)` |
 | `exp(x)*erf(x)` | `erf(x)*exp(x) - erf(x - 1/2)*exp(1/4)` |
 | `sin(x^2)` | `((1/sqrt(2/pi))*FresnelS(sqrt(2/pi)*x))` |
 | `log(1-x)/x` | `-Li_2(x)` |
@@ -1120,6 +1120,7 @@ Parameters are treated as generic. An answer can fail at special values, such as
 | Integrand | Answer |
 |---|---|
 | `x^x` | `Non-elementary integral` |
+| `exp(sin(x))` | `Non-elementary integral` |
 | `exp(x)/(x^2+exp(x))` | `Non-elementary integral` |
 | `1/(log(x)+exp(x))` | `Non-elementary integral` |
 | `exp(x^3)*log(x)/(x+exp(x))` | `Non-elementary integral` |
@@ -1129,7 +1130,7 @@ Parameters are treated as generic. An answer can fail at special values, such as
 
 | Integrand | Answer |
 |---|---|
-| `exp(sin(x))` | `Undecided: no elementary antiderivative found` |
+| `exp(sin(x))*exp(2*x)` | `Undecided: no elementary antiderivative found` |
 | `log(log(x))/(x+1)` | `Undecided: no elementary antiderivative found` |
 | `sin(x)/(x^2+sin(x))` | `Undecided: no elementary antiderivative found` |
 
@@ -1486,6 +1487,7 @@ Use `Semantics` to decide what a result means:
 |---|---|
 | `proved_elementary` | Elementary answer, certified |
 | `elementary_pending_review` | Elementary answer that no check confirmed |
+| `special_function_pending_review` | Answer in special functions that no check confirmed. It says nothing about whether an elementary antiderivative exists |
 | `certified_special_function`, `certified_abelian_integral` | Certified answer in special functions, or as an integral on an algebraic curve |
 | `proved_non_elementary` | Proof that no elementary antiderivative exists. `Status` is `partial` when an elementary part was found and the rest is certified non-elementary |
 | `partial_residual` | Part of the integral was found and nothing is proved about the rest, which `Residuals` holds when it was recorded |

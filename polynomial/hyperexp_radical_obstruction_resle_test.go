@@ -46,9 +46,12 @@ func TestHyperexponentialObstructionHonouredResle(t *testing.T) {
 		// Elementary controls: derivatives of (x+1)^m*sqrt(log(x+1)) and exp(x)*sqrt(log(x)).
 		{"(x+1)^(m-1)*(m*sqrt(log(x+1))+1/(2*sqrt(log(x+1))))", []string{"m"}, false, false, true},
 		{"exp(x)*(sqrt(log(x))+1/(2*x*sqrt(log(x))))", nil, false, false, true},
-		// Not certified, so not honoured. exp(sqrt(x)): Dt/t = 1/(2*sqrt(x)) involves the radical, and
-		// the coupled quadratic branch answers "no" after a bounded search.
-		{"exp(sqrt(x))/x", nil, false, false, false},
+		// exp(sqrt(x)): Dt/t = 1/(2*sqrt(x)) involves the radical. The equation over the radical is decided by
+		// restriction of scalars (Ferratica-cwp38); u = sqrt(x) gives 2*exp(u)/u, an Ei.
+		{"exp(sqrt(x))/x", nil, true, false, false},
+		// Its elementary neighbours: 2*exp(sqrt(x)) and the derivative of exp(sqrt(x))/x.
+		{"exp(sqrt(x))/sqrt(x)", nil, false, false, true},
+		{"exp(sqrt(x))*(1/(2*x*sqrt(x))-1/x^2)", nil, false, false, true},
 		// 1+x^2 and 1+log(x)^2 have EVEN order at infinity; their squarefree factor of odd
 		// multiplicity proves them non-squares (Ferratica-37wae).
 		{"exp(x)*sqrt(1+x^2)", nil, true, true, false},

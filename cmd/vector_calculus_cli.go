@@ -258,6 +258,28 @@ names it (["x = 3"]). max and min are differentiated by their cases:
   ferratica diff "piecewise(x^2, x < 0, 1-x)" x
 floor, ceiling, round, trunc, frac and mod are constant, or straight, between their jumps, and
 "excluded" says where these may lie: diff "floor(x)" x is 0, with ["floor(x) = x"], the integers.
+--steps shows the rules, a line for each part of the expression, before the result:
+  ferratica diff "x^2*sin(x^3)" x --steps
+In JSON they are "steps", a list with an entry for each derivative, in the order of the variables:
+  rule              constant, variable, constant_factor, sum, product, quotient, power (x^a),
+                    exponential (exp(x) and a^x), chain, table (a known function of x alone), cases,
+                    or simplify: "result" is "of" written another way, as the like terms are collected
+                    or under --assume. It follows the entry whose result it rewrites
+  variable          the variable of the derivative, on the entries of the list only
+  of, result        the part, and its derivative as diff prints it
+  children          the steps of its parts. In a sum, a term that is subtracted is differentiated without
+                    its sign, and all terms without the variable are one constant step
+  factor            of constant_factor
+  outer, inner      of chain, each with "function" and "derivative"; inner_name is the symbol that stands
+                    for the inner function in the outer one
+  rewritten         the form that the rule was applied to: exp(x*log(x)) for x^x
+  condition         in the children of cases; absent for the last case, which holds otherwise
+Each expression has LaTeX beside it, in the field with _latex added. Every step is checked against the
+derivative that diff computes. There are no steps, and no field, where that is not possible or no such rules
+were used: for a function without a definition; for floor, ceiling, round, trunc, frac, mod, sign and
+heaviside; for re, im, conjugate and abs of what may not be real; for a function by cases inside another
+expression or in several variables; for a function with the variable in two arguments; for lists and
+matrices; and for more than 2000 parts.
 Declined ("unsupported"): a function of the program that has no derivative rule (lambertw), a name that
 is both a symbol and a function, as in x(x+1), which reads as the function x at x+1, and a
 derivative of more than 200 steps or 4000 terms.`,
@@ -274,8 +296,15 @@ derivative of more than 200 steps or 4000 terms.`,
 				return err
 			}
 			out.Result, out.Matrix, out.Excluded = res.Text, res.Matrix, res.Excluded
+			if steps, _ := cmd.Flags().GetBool("steps"); steps {
+				// Assigned only when there are some: an empty list in the interface is not omitted.
+				if list := polynomial.DiffSteps(args[0], vars, res.Text); len(list) > 0 {
+					out.Steps = list
+				}
+			}
 			return nil
 		})
+	diffCmd.Flags().Bool("steps", false, "Show the rules that lead to the derivative")
 
 	acceptAssumptions(diffCmd, `The derivative is taken without them and then simplified under them: that of abs(x) is 1 for x > 0.`,
 		commandAssumptions{results: true})

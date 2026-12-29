@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"fmt"
+	"time"
 
 	"ferratica/polynomial"
 )
@@ -14,10 +15,14 @@ func printIntegrationSteps(expr, varName string, mode polynomial.AlgebraicLogDis
 	if err != nil {
 		return nil, err
 	}
+	printStepsReport(rep)
+	return rep, nil
+}
+
+func printStepsReport(rep *polynomial.StepsReport) {
 	fmt.Println()
 	fmt.Print(polynomial.RenderStepsText(rep))
 	fmt.Println()
-	return rep, nil
 }
 
 // stepsShipAnswer is the answer text a steps report already holds: its ship run is the public
@@ -27,4 +32,41 @@ func stepsShipAnswer(rep *polynomial.StepsReport, syntax polynomial.OutputSyntax
 		return "", false
 	}
 	return rep.ShipText, true
+}
+
+// stepsWithinTimeLimit is the derivation for an answer that was found, or stopped, since started: with a
+// limit it has the time that the answer left, and none after a stopped search.
+func stepsWithinTimeLimit(limit time.Duration, started time.Time, expr, varName string, mode polynomial.AlgebraicLogDisplayMode, answer timedAnswer) *polynomial.StepsReport {
+	if limit <= 0 {
+		return polynomial.DeriveSteps(expr, varName, mode, answer.outcome, answer.text, polynomial.StepsLimit{})
+	}
+	reason := fmt.Sprintf("the time limit of %s (--time-limit)", limit)
+	if answer.stopped {
+		return polynomial.UnderivedStepsReport(expr, varName, nil, answer.text, reason)
+	}
+	return polynomial.DeriveSteps(expr, varName, mode, answer.outcome, answer.text,
+		polynomial.StepsLimit{Remaining: limit - time.Since(started), Reason: reason})
+}
+
+// shippedAnswer is the answer a steps run has found, in the syntax asked for, without a second integration.
+func shippedAnswer(found timedAnswer, expr, varName string, syntax polynomial.OutputSyntax) timedAnswer {
+	if found.stopped || syntax == polynomial.OutputSyntaxText {
+		return found
+	}
+	found.text, found.err = polynomial.RenderShippedOutcome(expr, varName, found.outcome, syntax)
+	return found
+}
+
+// tracedAfterSteps runs the integration once more for its trace, in the time that is left. When none is
+// left, or the traced run is stopped, the answer is the one that was found before.
+func tracedAfterSteps(found timedAnswer, limit time.Duration, started time.Time, expr, varName string, syntax polynomial.OutputSyntax, run func() timedAnswer) timedAnswer {
+	if limit <= 0 {
+		return run()
+	}
+	if remaining := limit - time.Since(started); remaining > 0 && !found.stopped {
+		if answer := outcomeWithinTimeLimit(remaining, run); !answer.stopped {
+			return answer
+		}
+	}
+	return shippedAnswer(found, expr, varName, syntax)
 }

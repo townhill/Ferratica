@@ -43,12 +43,26 @@ func TestHyperbolicRootSumAnswerOfTheCoreIsCertified(t *testing.T) {
 }
 
 // Only the printed answer to this integrand is certified: not a wrong one, not a record that says the
-// check failed, and not the label of a nested request.
+// check failed, and not the answer to a nested request.
 func TestHyperbolicRootSumCertificateNeedsTheCheck(t *testing.T) {
 	const expr = "1/(a+b*sinh(2*x))"
-	nested := integrateWithABForTest(t, expr, true)
-	if !outcomeIsUncertifiedCoreAnswer(nested) || nested.Certificate.Verification.Kind() != VerdictSkipped {
-		t.Fatalf("a nested request keeps its label: %s/%s\n%s", nested.Status, nested.Semantics, nested.Formatted)
+	answered := integrateWithABForTest(t, expr, true)
+	if !answerHasRootSum(answered.Formatted) {
+		t.Fatalf("not a root sum: %s", answered.Formatted)
+	}
+	// The tower ring certifies this root sum now (tower_ring_root_sum.go). The record it had before, a skipped
+	// check, is what a sum over the roots of a polynomial of higher degree still has.
+	withRecord := func(record *VerificationResult) *IntegrationOutcome {
+		outcome, certificate := *answered, *answered.Certificate
+		certificate.Verified, certificate.Verification = false, record
+		outcome.Certificate = &certificate
+		outcome.Status = classifyIntegrationOutcome(&outcome)
+		outcome.Semantics = classifyIntegrationOutcomeSemantics(&outcome)
+		return &outcome
+	}
+	nested := withRecord(newSkipped(rootSumDisplayFormSkipReason))
+	if !outcomeIsUncertifiedCoreAnswer(nested) {
+		t.Fatalf("an answer that was not checked is labelled %s/%s", nested.Status, nested.Semantics)
 	}
 	opts := DefaultIntegrateOptions()
 	if got := certifyHyperbolicAnswer(expr, "x", opts, nested); got == nested || !got.Certificate.Verified {
@@ -56,6 +70,11 @@ func TestHyperbolicRootSumCertificateNeedsTheCheck(t *testing.T) {
 	}
 	if nested.Certificate.Verified || nested.Status == IntegrationStatusSuccess {
 		t.Fatal("the outcome passed in was changed")
+	}
+	inner := DefaultIntegrateOptions()
+	inner.nestedWork = true
+	if got := certifyHyperbolicAnswer(expr, "x", inner, nested); got != nested {
+		t.Error("the answer to a nested request was relabelled")
 	}
 
 	for name, integrand := range map[string]string{
@@ -67,11 +86,8 @@ func TestHyperbolicRootSumCertificateNeedsTheCheck(t *testing.T) {
 			t.Errorf("%s: certified for %s", name, integrand)
 		}
 	}
-	inconclusive := *nested
-	certificate := *nested.Certificate
-	certificate.Verification = newInconclusive(nil, "for the test")
-	inconclusive.Certificate = &certificate
-	if got := certifyHyperbolicAnswer(expr, "x", opts, &inconclusive); got != &inconclusive {
+	inconclusive := withRecord(newInconclusive(nil, "for the test"))
+	if got := certifyHyperbolicAnswer(expr, "x", opts, inconclusive); got != inconclusive {
 		t.Error("a record that is not a skip was replaced")
 	}
 }

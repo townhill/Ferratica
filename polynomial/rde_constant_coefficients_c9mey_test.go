@@ -16,8 +16,11 @@ import (
 // (rde_constant_coefficients.go) decides the same equation in milliseconds.
 
 // c9meyTrigRows are the row and variations: another denominator power, cos, a hyperbolic sine, a numerator factor, and
-// numeric coefficients. RUBI answers the family "Unintegrable"; what is pinned is that the request ends
-// undecided: no invented answer, no proof of non-elementarity.
+// numeric coefficients. RUBI answers the family "Unintegrable". What is pinned is that the request ends, and with the
+// proof that there is no elementary antiderivative for generic parameters (Ferratica-zm7jq). By hand, with
+// s = sin(e+f*x) or cos(e+f*x): the integrand is (a+b*s)^m times an algebraic differential with a pole of order n = 2 or 3
+// at c+d*s = 0, and the residue there is a polynomial in m of degree n-1 with leading coefficient (b/(a-b*c/d))^(n-1)/(n-1)!
+// times a nonzero factor. It is not zero for generic m, and no logarithm can carry the factor (a+b*s)^m.
 var c9meyTrigRows = []struct {
 	integrand string
 	params    []string
@@ -36,9 +39,8 @@ func init() {
 			if err != nil || out == nil {
 				t.Fatalf("%s: %v", tc.integrand, err)
 			}
-			// No Risch level proves the tangent image's residual part non-elementary, so the row stays undecided.
-			if out.Status != IntegrationStatusPartial || classifyIntegrationOutcomeSemantics(out) != IntegrationSemanticPartialResidual {
-				t.Fatalf("%s: status %s (%s), %q; want an undecided residual: RUBI finds no closed form and nothing here proves there is none",
+			if out.Status != IntegrationStatusNonElementary || classifyIntegrationOutcomeSemantics(out) != IntegrationSemanticProvedNonElementary {
+				t.Fatalf("%s: status %s (%s), %q; want the proof that there is no elementary antiderivative",
 					tc.integrand, out.Status, classifyIntegrationOutcomeSemantics(out), out.Formatted)
 			}
 		})

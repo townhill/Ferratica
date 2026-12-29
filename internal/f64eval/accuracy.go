@@ -66,3 +66,22 @@ package f64eval
 // WHERE evalf HAS NO VALUE but the function is defined, it is given: Li_2(1) = pi^2/6, GammaInc(s, 0) =
 // Gamma(s) for s > 0, 2F1(a, b; c; 1) for c > a + b (15.4.20), and the Fresnel integrals of large
 // arguments.
+//
+// COMPLEX PROGRAMS (complex.go). The table is the largest |compile - evalf|/|evalf| at complex points: for the
+// elementary functions at 120 random points with parts of 1e-8 to 1e2 of either sign, half of them next to a zero, a
+// pole or a branch point, and at 352 points on and next to the axes, which hold every cut
+// (TestCompileComplexElementaryAgreesWithEvalf); for the special functions at 1,500 random points of |Re z|, |Im z| <= 100,
+// zeros not left out (TestCompileComplexSpecialAgreesWithEvalf, with BL_SLOW_TESTS=1).
+//
+//	sqrt, cbrt, exp, log, abs       3.7e-16    gamma, factorial        2.0e-13
+//	sin ... coth                    4.7e-16    loggamma                2.5e-13
+//	asin ... acsch                  3.6e-16    zeta                    1.4e-13
+//	besselj(n, z), n = 0 ... 60     5.1e-13    erf, erfc, erfi         5.7e-15
+//	besseli(n, z), n = 0, 5         1.1e-13
+//
+// The entries of gamma and zeta come from the size of the exponent, ln Gamma(z), those of loggamma and of the Bessel
+// functions from points next to a zero. gamma leaves a value to evalf where |ln Gamma(z)| > 4000 and does not underflow,
+// zeta one with |Im s| > 5000, and the Bessel functions one of an order or argument above 3000 that Hankel's
+// expansion does not serve. A call of a kernel takes 0.04 to 0.25 microseconds for an elementary function and 0.2 to 5 for the
+// others; one of evalf, for every other function, 0.1 to 1 milliseconds, up to 30 for polylog(s, z) with a
+// non-integer s and Hypergeometric2F1.

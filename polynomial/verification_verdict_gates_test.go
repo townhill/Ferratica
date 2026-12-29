@@ -113,8 +113,11 @@ func TestTrySpecialLabelFollowsTheRecord(t *testing.T) {
 					t.Fatalf("control: want %s certified by the Kummer M rule; got verified=%v sem=%v record=%+v",
 						in.method, real.Certificate.Verified, real.Semantics, v)
 				}
-			} else if v := real.Certificate.Verification; v == nil || v.Refuted() || !v.AcceptsUnskipped() || v.Certifies() ||
-				real.Certificate.Verified || real.Semantics != IntegrationSemanticElementaryPendingReview {
+			} else if v := real.Certificate.Verification; !certifiedByFinalComplexADKsb37(real) && (v == nil || v.Refuted() ||
+				!v.AcceptsUnskipped() || v.Certifies() || real.Certificate.Verified ||
+				real.Semantics != IntegrationSemanticSpecialFunctionPendingReview) {
+				// The route's own record never certifies; the final complex-AD check of the printed special-function
+				// answer may (Ferratica-ksb37), and the label then says so.
 				t.Fatalf("control: want %s shipped pending review, not refuted, not certified; got verified=%v sem=%v record=%+v",
 					in.method, real.Certificate.Verified, real.Semantics, v)
 			}
@@ -134,11 +137,14 @@ func TestTrySpecialLabelFollowsTheRecord(t *testing.T) {
 				if o.Status != IntegrationStatusSuccess {
 					t.Errorf("%v record: Status = %v, want success", rec.Kind(), o.Status)
 				}
+				if certifiedByFinalComplexADKsb37(o) {
+					continue // certified by the final complex-AD check of the printed answer, not by the stub
+				}
 				if o.Certificate.Verified {
 					t.Errorf("%v record: an answer carried only by a %v record must not be labelled verified", rec.Kind(), rec.Kind())
 				}
-				if o.Semantics != IntegrationSemanticElementaryPendingReview {
-					t.Errorf("%v record: Semantics = %v, want %v", rec.Kind(), o.Semantics, IntegrationSemanticElementaryPendingReview)
+				if o.Semantics != IntegrationSemanticSpecialFunctionPendingReview {
+					t.Errorf("%v record: Semantics = %v, want %v", rec.Kind(), o.Semantics, IntegrationSemanticSpecialFunctionPendingReview)
 				}
 			}
 			for _, rec := range []*VerificationResult{newRefuted(nil, "no"), newSkipped("skipped: why")} {

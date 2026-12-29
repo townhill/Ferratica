@@ -400,14 +400,19 @@ func vanishesAtEverySample(f ast.Expr, x string, point map[string]complex128) bo
 	defined := 0
 	for _, at := range identitySamplePoints {
 		point[x] = complex(at, 0)
-		v, ok := systemValue(ast.Format(f), point)
+		text := ast.Format(f)
+		v, ok := constantAnswerValue(text, point)
 		if !ok {
 			continue
 		}
-		if !(cmplx.Abs(v) <= 1e-25*(1+math.Abs(at))) {
+		switch solveAgainstZero(text, point, v) {
+		case zeroNoValue:
+			continue
+		case zeroHolds:
+			defined++
+		default:
 			return false
 		}
-		defined++
 	}
 	return defined > 0
 }

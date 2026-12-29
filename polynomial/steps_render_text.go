@@ -74,7 +74,6 @@ func RenderStepsText(rep *StepsReport) string {
 		"Almkvist-Zeilberger hyperexponential solver) are off.")
 
 	tower := []string{fmt.Sprintf("K₀ = ℚ(%s), D = d/d%s.", v, v)}
-	nonElementaryGenerator := false
 	for _, t := range rep.Tower {
 		line := t.Var
 		if t.Expression != "" {
@@ -85,9 +84,6 @@ func RenderStepsText(rep *StepsReport) string {
 			line += ", D(" + t.Var + ") = " + t.Derivative
 		}
 		tower = append(tower, line)
-		if t.Kind == "generator" {
-			nonElementaryGenerator = true
-		}
 	}
 	for _, c := range rep.Constants {
 		line := "constant " + c.Var
@@ -100,35 +96,26 @@ func RenderStepsText(rep *StepsReport) string {
 		tower = append(tower, "No transcendental or algebraic generator: the integrand is in K₀.")
 	}
 	section("TOWER", tower[0], tower[1:]...)
-	seen := map[string]bool{}
 	for _, s := range rep.TowerSteps {
-		renderStepText(&b, s, 1, seen)
+		renderStepText(&b, s, 1)
 	}
 
-	d := rep.Derivation
-	var reduction []*DerivationStep
-	if d != nil {
-		for _, s := range d.Steps {
-			if s != nil && !strings.HasPrefix(s.ID, "tower.") {
-				reduction = append(reduction, s)
-			}
-		}
-	}
+	reduction := stepsReduction(rep)
 	if len(reduction) > 0 {
 		section("REDUCTION", "")
 		for _, s := range reduction {
-			renderStepText(&b, s, 1, seen)
+			renderStepText(&b, s, 1)
 		}
 		var boxes []string
-		for name := range seen {
-			if sum, ok := stepsBoxSummaries[name]; ok {
-				boxes = append(boxes, name+": "+sum)
-			}
+		for name, sum := range stepsBoxes(rep) {
+			boxes = append(boxes, name+": "+sum)
 		}
 		if len(boxes) > 0 {
 			sortStrings(boxes)
 			section("BOXES", boxes[0], boxes[1:]...)
 		}
+	} else if rep.stopped {
+		section("REDUCTION", "No step of the decision procedure was recorded in the time given.")
 	} else {
 		section("REDUCTION", "No step of the decision procedure was recorded for this integrand.",
 			"(The nonlinear case and Trager's algebraic case are not recorded yet.)")
@@ -156,34 +143,25 @@ func RenderStepsText(rep *StepsReport) string {
 		section("RECONCILE", rep.Reconcile[0], rep.Reconcile[1:]...)
 	}
 
-	switch {
-	case d == nil:
-		section("VERDICT", "Not decided: the derivation run produced no record. This is not a proof.")
-	case d.Verdict == DerivationElementary:
+	switch decision := decideSteps(rep); decision.Verdict {
+	case StepsElementary:
 		section("VERDICT", "Elementary; the antiderivative was verified in the tower.")
-	case d.Verdict == DerivationProvedNotElementary && !stepsHasInconsistency(rep):
-		lines := certificateLines(d.Certificate)
-		if nonElementaryGenerator {
+	case StepsProvedNotElementary, StepsNotElementaryOverKT:
+		if decision.ByAnswer {
+			section("VERDICT", "Proved not elementary, by the certificate under RECONCILE. The derivation above did not decide it: "+decision.StoppedAt)
+			break
+		}
+		lines := certificateLines(decision.Certificate)
+		if decision.Verdict == StepsNotElementaryOverKT {
 			lines = append(lines, "The tower has a non-elementary generator, so this proves non-integrability over k(t) only (Bronstein p.136).")
 		}
 		section("VERDICT", "Proved not elementary.", lines...)
-	case d.Verdict == DerivationProvedNotElementary:
+	case StepsWithheld:
 		section("VERDICT", "Withheld: the derivation's claim contradicts the verified shipped answer (see RECONCILE).")
-	case stepsShipProvesNonElementary(rep.Ship):
-		section("VERDICT", "Proved not elementary, by the certificate under RECONCILE. The derivation above did not decide it: "+d.StoppedAt)
 	default:
-		section("VERDICT", "Not decided: "+d.StoppedAt)
+		section("VERDICT", "Not decided: "+decision.StoppedAt)
 	}
 	return b.String()
-}
-
-func stepsHasInconsistency(rep *StepsReport) bool {
-	for _, l := range rep.Reconcile {
-		if strings.HasPrefix(l, "INCONSISTENCY") {
-			return true
-		}
-	}
-	return false
 }
 
 // certificateLines renders a certificate chain, outermost first.
@@ -197,7 +175,7 @@ func certificateLines(c *NoSolutionCertificate) []string {
 	return out
 }
 
-func renderStepText(b *strings.Builder, s *DerivationStep, depth int, seen map[string]bool) {
+func renderStepText(b *strings.Builder, s *DerivationStep, depth int) {
 	if s == nil {
 		return
 	}
@@ -210,7 +188,6 @@ func renderStepText(b *strings.Builder, s *DerivationStep, depth int, seen map[s
 		head = "[" + s.ID + "] " + head
 	}
 	fmt.Fprintf(b, "%s%s\n", pad, head)
-	seen[s.Algorithm.Name] = true
 	inner := pad + "  "
 	if s.Why != "" {
 		fmt.Fprintf(b, "%sWhy: %s\n", inner, s.Why)
@@ -256,7 +233,7 @@ func renderStepText(b *strings.Builder, s *DerivationStep, depth int, seen map[s
 		fmt.Fprintf(b, "%sFor a similar integrand: %s\n", inner, s.Generalize.Recipe)
 	}
 	for _, c := range s.Children {
-		renderStepText(b, c, depth+1, seen)
+		renderStepText(b, c, depth+1)
 	}
 }
 

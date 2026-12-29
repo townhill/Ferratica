@@ -79,7 +79,7 @@ func TestServiceKeepsTheCoreAnswerWhenTheSecondPassEndsWithoutOne(t *testing.T) 
 	defer func() { secondPassAfterCore = saved }()
 	for _, lost := range []string{"Non-elementary integral", ""} {
 		calls := 0
-		secondPassAfterCore = func(string, string, []string, bool, AlgebraicLogDisplayMode, time.Time, *integrationRouteWork, bool, ...Tracer) (string, error) {
+		secondPassAfterCore = func(string, string, []string, bool, AlgebraicLogDisplayMode, time.Time, *integrationRouteWork, coreFinding, ...Tracer) (string, error) {
 			calls++
 			return lost, nil
 		}

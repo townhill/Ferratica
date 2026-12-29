@@ -59,12 +59,19 @@ package polynomial
 //
 // The RUBI corpus spells BOTH meanings with the same letter and declares every symbol: 2337 rows
 // write Euler's number as e^(...) (e^(x^3)*x^2, e^(1/t), e^t*log(1+t), Apostol's and the
-// exponential sections), the parametric sections use e as a free constant ((d+e*x)^m), and no
-// row uses both. A declared e is therefore aliased only when the request never uses it as the
+// exponential sections), the parametric sections use e as a free constant ((d+e*x)^m), and 54
+// rows use both, e^(e*(c+d*x)^3)*(a+b*x) for one. RUBI's own files keep them apart: %e and e in
+// Maxima syntax, E and e in Mathematica's; rubi_convert.py writes both as e. A declared e is therefore aliased only when the request never uses it as the
 // base of a power whose exponent depends on the integration variable
 // (symbolIsVariableExponentBase): e^(f(x)) is a hyperexponential carrier and keeps the builder's
 // reading of e as Euler's number, e^2*x^2 and d+e*x are the parameter. A request that uses both
 // spellings keeps Euler's number, the reading every route had before.
+//
+// E, Pi AND PI (Ferratica-mfkxx). The builder reads only e and pi as the numbers (buildSymbol compares the
+// case), so these spellings are free symbols. The numeric evaluators and limitPiMultiple compare names without the case
+// and read the numbers. One request then held two meanings of one symbol: exp(x^2)*(2*x+sin(PI)) was answered exp(x^2),
+// with sin(PI) = 0, and "verified" by an evaluator that made the same mistake. They are free symbols throughout the
+// request once an alias stands for them (needsAlias), whether they are declared or not.
 
 import (
 	"sort"
@@ -104,6 +111,16 @@ func isReservedSymbolName(name string) bool {
 // "const:e" case matches the bare lower-case e exactly; E is an ordinary symbol).
 func isEulerSymbolName(name string) bool {
 	return name == "e"
+}
+
+// needsAlias reports a name that something in the integrator would read as more than a symbol of the request: a name with
+// a reserved shape, or a spelling of e or pi that only the evaluators read as the number.
+func needsAlias(name string) bool {
+	if isReservedSymbolName(name) {
+		return true
+	}
+	_, freeForBuilder := builderFreeSymbolName(name)
+	return freeForBuilder
 }
 
 // symbolIsVariableExponentBase reports whether the symbol name occurs in expr as the base of a
@@ -152,10 +169,10 @@ type reservedSymbolAliasing struct {
 // reserved-shaped symbol (the overwhelming majority: nothing is renamed and nothing is copied) or
 // cannot be parsed (the pipeline reports that itself).
 func newReservedSymbolAliasing(expr, variable string, params []string) (*reservedSymbolAliasing, bool) {
-	needs := isReservedSymbolName(variable)
+	needs := needsAlias(variable)
 	declaredEuler := map[string]bool{}
 	for _, p := range params {
-		needs = needs || isReservedSymbolName(p)
+		needs = needs || needsAlias(p)
 		if isEulerSymbolName(p) {
 			// A declared parameter spelled like Euler's constant (see the header): aliased so
 			// that no helper reads it as the constant.
@@ -177,9 +194,9 @@ func newReservedSymbolAliasing(expr, variable string, params []string) (*reserve
 		}
 	}
 	if len(declaredEuler) == 0 {
-		needs = isReservedSymbolName(variable)
+		needs = needsAlias(variable)
 		for _, p := range params {
-			needs = needs || isReservedSymbolName(p)
+			needs = needs || needsAlias(p)
 		}
 		if !needs && !exprTextMayHoldReservedName(expr) {
 			return nil, false
@@ -207,7 +224,7 @@ func newReservedSymbolAliasing(expr, variable string, params []string) (*reserve
 	}
 	collectCallNames(parsed, taken)
 	for _, name := range sortedStringKeys(userNames) {
-		if !isReservedSymbolName(name) && !declaredEuler[name] {
+		if !needsAlias(name) && !declaredEuler[name] {
 			continue
 		}
 		// Double the prefix letter until the name is new: z -> zz, y1 -> yy1. The alias has no
@@ -265,11 +282,11 @@ func newReservedSymbolAliasing(expr, variable string, params []string) (*reserve
 }
 
 // exprTextMayHoldReservedName is a cheap pre-filter: it reports whether some identifier of the
-// text has a reserved shape, so that the ordinary request is not parsed a second time.
+// text needs an alias, so that the ordinary request is not parsed a second time.
 func exprTextMayHoldReservedName(s string) bool {
 	found := false
 	scanIdentifiers(s, func(ident string, _ bool) string {
-		if isReservedSymbolName(ident) {
+		if needsAlias(ident) {
 			found = true
 		}
 		return ident
@@ -336,6 +353,22 @@ func (a *reservedSymbolAliasing) restoreOutcome(outcome *IntegrationOutcome, exp
 	outcome.Expr = expr
 	outcome.Variable = variable
 	return a.recertifyRenamedSpecialFunction(outcome, expr, variable)
+}
+
+// restoredError is an error of the aliased request with the user's names in its text.
+type restoredError struct {
+	text  string
+	cause error
+}
+
+func (e restoredError) Error() string { return e.text }
+func (e restoredError) Unwrap() error { return e.cause }
+
+func (a *reservedSymbolAliasing) restoreError(err error) error {
+	if err == nil {
+		return nil
+	}
+	return restoredError{renameAllIdentifiers(err.Error(), a.toOriginal), err}
 }
 
 // eulerAlias returns the alias of a declared parameter named like Euler's constant, or "".

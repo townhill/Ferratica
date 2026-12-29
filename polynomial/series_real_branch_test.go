@@ -73,8 +73,21 @@ func TestZeroOrderOfAVanishingFunction(t *testing.T) {
 		}
 	}
 	// 0 with every derivative hiding it: the search ends.
-	if got, err := ZeroOrderString("(log(6)-log(2)-log(3))*exp(z)", "z", "0"); err == nil && got != "infinity" {
-		t.Errorf("a hidden zero: got %q", got)
+	for _, expr := range []string{"(log(6)-log(2)-log(3))*exp(z)", "(sqrt(3+2*sqrt(2))-1-sqrt(2))*sin(z)", "exp(z)*(log(6)-log(2)-log(3))+(log(10)-log(2)-log(5))*z"} {
+		if got, err := ZeroOrderString(expr, "z", "0"); err != nil || got != "infinity" {
+			t.Errorf("a hidden zero %s: got %q, %v", expr, got, err)
+		}
+	}
+	for _, expr := range []string{"log(6)*exp(z)-log(2)*exp(z)-log(3)*exp(z)", "log(6)*LambertW(z)-log(2)*LambertW(z)-log(3)*LambertW(z)"} {
+		if got, err := ZeroOrderString(expr, "z", "0"); err == nil && got != "infinity" {
+			t.Errorf("a hidden zero %s: got %q", expr, got)
+		}
+	}
+	// A zero of high order is no function 0.
+	for expr, want := range map[string]string{"z^12*exp(z)": "12", "sin(z)^9": "9", "(log(6)-log(2)-log(3))*exp(z)+z^10": "10", "z^70": "70"} {
+		if got, err := ZeroOrderString(expr, "z", "0"); err != nil || got != want {
+			t.Errorf("zero_order %s: got %q, %v, want %s", expr, got, err, want)
+		}
 	}
 	if constantTextIsZero("log(3)-log(2)") || constantTextIsZero("log(-1)-log(1/(-1))+pi") || !constantTextIsZero("log(6)-log(2)-log(3)") {
 		t.Error("constantTextIsZero is wrong about a sum of logarithms")

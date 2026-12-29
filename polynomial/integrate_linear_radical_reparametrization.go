@@ -533,7 +533,8 @@ func integrateByLinearRadicalReparametrization(expr, variable string, opts *Inte
 	} else if _, still := collectLinearRadicandRadicals(image, y); still {
 		return nil, false // a radical survived the rewrite: not the one-radicand shape after all
 	}
-	sub, ok := integrateRadicalImage(imageText, y, opts, tracers)
+	// f = g(y(x))*y'(x) with x rational in y: f has an elementary antiderivative exactly when g has.
+	sub, ok := integrateRadicalImage(imageText, y, opts.sameFunctionAs(expr, variable, imageText, y), tracers)
 	if !ok {
 		return nil, false
 	}
@@ -692,6 +693,7 @@ func integrateRadicalImage(imageText, y string, opts *IntegrateOptions, tracers 
 		DisplayMode:     opts.DisplayMode,
 		TimeLimit:       opts.TimeLimit,
 		nestedWork:      opts.nestedWork,
+		known:           opts.known,
 	}, tracers...)
 	if err != nil || sub == nil {
 		return nil, false
@@ -750,7 +752,7 @@ func transcendentalPullbackOutcome(expr, variable, formatted, method, substituti
 		semantics = IntegrationSemanticProvedElementary
 	}
 	if subPending {
-		semantics = IntegrationSemanticElementaryPendingReview
+		semantics = pendingReviewSemanticsFor(formatted)
 	}
 	return &IntegrationOutcome{
 		Expr:           expr,
@@ -803,7 +805,7 @@ func nestedImageAnswerEvidenceClassified(imageText, y, got string, sub *Integrat
 	// A pending-review image outcome (Ferratica-6mvdk) was labelled verified and so admitted
 	// before the label split; it is admitted still, and reported as pending so the pullback is too.
 	switch sub.Semantics {
-	case "", IntegrationSemanticProvedElementary, IntegrationSemanticElementaryPendingReview, IntegrationSemanticUnsupported:
+	case "", IntegrationSemanticProvedElementary, IntegrationSemanticElementaryPendingReview, IntegrationSemanticSpecialFunctionPendingReview, IntegrationSemanticUnsupported:
 	default:
 		return "", false
 	}

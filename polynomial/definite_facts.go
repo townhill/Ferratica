@@ -893,7 +893,7 @@ var dfRealEverywhere = map[string]bool{
 	"sin": true, "cos": true, "tan": true, "cot": true, "sec": true, "csc": true, "arctan": true,
 	"sinh": true, "cosh": true, "tanh": true, "coth": true, "sech": true, "csch": true, "arcsinh": true,
 	"abs": true, "sign": true, "floor": true, dfParityName: true, "erf": true, "erfi": true, "FresnelS": true, "FresnelC": true,
-	"Si": true, "Shi": true, "Ti_2": true, "Gamma": true, "Digamma": true, "zeta": true, "Hypergeometric1F1": true,
+	"Si": true, "Shi": true, "Ti_2": true, "Gamma": true, "Digamma": true, "PolyGamma": true, "zeta": true, "Hypergeometric1F1": true,
 }
 
 // isReal reports whether u is known to be real for real values of its symbols.
@@ -942,6 +942,8 @@ func (v *dfEnv) isRealFactor(f dfFactor) bool {
 		switch f.a.name {
 		case "log", "Ci", "Chi", "li", "GammaInc":
 			ok = atLeast(u)
+		case "LambertW":
+			ok = atLeast(v.add(u, v.exp(dfIntForm(-1))))
 		case "besselj", "bessely", "besseli", "besselk":
 			ok = atLeast(u) || dfBesselEntire(f.a.name, f.a.args[0])
 		case "Ei":

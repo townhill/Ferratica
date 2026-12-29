@@ -79,6 +79,10 @@ The points file, the form of the values and the conventions of every function ar
 'integrate --eval-points' (see 'ferratica integrate --help'). Every symbol of the
 expression must be bound by each point. --variable names the symbol that varies between the
 points; the roots of a sum over roots are then isolated once per set of the other values.
+Besides them, re(z), im(z), arg(z) and conj(z), also written conjugate(z), are the parts of a complex
+number: arg(z) is in (-pi, pi], and arg(0) has no value. floor(z) and ceil(z) are those of the real
+part: floor(1.9+5*i) is 1. sign, heaviside, round, trunc, frac, mod, max and min of several numbers, and
+the conditions < and <= have no value where a number is not real.
 
 ` + exprFileHelp + `
   ferratica subs @tree.txt "a=2*sin(b)" > result.txt

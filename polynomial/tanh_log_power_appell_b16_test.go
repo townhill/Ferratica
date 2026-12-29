@@ -105,7 +105,7 @@ func TestHyperbolicLogPowerAppellB16_UnitIsTrivialAndLemmaBPrefactorIsNot(t *tes
 	env := map[string]complex128{"a": 0.3, "b": 0.7, "p": 0.4}
 	const w = "exp(2*a)*x^(2*b)"
 	tanhUnit := "tanh(a+b*log(x))^p/((" + w + "-1)^p*(" + w + "+1)^(-p))"
-	cothUnit := "coth(a+b*log(x))^p/((" + w + "-1)^(-p)*(" + w + "+1)^p)"
+	cothUnit := "coth(a+b*log(x))^p/((1-" + w + ")^(-p)*(-1-" + w + ")^p)"
 	prefactor := "(" + w + "-1)^p/(1-" + w + ")^p"
 	var above, below int
 	for _, r := range []float64{0.3, 0.9, 1.4, 2.5} {

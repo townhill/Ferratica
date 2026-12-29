@@ -86,8 +86,11 @@ func TestIntegrateJSONNonElementaryOnlyWhenProved(t *testing.T) {
 		{"x*RootOf(y^2-x^3-1,y)", "non_elementary", "proved_non_elementary"},
 		{"1/RootOf(y^2-x^3-1,y)", "non_elementary", "certified_abelian_integral"},
 		{"x^x", "non_elementary", "proved_non_elementary"},
-		{"exp(exp(x))+log(x)", "undecided", "partial_residual"},
-		{"exp(sin(x))", "undecided", "unsupported"},
+		{"exp(exp(x))+log(x)", "non_elementary", "proved_non_elementary"},
+		{"x^x*(log(x^2)/2+1)+log(x)", "undecided", "partial_residual"}, // elementary where log(x^2) = 2*log(x)
+		{"exp(sin(x))", "non_elementary", "proved_non_elementary"},
+		{"exp(sin(x))*exp(2*x)", "non_elementary", "proved_non_elementary"},
+		{"x^x*(log(x^2)/2+1)", "undecided", "unsupported"}, // elementary only where log(x^2) = 2*log(x)
 	} {
 		evalTestFlags(t)
 		outputSyntaxFlag = "json"

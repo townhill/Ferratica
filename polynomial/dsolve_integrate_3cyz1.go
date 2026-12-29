@@ -66,7 +66,7 @@ func dsolveOutcomeHasAntiderivative(outcome *IntegrationOutcome) bool {
 	}
 	switch outcome.Semantics {
 	case IntegrationSemanticProvedElementary, IntegrationSemanticElementaryPendingReview,
-		IntegrationSemanticCertifiedSpecialFunction:
+		IntegrationSemanticCertifiedSpecialFunction, IntegrationSemanticSpecialFunctionPendingReview:
 		return outcome.Status != IntegrationStatusNonElementary && outcome.Status != IntegrationStatusTimeout
 	}
 	return false

@@ -25,7 +25,7 @@ import (
 // integrateStringAfterCore. It is a variable so that a test can make the second pass end without an
 // antiderivative, and it is set in init because the pipeline itself leads back to the service.
 var secondPassAfterCore func(expr, variable string, params []string, allowSplit bool, displayMode AlgebraicLogDisplayMode,
-	deadline time.Time, work *integrationRouteWork, elementaryObstructed bool, tracers ...Tracer) (string, error)
+	deadline time.Time, work *integrationRouteWork, finding coreFinding, tracers ...Tracer) (string, error)
 
 func init() { secondPassAfterCore = integrateStringAfterCore }
 

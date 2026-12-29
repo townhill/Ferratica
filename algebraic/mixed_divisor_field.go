@@ -56,8 +56,14 @@ type mxField struct {
 	pInt []*big.Int
 	// pMonic holds the coefficients of P/lc(P) below the leading one, index = power of z.
 	pMonic []*big.Rat
-	// work meters the products and inverses that involve z (mxFieldWorkLimit).
+	// work meters the products and inverses that involve z, and all of them when reduce is set
+	// (mxFieldWorkLimit).
 	work int
+	// reduce, when set, makes this the coefficient field of mixed_exponential_tower_equation.go: Q(x)
+	// with algebraic FUNCTIONS (and logarithms or exponentials) adjoined, whose normal form reduce
+	// computes. k, pInt and pMonic are then unset, and only the arithmetic of mixed_divisor_poly.go
+	// (canon, cmul, cinv) is available.
+	reduce func(*polynomial.RationalFunc) (*polynomial.RationalFunc, bool)
 }
 
 // mxFieldFailure is the panic value of an arithmetic step that could not be carried out exactly
@@ -153,6 +159,9 @@ func (F *mxField) canon(a *polynomial.RationalFunc) *polynomial.RationalFunc {
 	if F == nil || a == nil {
 		return a
 	}
+	if F.reduce != nil {
+		return F.normalForm(a)
+	}
 	if r, ok := F.canonFractionFree(a); ok {
 		return r
 	}
@@ -176,6 +185,7 @@ func (F *mxField) canon(a *polynomial.RationalFunc) *polynomial.RationalFunc {
 //	z^4 + z − 1                            4.6e5     2.1
 //	z^3 − z − 1 on y² = x² + log(x)^3      3.2e5     1.1
 //	z^5 − z − 1                            3.2e6    21.7
+//	reduce, s² = x²+1, five poles over log(x)  1.0e6     8.5 (TestMixedTowerLevelSolve's largest: 2e4)
 //
 // The limit is about five times the largest of these, some two minutes. The correct version
 // needs no cap: it takes those gcds by evaluation and interpolation in x and certifies them by
@@ -186,14 +196,30 @@ const mxFieldWorkLimit = 1 << 24
 func (F *mxField) charge(a, b *polynomial.RationalFunc) {
 	F.work += kEntryTerms(a) * kEntryTerms(b)
 	if F.work > mxFieldWorkLimit {
+		if F.reduce != nil {
+			panic(mxFieldFailure{fmt.Errorf("the arithmetic modulo the relations of the field exceeded its work limit")})
+		}
 		panic(mxFieldFailure{fmt.Errorf("the arithmetic modulo %v exceeded its work limit", F.k.P)})
 	}
+}
+
+// normalForm applies reduce, and gives up when it declines.
+func (F *mxField) normalForm(a *polynomial.RationalFunc) *polynomial.RationalFunc {
+	r, ok := F.reduce(a)
+	if !ok {
+		panic(mxFieldFailure{fmt.Errorf("no normal form of a coefficient modulo the relations of the field")})
+	}
+	return r
 }
 
 // cmul multiplies two coefficients.
 func (F *mxField) cmul(a, b *polynomial.RationalFunc) *polynomial.RationalFunc {
 	if F == nil {
 		return a.Mul(b)
+	}
+	if F.reduce != nil {
+		F.charge(a, b)
+		return F.normalForm(a.Mul(b))
 	}
 	// A factor free of z needs no reduction: the product keeps z-degree < deg P over a z-free
 	// denominator.
@@ -213,6 +239,10 @@ func (F *mxField) cmul(a, b *polynomial.RationalFunc) *polynomial.RationalFunc {
 
 // cinv inverts a nonzero coefficient.
 func (F *mxField) cinv(a *polynomial.RationalFunc) *polynomial.RationalFunc {
+	if F != nil && F.reduce != nil {
+		F.charge(a, a)
+		return F.normalForm(a.Inv())
+	}
 	if F == nil || !mxRFContainsVar(a, F.k.zVar) {
 		return a.Inv()
 	}

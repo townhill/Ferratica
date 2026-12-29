@@ -29,11 +29,27 @@ func limitUnderAssumptions(expr, variable, pointExpr string, rules func(expr, po
 		}
 		if out, expandErr := limitExpandedUnderAssumptions(f, variable, pointText, dirOpt...); expandErr == nil {
 			result, err = out, nil
+		} else if out, gruntzErr := limitGruntzUnderAssumptions(f, variable, pointText); gruntzErr == nil {
+			result, err = out, nil
 		} else if errors.Is(expandErr, errLimitCondition) {
 			err = expandErr
 		}
 	})
 	return result, err
+}
+
+// limitGruntzUnderAssumptions is a limit at oo or -oo by the algorithm of limit_gruntz.go.
+func limitGruntzUnderAssumptions(expr, variable, pointExpr string) (string, error) {
+	kind, _, err := parseLimitPoint(pointExpr, variable)
+	if err != nil || kind == limitPointFinite {
+		return "", errLimitUndetermined
+	}
+	parsed, err := parseStandaloneExpr(expr)
+	if err != nil {
+		return "", err
+	}
+	out, err := limitByGruntz(parsed, variable, kind == limitPointNegInf)
+	return limitRewritten(out), err
 }
 
 func limitRewritten(text string) string {

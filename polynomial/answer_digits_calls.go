@@ -133,6 +133,9 @@ func (d *digitsRun) call(n *digitsNode) (digitsNumber, bool) {
 	if v, ok := d.stepCall(n, name); ok {
 		return v, safeOperands(n)
 	}
+	if n.partCall != "" {
+		return d.part(n), true // its keys hold on a cut: setKeys
+	}
 	switch name {
 	case "elliptic_f", "ellipticf", "elliptic_e", "elliptice", "elliptic_pi", "ellipticpi":
 		if v, ok := d.elliptic(n, strings.ReplaceAll(name, "_", "")); ok {

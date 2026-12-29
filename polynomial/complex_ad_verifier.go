@@ -1322,11 +1322,11 @@ func verifyComplexADAtHighPrecisionMode(answer, integrand ast.Expr, variable str
 // disagreement at 256 bits.
 func complexADHighPrecisionSample(answer, integrand ast.Expr, variable string, params map[string]complex128, x complex128, realAxis bool) (residual, sensitivity float64, excluded string) {
 	// One memo per sample: the plain pass and the two jittered ones ask for the same F1 values.
-	memo := bigAppellMemo{}
+	memo := newBigKernelMemo()
 	if realAxis && imag(x) != 0 {
 		return 0, 0, "not a real point"
 	}
-	difference, denominator, ok := rsBigDiffExtKernelsMemoMode(answer, integrand, nil, nil, params, variable, x, 0, 0, true, true, memo, realAxis)
+	difference, denominator, ok := rsBigDiffExtMemo(answer, integrand, params, variable, x, 0, 0, memo, realAxis)
 	if !ok {
 		return 0, 0, "256-bit evaluation unavailable"
 	}
@@ -1341,7 +1341,7 @@ func complexADHighPrecisionSample(answer, integrand ast.Expr, variable string, p
 	// variable coefficient cannot certify.
 	response := 0.0
 	for _, pattern := range []int{1, 2} {
-		perturbed, _, valid := rsBigDiffExtKernelsMemoMode(answer, integrand, nil, nil, params, variable, x, rsLiftJitter, pattern, true, true, memo, realAxis)
+		perturbed, _, valid := rsBigDiffExtMemo(answer, integrand, params, variable, x, rsLiftJitter, pattern, memo, realAxis)
 		if !valid {
 			return 0, 0, "lifted-value sensitivity unavailable"
 		}

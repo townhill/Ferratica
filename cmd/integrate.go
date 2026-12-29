@@ -51,7 +51,7 @@ constants e, i, I, pi or π; any other is an error.
 Use --trace to see step-by-step integration details, and --trace=debug to also
 see progress lines and simplification stages that changed nothing.
 Use --steps to see how Bronstein's (or Trager's) algorithm decides the integral,
-with the theorems.
+with the theorems; with --output json they are the object's "steps".
 
 Examples:
   ferratica integrate "x^2" x
@@ -72,7 +72,9 @@ White space around the contents is ignored; "input" in --output json is then the
 
 Time limit. A search that has not finished after --time-limit (20s unless given; 0 means no limit) is
 stopped, and the integral is reported as undecided, with a note that says so: a stopped search is
-never a verdict. With --trace or --steps there is no limit unless the flag is given.
+never a verdict. With --trace, and with --steps in text output, there is no limit unless the flag is
+given. With --steps the limit holds for the answer and its steps together. The answer comes first; when
+the time runs out during the steps, it is printed as without --steps, and the steps stop there, undecided.
   ferratica integrate "sqrt(a+a*csc(c+d*x))/csc(c+d*x)^(2/3)" x --time-limit 5m
 
 JSON. --output json prints one JSON object on one line:
@@ -92,7 +94,8 @@ JSON. --output json prints one JSON object on one line:
                     false for a search that ran to its end, whatever its status
   verified          true exactly when an antiderivative is printed with no "unverified" note
   semantics         what the integrator established: proved_elementary, elementary_pending_review,
-                    certified_special_function, certified_abelian_integral, proved_non_elementary,
+                    special_function_pending_review, certified_special_function,
+                    certified_abelian_integral, proved_non_elementary,
                     partial_residual, unsupported_special_function or unsupported; absent for a
                     search stopped at the time limit and for an error
   verification      {"verdict": ...}, the verdict of the answer's verification record: verified,
@@ -101,10 +104,47 @@ JSON. --output json prints one JSON object on one line:
   residuals         with semantics partial_residual only: the residual integrals the integrator
                     recorded, [{"integrand", "variable", "reason"}], the integrand in its own
                     notation; absent when it recorded none
+  route             {"engine", "method", "reason"}: what produced the answer; absent when not recorded
+  steps             with --steps only (below)
   values            with --eval-points only (below)
   error             with status "error" only (an invalid variable, or a failed integration); the
                     exit status is then non-zero
   elapsed_seconds, version
+
+Steps in JSON. --steps --output json adds "steps", the derivation that --steps prints as text:
+  verdict           what the derivation establishes, while "status" is about the answer. An integral may
+                    have a verified answer in special functions and a proof that no elementary one
+                    exists (exp(-x^2)), or a verified answer and an undecided derivation:
+                      elementary              an antiderivative, verified in the tower
+                      proved_not_elementary   a proof that there is no elementary antiderivative
+                      not_elementary_over_kt  that proof holds over the tower's own field only
+                      undecided               not a proof of anything; stopped_at says why
+                      withheld                a claim of the derivation contradicts the verified
+                                              answer; it is no proof, and reconcile says so
+  proved_by         "answer" when the proof is that of the printed answer, under reconcile, and the
+                    derivation decided nothing (stopped_at says why); absent otherwise
+  stopped_at        where the derivation stopped, when it decided nothing
+  certificate       the derivation's proof, [{"step", "theorem", "statement", "step_id"}]: each entry
+                    holds because of the next; step_id is the id of the step that recorded it, below
+                    that of the entry before, and is absent when no step did
+  tower             the generators, [{"variable", "kind", "expression", "derivative"}]
+  constants         constants that were adjoined, [{"variable", "denotes", "note"}]
+  tower_steps       the steps that decide the tower, and
+  derivation        those of the integral. A step has id, algorithm, source, why, theorem, guarantees,
+                    hypotheses [{"statement", "holds", "evidence"}], input and output [{"name",
+                    "value", "values"}], work [{"equation", "value"}], failure (what no solution would
+                    prove), deviation (from the book's algorithm), generalize {"recipe", "bindings"}
+                    and children, the steps of its sub-problems. derivation is [] for an integrand
+                    whose steps are not recorded (Trager's algebraic case, the nonlinear case)
+  assembled         {"tower", "values"}: the antiderivative that the derivation found
+  verified, not_verified
+                    how it was checked in the tower, or that it was not: then it is a candidate only
+  reconcile         sentences that compare the derivation with the printed answer
+  boxes             a summary of each algorithm that occurs, by its name
+  route             as above
+"value" and "tower" are written in the tower's variables, "values" with the generators substituted.
+A text that is one expression comes also in LaTeX, in a field of the same name with _latex added. Fields
+that would be empty are left out, except verdict, tower, constants, tower_steps and derivation.
 
 Functions by cases. The antiderivative of piecewise(value, condition, ..., otherwise) is given by
 cases, with constants that make it continuous where the integrand is; it takes one antiderivative
@@ -176,7 +216,7 @@ Conventions of the evaluator, the ones the integrator's answers are written in:
 		if args, err = expandExprArgs(cmd, args); err != nil {
 			return err
 		}
-		jsonOutput := strings.EqualFold(strings.TrimSpace(outputSyntaxFlag), "json")
+		jsonOutput := integrateJSONOutput()
 		argsStarted := time.Now()
 		expr, varName, err := parseIntegralArgs(args)
 		if err != nil {
@@ -231,8 +271,11 @@ Conventions of the evaluator, the ones the integrator's answers are written in:
 			integrand = polynomial.RewriteUnderAssumptions(calculated)
 		}
 
-		if jsonOutput && (traceFlag != "" || stepsFlag) {
-			return fmt.Errorf("--output json cannot be combined with --trace or --steps")
+		if jsonOutput && traceFlag != "" {
+			return fmt.Errorf("--output json cannot be combined with --trace")
+		}
+		if jsonOutput && stepsFlag && ofList {
+			return errStepsOfList
 		}
 		var evalPoints []evalPoint
 		if evalPointsFlag != "" {
@@ -294,6 +337,10 @@ Conventions of the evaluator, the ones the integrator's answers are written in:
 					out.Values = []evalAnswerJSON{}
 				}
 			}
+			if stepsFlag {
+				// Last, so that everything about the answer is done when the derivation is given what is left.
+				out.Steps = polynomial.StepsAsJSON(stepsWithinTimeLimit(integrateTimeLimit(cmd), started, integrand, varName, mode, answer))
+			}
 			out.ElapsedSeconds = time.Since(started).Seconds()
 			return printIntegrateJSON(out)
 		}
@@ -317,19 +364,25 @@ Conventions of the evaluator, the ones the integrator's answers are written in:
 		}
 
 		if ofList && (stepsFlag || outputSyntax == polynomial.OutputSyntaxPNG) {
-			return fmt.Errorf("--steps and --output png take one integrand, not a list: give them one entry")
+			return errStepsOfList
 		}
-		var stepsRep *polynomial.StepsReport
+		limit := integrateTimeLimit(cmd)
+		var stepsAnswer timedAnswer
 		if stepsFlag {
-			if stepsRep, err = printIntegrationSteps(integrand, varName, mode); err != nil {
-				return fmt.Errorf("steps failed: %w", err)
+			stepsAnswer = outcomeWithinTimeLimit(limit, func() timedAnswer {
+				outcome, text, err := polynomial.IntegrateForSteps(integrand, varName, mode)
+				return timedAnswer{text: text, note: polynomial.UnverifiedAnswerNote(outcome), outcome: outcome, err: err}
+			})
+			if stepsAnswer.err != nil {
+				return fmt.Errorf("steps failed: %w", stepsAnswer.err)
 			}
+			printStepsReport(stepsWithinTimeLimit(limit, started, integrand, varName, mode, stepsAnswer))
 		}
 
 		var result, note string
 		if ofList {
 			var list integrateJSON
-			err = list.integrateList(integrand, integrateTimeLimit(cmd), func(entry string) timedAnswer {
+			err = list.integrateList(integrand, limit, func(entry string) timedAnswer {
 				text, note, outcome, err := integrationAnswerOutcome(nil, entry, varName, mode, polynomial.OutputSyntaxText, traceFlag != "", tracer)
 				return timedAnswer{text: text, note: note, outcome: outcome, err: err}
 			})
@@ -338,10 +391,19 @@ Conventions of the evaluator, the ones the integrator's answers are written in:
 				result = answerLaTeX(result)
 			}
 		} else {
-			answer := outcomeWithinTimeLimit(integrateTimeLimit(cmd), func() timedAnswer {
-				text, note, outcome, err := integrationAnswerOutcome(stepsRep, integrand, varName, mode, outputSyntax, traceFlag != "", tracer)
+			run := func() timedAnswer {
+				text, note, outcome, err := integrationAnswerOutcome(nil, integrand, varName, mode, outputSyntax, traceFlag != "", tracer)
 				return timedAnswer{text: text, note: note, outcome: outcome, err: err}
-			})
+			}
+			var answer timedAnswer
+			switch {
+			case !stepsFlag:
+				answer = outcomeWithinTimeLimit(limit, run)
+			case traceFlag != "":
+				answer = tracedAfterSteps(stepsAnswer, limit, started, integrand, varName, outputSyntax, run)
+			default:
+				answer = shippedAnswer(stepsAnswer, integrand, varName, outputSyntax)
+			}
 			result, note, err = answer.text, answer.note, answer.err
 			conditions = withConditions(conditions, polynomial.AnswerConditions(answer.outcome))
 		}
@@ -394,6 +456,8 @@ Conventions of the evaluator, the ones the integrator's answers are written in:
 		return nil
 	},
 }
+
+var errStepsOfList = errors.New("--steps and --output png take one integrand, not a list: give them one entry")
 
 // flagsAfterDash lets flags follow the expression after "--", as in
 //

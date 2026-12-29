@@ -644,6 +644,11 @@ func tryIntegrateTrigOddCofactorSubstitutionWithWork(expr ast.Expr, variable str
 				Op: ast.BinaryMul, Left: signCarrierAST(), Right: cloneExprAST(base),
 			}})
 		}
+		// realLineOnly is the first variant that is right at real x and wrong off the real line. It is
+		// returned only when no later variant is right on both: for sqrt(1-cot(x)^2) the radical carried as
+		// sqrt(tan(x)^2*(tan(x)^2-1))/tan(x) is the first kind and sqrt(tan(x)^2)/tan(x)*G the second
+		// (Ferratica-zm7jq).
+		realLineOnly := ""
 		for _, gc := range gCandidates {
 			out := strings.TrimSpace(formatExpr(substituteSymbolAST(cloneExprAST(gc), uVar, backAST)))
 			if out == "" {
@@ -670,14 +675,23 @@ func tryIntegrateTrigOddCofactorSubstitutionWithWork(expr ast.Expr, variable str
 			// answer ((1+2*cos(x)^9)^(5/6)*tan(x)). Complex AD alone is not enough, because its sample
 			// points can all lie where cos(x) has one sign: (cos(x)*cot(x))^(5/2) passed it with a variant
 			// that drops sign(cos(x)) on (pi/2, pi), which the rendered check sees.
-			if verdict == numericDerivativePass &&
-				(!verifyHypergeometricAnswerByComplexAD(integrandStr, out, variable).Certifies() ||
-					verifyRenderedAnswerNumeric(integrandStr, out, variable) == renderedMismatch) &&
-				verifyAntiderivativeNumericVerdictDense(integrandStr, out, variable, nil) == numericDerivativeFail {
-				verdict = numericDerivativeFail
+			wrongOffRealLine := false
+			if verdict == numericDerivativePass {
+				offRealLine := verifyHypergeometricAnswerByComplexAD(integrandStr, out, variable)
+				wrongOffRealLine = offRealLine.Refuted()
+				if (!offRealLine.Certifies() || verifyRenderedAnswerNumeric(integrandStr, out, variable) == renderedMismatch) &&
+					verifyAntiderivativeNumericVerdictDense(integrandStr, out, variable, nil) == numericDerivativeFail {
+					verdict = numericDerivativeFail
+				}
 			}
 			switch verdict {
 			case numericDerivativePass:
+				if wrongOffRealLine {
+					if realLineOnly == "" {
+						realLineOnly = out
+					}
+					continue
+				}
 				if transformedVerified && exactProof != nil {
 					*exactProof = true
 				}
@@ -713,6 +727,12 @@ func tryIntegrateTrigOddCofactorSubstitutionWithWork(expr ast.Expr, variable str
 					return out, true
 				}
 			}
+		}
+		if realLineOnly != "" {
+			if transformedVerified && exactProof != nil {
+				*exactProof = true
+			}
+			return realLineOnly, true
 		}
 		return "", false
 	}

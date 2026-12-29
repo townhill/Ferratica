@@ -240,12 +240,12 @@ func integrateStringInternal(expr string, variable string, params []string, allo
 }
 
 func integrateStringInternalWithWork(expr string, variable string, params []string, allowSplit bool, displayMode AlgebraicLogDisplayMode, deadline time.Time, work *integrationRouteWork, tracers ...Tracer) (string, error) {
-	return integrateStringAfterCore(expr, variable, params, allowSplit, displayMode, deadline, work, false, tracers...)
+	return integrateStringAfterCore(expr, variable, params, allowSplit, displayMode, deadline, work, coreOpen, tracers...)
 }
 
 // An elementary obstruction applies only to this integrand and its nonzero
 // constant multiples. A summand or arbitrary subproblem needs its own proof.
-func integrateStringAfterCore(expr string, variable string, params []string, allowSplit bool, displayMode AlgebraicLogDisplayMode, deadline time.Time, work *integrationRouteWork, elementaryObstructed bool, tracers ...Tracer) (string, error) {
+func integrateStringAfterCore(expr string, variable string, params []string, allowSplit bool, displayMode AlgebraicLogDisplayMode, deadline time.Time, work *integrationRouteWork, finding coreFinding, tracers ...Tracer) (string, error) {
 	if work == nil {
 		work = newIntegrationRouteWork()
 	}
@@ -549,7 +549,7 @@ func integrateStringAfterCore(expr string, variable string, params []string, all
 			remainingStr := formatExpr(remainingExpr)
 			originalStr := formatExpr(parsed)
 			if remainingStr != "" && remainingStr != originalStr {
-				result, err := integrateStringAfterCore(remainingStr, variable, params, allowSplit, displayMode, deadline, work, elementaryObstructed)
+				result, err := integrateStringAfterCore(remainingStr, variable, params, allowSplit, displayMode, deadline, work, finding)
 				if err == nil && result != "" && result != "Non-elementary integral" {
 					finalResult := result
 					if constStr != "1" && constStr != "(1)/(1)" {
@@ -1499,7 +1499,7 @@ func integrateStringAfterCore(expr string, variable string, params []string, all
 		tracer.PopSection()
 		return "", false
 	}
-	if res, ok := tryParallelRischPipeline(parsed, variable, builder, rf, deadline, elementaryObstructed); ok && res != nil {
+	if res, ok := tryParallelRischPipeline(parsed, variable, builder, rf, deadline, finding); ok && res != nil {
 		if formatted, accepted := acceptParallelRisch(res); accepted {
 			return formatted, nil
 		}
