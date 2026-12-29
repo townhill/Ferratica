@@ -2265,19 +2265,17 @@ func derivativeOfCall(e *ast.CallExpr, variable string) string {
 	if e == nil || e.Callee == nil || len(e.Args) == 0 {
 		return ""
 	}
-	funcName := strings.ToLower(e.Callee.Name)
-	switch funcName {
-	case "polygamma":
+	funcName := ast.FunctionKey(e.Callee.Name, len(e.Args))
+	if funcName == "polygamma" {
 		return derivativeOfPolyGammaCall(e, variable)
-	case "psi":
-		if len(e.Args) == 2 {
-			return derivativeOfPolyGammaCall(e, variable)
-		}
+	}
+	if out, ok := derivativeByTable(e, funcName, variable); ok {
+		return out
 	}
 	if out := derivativeOfSpecialMultiArgCall(e, variable); out != "" {
 		return out
 	}
-	if out := derivativeOfEllipticCall(e, variable); out != "" {
+	if out := derivativeOfWeierstrassCall(e, variable); out != "" {
 		return out
 	}
 	if out := derivativeOfOrthogonalPolynomialCall(e, variable); out != "" {
@@ -2414,13 +2412,6 @@ func derivativeOfCall(e *ast.CallExpr, variable string) string {
 		return "(" + innerDeriv + ")*(-2/sqrt(pi)*exp(-" + innerSq + "))"
 	case "erfi":
 		return withInner("2/sqrt(pi)*exp(" + innerSq + ")")
-	case "inverf", "inverseerf":
-		return withInner("sqrt(pi)/2*exp(inverf(" + innerStr + ")^2)")
-	case "inverfc", "inverseerfc":
-		if innerDeriv == "1" {
-			return "-sqrt(pi)/2*exp(inverfc(" + innerStr + ")^2)"
-		}
-		return "(" + innerDeriv + ")*(-sqrt(pi)/2*exp(inverfc(" + innerStr + ")^2))"
 	case "gamma":
 		return withInner("Gamma(" + innerStr + ")*digamma(" + innerStr + ")")
 	case "factorial":
@@ -2471,7 +2462,7 @@ func derivativeOfSpecialMultiArgCall(e *ast.CallExpr, variable string) string {
 	if e == nil || e.Callee == nil {
 		return ""
 	}
-	funcName := strings.ToLower(strings.TrimSpace(e.Callee.Name))
+	funcName := ast.FunctionKey(e.Callee.Name, len(e.Args))
 	chain := func(arg ast.Expr, body string) string {
 		dArg := computeDerivative(arg, variable)
 		if dArg == "" {
@@ -2944,7 +2935,7 @@ func derivativeOfHypergeometricCall(e *ast.CallExpr, variable string) string {
 	}
 }
 
-func derivativeOfEllipticCall(e *ast.CallExpr, variable string) string {
+func derivativeOfWeierstrassCall(e *ast.CallExpr, variable string) string {
 	if e == nil || e.Callee == nil {
 		return ""
 	}
@@ -2962,13 +2953,9 @@ func derivativeOfEllipticCall(e *ast.CallExpr, variable string) string {
 		}
 		return "(" + argDeriv + ")*" + body
 	}
-	// argStr renders argument i for a comma-separated slot, argOp for a factor, base or
-	// denominator, where a compound argument must be grouped (Ferratica-oui0s).
+	// argStr renders argument i for a comma-separated slot (Ferratica-oui0s).
 	argStr := func(i int) string {
 		return derivArgText(e.Args[i])
-	}
-	argOp := func(i int) string {
-		return derivOperandText(e.Args[i])
 	}
 	argsConstantFrom := func(start int) bool {
 		for i := start; i < len(e.Args); i++ {
@@ -2980,61 +2967,6 @@ func derivativeOfEllipticCall(e *ast.CallExpr, variable string) string {
 	}
 
 	switch funcName {
-	case "elliptick":
-		if len(e.Args) != 1 {
-			return ""
-		}
-		k, kOp := argStr(0), argOp(0)
-		return withFactor(e.Args[0], "(EllipticE("+k+")-(1-"+kOp+"^2)*EllipticK("+k+"))/("+kOp+"*(1-"+kOp+"^2))")
-	case "elliptice":
-		switch len(e.Args) {
-		case 1:
-			k := argStr(0)
-			return withFactor(e.Args[0], "(EllipticE("+k+")-EllipticK("+k+"))/"+argOp(0))
-		case 2:
-			if !argsConstantFrom(1) {
-				return ""
-			}
-			phi := argStr(0)
-			kOp := argOp(1)
-			return withFactor(e.Args[0], "sqrt(1-"+kOp+"^2*sin("+phi+")^2)")
-		}
-	case "ellipticf":
-		if len(e.Args) != 2 || !argsConstantFrom(1) {
-			return ""
-		}
-		phi := argStr(0)
-		kOp := argOp(1)
-		return withFactor(e.Args[0], "1/sqrt(1-"+kOp+"^2*sin("+phi+")^2)")
-	case "ellipticpi":
-		if len(e.Args) != 3 || !argsConstantFrom(1) {
-			return ""
-		}
-		phi := argStr(0)
-		alphaOp := argOp(1)
-		kOp := argOp(2)
-		return withFactor(e.Args[0], "1/((1-"+alphaOp+"^2*sin("+phi+")^2)*sqrt(1-"+kOp+"^2*sin("+phi+")^2))")
-	case "jacobisn", "sn":
-		if len(e.Args) != 2 || !argsConstantFrom(1) {
-			return ""
-		}
-		u := argStr(0)
-		k := argStr(1)
-		return withFactor(e.Args[0], "JacobiCN("+u+","+k+")*JacobiDN("+u+","+k+")")
-	case "jacobicn", "cn":
-		if len(e.Args) != 2 || !argsConstantFrom(1) {
-			return ""
-		}
-		u := argStr(0)
-		k := argStr(1)
-		return withFactor(e.Args[0], "(-JacobiSN("+u+","+k+")*JacobiDN("+u+","+k+"))")
-	case "jacobidn", "dn":
-		if len(e.Args) != 2 || !argsConstantFrom(1) {
-			return ""
-		}
-		u := argStr(0)
-		k := argStr(1)
-		return withFactor(e.Args[0], "(-"+argOp(1)+"^2*JacobiSN("+u+","+k+")*JacobiCN("+u+","+k+"))")
 	case "weierstrassp", "weierstrasswp", "wp":
 		if len(e.Args) != 3 || !argsConstantFrom(1) {
 			return ""
@@ -3063,8 +2995,7 @@ func derivativeOfOrthogonalPolynomialCall(e *ast.CallExpr, variable string) stri
 	if e == nil || e.Callee == nil {
 		return ""
 	}
-	funcName := strings.ToLower(strings.TrimSpace(e.Callee.Name))
-	funcName = strings.ReplaceAll(funcName, "_", "")
+	funcName := ast.FunctionKey(e.Callee.Name, len(e.Args))
 	// Only these are polynomials in their last argument, constant at degree 0. BesselJ(0, z) is not.
 	switch funcName {
 	case "jacobip", "jacobi", "gegenbauerc", "gegenbauer", "ultrasphericalc", "ultraspherical", "chebyshevt",

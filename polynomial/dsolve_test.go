@@ -194,8 +194,17 @@ func TestDSolveConstantCoefficientAndUnsupported(t *testing.T) {
 			},
 		},
 		{
-			name: "unsupported riccati-like",
+			name: "riccati", // it was unsupported before 41.4
 			ode:  "diff(y(x),x)=y(x)^2+x",
+			contains: []string{
+				"type = riccati_first_order",
+				"general_solution = y = ",
+				"valid_where = x > 0",
+			},
+		},
+		{
+			name: "unsupported abel",
+			ode:  "diff(y(x),x)=y(x)^3+x*y(x)^2",
 			contains: []string{
 				"type = first_order_nonlinear_unclassified",
 				"solution = unsupported",

@@ -1076,6 +1076,19 @@ type specialODEGauss struct {
 }
 
 func specialODEMatchGauss(al specialODEAlg, a2, a1, a0 ast.Expr, variable string) (*specialODEGauss, bool) {
+	m, ok := specialODEReadGauss(al, a2, a1, a0, variable)
+	if !ok {
+		return nil, false
+	}
+	// 2F1 does not exist for c = 0, -1, -2, ... (DLMF 15.2.1).
+	if c, ok := specialODERat(m.C); ok && c.IsInt() && c.Sign() <= 0 {
+		return nil, false
+	}
+	return m, true
+}
+
+// specialODEReadGauss is specialODEMatchGauss for every c.
+func specialODEReadGauss(al specialODEAlg, a2, a1, a0 ast.Expr, variable string) (*specialODEGauss, bool) {
 	p2, ok2 := specialODEPolyFromAST(a2, variable)
 	p1, ok1 := specialODEPolyFromAST(a1, variable)
 	p0, ok0 := specialODEPolyFromAST(a0, variable)
@@ -1096,10 +1109,6 @@ func specialODEMatchGauss(al specialODEAlg, a2, a1, a0 ast.Expr, variable string
 	c := al.S("(" + specialODETextOrZero(t1, 0) + ")/(" + kappa + ")")
 	e := al.S("-(" + specialODETextOrZero(t1, 1) + ")/(" + kappa + ")")
 	f := al.S("-(" + specialODETextOrZero(t0, 0) + ")/(" + kappa + ")")
-	// 2F1 does not exist for c = 0, -1, -2, ... (DLMF 15.2.1).
-	if cr, ok := specialODERat(c); ok && cr.IsInt() && cr.Sign() <= 0 {
-		return nil, false
-	}
 	p := al.S("(" + e + ")-1")
 	D := al.S("(" + p + ")^2-4*(" + f + ")")
 	A, B := specialODEGaussParameters(al, p, D, f)

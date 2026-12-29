@@ -96,7 +96,6 @@ func TestCalculateListsDeclines(t *testing.T) {
 		{"1+max([1,2])", []string{"max"}},
 		{"[[1,2],[2,4]]^(-1)", []string{"singular"}},
 		{"[[1,2,3],[4,5,6]]^2", []string{"2 by 3", "square"}},
-		{"[[1,2],[3,4]]^n", []string{"whole number"}},
 		{"[[1,2],[3,4]]^(1/2)", []string{"whole number"}},
 		{"[[1,2],[3,4]]^(10^50)", []string{"exponent"}},
 		{"[[1,1],[1,0]]^1000000", []string{"too large"}},

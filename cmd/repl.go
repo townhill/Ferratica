@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"os"
@@ -10,6 +11,7 @@ import (
 	"strings"
 
 	_ "ferratica/algebraic"
+	"ferratica/internal/program"
 	"ferratica/polynomial"
 
 	"github.com/chzyer/readline"
@@ -229,6 +231,8 @@ Commands:
   fourier(expr[, t[, w]]) - Supported full-line Fourier transform
   ifourier(expr[, w[, t[, method]]]) - Alias for inverse_fourier
   inverse_fourier(expr[, w[, t[, method]]]) - Supported inverse full-line Fourier transform
+  mellin(expr[, x[, s]]) - Mellin transform with its strip
+  inverse_mellin(expr[, s[, x]]) - Inverse Mellin transform of quotients of gamma functions
   hilbert(expr[, t[, x]]) - Hilbert transform of a rational function
   fourier_series(expr, t, N[, L]) - Fourier coefficients and partial sum on [-pi, pi], or on [-L, L]
   fourier_conv(f, g, t[, tau]) - Full-line convolution plus transform product
@@ -338,7 +342,7 @@ Commands:
   householder_tridiagonal(A) - Symmetric Householder tridiagonal form
   newton(f,p0[,tol[,N[,var]]]) - Newton root finder
   nonlinear_bvp_fd(f,fy,fyp,a,b,alpha,beta,N,tol,max_iter) - Nonlinear finite-difference BVP
-  qr_eigenvalues(A[, tol[, max_iter]]) - Shifted QR eigenvalues for symmetric matrices
+  qr_eigenvalues(A[, tol[, max_iter]]) - Shifted QR eigenvalues of a real matrix
   secant(f,p0,p1[,tol[,N[,var]]]) - Secant root finder
   steffensen(g,p0[,tol[,N[,var]]]) - Steffensen fixed-point acceleration
   svd(A[, tol[, max_iter]]) - Singular value decomposition
@@ -399,7 +403,8 @@ Examples:
 		case "json":
 			return streamCatalogue(cmd)
 		case "text":
-			runRepl()
+			evaluate, _ := cmd.Flags().GetBool("evaluate")
+			runRepl(evaluate)
 			return nil
 		default:
 			return fmt.Errorf("--output takes text or json")
@@ -407,8 +412,9 @@ Examples:
 	},
 }
 
-func runRepl() {
+func runRepl(evaluate bool) {
 	s := newReplSession()
+	s.evaluate = evaluate
 
 	historyFile := replHistoryFile()
 	if historyFile != "" {
@@ -437,8 +443,17 @@ func runRepl() {
 	fmt.Println()
 
 	for {
+		if s.pending == "" {
+			rl.SetPrompt(">>> ")
+		} else {
+			rl.SetPrompt("... ")
+		}
 		line, err := rl.Readline()
 		if err == readline.ErrInterrupt {
+			if s.pending != "" {
+				s.pending = "" // Ctrl-C leaves an open block
+				continue
+			}
 			if len(line) == 0 {
 				break
 			}
@@ -452,7 +467,7 @@ func runRepl() {
 			continue
 		}
 
-		if runReplLineGuarded(input, s.handleLine) {
+		if s.runInput(input) {
 			return
 		}
 	}
@@ -463,6 +478,12 @@ type replSession struct {
 	displayMode   polynomial.AlgebraicLogDisplayMode
 	outputSyntax  polynomial.OutputSyntax
 	decimalPlaces int
+
+	lang     *program.Session // the definitions
+	evaluate bool             // --evaluate: a bare line is simplified and not integrated
+	pending  string           // the lines of a block that has no end yet
+	ctx      context.Context  // of the line; nil: never stopped
+	out      io.Writer        // nil: standard output
 }
 
 func newReplSession() *replSession {
@@ -470,6 +491,7 @@ func newReplSession() *replSession {
 		displayMode:   polynomial.AlgebraicLogDisplayExplicit,
 		outputSyntax:  polynomial.OutputSyntaxText,
 		decimalPlaces: 50,
+		lang:          program.NewSession(shellEngine{}),
 	}
 }
 
@@ -488,98 +510,118 @@ func runReplLineGuarded(input string, handle func(string) bool) (quit bool) {
 	return handle(input)
 }
 
-// handleLine runs one non-empty REPL input line and reports whether the session should end.
-func (s *replSession) handleLine(input string) (quit bool) {
+// handleSetting runs a line about the shell itself: quit, help, mode, output, settings and set decimal_places.
+func (s *replSession) handleSetting(input string) (handled, quit bool) {
 	switch strings.ToLower(input) {
 	case "quit", "exit", "q":
-		fmt.Println("Goodbye!")
-		return true
+		s.printf("Goodbye!\n")
+		return true, true
 	case "help", "?":
-		printHelp()
-		return false
+		printHelp(s.writer())
+		return true, false
 	case "mode":
-		fmt.Printf("Display mode: %s\n\n", s.displayMode)
-		return false
+		s.printf("Display mode: %s\n\n", s.displayMode)
+		return true, false
 	case "output":
-		fmt.Printf("Output syntax: %s\n\n", s.outputSyntax)
-		return false
+		s.printf("Output syntax: %s\n\n", s.outputSyntax)
+		return true, false
 	case "settings":
-		fmt.Printf("Settings: decimal places = %d\n\n", s.decimalPlaces)
-		return false
+		s.printf("Settings: decimal places = %d\n\n", s.decimalPlaces)
+		return true, false
 	}
 	if strings.HasPrefix(strings.ToLower(input), "help ") {
-		printHelpTopic(strings.TrimSpace(input[len("help "):]))
-		return false
+		printHelpTopic(s.writer(), strings.TrimSpace(input[len("help "):]))
+		return true, false
 	}
 	if replIdentifierPattern.MatchString(input) {
 		if helpText, ok := reservedCommandHelpText(input); ok {
-			fmt.Print(helpText)
-			return false
+			s.printf("%s", helpText)
+			return true, false
 		}
 	}
 	if newDP, handled, err := parseSetDecimalPlacesRepl(input); handled {
 		if err != nil {
-			fmt.Printf("Error: %v\n\n", err)
-			return false
+			s.printf("Error: %v\n\n", err)
+			return true, false
 		}
 		s.decimalPlaces = newDP
-		fmt.Printf("Decimal places set to %d\n\n", s.decimalPlaces)
-		return false
+		s.printf("Decimal places set to %d\n\n", s.decimalPlaces)
+		return true, false
 	}
 	if strings.HasPrefix(strings.ToLower(input), "mode ") {
 		modeText := strings.TrimSpace(input[len("mode "):])
 		mode, err := polynomial.ParseAlgebraicLogDisplayMode(modeText)
 		if err != nil {
-			fmt.Printf("Error: %v\n\n", err)
-			return false
+			s.printf("Error: %v\n\n", err)
+			return true, false
 		}
 		s.displayMode = mode
-		fmt.Printf("Display mode set to %s\n\n", s.displayMode)
-		return false
+		s.printf("Display mode set to %s\n\n", s.displayMode)
+		return true, false
 	}
 	if strings.HasPrefix(strings.ToLower(input), "output ") {
 		outputText := strings.TrimSpace(input[len("output "):])
 		syntax, err := polynomial.ParseOutputSyntax(outputText)
 		if err != nil {
-			fmt.Printf("Error: %v\n\n", err)
-			return false
+			s.printf("Error: %v\n\n", err)
+			return true, false
 		}
 		s.outputSyntax = syntax
-		fmt.Printf("Output syntax set to %s\n\n", s.outputSyntax)
+		s.printf("Output syntax set to %s\n\n", s.outputSyntax)
+		return true, false
+	}
+	return false, false
+}
+
+// handleLine runs one non-empty REPL input line and reports whether the session should end.
+func (s *replSession) handleLine(input string) (quit bool) {
+	if s.pending != "" {
+		input, s.pending = s.pending+"\n"+input, ""
+		s.speak(input)
+		return false
+	}
+	if handled, quit := s.handleSetting(input); handled {
+		return quit
+	}
+
+	input, done := s.speak(input) // the definitions and the language (shell_session.go)
+	if done || s.runShellOnly(input) {
 		return false
 	}
 
 	if simpExpr, simpVar, simpTrace, matched, parseErr := parseSimplifyArgsRepl(input); matched {
 		if parseErr != nil {
-			fmt.Printf("Error: %v\n\n", parseErr)
+			s.printf("Error: %v\n\n", parseErr)
 			return false
 		}
 		var tracer polynomial.Tracer
 		if simpTrace {
 			tracer = polynomial.NewConsoleTracer()
-			fmt.Println()
+			s.printf("\n")
 		}
 
 		result, err := polynomial.SimplifyStringWithRenderMode(simpExpr, simpVar, s.outputSyntax, tracer)
 		if err != nil {
-			fmt.Printf("Error: %v\n\n", err)
+			s.printf("Error: %v\n\n", err)
 			return false
 		}
 
+		s.remember(result)
 		if s.outputSyntax == polynomial.OutputSyntaxLaTeX {
-			fmt.Printf("$%s$\n\n", result)
+			s.printf("$%s$\n\n", result)
 			return false
 		}
-		fmt.Printf("simplify(%s) = %s\n\n", simpExpr, result)
+		s.printf("simplify(%s) = %s\n\n", simpExpr, result)
 		return false
 	}
 
 	if out, handled, err := executeStandaloneCommandRepl(input, s.outputSyntax, s.decimalPlaces); handled {
 		if err != nil {
-			fmt.Printf("Error: %v\n\n", err)
+			s.printf("Error: %v\n\n", err)
 			return false
 		}
-		fmt.Printf("%s\n\n", out)
+		s.remember(out)
+		s.printf("%s\n\n", out)
 		return false
 	}
 	// Route explicit int(...) calls to the integration parser before
@@ -588,101 +630,104 @@ func (s *replSession) handleLine(input string) (quit bool) {
 	if isExplicitIntCall(input) {
 		req, err := parseIntegralArgsRepl(input)
 		if err != nil {
-			fmt.Printf("Error: %v\n\n", err)
+			s.printf("Error: %v\n\n", err)
 			return false
 		}
 		var stepsRep *polynomial.StepsReport
 		if req.EnableSteps {
-			if stepsRep, err = printIntegrationSteps(req.Expr, req.VarName, s.displayMode); err != nil {
-				fmt.Printf("Error: %v\n\n", err)
+			if stepsRep, err = printIntegrationSteps(s.writer(), req.Expr, req.VarName, s.displayMode); err != nil {
+				s.printf("Error: %v\n\n", err)
 				return false
 			}
 		}
 		var tracer polynomial.Tracer
 		if req.EnableTrace {
 			tracer = req.newTracer()
-			fmt.Println()
+			s.printf("\n")
 		}
 		if req.HasBounds {
-			printDefinite(req, s.outputSyntax, tracer)
+			s.lang.SetLast(printDefinite(s.writer(), req, s.outputSyntax, tracer))
 			return false
 		}
 		result, note, err := integrationAnswer(stepsRep, req.Expr, req.VarName, s.displayMode, s.outputSyntax, req.EnableTrace, tracer)
 		if err != nil {
-			fmt.Printf("Error: %v\n\n", err)
+			s.printf("Error: %v\n\n", err)
 			return false
 		}
+		s.remember(result)
 		if s.outputSyntax == polynomial.OutputSyntaxLaTeX {
 			exprLaTeX := polynomial.FormatExpressionInlineLaTeX(req.Expr)
 			varLaTeX := polynomial.FormatExpressionInlineLaTeX(req.VarName)
-			fmt.Printf("$\\int %s\\,d%s = %s$\n%s\n", exprLaTeX, varLaTeX, result, noteLine(note, s.outputSyntax))
+			s.printf("$\\int %s\\,d%s = %s$\n%s\n", exprLaTeX, varLaTeX, result, noteLine(note, s.outputSyntax))
 			return false
 		}
 		if s.outputSyntax == polynomial.OutputSyntaxPNG {
-			fmt.Printf("PNG saved: %s\n%s\n", result, noteLine(note, s.outputSyntax))
+			s.printf("PNG saved: %s\n%s\n", result, noteLine(note, s.outputSyntax))
 			return false
 		}
-		fmt.Printf("∫ %s d%s = %s\n%s\n", req.Expr, req.VarName, result, noteLine(note, s.outputSyntax))
+		s.printf("∫ %s d%s = %s\n%s\n", req.Expr, req.VarName, result, noteLine(note, s.outputSyntax))
 		return false
 	}
 	if numericOut, handled, err := polynomial.TryEvaluateNumericString(input, s.decimalPlaces); handled {
 		if err != nil {
-			fmt.Printf("Error: %v\n\n", err)
+			s.printf("Error: %v\n\n", err)
 			return false
 		}
+		s.lang.SetLastValueOf(input)
 		if s.outputSyntax == polynomial.OutputSyntaxLaTeX {
-			fmt.Printf("$%s$\n\n", polynomial.RenderIntegrationOutput(numericOut, s.outputSyntax))
+			s.printf("$%s$\n\n", polynomial.RenderIntegrationOutput(numericOut, s.outputSyntax))
 			return false
 		}
 		if s.outputSyntax == polynomial.OutputSyntaxPNG {
-			fmt.Printf("Error: png output is not supported for numeric evaluation\n\n")
+			s.printf("Error: png output is not supported for numeric evaluation\n\n")
 			return false
 		}
-		fmt.Printf("%s\n\n", numericOut)
+		s.printf("%s\n\n", numericOut)
 		return false
 	}
 
 	req, err := parseIntegralArgsRepl(input)
 	if err != nil {
-		fmt.Printf("Error: %v\n\n", err)
+		s.printf("Error: %v\n\n", err)
 		return false
 	}
 
 	var stepsRep *polynomial.StepsReport
 	if req.EnableSteps {
-		if stepsRep, err = printIntegrationSteps(req.Expr, req.VarName, s.displayMode); err != nil {
-			fmt.Printf("Error: %v\n\n", err)
+		if stepsRep, err = printIntegrationSteps(s.writer(), req.Expr, req.VarName, s.displayMode); err != nil {
+			s.printf("Error: %v\n\n", err)
 			return false
 		}
 	}
 	var tracer polynomial.Tracer
 	if req.EnableTrace {
 		tracer = req.newTracer()
-		fmt.Println()
+		s.printf("\n")
 	}
 
 	if req.HasBounds {
-		printDefinite(req, s.outputSyntax, tracer)
+		s.lang.SetLast(printDefinite(s.writer(), req, s.outputSyntax, tracer))
 		return false
 	}
 
 	result, note, err := integrationAnswer(stepsRep, req.Expr, req.VarName, s.displayMode, s.outputSyntax, req.EnableTrace, tracer)
 	if err != nil {
-		fmt.Printf("Error: %v\n\n", err)
+		s.printf("Error: %v\n\n", err)
 		return false
 	}
+	s.remember(result)
 
 	if s.outputSyntax == polynomial.OutputSyntaxLaTeX {
 		exprLaTeX := polynomial.FormatExpressionInlineLaTeX(req.Expr)
 		varLaTeX := polynomial.FormatExpressionInlineLaTeX(req.VarName)
-		fmt.Printf("$\\int %s\\,d%s = %s$\n%s\n", exprLaTeX, varLaTeX, result, noteLine(note, s.outputSyntax))
+		s.printf("$\\int %s\\,d%s = %s$\n%s\n", exprLaTeX, varLaTeX, result, noteLine(note, s.outputSyntax))
 		return false
 	}
 	if s.outputSyntax == polynomial.OutputSyntaxPNG {
-		fmt.Printf("PNG saved: %s\n%s\n", result, noteLine(note, s.outputSyntax))
+		s.printf("PNG saved: %s\n%s\n", result, noteLine(note, s.outputSyntax))
 		return false
 	}
-	fmt.Printf("∫ %s d%s = %s\n%s\n", req.Expr, req.VarName, result, noteLine(note, s.outputSyntax))
+	s.printf("∫ %s d%s = %s\n%s\n", req.Expr, req.VarName, result, noteLine(note, s.outputSyntax))
 	return false
 }
 
@@ -2327,7 +2372,7 @@ func dispatchStandalone(name string, args []string, outputSyntax polynomial.Outp
 				return "", true, err
 			}
 		}
-		res, err := polynomial.TrigSimplifyString(args[0], varName)
+		res, err := polynomial.TrigSimplifyShortString(args[0], varName)
 		if err != nil {
 			return "", true, err
 		}
@@ -12665,6 +12710,9 @@ func dispatchStandalone(name string, args []string, outputSyntax polynomial.Outp
 		}
 		return handledAssignmentRepl("dsolve("+args[0]+", "+args[1]+", "+varName+")", res, outputSyntax)
 
+	case "rsolve":
+		return rsolveRepl(args, outputSyntax) // rsolve_cli.go
+
 	case "ode_classify":
 		if len(args) != 3 {
 			return "", true, fmt.Errorf("usage: ode_classify(ode, y, x)")
@@ -13215,81 +13263,12 @@ func dispatchStandalone(name string, args []string, outputSyntax polynomial.Outp
 		}
 		return handledAssignmentRepl("series_radius_coeffs("+args[0]+")", res, outputSyntax)
 
-	case "laplace":
-		if len(args) < 1 || len(args) > 3 {
-			return "", true, fmt.Errorf("usage: laplace(expr[, t[, s]])")
-		}
-		// An output variable left out is "": the library then takes the default name, or the
-		// first numbered one the input leaves unused (polynomial.LaplaceString).
-		timeVar := "t"
-		transformVar := ""
-		if len(args) >= 2 {
-			var err error
-			timeVar, err = parseStandaloneVariableRepl(args[1], "laplace")
-			if err != nil {
-				return "", true, err
-			}
-		}
-		if len(args) == 3 {
-			var err error
-			transformVar, err = parseStandaloneVariableRepl(args[2], "laplace")
-			if err != nil {
-				return "", true, err
-			}
-		}
-		res, err := polynomial.LaplaceString(args[0], timeVar, transformVar)
+	case "laplace", "inverse_laplace", "ilaplace", "fourier", "inverse_fourier", "ifourier", "mellin", "inverse_mellin":
+		call, res, err := transformCall(name, args)
 		if err != nil {
 			return "", true, err
 		}
-		renderArgs := []string{args[0]}
-		if len(args) >= 2 {
-			renderArgs = append(renderArgs, timeVar)
-		}
-		if len(args) == 3 {
-			renderArgs = append(renderArgs, transformVar)
-		}
-		return handledAssignmentRepl("laplace("+strings.Join(renderArgs, ", ")+")", res, outputSyntax)
-
-	case "inverse_laplace", "ilaplace":
-		if len(args) < 1 || len(args) > 4 {
-			return "", true, fmt.Errorf("usage: %s(expr[, s[, t[, method]]])", name)
-		}
-		transformVar := "s"
-		timeVar := ""
-		method := "auto"
-		if len(args) >= 2 {
-			var err error
-			transformVar, err = parseStandaloneVariableRepl(args[1], name)
-			if err != nil {
-				return "", true, err
-			}
-		}
-		if len(args) >= 3 {
-			var err error
-			timeVar, err = parseStandaloneVariableRepl(args[2], name)
-			if err != nil {
-				return "", true, err
-			}
-		}
-		if len(args) == 4 {
-			method = strings.TrimSpace(args[3])
-		}
-		res, err := polynomial.InverseLaplaceMethodString(args[0], transformVar, timeVar, method)
-		if err != nil {
-			return "", true, err
-		}
-		res = polynomial.TidyDisplayString(res)
-		renderArgs := []string{args[0]}
-		if len(args) >= 2 {
-			renderArgs = append(renderArgs, transformVar)
-		}
-		if len(args) >= 3 {
-			renderArgs = append(renderArgs, timeVar)
-		}
-		if len(args) == 4 {
-			renderArgs = append(renderArgs, method)
-		}
-		return handledAssignmentRepl(name+"("+strings.Join(renderArgs, ", ")+")", res, outputSyntax)
+		return transformAssignment(call, res, outputSyntax)
 
 	case "laplace_solve_ode":
 		if len(args) < 3 || len(args) > 6 {
@@ -13453,79 +13432,6 @@ func dispatchStandalone(name string, args []string, outputSyntax polynomial.Outp
 
 	case "hilbert":
 		return hilbertCommandRepl(args, outputSyntax)
-
-	case "fourier":
-		if len(args) < 1 || len(args) > 3 {
-			return "", true, fmt.Errorf("usage: fourier(expr[, t[, w]])")
-		}
-		timeVar := "t"
-		freqVar := ""
-		if len(args) >= 2 {
-			var err error
-			timeVar, err = parseStandaloneVariableRepl(args[1], "fourier")
-			if err != nil {
-				return "", true, err
-			}
-		}
-		if len(args) == 3 {
-			var err error
-			freqVar, err = parseStandaloneVariableRepl(args[2], "fourier")
-			if err != nil {
-				return "", true, err
-			}
-		}
-		res, err := polynomial.FourierString(args[0], timeVar, freqVar)
-		if err != nil {
-			return "", true, err
-		}
-		renderArgs := []string{args[0]}
-		if len(args) >= 2 {
-			renderArgs = append(renderArgs, timeVar)
-		}
-		if len(args) == 3 {
-			renderArgs = append(renderArgs, freqVar)
-		}
-		return handledAssignmentRepl("fourier("+strings.Join(renderArgs, ", ")+")", res, outputSyntax)
-
-	case "inverse_fourier", "ifourier":
-		if len(args) < 1 || len(args) > 4 {
-			return "", true, fmt.Errorf("usage: %s(expr[, w[, t[, method]]])", name)
-		}
-		freqVar := "w"
-		timeVar := ""
-		method := "auto"
-		if len(args) >= 2 {
-			var err error
-			freqVar, err = parseStandaloneVariableRepl(args[1], name)
-			if err != nil {
-				return "", true, err
-			}
-		}
-		if len(args) >= 3 {
-			var err error
-			timeVar, err = parseStandaloneVariableRepl(args[2], name)
-			if err != nil {
-				return "", true, err
-			}
-		}
-		if len(args) == 4 {
-			method = strings.TrimSpace(args[3])
-		}
-		res, err := polynomial.InverseFourierMethodString(args[0], freqVar, timeVar, method)
-		if err != nil {
-			return "", true, err
-		}
-		renderArgs := []string{args[0]}
-		if len(args) >= 2 {
-			renderArgs = append(renderArgs, freqVar)
-		}
-		if len(args) >= 3 {
-			renderArgs = append(renderArgs, timeVar)
-		}
-		if len(args) == 4 {
-			renderArgs = append(renderArgs, method)
-		}
-		return handledAssignmentRepl(name+"("+strings.Join(renderArgs, ", ")+")", res, outputSyntax)
 
 	case "fourier_series":
 		if len(args) != 3 && len(args) != 4 {
@@ -14796,6 +14702,8 @@ var replStandaloneCommands = map[string]bool{
 	"fourier":                                        true,
 	"ifourier":                                       true,
 	"inverse_fourier":                                true,
+	"mellin":                                         true,
+	"inverse_mellin":                                 true,
 	"fourier_series":                                 true,
 	"fourier_conv":                                   true,
 	"pde_solve_fourier":                              true,
@@ -15363,7 +15271,7 @@ var replCommandTopics = map[string]string{
 	"finite_field_selberg_data":     "number",
 	"probability_complement":        "probability", "probability_union": "probability", "probability_rules_data": "probability", "conditional_probability": "probability", "joint_probability": "probability", "bayes_probability": "probability", "bayes_data": "probability", "independent_events": "probability", "total_probability": "probability", "total_probability_data": "probability", "joint_discrete_data": "probability", "joint_marginal_x": "probability", "joint_marginal_y": "probability", "conditional_y_given_x": "probability", "conditional_x_given_y": "probability", "conditional_expectation_y_given_x": "probability", "conditional_expectation_x_given_y": "probability", "joint_independent": "probability", "joint_expectation_data": "probability", "total_expectation": "probability", "total_expectation_data": "probability", "bivariate_continuous_formulas": "probability", "markov_chain_data": "probability", "markov_path_probability": "probability", "markov_n_step_matrix": "probability", "markov_n_step_probability": "probability", "markov_absolute_distribution": "probability", "markov_stationary_distribution": "probability", "markov_classify": "probability", "markov_limiting_distribution": "probability", "gambler_ruin_probability": "probability", "gambler_win_probability": "probability", "gambler_duration": "probability", "casino_ruin_probability": "probability", "casino_duration": "probability", "simple_random_walk_data": "probability", "simple_random_walk_pmf": "probability", "simple_random_walk_return_probability": "probability", "simple_random_walk_return_probability_n": "probability", "simple_random_walk_first_return_probability": "probability", "reflecting_walk_limiting_distribution": "probability", "branching_offspring_data": "probability", "branching_random_sum_pgf": "probability", "branching_generation_pgf": "probability", "branching_generation_distribution": "probability", "branching_generation_moments": "probability", "branching_extinction": "probability", "branching_eventual_extinction": "probability", "discrete_uniform_data": "probability", "bernoulli_data": "probability", "binomial_data": "probability", "geometric_g1_data": "probability", "geometric_g0_data": "probability", "negative_binomial_g1_data": "probability", "negative_binomial_g0_data": "probability", "poisson_data": "probability", "poisson_rare_event_data": "probability", "discrete_uniform_pmf": "probability", "bernoulli_pmf": "probability", "binomial_pmf": "probability", "geometric_g1_pmf": "probability", "geometric_g0_pmf": "probability", "negative_binomial_g1_pmf": "probability", "negative_binomial_g0_pmf": "probability", "poisson_pmf": "probability", "pgf_from_pmf": "probability", "pgf_coeff": "probability", "pgf_mean_variance": "probability", "pgf_sum_independent": "probability", "pgf_scale": "probability", "pgf_identify": "probability", "simple_epidemic_rate": "probability", "simple_epidemic_waiting_moments": "probability", "simple_epidemic_duration": "probability", "simple_epidemic_deterministic": "probability", "simple_epidemic_state_pmf": "probability", "general_epidemic_parameter": "probability", "general_epidemic_deterministic": "probability", "general_epidemic_transition": "probability", "general_epidemic_path_probability": "probability", "general_epidemic_survivor_distribution": "probability", "general_epidemic_outbreak_approx": "probability", "continuous_uniform_data": "probability", "continuous_uniform_quantile": "probability", "exponential_data": "probability", "exponential_quantile": "probability", "gamma_integer_data": "probability", "normal_data": "probability", "standard_normal_data": "probability", "brownian_data": "probability", "brownian_path": "probability", "brownian_interval_probability": "probability", "brownian_markov_interval_probability": "probability", "brownian_bridge_data": "probability", "brownian_bridge_interval_probability": "probability", "brownian_hitting_data": "probability", "brownian_hitting_cdf": "probability", "brownian_hitting_survival": "probability", "brownian_hitting_pdf": "probability", "brownian_maximum_data": "probability", "brownian_maximum_cdf": "probability", "drifted_brownian_data": "probability", "drifted_brownian_path": "probability", "drifted_brownian_interval_probability": "probability", "drifted_brownian_markov_interval_probability": "probability", "drifted_brownian_bridge_interval_probability": "probability", "geometric_brownian_data": "probability", "geometric_brownian_path": "probability", "geometric_brownian_interval_probability": "probability", "geometric_brownian_markov_interval_probability": "probability", "geometric_brownian_bridge_interval_probability": "probability", "geometric_brownian_hitting_cdf": "probability", "geometric_brownian_hitting_survival": "probability", "chi_square_data": "probability", "clt_data": "probability", "exponential_memoryless_data": "probability", "exponential_minimum_data": "probability", "probability_integral_transform": "probability", "normal_simulation_transform": "probability", "exponential_table_transform": "probability", "discrete_inverse_cdf": "probability", "binomial_inverse_cdf": "probability", "survival_from_pdf": "probability", "life_expectancy_from_survival": "probability", "mortality_from_survival": "probability", "survival_from_mortality": "probability", "life_table_expectation": "probability", "life_table_interval_mortality": "probability", "stationary_age_density": "probability", "stable_age_density": "probability", "population_pyramid_bins": "probability", "spatial_dispersion_statistic": "probability", "spatial_dispersion_test": "probability", "hopkins_statistic": "probability", "hopkins_test": "probability", "spatial_poisson_count_data": "probability", "spatial_poisson_count_pmf": "probability", "spatial_poisson_count_cdf": "probability", "spatial_poisson_count_at_least": "probability", "spatial_rectangle_points": "probability", "rayleigh_nearest_data": "probability", "rayleigh_nearest_cdf": "probability", "rayleigh_nearest_survival": "probability", "rayleigh_nearest_between": "probability", "nearest_neighbor_1d_data": "probability", "nearest_neighbor_3d_data": "probability", "event_size_moments": "probability", "compound_poisson_data": "probability", "compound_poisson_from_table": "probability", "compound_poisson_index": "probability", "point_process_dispersion": "probability", "compound_poisson_geometric_g1_data": "probability", "compound_poisson_geometric_g0_data": "probability", "compound_poisson_bernoulli_data": "probability", "compound_poisson_poisson_size_data": "probability", "poisson_process_count_data": "probability", "poisson_process_interval_data": "probability", "poisson_process_count_pmf": "probability", "poisson_process_count_cdf": "probability", "poisson_process_count_at_least": "probability", "poisson_process_interval_pmf": "probability", "poisson_waiting_time_data": "probability", "poisson_waiting_survival": "probability", "poisson_waiting_cdf": "probability", "poisson_nth_arrival_data": "probability", "poisson_simulation_scale": "probability", "poisson_rate_from_mean_interval": "probability", "poisson_mean_interval": "probability", "multivariate_poisson_split": "probability", "multivariate_poisson_superpose": "probability", "multivariate_poisson_type_probabilities": "probability", "multivariate_poisson_type_pmf": "probability", "multivariate_poisson_joint_pmf": "probability", "nhpp_intensity": "probability", "nhpp_interval_intensity": "probability", "nhpp_count_data": "probability", "nhpp_interval_count_data": "probability", "nhpp_count_pmf": "probability", "nhpp_count_cdf": "probability", "nhpp_first_event_data": "probability", "nhpp_next_event_data": "probability", "nhpp_simulation_recurrence": "probability",
 	"linkage_gametes": "probability", "linkage_backcross_expected": "probability", "linkage_recombinant_fraction": "probability", "linkage_backcross_compare": "probability",
-	"hermite_h": "calculus", "assume": "calculus", "assumptions": "calculus", "clear_assumptions": "calculus", "int": "calculus", "diff": "calculus", "partial": "calculus", "gradient": "calculus", "divergence": "calculus", "curl": "calculus", "hessian": "calculus", "jacobian": "calculus", "laplacian": "calculus", "conservative_field": "calculus", "is_conservative_field": "calculus", "iterated_integral": "calculus", "double_integral": "calculus", "triple_integral": "calculus", "volume_integral": "calculus", "line_integral_scalar": "calculus", "line_integral_vector": "calculus", "apart": "calculus", "defint": "calculus", "verify": "calculus", "series": "calculus", "series_coeff": "calculus", "inverse_series": "calculus", "local_inverse": "calculus", "legendre_p": "calculus", "associated_legendre": "calculus", "harmonic_dimension": "calculus", "harmonic_polynomial_data": "calculus", "is_harmonic_polynomial": "calculus", "spherical_harmonic": "calculus", "spherical_harmonic_data": "calculus", "spherical_orthogonality": "calculus", "spherical_orthogonal_action": "calculus", "spherical_addition_theorem": "calculus", "funk_hecke_formula": "calculus", "spherical_poisson_kernel": "calculus", "spherical_dirichlet_formula": "calculus", "spherical_fourier_transform": "calculus", "spherical_gaussian_fourier_eigen": "calculus", "su2_representation_data": "calculus", "dirichlet_beta_integral": "calculus", "selberg_integral": "calculus", "selberg_recurrence_data": "calculus", "selberg_anderson_data": "calculus", "aomoto_integral": "calculus", "aomoto_extension": "calculus", "laguerre_selberg_integral": "calculus", "mehta_dyson_integral": "calculus", "selberg_simplex_integral": "calculus", "stieltjes_jacobi_equilibrium": "calculus", "jacobi_discriminant": "calculus", "laguerre_discriminant": "calculus", "hermite_discriminant": "calculus", "laguerre_l": "calculus", "besselj_series": "calculus", "bessely_series": "calculus", "bessel_data": "calculus", "parabolic_cylinder_data": "calculus", "struve_data": "calculus", "lommel_data": "calculus", "anger_weber_data": "calculus", "bessel_asymptotic": "calculus", "bessel_zero_data": "calculus", "spherical_bessel_data": "calculus", "kelvin_data": "calculus", "hankel_transform_data": "calculus", "special_function_registry": "calculus", "special_function_data": "calculus", "special_function_identity": "calculus", "special_function_aliases": "calculus", "special_function_strategy": "calculus", "special_function_strategies": "calculus", "elliptic_integral_data": "calculus", "carlson_integral_data": "calculus", "theta_function_data": "calculus", "jacobi_elliptic_data": "calculus", "jacobi_elliptic_identity": "calculus", "weierstrass_data": "calculus", "weierstrass_invariants": "calculus", "modular_function_data": "calculus", "elliptic_curve_weierstrass_link": "calculus", "frobenius_solve": "calculus", "ode_series": "calculus", "greens_function": "calculus", "sturm_liouville_solve": "calculus", "orthogonal_expand": "calculus", "fourier_legendre": "calculus", "fourier_bessel": "calculus", "limit": "calculus", "abel_sum": "calculus", "abel_mean": "calculus", "cesaro_mean": "calculus", "fractional_integral": "calculus", "lagrange_inversion": "calculus", "infinite_product_data": "calculus", "euler_maclaurin": "calculus", "stirling": "calculus", "asymptotic": "calculus", "steepest_descent": "calculus", "stationary_phase": "calculus", "besselj_stationary_phase": "calculus", "stationary_phase_bessel": "calculus", "laplace": "calculus", "ilaplace": "calculus", "inverse_laplace": "calculus", "laplace_solve_ode": "calculus", "transfer_function": "calculus", "laplace_periodic": "calculus", "laplace_transform_derivative": "calculus", "laplace_transform_integral": "calculus", "fourier": "calculus", "hilbert": "calculus", "ifourier": "calculus", "inverse_fourier": "calculus", "fourier_series": "calculus", "fourier_conv": "calculus", "pde_solve_fourier": "calculus", "abel_integral": "calculus", "inverse_abel": "calculus", "volterra_convolution": "calculus", "volterra_solve": "calculus", "abel_solve": "calculus", "wiener_hopf": "calculus", "series_radius": "calculus", "series_radius_coeffs": "calculus", "kummer_route_corpus": "calculus", "kummer_corpus": "calculus", "cauchy_principal_value": "complex", "cauchy_jump": "complex", "cauchy_singular_solve": "complex", "poincare_bertrand": "complex", "cauchy_linear_solve": "complex", "double_layer_jump": "complex", "double_layer_dirichlet": "complex",
+	"hermite_h": "calculus", "assume": "calculus", "assumptions": "calculus", "clear_assumptions": "calculus", "int": "calculus", "diff": "calculus", "partial": "calculus", "gradient": "calculus", "divergence": "calculus", "curl": "calculus", "hessian": "calculus", "jacobian": "calculus", "laplacian": "calculus", "conservative_field": "calculus", "is_conservative_field": "calculus", "iterated_integral": "calculus", "double_integral": "calculus", "triple_integral": "calculus", "volume_integral": "calculus", "line_integral_scalar": "calculus", "line_integral_vector": "calculus", "apart": "calculus", "defint": "calculus", "verify": "calculus", "series": "calculus", "series_coeff": "calculus", "inverse_series": "calculus", "local_inverse": "calculus", "legendre_p": "calculus", "associated_legendre": "calculus", "harmonic_dimension": "calculus", "harmonic_polynomial_data": "calculus", "is_harmonic_polynomial": "calculus", "spherical_harmonic": "calculus", "spherical_harmonic_data": "calculus", "spherical_orthogonality": "calculus", "spherical_orthogonal_action": "calculus", "spherical_addition_theorem": "calculus", "funk_hecke_formula": "calculus", "spherical_poisson_kernel": "calculus", "spherical_dirichlet_formula": "calculus", "spherical_fourier_transform": "calculus", "spherical_gaussian_fourier_eigen": "calculus", "su2_representation_data": "calculus", "dirichlet_beta_integral": "calculus", "selberg_integral": "calculus", "selberg_recurrence_data": "calculus", "selberg_anderson_data": "calculus", "aomoto_integral": "calculus", "aomoto_extension": "calculus", "laguerre_selberg_integral": "calculus", "mehta_dyson_integral": "calculus", "selberg_simplex_integral": "calculus", "stieltjes_jacobi_equilibrium": "calculus", "jacobi_discriminant": "calculus", "laguerre_discriminant": "calculus", "hermite_discriminant": "calculus", "laguerre_l": "calculus", "besselj_series": "calculus", "bessely_series": "calculus", "bessel_data": "calculus", "parabolic_cylinder_data": "calculus", "struve_data": "calculus", "lommel_data": "calculus", "anger_weber_data": "calculus", "bessel_asymptotic": "calculus", "bessel_zero_data": "calculus", "spherical_bessel_data": "calculus", "kelvin_data": "calculus", "hankel_transform_data": "calculus", "special_function_registry": "calculus", "special_function_data": "calculus", "special_function_identity": "calculus", "special_function_aliases": "calculus", "special_function_strategy": "calculus", "special_function_strategies": "calculus", "elliptic_integral_data": "calculus", "carlson_integral_data": "calculus", "theta_function_data": "calculus", "jacobi_elliptic_data": "calculus", "jacobi_elliptic_identity": "calculus", "weierstrass_data": "calculus", "weierstrass_invariants": "calculus", "modular_function_data": "calculus", "elliptic_curve_weierstrass_link": "calculus", "frobenius_solve": "calculus", "ode_series": "calculus", "greens_function": "calculus", "sturm_liouville_solve": "calculus", "orthogonal_expand": "calculus", "fourier_legendre": "calculus", "fourier_bessel": "calculus", "limit": "calculus", "abel_sum": "calculus", "abel_mean": "calculus", "cesaro_mean": "calculus", "fractional_integral": "calculus", "lagrange_inversion": "calculus", "infinite_product_data": "calculus", "euler_maclaurin": "calculus", "stirling": "calculus", "asymptotic": "calculus", "steepest_descent": "calculus", "stationary_phase": "calculus", "besselj_stationary_phase": "calculus", "stationary_phase_bessel": "calculus", "laplace": "calculus", "ilaplace": "calculus", "inverse_laplace": "calculus", "laplace_solve_ode": "calculus", "transfer_function": "calculus", "laplace_periodic": "calculus", "laplace_transform_derivative": "calculus", "laplace_transform_integral": "calculus", "fourier": "calculus", "hilbert": "calculus", "ifourier": "calculus", "inverse_fourier": "calculus", "mellin": "calculus", "inverse_mellin": "calculus", "fourier_series": "calculus", "fourier_conv": "calculus", "pde_solve_fourier": "calculus", "abel_integral": "calculus", "inverse_abel": "calculus", "volterra_convolution": "calculus", "volterra_solve": "calculus", "abel_solve": "calculus", "wiener_hopf": "calculus", "series_radius": "calculus", "series_radius_coeffs": "calculus", "kummer_route_corpus": "calculus", "kummer_corpus": "calculus", "cauchy_principal_value": "complex", "cauchy_jump": "complex", "cauchy_singular_solve": "complex", "poincare_bertrand": "complex", "cauchy_linear_solve": "complex", "double_layer_jump": "complex", "double_layer_dirichlet": "complex",
 	"poisson_kernel_disk": "complex", "poisson_integral": "complex", "dirichlet_disk_solve": "complex", "dirichlet_conformal_disk": "complex", "greens_function_disk": "complex", "dirichlet_semidisk_example": "complex",
 	"matrix_det": "algebra", "matrix_trace": "algebra", "matrix_transpose": "algebra", "matrix_inverse": "algebra", "matrix_rref": "algebra", "matrix_rank": "algebra", "matrix_nullspace": "algebra", "matrix_rowspace": "algebra", "matrix_colspace": "algebra", "matrix_charpoly": "algebra", "matrix_diagonalization": "algebra", "matrix_diagonalize": "algebra", "matrix_jordan_diagnostics": "algebra", "smith_normal_form": "algebra", "smith_form": "algebra", "integer_smith_normal_form": "algebra", "abelian_group_decomposition": "algebra", "fg_abelian_group": "algebra", "chain_complex_homology": "algebra", "cubical_homology": "algebra", "cubical_boundary": "algebra", "abelian_tensor": "algebra", "abelian_tor": "algebra", "abelian_ext": "algebra", "abelian_hom": "algebra", "abelian_derived_data": "algebra", "simplicial_homology": "algebra", "simplicial_boundary": "algebra", "relative_homology": "algebra", "relative_chain_homology": "algebra", "relative_simplicial_homology": "algebra", "simplicial_relative_homology": "algebra", "mayer_vietoris_simplicial": "algebra", "simplicial_mayer_vietoris": "algebra", "mayer_vietoris_homology": "algebra", "chain_map_validate": "algebra", "induced_homology_map": "algebra", "chain_homotopy_validate": "algebra", "lie_algebra_cohomology": "algebra", "chevalley_eilenberg_cohomology": "algebra", "lie_algebra_structure": "algebra", "lie_algebra_data": "algebra", "lie_algebra_validate": "algebra", "lie_algebra_bracket": "algebra", "lie_bracket_table": "algebra", "lie_center": "algebra", "lie_commutator_ideal": "algebra", "lie_derived_series": "algebra", "lie_lower_central_series": "algebra", "lie_adjoint_matrices": "algebra", "lie_killing_form": "algebra", "lie_group_membership": "algebra", "lie_standard_representation": "algebra", "lie_compact_group_data": "algebra", "young_diagram": "algebra", "algebraic_integral_classification": "calculus", "hook_length_dimension": "algebra", "symmetric_group_character_table": "algebra", "symmetric_group_branching": "algebra", "symmetric_group_character": "algebra", "symmetric_group_character_inner_product": "algebra", "schur_functor_dimension": "algebra", "lie_maximal_torus": "algebra", "lie_weyl_group_order": "algebra", "lie_weyl_integral_formula": "algebra", "lie_fundamental_group": "algebra", "lie_analytic_integrality": "algebra", "lie_character_orthogonality": "algebra", "lie_exterior_power": "algebra", "lie_symmetric_power": "algebra", "lie_dual_representation": "algebra", "lie_spin_representation": "algebra", "lie_small_rank_isomorphism": "algebra", "lie_tensor_product": "algebra", "lie_algebra_membership": "algebra", "lie_tangent_algebra": "algebra", "lie_matrix_adjoint": "algebra", "lie_matrix_bracket": "algebra", "lie_matrix_exp_metadata": "algebra", "lie_one_parameter_subgroup": "algebra", "lie_homomorphism_check": "algebra", "bch_expansion": "algebra", "lie_low_dimensional_classification": "algebra", "group_cohomology": "algebra", "finite_group_cohomology": "algebra", "spectral_sequence_page": "algebra", "spectral_sequence_advance": "algebra", "hochschild_homology": "algebra", "cyclic_operator_data": "algebra", "cyclic_homology": "algebra",
 	"gcd": "polynomial", "xgcd": "polynomial", "poly_div": "polynomial", "poly_gcd": "polynomial", "poly_xgcd": "polynomial", "poly_coprime": "polynomial", "lcm": "polynomial", "sqf": "polynomial", "factor": "polynomial", "cyclotomic": "polynomial", "groebner": "polynomial", "solve": "polynomial", "expand": "polynomial", "collect": "polynomial", "queue_notation": "probability", "mm1_queue": "probability", "mmn_queue": "probability", "mminf_queue": "probability", "markov_queue_equilibrium": "probability", "mg1_pollaczek": "probability", "normal": "polynomial", "rationalize": "polynomial", "substitute": "polynomial", "subs": "polynomial", "decompose": "polynomial", "resultant": "polynomial", "disc": "polynomial", "galois_group": "polynomial", "is_solvable_by_radicals": "polynomial", "polynomial_automorphism_group": "polynomial", "cfeas": "polynomial", "rfeas": "polynomial", "feasibility": "polynomial", "nullstellensatz": "polynomial",
@@ -15953,8 +15861,8 @@ func parseSetDecimalPlacesRepl(input string) (int, bool, error) {
 	return dp, true, nil
 }
 
-func printHelp() {
-	fmt.Print(`
+func printHelp(w io.Writer) {
+	fmt.Fprint(w, `
 ╔═══════════════════════════════════════════════════════════════════════════╗
 ║                           Help Overview                                   ║
 ╠═══════════════════════════════════════════════════════════════════════════╣
@@ -15962,6 +15870,7 @@ func printHelp() {
 ║  expr               Integrate with respect to x                            ║
 ║  int(expr,var[,a,b][,trace]) Integrate; optional definite bounds          ║
 ║  simplify(expr)     Simplify expression                                    ║
+║  a := 5, f(x) := x^2 Definitions, conditions and loops: help language     ║
 ║  diff(expr,var)     Differentiate                                          ║
 ║  series(e,v,a,n)    Taylor/Laurent series                                  ║
 ║  abel_sum(a,b,k,m,n[,M]) Discrete summation by parts                       ║
@@ -16000,6 +15909,7 @@ func printHelp() {
 ║  laplace_solve_ode / transfer_function Laplace applications                ║
 ║  laplace_periodic / laplace_transform_* Operational identities             ║
 ║  fourier(f[,t[,w]]) / inverse_fourier(F[,w[,t]]) Frequency-domain calculus ║
+║  mellin(f[,x[,s]]) / inverse_mellin(F[,s[,x]]) Mellin transform, with strip║
 ║  hilbert(f[,t[,x]])  Hilbert transform of a rational function              ║
 ║  fourier_series / fourier_conv / pde_solve_fourier Fourier constructions   ║
 ║  abel_integral / inverse_abel / volterra_convolution Fractional operators  ║
@@ -16084,10 +15994,10 @@ func printHelp() {
 `)
 }
 
-func printHelpTopic(topic string) {
+func printHelpTopic(w io.Writer, topic string) {
 	switch strings.ToLower(strings.TrimSpace(topic)) {
 	case "numeric", "numerical":
-		fmt.Print(`
+		fmt.Fprint(w, `
 ╔═══════════════════════════════════════════════════════════════════════════╗
 ║                        Numerical Analysis Help                            ║
 ╠═══════════════════════════════════════════════════════════════════════════╣
@@ -16114,7 +16024,7 @@ func printHelpTopic(topic string) {
 ╚═══════════════════════════════════════════════════════════════════════════╝
 `)
 	case "roots", "root":
-		fmt.Print(`
+		fmt.Fprint(w, `
 ╔═══════════════════════════════════════════════════════════════════════════╗
 ║                          Root-Finding Help                                ║
 ╠═══════════════════════════════════════════════════════════════════════════╣
@@ -16247,7 +16157,7 @@ func printHelpTopic(topic string) {
 ╚═══════════════════════════════════════════════════════════════════════════╝
 `)
 	case "polynomial", "algebra":
-		fmt.Print(`
+		fmt.Fprint(w, `
 ╔═══════════════════════════════════════════════════════════════════════════╗
 ║                       Polynomial Algebra Help                             ║
 ╠═══════════════════════════════════════════════════════════════════════════╣
@@ -16270,7 +16180,7 @@ func printHelpTopic(topic string) {
 ╚═══════════════════════════════════════════════════════════════════════════╝
 `)
 	case "logic", "boolean":
-		fmt.Print(`
+		fmt.Fprint(w, `
 ╔═══════════════════════════════════════════════════════════════════════════╗
 ║                      Boolean Logic Help                                  ║
 ╠═══════════════════════════════════════════════════════════════════════════╣
@@ -16296,7 +16206,7 @@ func printHelpTopic(topic string) {
 ╚═══════════════════════════════════════════════════════════════════════════╝
 `)
 	case "graph", "graphs":
-		fmt.Print(`
+		fmt.Fprint(w, `
 ╔═══════════════════════════════════════════════════════════════════════════╗
 ║                         Graph Theory Help                                ║
 ╠═══════════════════════════════════════════════════════════════════════════╣
@@ -16320,7 +16230,7 @@ func printHelpTopic(topic string) {
 ╚═══════════════════════════════════════════════════════════════════════════╝
 `)
 	case "coding", "codes":
-		fmt.Print(`
+		fmt.Fprint(w, `
 ╔═══════════════════════════════════════════════════════════════════════════╗
 ║                         Coding Theory Help                               ║
 ╠═══════════════════════════════════════════════════════════════════════════╣
@@ -16341,7 +16251,7 @@ func printHelpTopic(topic string) {
 ╚═══════════════════════════════════════════════════════════════════════════╝
 `)
 	case "geometry", "dg", "differential_geometry":
-		fmt.Print(`
+		fmt.Fprint(w, `
 ╔═══════════════════════════════════════════════════════════════════════════╗
 ║                    Differential Geometry Help                            ║
 ╠═══════════════════════════════════════════════════════════════════════════╣
@@ -16362,7 +16272,7 @@ func printHelpTopic(topic string) {
 ╚═══════════════════════════════════════════════════════════════════════════╝
 `)
 	case "interp", "interpolation":
-		fmt.Print(`
+		fmt.Fprint(w, `
 ╔═══════════════════════════════════════════════════════════════════════════╗
 ║                        Interpolation Help                                 ║
 ╠═══════════════════════════════════════════════════════════════════════════╣
@@ -16387,7 +16297,7 @@ func printHelpTopic(topic string) {
 ╚═══════════════════════════════════════════════════════════════════════════╝
 `)
 	case "quadrature", "quad":
-		fmt.Print(`
+		fmt.Fprint(w, `
 ╔═══════════════════════════════════════════════════════════════════════════╗
 ║                         Quadrature Help                                   ║
 ╠═══════════════════════════════════════════════════════════════════════════╣
@@ -16411,7 +16321,7 @@ func printHelpTopic(topic string) {
 ╚═══════════════════════════════════════════════════════════════════════════╝
 `)
 	case "linear":
-		fmt.Print(`
+		fmt.Fprint(w, `
 ╔═══════════════════════════════════════════════════════════════════════════╗
 ║                       Linear Solver Help                                  ║
 ╠═══════════════════════════════════════════════════════════════════════════╣
@@ -16428,7 +16338,7 @@ func printHelpTopic(topic string) {
 ╚═══════════════════════════════════════════════════════════════════════════╝
 `)
 	case "ivp", "ode":
-		fmt.Print(`
+		fmt.Fprint(w, `
 ╔═══════════════════════════════════════════════════════════════════════════╗
 ║                           IVP / ODE Help                                  ║
 ╠═══════════════════════════════════════════════════════════════════════════╣
@@ -16441,7 +16351,7 @@ func printHelpTopic(topic string) {
 ╚═══════════════════════════════════════════════════════════════════════════╝
 `)
 	case "approx", "approximation":
-		fmt.Print(`
+		fmt.Fprint(w, `
 ╔═══════════════════════════════════════════════════════════════════════════╗
 ║                        Approximation Help                                 ║
 ╠═══════════════════════════════════════════════════════════════════════════╣
@@ -16452,7 +16362,7 @@ func printHelpTopic(topic string) {
 ╚═══════════════════════════════════════════════════════════════════════════╝
 `)
 	case "eigen", "svd":
-		fmt.Print(`
+		fmt.Fprint(w, `
 ╔═══════════════════════════════════════════════════════════════════════════╗
 ║                         Eigen / SVD Help                                  ║
 ╠═══════════════════════════════════════════════════════════════════════════╣
@@ -16465,7 +16375,7 @@ func printHelpTopic(topic string) {
 ╚═══════════════════════════════════════════════════════════════════════════╝
 `)
 	case "nonlinear":
-		fmt.Print(`
+		fmt.Fprint(w, `
 ╔═══════════════════════════════════════════════════════════════════════════╗
 ║                      Nonlinear Systems Help                               ║
 ╠═══════════════════════════════════════════════════════════════════════════╣
@@ -16477,7 +16387,7 @@ func printHelpTopic(topic string) {
 ╚═══════════════════════════════════════════════════════════════════════════╝
 `)
 	case "bvp":
-		fmt.Print(`
+		fmt.Fprint(w, `
 ╔═══════════════════════════════════════════════════════════════════════════╗
 ║                           BVP Help                                        ║
 ╠═══════════════════════════════════════════════════════════════════════════╣
@@ -16487,7 +16397,7 @@ func printHelpTopic(topic string) {
 ╚═══════════════════════════════════════════════════════════════════════════╝
 `)
 	case "pde":
-		fmt.Print(`
+		fmt.Fprint(w, `
 ╔═══════════════════════════════════════════════════════════════════════════╗
 ║                           PDE Help                                        ║
 ╠═══════════════════════════════════════════════════════════════════════════╣
@@ -16498,7 +16408,7 @@ func printHelpTopic(topic string) {
 ╚═══════════════════════════════════════════════════════════════════════════╝
 `)
 	case "complex":
-		fmt.Print(`
+		fmt.Fprint(w, `
 ╔═══════════════════════════════════════════════════════════════════════════╗
 ║                        Complex Analysis Help                              ║
 ╠═══════════════════════════════════════════════════════════════════════════╣
@@ -16552,7 +16462,7 @@ func printHelpTopic(topic string) {
 ╚═══════════════════════════════════════════════════════════════════════════╝
 `)
 	case "probability", "prob", "stochastic":
-		fmt.Print(`
+		fmt.Fprint(w, `
 ╔═══════════════════════════════════════════════════════════════════════════╗
 ║                         Probability Help                                 ║
 ╠═══════════════════════════════════════════════════════════════════════════╣
@@ -16613,7 +16523,7 @@ func printHelpTopic(topic string) {
 ╚═══════════════════════════════════════════════════════════════════════════╝
 `)
 	case "number", "number_theory":
-		fmt.Print(`
+		fmt.Fprint(w, `
 ╔═══════════════════════════════════════════════════════════════════════════╗
 ║                        Number Theory Help                                ║
 ╠═══════════════════════════════════════════════════════════════════════════╣
@@ -16665,7 +16575,7 @@ func printHelpTopic(topic string) {
 ╚═══════════════════════════════════════════════════════════════════════════╝
 `)
 	case "calculus":
-		fmt.Print(`
+		fmt.Fprint(w, `
 ╔═══════════════════════════════════════════════════════════════════════════╗
 ║                           Calculus Help                                  ║
 ╠═══════════════════════════════════════════════════════════════════════════╣
@@ -16715,12 +16625,18 @@ func printHelpTopic(topic string) {
 ║  is_compact_set / is_connected_set / hausdorff_distance                ║
 ╚═══════════════════════════════════════════════════════════════════════════╝
 `)
+	case "language", "definitions", "load", "clear", ":=":
+		fmt.Fprint(w, languageHelp)
 	default:
-		if helpText, ok := reservedCommandHelpText(topic); ok {
-			fmt.Print(helpText)
+		if name := strings.ToLower(strings.TrimSpace(topic)); isShellOnlyCommand(name) {
+			fmt.Fprint(w, shellOnlyHelp(name))
 			return
 		}
-		fmt.Printf("Unknown help topic %q. Try: numeric, roots, polynomial, interp, quadrature, linear, ivp, approx, eigen, nonlinear, bvp, pde, complex, probability, number, calculus, geometry\n\n", topic)
+		if helpText, ok := reservedCommandHelpText(topic); ok {
+			fmt.Fprint(w, helpText)
+			return
+		}
+		fmt.Fprintf(w, "Unknown help topic %q. Try: numeric, roots, polynomial, interp, quadrature, linear, ivp, approx, eigen, nonlinear, bvp, pde, complex, probability, number, calculus, geometry\n\n", topic)
 	}
 }
 

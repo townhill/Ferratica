@@ -114,9 +114,9 @@ func TestExactEigenvectors(t *testing.T) {
 }
 
 func TestExactEigenvectorsDeclinedAndErrors(t *testing.T) {
-	// x^5 - x - 1 has no roots in radicals: declined, with no partial list.
-	got, err := MatrixEigenvectorsExact("[[0,0,0,0,1],[1,0,0,0,1],[0,1,0,0,0],[0,0,1,0,0],[0,0,0,1,0]]")
-	exTestDeclined(t, "quintic companion", err)
+	// The roots of x^5 - a*x - 1 have no fixed order: declined, with no partial list.
+	got, err := MatrixEigenvectorsExact("[[0,0,0,0,1],[1,0,0,0,a],[0,1,0,0,0],[0,0,1,0,0],[0,0,0,1,0]]")
+	exTestDeclined(t, "quintic companion with a symbol", err)
 	if got != nil {
 		t.Errorf("a declined decomposition returned %+v", got)
 	}

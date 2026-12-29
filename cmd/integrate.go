@@ -376,7 +376,7 @@ Conventions of the evaluator, the ones the integrator's answers are written in:
 			if stepsAnswer.err != nil {
 				return fmt.Errorf("steps failed: %w", stepsAnswer.err)
 			}
-			printStepsReport(stepsWithinTimeLimit(limit, started, integrand, varName, mode, stepsAnswer))
+			printStepsReport(cmd.OutOrStdout(), stepsWithinTimeLimit(limit, started, integrand, varName, mode, stepsAnswer))
 		}
 
 		var result, note string

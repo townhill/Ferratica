@@ -5,6 +5,7 @@ import (
 	"strings"
 	"sync"
 
+	"ferratica/ast"
 	"ferratica/internal/ball"
 )
 
@@ -16,7 +17,7 @@ func besselValueFunction(name string) digitsFunction {
 	if !strings.HasPrefix(name, "bessel") {
 		return nil
 	}
-	return digitsFunctions[2][name]
+	return digitsFunctions[2][ast.FunctionKey(name, 2)]
 }
 
 // besselZeroValues keeps the zeros by their name, order and index: an integrand has the same one at every point.

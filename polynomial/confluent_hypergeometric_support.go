@@ -332,6 +332,9 @@ func slaterSpecialDerivativeAST(call *ast.CallExpr, variable string, diffArg fun
 			}
 		}
 	}
+	if name == "LaguerreL" && len(call.Args) == 2 {
+		return nil, false, nil // the rule for the orthogonal polynomials knows this form
+	}
 	switch name {
 	case "Hypergeometric2F1":
 		if len(call.Args) != 4 {

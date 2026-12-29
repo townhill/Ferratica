@@ -174,8 +174,8 @@ func TestLaplaceXxn1u_KnownFunctionsAreNotNamedTransforms(t *testing.T) {
 	}
 	// A function the system defines is computed or declined, alone or under another rule.
 	for _, expr := range []string{
-		"tan(t)", "arctan(t)", "gamma(t)", "log(t)", "sqrt(t)", "lambertw(t)", "ceil(t)",
-		"erfc(t)", "Ei(t)", "abs(sin(t))", "floor(2*t)", "exp(-t)*tan(t)", "t*arctan(t)", "3*gamma(t)+t",
+		"tan(t)", "gamma(t)", "lambertw(t)", "ceil(t)",
+		"abs(sin(t))", "floor(2*t)", "exp(-t)*tan(t)", "3*gamma(t)+t",
 		"cot(t)", "arcsinh(t)", "zeta(t)",
 	} {
 		got, err := LaplaceString(expr, "t", "s")
@@ -184,6 +184,10 @@ func TestLaplaceXxn1u_KnownFunctionsAreNotNamedTransforms(t *testing.T) {
 		}
 	}
 	xxn1uRunRows(t, []xxn1uRow{
+		// Found by the rules of laplace_rules.go.
+		{"log(t)", "-(log(s)+EulerGamma)/s"},
+		{"sqrt(t)", "sqrt(pi)/(2*s^(3/2))"},
+		{"erfc(t)", "(1-exp(s^2/4)*erfc(s/2))/s"},
 		{"sign(t)", "1/s"},
 		{"abs(t)", "1/s^2"},
 		{"abs(2*t+1)", "(s+2)/s^2"},

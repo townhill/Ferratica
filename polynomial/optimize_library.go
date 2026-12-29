@@ -40,10 +40,7 @@ const (
 
 // flatFunction is the entry of the table for a call, nil when there is none.
 func flatFunction(call *ast.CallExpr) digitsFunction {
-	name := strings.ToLower(call.Callee.Name)
-	if name == "gamma" && len(call.Args) == 2 && isUpperGammaSpelling(call.Callee.Name) {
-		return ofTwo(ball.Ctx.GammaUpper)
-	}
+	name := ast.FunctionKey(call.Callee.Name, len(call.Args))
 	if name == "hypergeometric" || name == "hypergeometricpfq" {
 		if len(call.Args) != 3 {
 			return nil

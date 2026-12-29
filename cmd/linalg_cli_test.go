@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"encoding/json"
+	"fmt"
 	"math/cmplx"
 	"regexp"
 	"strings"
@@ -244,7 +245,17 @@ func TestLinalgCLIEigenvectors(t *testing.T) {
 	if run.obj.Status != "ok" || len(run.obj.Eigenspaces) != 2 || strings.Join(run.obj.Conditions, "; ") != "a - b != 0" {
 		t.Errorf("symbolic: %s", run.raw)
 	}
-	linalgUnsupported(t, "x^5 - x - 1", "eigenvectors", "--matrix", "[[0,0,0,0,1],[1,0,0,0,1],[0,1,0,0,0],[0,0,1,0,0],[0,0,0,1,0]]")
+	// Eigenvalues without radicals are RootOf(x^5-x-1, k), in the order of the roots.
+	run = runLinalgJSON(t, "eigenvectors", "--matrix", "[[0,0,0,0,1],[1,0,0,0,1],[0,1,0,0,0],[0,0,1,0,0],[0,0,0,1,0]]")
+	want = nil
+	for k := range 5 {
+		r := fmt.Sprintf("RootOf(x^5-x-1, %d)", k)
+		want = append(want, linalgEigenOutput{r, 1, 1, [][]string{{"-1+" + r + "^4", r + "^3", r + "^2", r, "1"}}})
+	}
+	if run.obj.Status != "ok" || linalgJSON(t, run.obj.Eigenspaces) != linalgJSON(t, want) {
+		t.Errorf("quintic: %s", run.raw)
+	}
+	linalgUnsupported(t, "x^5 - a*x - 1", "eigenvectors", "--matrix", "[[0,0,0,0,1],[1,0,0,0,a],[0,1,0,0,0],[0,0,1,0,0],[0,0,0,1,0]]")
 	linalgInputError(t, "eigenvectors", "--matrix", "[[1,2,3],[4,5,6]]")
 
 	text, err := runLinalgText(t, "eigenvectors", "--matrix", "[[1,1],[0,1]]")
@@ -366,7 +377,13 @@ func TestLinalgCLISolveSystems(t *testing.T) {
 	// Declined, each with no part of an answer.
 	linalgUnsupported(t, "the equations tie x to sin(x)", "solve", "sin(x) + y = 1", "x - y = 0", "--vars", "x,y")
 	linalgUnsupported(t, "the equations tie x to exp(x)", "solve", "exp(x)=y", "x+y=1", "--vars", "x,y")
-	linalgUnsupported(t, "t^5 - t - 1", "solve", "x^5 - x - 1 = y", "y = 0", "--vars", "x,y")
+	linalgUnsupported(t, "t^5 - a*t - 1", "solve", "x^5 - a*x - 1 = y", "y = 0", "--vars", "x,y")
+	run = runLinalgJSON(t, "solve", "x^5 - x - 1 = y", "y = 0", "--vars", "x,y")
+	for k := range 5 {
+		if solution := fmt.Sprintf(`{"x":"RootOf(x^5-x-1, %d)","y":"0"}`, k); run.obj.Status != "ok" || strings.Count(string(run.obj.Solutions), solution) != 1 {
+			t.Errorf("quintic system without %s: %s", solution, run.raw)
+		}
+	}
 
 	linalgInputError(t, "solve", "x + y = 3", "--vars", "")
 	linalgInputError(t, "solve", "x + y = 3", "--vars", "x,x")

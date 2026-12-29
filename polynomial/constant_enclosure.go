@@ -559,6 +559,9 @@ func (c *ivCtx) eval(expr ast.Expr, env map[string]*big.Rat) fiv {
 		}
 		c.fail("an unsupported operator")
 	case *ast.CallExpr:
+		if ast.IsRootNumber(n) {
+			return c.rootNumberIv(n)
+		}
 		if n == nil || n.Callee == nil || len(n.Args) != 1 {
 			c.fail("an unsupported function application")
 		}

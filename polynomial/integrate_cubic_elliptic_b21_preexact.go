@@ -123,7 +123,7 @@ func cubicEllipticFreeNumeratorProvesNoElementaryAntiderivative(parsed ast.Expr,
 	for name := range syms {
 		// cdEval and constantEnclosure read these names in any letter case.
 		switch strings.ToLower(name) {
-		case "pi", "i", "e", "eulergamma":
+		case "pi", "i", "e", "eulergamma", "catalan":
 			return false
 		}
 	}

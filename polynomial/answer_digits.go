@@ -331,7 +331,7 @@ func isInfiniteName(name string) bool {
 
 func digitsConstant(name string) bool {
 	switch strings.ToLower(name) {
-	case "pi", "e", "eulergamma":
+	case "pi", "e", "eulergamma", "catalan":
 		return true
 	}
 	return false
@@ -772,17 +772,19 @@ func (d *digitsRun) div(a, b digitsNumber) digitsNumber {
 type digitsOp int
 
 const (
-	digitsNumberOp digitsOp = iota
-	digitsPi                // the constants pi, e and EulerGamma
-	digitsE                 //
-	digitsGamma             //
-	digitsSum               // the kids with their signs
-	digitsProduct           // the kids, dividing by those marked
-	digitsPower             //
-	digitsCall              //
-	digitsList              // a parameter list
-	digitsRootSum           // a sum over the roots of a polynomial
-	digitsRoot              // the root in such a sum
+	digitsNumberOp   digitsOp = iota
+	digitsPi                  // the constants pi, e and EulerGamma
+	digitsE                   //
+	digitsGamma               //
+	digitsCatalan             // Catalan's constant
+	digitsSum                 // the kids with their signs
+	digitsProduct             // the kids, dividing by those marked
+	digitsPower               //
+	digitsCall                //
+	digitsList                // a parameter list
+	digitsRootSum             // a sum over the roots of a polynomial
+	digitsRoot                // the root in such a sum
+	digitsRootNumber          // an algebraic number RootOf(P, k)
 )
 
 // digitsKey identifies the value of an expression up to its sign: equal keys and signs mean equal values. The operands
@@ -803,7 +805,8 @@ type digitsNode struct {
 	kids   []*digitsNode
 	minus  []bool // a term that is subtracted, a factor that divides
 	block  int
-	inRoot bool // it holds the root of the enclosing sum
+	number rootNumber // for digitsRootNumber
+	inRoot bool       // it holds the root of the enclosing sum
 
 	self, conjugate, conj digitsSigned
 

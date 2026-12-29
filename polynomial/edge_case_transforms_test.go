@@ -90,12 +90,18 @@ func TestEdgeCasesFourier(t *testing.T) {
 			[]string{"exp(", "w^2"},
 			false,
 		},
-		// 2. Constant is documented as unsupported (no Dirac delta table entry)
+		// 2. The constant, by duality from the transform of the impulse: 2*pi*dirac(w)
 		{
-			"F{1} unsupported",
+			"F{1}",
 			func() (string, error) { return FourierString("1", "t", "w") },
+			[]string{"2*pi*dirac(w)"},
+			false,
+		},
+		{
+			"F{log(1+t^4)} unsupported",
+			func() (string, error) { return FourierString("log(1+t^4)", "t", "w") },
 			nil,
-			true, // engine correctly errors - Dirac delta not yet in table
+			true,
 		},
 	}
 

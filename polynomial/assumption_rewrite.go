@@ -106,6 +106,8 @@ func (w *assumptionRewriter) node(e ast.Expr) ast.Expr {
 	}
 	if n, ok := e.(*ast.BinaryExpr); ok {
 		switch n.Op {
+		case ast.BinaryAdd, ast.BinarySub:
+			return w.reciprocalArctan(n)
 		case ast.BinaryPow:
 			return w.powerOfPower(n)
 		case ast.BinaryMul, ast.BinaryDiv:
@@ -133,6 +135,39 @@ func (w *assumptionRewriter) node(e ast.Expr) ast.Expr {
 		}
 	}
 	return e
+}
+
+// reciprocalArctan joins arctan(u) + arctan(1/u) = pi/2 for u > 0 and -pi/2 for u < 0, for the two terms of a sum with the same sign.
+// Both sides have the derivative 0 on each half line, and at u = ±1 the value is ±pi/2.
+func (w *assumptionRewriter) reciprocalArctan(e *ast.BinaryExpr) ast.Expr {
+	argument := func(t ast.Expr) ast.Expr {
+		if c, ok := t.(*ast.CallExpr); ok && len(c.Args) == 1 && certificateName(c) == "arctan" {
+			return c.Args[0]
+		}
+		return nil
+	}
+	rest, last := ast.Expr(nil), e.Left // e = rest + last ± right
+	if sum, ok := e.Left.(*ast.BinaryExpr); ok && sum.Op == e.Op {
+		rest, last = sum.Left, sum.Right
+	} else if e.Op == ast.BinarySub {
+		return e
+	}
+	u, v := argument(last), argument(e.Right)
+	if u == nil || v == nil || !simplifyCertified(ast.NewMul(u, v), ast.NewInteger(big.NewInt(1))) {
+		return e
+	}
+	s := w.sign(u)
+	if !s.real || s.signs != dfPos && s.signs != dfNeg {
+		return e
+	}
+	quarter := ast.Expr(ast.NewDiv(&ast.Symbol{Name: "pi"}, ast.NewInteger(big.NewInt(2))))
+	if s.signs == dfNeg {
+		quarter = &ast.UnaryExpr{Op: ast.UnaryMinus, Expr: quarter}
+	}
+	if rest == nil {
+		return quarter
+	}
+	return &ast.BinaryExpr{Op: e.Op, Left: rest, Right: quarter}
 }
 
 // isInteger reports whether e is a polynomial in symbols that stand for an integer.

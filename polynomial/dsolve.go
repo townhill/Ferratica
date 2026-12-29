@@ -24,6 +24,13 @@ func DSolveString(odeExpr, depVarRaw, variable string, extras ...string) (string
 	if err != nil {
 		return "", err
 	}
+	if class := dsolveReportFields(classification)["type"]; class == "unsupported" || class == "first_order_nonlinear_unclassified" {
+		if residual, depName, err := dsolveResidual(odeExpr, depVarRaw, normalizeStandaloneVariable(variable, "x")); err == nil {
+			if report := dsolveNonlinearReport(residual, depName, normalizeStandaloneVariable(variable, "x")); report != "" {
+				return report, nil
+			}
+		}
+	}
 	if solution != "" {
 		return solution, nil
 	}
@@ -151,6 +158,19 @@ func dsolveTryLinear(ctx dsolveContext, classifyOnly bool) (string, bool) {
 		if ok {
 			return out, true
 		}
+		if out, ok := dsolveSolveGaussAtLowC(ctx, part, classifyOnly); ok {
+			return out, true
+		}
+		out, found, why, ok := dsolveSolveLiouvillian(ctx, part, classifyOnly)
+		if ok {
+			return out, true
+		}
+		if known == "" {
+			known, reason = found, why
+		}
+		if out, ok := dsolveSolveConfluent(ctx, part, classifyOnly); ok {
+			return out, true
+		}
 		a2 := dsolveComponentCoeffText(part, 2, ctx.Variable)
 		a1 := dsolveComponentCoeffText(part, 1, ctx.Variable)
 		a0 := dsolveComponentCoeffText(part, 0, ctx.Variable)
@@ -254,6 +274,9 @@ func dsolveTryFirstOrderNonlinear(ctx dsolveContext, classifyOnly bool) (string,
 	if symbolicIsZero(first.Coeff) {
 		return "", false
 	}
+	if dsolveHigherDerivative(ctx.Residual, ctx.DepName, ctx.Variable) {
+		return "", false
+	}
 	M := dsolveReplaceDependentCallString(first.Free, ctx.DepName, ctx.Variable)
 	N := dsolveReplaceDependentCallString(first.Coeff, ctx.DepName, ctx.Variable)
 
@@ -278,6 +301,18 @@ func dsolveTryFirstOrderNonlinear(ctx dsolveContext, classifyOnly bool) (string,
 		"normal_form = "+ctx.DepName+"' = "+dsolveDerivativeRatio(M, N, ctx.Variable),
 		"solution = unsupported",
 	), true
+}
+
+// dsolveHigherDerivative reports a derivative of the second order or more.
+func dsolveHigherDerivative(e ast.Expr, depName, variable string) bool {
+	found := false
+	mapExprAST(e, func(n ast.Expr) ast.Expr {
+		if base, order, ok := matchDiffCall(n, variable); ok && order >= 2 && isDependentAtom(base, depName, variable) {
+			found = true
+		}
+		return n
+	})
+	return found
 }
 
 func dsolveTryExact(ctx dsolveContext, M, N string, classifyOnly bool) (string, bool) {

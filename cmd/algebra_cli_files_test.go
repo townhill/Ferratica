@@ -335,7 +335,7 @@ func TestAlgebraCLIDiffGeneralPower(t *testing.T) {
 			t.Errorf("diff %s: an unneeded division in %s", tc.expr, got.Result)
 		}
 	}
-	requireUnsupported(t, "diff", "lambertw(x)^x", "x") // a base with no derivative
+	requireUnsupported(t, "diff", "lambertw(x,2)^x", "x") // a base with no derivative
 	requireInputError(t, "diff", "x^", "x")
 	requireInputError(t, "diff", "x^y", "2*x")
 }
@@ -492,7 +492,7 @@ func TestAlgebraCLIExprFileHelp(t *testing.T) {
 	}
 	for _, c := range rootCmd.Commands() {
 		switch c.Name() {
-		case "repl", "demo", "help", "completion", "commands": // take no expression
+		case "repl", "demo", "help", "completion", "commands", "run": // take no expression
 			continue
 		}
 		if !strings.Contains(c.Long, "@path") {

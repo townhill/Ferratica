@@ -57,6 +57,10 @@ func walk(e ast.Expr, vars []string, t target) error {
 }
 
 // compile emits the code of e. The target may then settle a constant.
+// RootNumber is the value of an algebraic number RootOf(P, k). Package polynomial sets it: the order of the roots takes a
+// factorization over the rational numbers.
+var RootNumber func(e ast.Expr) (re, im float64, err error)
+
 func (c *compiler) compile(e ast.Expr) error {
 	if err := c.node(e); err != nil {
 		return err
@@ -100,6 +104,8 @@ func (c *compiler) node(e ast.Expr) error {
 			return c.target.constant(math.E, 0, false)
 		case "eulergamma":
 			return c.target.constant(eulerGamma, 0, false)
+		case "catalan":
+			return c.target.constant(catalan, 0, false)
 		default:
 			return &UnboundError{Name: n.Name}
 		}
@@ -140,6 +146,13 @@ func (c *compiler) node(e ast.Expr) error {
 	case *ast.CallExpr:
 		if n.Callee == nil {
 			return &UnsupportedError{"a call without a function name"}
+		}
+		if ast.IsRootNumber(n) && RootNumber != nil {
+			re, im, err := RootNumber(n)
+			if err != nil {
+				return &UnsupportedError{err.Error()}
+			}
+			return c.target.constant(re, im, false)
 		}
 		if ast.IsListCall(n) {
 			return &UnsupportedError{"a list has no float64 value"}

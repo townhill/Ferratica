@@ -274,6 +274,8 @@ func cdEvalNode(e ast.Expr, variable string, env map[string]complex128) (cdual, 
 			return cdual{complex(math.E, 0), 0}, nil
 		case "eulergamma":
 			return cdual{complex(eulerGammaConstant, 0), 0}, nil
+		case "catalan":
+			return cdual{complex(catalanConstant, 0), 0}, nil
 		}
 		return cdual{}, cdUndefined{"unbound symbol " + n.Name}
 	case *ast.UnaryExpr:
@@ -331,6 +333,13 @@ func cdEvalNode(e ast.Expr, variable string, env map[string]complex128) (cdual, 
 		}
 		return cdual{}, cdUndefined{"unsupported binary operator"}
 	case *ast.CallExpr:
+		if ast.IsRootNumber(n) {
+			re, im, err := rootNumberFloat(n)
+			if err != nil {
+				return cdual{}, cdUndefined{err.Error()}
+			}
+			return cdual{complex(re, im), 0}, nil
+		}
 		// Hypergeometric2F1 / hyp2f1(a, b, c, z), DLMF 15.2.1. Handled before the one-argument
 		// rejection below because it is genuinely a 4-argument call. a, b, c must be constants
 		// (D == 0) in the differentiation variable: real ones go to cmplxHyp2F1 (float64 parameters),

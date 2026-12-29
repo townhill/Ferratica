@@ -225,7 +225,7 @@ func (d *digitsRun) conjugated(e ast.Expr) ast.Expr {
 		if n.Callee == nil || len(n.Args) != 1 {
 			return nil
 		}
-		name := strings.ToLower(strings.TrimSpace(n.Callee.Name))
+		name := ast.FunctionKey(n.Callee.Name, len(n.Args))
 		if (&digitsNode{op: digitsCall, name: name, kids: make([]*digitsNode, 1)}).realCall() {
 			return n
 		}
@@ -248,7 +248,7 @@ func (d *digitsRun) offCut(u ast.Expr, name string) bool {
 	}
 	re, reKnown := v.b.Re.Sign()
 	switch name {
-	case "sqrt", "cbrt", "log", "ln":
+	case "sqrt", "cbrt", "log":
 		if reKnown && re > 0 {
 			return true
 		}

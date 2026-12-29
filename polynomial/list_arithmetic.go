@@ -52,7 +52,7 @@ func CalculateListsString(expr string) (*ListCalculation, error) {
 }
 
 func calculateListsIn(expr string, plain bool) (*ListCalculation, error) {
-	if !strings.Contains(expr, "[") {
+	if !strings.Contains(expr, "[") && !strings.Contains(strings.ToLower(expr), "table") {
 		return nil, nil
 	}
 	parsed, err := parseStandaloneExpr(expr)
@@ -205,6 +205,12 @@ func listValued(e ast.Expr) bool {
 		if ast.IsListCall(n) {
 			return true
 		}
+		switch listMaker(n) {
+		case "table", "map", "select":
+			return true
+		case ast.ItemHead: // that of a matrix is one
+			return listValued(n.Args[0]) && !flatList(n.Args[0])
+		}
 		if f, ok := listFunctionOf(n); ok && f.list {
 			return slices.ContainsFunc(n.Args, listValued)
 		}
@@ -227,6 +233,9 @@ func holdsListOperation(e ast.Expr) bool {
 	case *ast.BinaryExpr:
 		return listValued(n) || holdsListOperation(n.Left) || holdsListOperation(n.Right)
 	case *ast.CallExpr:
+		if listMaker(n) != "" {
+			return true
+		}
 		number := listNumberFunction(n)
 		if _, ok := listFunctionOf(n); ok {
 			number = true
@@ -395,6 +404,9 @@ func (c *listCalculator) valueOf(e ast.Expr) (listValue, error) {
 }
 
 func (c *listCalculator) call(n *ast.CallExpr) (listValue, error) {
+	if name := listMaker(n); name != "" {
+		return c.makeList(name, n)
+	}
 	args := make([]listValue, len(n.Args))
 	for i, a := range n.Args {
 		var err error
@@ -414,6 +426,9 @@ func (c *listCalculator) call(n *ast.CallExpr) (listValue, error) {
 	out := &ast.CallExpr{Callee: n.Callee, Args: make([]ast.Expr, len(args))}
 	for i, a := range args {
 		if number && a.kind != listNumber {
+			if a.kind == listMatrix && strings.EqualFold(n.Callee.Name, "exp") {
+				return a, fmt.Errorf("exp is not defined for a list: the argument is %s. The exponential of a matrix M is given by the command matrixexp --matrix M", a.size())
+			}
 			return a, fmt.Errorf("%s is not defined for a list: the argument is %s", n.Callee.Name, a.size())
 		}
 		if a.kind != listNumber && ast.IsPiecewiseCall(n) {
@@ -554,6 +569,9 @@ func (c *listCalculator) power(base, exponent listValue) (listValue, error) {
 		return base, fmt.Errorf("a power of %s is not defined: the matrix must be square", base.size())
 	}
 	_, z := foldNumbers(exponent.e)
+	if z == nil && holdsAnySymbol(exponent.e) {
+		return c.symbolicPower(base, exponent)
+	}
 	if z == nil || z.im.Sign() != 0 || !z.re.IsInt() {
 		return base, fmt.Errorf("the power %s of a matrix is not supported: the exponent must be a whole number", briefText(exponent.e))
 	}
@@ -586,6 +604,20 @@ func (c *listCalculator) power(base, exponent listValue) (listValue, error) {
 		}
 	}
 	return matrixValue(out), nil
+}
+
+// symbolicPower is a power whose exponent is an expression in symbols that stands for a whole number.
+func (c *listCalculator) symbolicPower(base, exponent listValue) (listValue, error) {
+	power, err := MatrixPowerString(ast.Format(base.expr()), ast.Format(exponent.e))
+	if err != nil {
+		return base, fmt.Errorf("the power %s of a matrix: %w", briefText(exponent.e), err)
+	}
+	c.require(power.Conditions)
+	rows, err := listRead(power.Matrix)
+	if err != nil {
+		return base, err
+	}
+	return matrixValue(rows), nil
 }
 
 // inverse is the inverse as the command of that name gives it, with its conditions.

@@ -14,7 +14,22 @@ import (
 // expr is a function of timeVar ("" means t). freqVar is the variable of the answer: "" means
 // w, or the first of w1, w2, ... when expr contains w as a parameter, and a name that is given
 // must not occur in expr (transformOutputVariable).
+//
+// An answer that the rules of fourier_rules.go find is returned when it needs no condition.
 func FourierString(expr, timeVar, freqVar string) (string, error) {
+	res, err := FourierWithConditions(expr, timeVar, freqVar)
+	return unconditional(res, err)
+}
+
+func unconditional(res TransformResult, err error) (string, error) {
+	if err == nil && len(res.Conditions) > 0 {
+		return "", declineCommand("the transform is known for %s only", strings.Join(res.Conditions, " and "))
+	}
+	return res.Result, err
+}
+
+// fourierTables is the transform by the tables and rules of this file.
+func fourierTables(expr, timeVar, freqVar string) (string, error) {
 	timeVar = normalizeStandaloneVariable(timeVar, "t")
 	freqVar, err := transformOutputVariable("fourier", "frequency variable", freqVar, "w", timeVar, expr)
 	if err != nil {
@@ -42,6 +57,12 @@ func InverseFourierString(expr, freqVar, timeVar string) (string, error) {
 // t, or the first of t1, t2, ... when expr contains t as a parameter, and a name that is given
 // must not occur in expr (transformOutputVariable).
 func InverseFourierMethodString(expr, freqVar, timeVar, method string) (string, error) {
+	res, err := InverseFourierWithConditions(expr, freqVar, timeVar, method)
+	return unconditional(res, err)
+}
+
+// inverseFourierTables is the inverse by the tables and rules of this file, or by residues.
+func inverseFourierTables(expr, freqVar, timeVar, method string) (string, error) {
 	freqVar = normalizeStandaloneVariable(freqVar, "w")
 	timeVar, err := transformOutputVariable("inverse_fourier", "time variable", timeVar, "t", freqVar, expr)
 	if err != nil {

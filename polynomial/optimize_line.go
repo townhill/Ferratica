@@ -510,6 +510,9 @@ func (v *dfEnv) exactText(u *dfForm) string {
 	if !u.isConstant() {
 		return v.format(u)
 	}
+	if u.holdsRootNumber() {
+		return TidyDisplayString(ast.Format(simplerConstants(tidyArguments(v.constantAST(u)))))
+	}
 	text := ast.Format(tidyArguments(v.constantAST(u)))
 	if w, ok := v.denested(u); ok {
 		if short := ast.Format(v.constantAST(w)); len(short) < len(text) {
@@ -527,6 +530,9 @@ func tidyArguments(e ast.Expr) ast.Expr {
 	case *ast.BinaryExpr:
 		return &ast.BinaryExpr{Op: n.Op, Left: tidyArguments(n.Left), Right: tidyArguments(n.Right)}
 	case *ast.CallExpr:
+		if ast.IsRootNumber(n) {
+			return n
+		}
 		args := make([]ast.Expr, len(n.Args))
 		for i, a := range n.Args {
 			args[i], _ = foldNumbers(a)
@@ -639,7 +645,7 @@ func (o *lineSearch) collectRates(e ast.Expr, rates *[]*dfForm) bool {
 		if n.Callee == nil {
 			return false
 		}
-		name := dfCallNames[lowerName(n.Callee.Name)]
+		name, _ := dfCallName(n.Callee.Name, len(n.Args))
 		if len(n.Args) == 1 {
 			turn := int64(0)
 			switch name {

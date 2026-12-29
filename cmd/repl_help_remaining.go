@@ -26,7 +26,7 @@ var replCommandHelpEigen = map[string]replCommandHelpEntry{
 		Theory: "For symmetric A, applies Householder reflections to reduce A to tridiagonal form T = QᵀAQ. Eigenvalues of T equal those of A. This is the first step of the QR eigenvalue algorithm.",
 		Example: "householder_tridiagonal([[4,1,-2],[1,3,1],[-2,1,2]])", Output: "T = [[4, √5, 0], [√5, 3.4, ...], [0, ..., ...]]",
 		Interpret: "The tridiagonal form preserves eigenvalues while making subsequent QR iterations O(n) per step instead of O(n²).", Topic: "eigen"},
-	"qr_eigenvalues": {Name: "qr_eigenvalues", Usage: "qr_eigenvalues(A[, tol[, N]])", Description: "QR algorithm for all eigenvalues",
+	"qr_eigenvalues": {Name: "qr_eigenvalues", Usage: "qr_eigenvalues(A[, tol[, N]])", Description: "QR algorithm for all eigenvalues of a real matrix, complex ones included",
 		Theory: "The standard method for computing all eigenvalues. Repeatedly factors A = QR then updates A ← RQ. With Wilkinson shifts, convergence is cubic (3 digits per iteration per eigenvalue).",
 		Example: "qr_eigenvalues([[4,1],[1,3]], 1e-10, 100)", Output: "eigenvalues: [4.3028, 2.6972]",
 		Interpret: "Both eigenvalues computed to full precision. The QR algorithm is the backbone of LAPACK/MATLAB eigenvalue routines.", Topic: "eigen"},

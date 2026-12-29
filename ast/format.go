@@ -77,6 +77,12 @@ func formatInfix(e Expr, parentPrec int, isRightChild bool) string {
 		if IsCondition(n) {
 			return formatCondition(n)
 		}
+		if IsItemCall(n) {
+			return formatInfix(n.Args[0], precCall, true) + "[" + formatInfix(n.Args[1], precLowest, false) + "]"
+		}
+		if IsRootNumber(n) {
+			n = RootNumberCall(n)
+		}
 		args := make([]string, len(n.Args))
 		for i, arg := range n.Args {
 			argStr := formatInfix(arg, precLowest, false)
@@ -346,6 +352,14 @@ func DerivativeParts(c *CallExpr) (orders []Expr, f Expr, at []Expr) {
 		return first.Args, c.Args[1], last.Args
 	}
 	return c.Args[:1], c.Args[1], c.Args[2:]
+}
+
+// ItemHead is the callee of the call the parser makes of an entry of a list, list[n].
+const ItemHead = "[]"
+
+// IsItemCall reports the call of list[n].
+func IsItemCall(c *CallExpr) bool {
+	return c != nil && c.Callee != nil && c.Callee.Name == ItemHead && len(c.Args) == 2
 }
 
 // ListHead is the callee of the call the parser makes of a list literal [a, b, ...].

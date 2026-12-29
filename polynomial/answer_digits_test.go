@@ -49,6 +49,12 @@ var digitsFamilies = []struct {
 	{"Hypergeometric1F1(s,1/3,x)", 20}, {"Hypergeometric2F1(1/2,1/3,4/3,x)", 5}, {"Hypergeometric2F1(s,1/3,7/5,x)", 5},
 	{"HypergeometricPFQ([1/2,1/2,1],[3/2,3/2],x)", 5}, {"HypergeometricPFQ([1/2,1/2],[3/2,3/2],x)", 20}, {"HypergeometricPFQ([],[3/2],x)", 20},
 	{"AppellF1(1/2,1/3,1/4,3/2,x,y)", 3}, {"AppellF1(1/3,-1/2,1/2,4/3,x,-x)", 3},
+	{"Cl_2(x)", 9}, {"Ti_2(x)", 4}, {"harmonic(x)", 9}, {"beta(x,y)", 5}, {"EllipticK(x)", 4}, {"EllipticE(x)", 4}, {"EllipticPi(q,x)", 4},
+	{"airy_ai(x)", 30}, {"airy_bi(x)", 30}, {"airy_ai_prime(x)", 30}, {"airy_bi_prime(x)", 30}, {"airy_ai(x)", 90}, {"airy_bi_prime(x)", 90},
+	{"erfinv(r)", 1}, {"inverfc(r)", 2}, {"lambertw(n,x)", 5}, {"struve_h(n,x)", 20}, {"struve_h(s,x)", 20},
+	{"jacobi_sn(x,r)", 3}, {"jacobi_cn(x,y)", 3}, {"jacobi_dn(x,y)", 3},
+	{"legendre_p(n,x)", 4}, {"legendre_p(s,x)", 4}, {"hermite_h(n,x)", 4}, {"hermite_h(s,x)", 4}, {"chebyshev_t(s,x)", 4}, {"chebyshev_u(n,x)", 4},
+	{"laguerre_l(n,x)", 9}, {"laguerre_l(s,r,x)", 9}, {"gegenbauer_c(n,r,x)", 4}, {"jacobi_p(3,r,q,x)", 4},
 	{"floor(r)+ceiling(q)+round(r)+trunc(q)+frac(r)+mod(r,q)", 9}, {"abs(x)", 9}, {"sign(r)+max(r,q)+min(r,q)+heaviside(r)", 9},
 }
 
@@ -412,7 +418,7 @@ func TestDigitsMany(t *testing.T) {
 // as a denominator it gives no value.
 func TestDigitsUndecided(t *testing.T) {
 	const zero = "sqrt(3-2*sqrt(2))-sqrt(2)+1"
-	if v := digitsAt(t, zero, nil, 25); v.Err != "" || v.Digits != 0 {
+	if v := digitsAt(t, zero, nil, 25); v.Err != "" || v.Re != "0.0" || v.Im != "0.0" || v.Digits != 25 { // proved to be 0
 		t.Errorf("%s: %+v", zero, v)
 	}
 	if v := digitsAt(t, "1/("+zero+")", nil, 25); v.Err == "" {

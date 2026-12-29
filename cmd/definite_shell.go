@@ -3,6 +3,7 @@ package cmd
 import (
 	"errors"
 	"fmt"
+	"io"
 	"strings"
 
 	"ferratica/polynomial"
@@ -29,25 +30,26 @@ func shellDefinite(expr, variable, lower, upper string, tracer polynomial.Tracer
 }
 
 // printDefinite prints the REPL's answer to int(f, x, a, b).
-func printDefinite(req replIntegralRequest, syntax polynomial.OutputSyntax, tracer polynomial.Tracer) {
+func printDefinite(w io.Writer, req replIntegralRequest, syntax polynomial.OutputSyntax, tracer polynomial.Tracer) (value string) {
 	syntax = polynomial.NormalizeOutputSyntax(syntax)
 	if syntax == polynomial.OutputSyntaxPNG {
-		fmt.Printf("Error: png output is not supported for definite integrals\n\n")
-		return
+		fmt.Fprintf(w, "Error: png output is not supported for definite integrals\n\n")
+		return ""
 	}
 	report, err := shellDefinite(req.Expr, req.VarName, req.Lower, req.Upper, tracer)
 	if err != nil {
-		fmt.Printf("Error: %v\n\n", err)
-		return
+		fmt.Fprintf(w, "Error: %v\n\n", err)
+		return ""
 	}
 	result := polynomial.TidyDisplayString(report.Value)
 	note := definiteShellNote(result, report.Conditions, report.Convergence, syntax)
 	if syntax == polynomial.OutputSyntaxLaTeX {
 		inline := polynomial.FormatExpressionInlineLaTeX
-		fmt.Printf("$\\int_{%s}^{%s} %s\\,d%s = %s$%s\n\n", boundLaTeX(req.Lower), boundLaTeX(req.Upper), inline(req.Expr), inline(req.VarName), definiteValueLaTeX(result, report.Convergence), note)
-		return
+		fmt.Fprintf(w, "$\\int_{%s}^{%s} %s\\,d%s = %s$%s\n\n", boundLaTeX(req.Lower), boundLaTeX(req.Upper), inline(req.Expr), inline(req.VarName), definiteValueLaTeX(result, report.Convergence), note)
+		return result
 	}
-	fmt.Printf("∫_{%s}^{%s} %s d%s = %s%s\n\n", req.Lower, req.Upper, req.Expr, req.VarName, result, note)
+	fmt.Fprintf(w, "∫_{%s}^{%s} %s d%s = %s%s\n\n", req.Lower, req.Upper, req.Expr, req.VarName, result, note)
+	return result
 }
 
 // boundLaTeX typesets a bound; an infinite one is \infty.

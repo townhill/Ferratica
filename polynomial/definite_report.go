@@ -171,8 +171,21 @@ func definiteIntegrateRoutes(expr, variable, lower, upper string, given []dfFact
 }
 
 // definiteIntegrateWhole is the integral of the integrand as a whole.
+//
+// The theorems of definite_transform.go (Beta integrals, Raabe's formula, transforms of the Bessel
+// functions) come first only where they say that no antiderivative is worth looking for, and otherwise
+// when the ordinary routes have no value or one with a hypergeometric function.
 func definiteIntegrateWhole(expr, variable, lower, upper string, given []dfFact, tracer Tracer) (*DefiniteIntegralReport, error) {
+	if direct, ok := definiteByDirectFormula(expr, variable, lower, upper, given, tracer, true); ok {
+		return direct, nil
+	}
 	report, err := definiteIntegrateOrdinary(expr, variable, lower, upper, given, tracer)
+	if err != nil || definiteHasLargeModulus(report.Value) {
+		families := []func(*dtReader) *dtAnswer{(*dtReader).legendreFirstKind}
+		if legendre, ok := definiteByFamilies(families, expr, variable, lower, upper, given, tracer, false); ok {
+			return legendre, nil
+		}
+	}
 	if err != nil || definiteNamesNonElementary(report.Value) {
 		if beta, ok := definiteIncompleteBetaReport(expr, variable, lower, upper); ok {
 			beta.polish(variable, lower, upper)
@@ -181,6 +194,9 @@ func definiteIntegrateWhole(expr, variable, lower, upper string, given []dfFact,
 			}
 			tracer.AddStep("Incomplete Beta function", "No simpler value was found.", beta.Value)
 			return beta, nil
+		}
+		if direct, ok := definiteByDirectFormula(expr, variable, lower, upper, given, tracer, false); ok {
+			return direct, nil
 		}
 	}
 	return report, err
@@ -231,14 +247,29 @@ func definiteIntegrateOrdinary(expr, variable, lower, upper string, given []dfFa
 	}
 	tracer.PushSection("Pieces Between Singular Points")
 	defer tracer.PopSection()
+	if byResidues, ok := definiteByResidues(parsed, variable, lower, upper, given, tracer); ok {
+		return byResidues, nil // definite_residues.go
+	}
 	answer, why := definiteByPieces(parsed, variable, lower, upper, found.text, found.verified, given)
 	if answer != nil {
 		report = answer.report()
+		if declined != nil && definiteNamesPolylog(report.Value) {
+			if special, ok := definiteBySymmetry(parsed, variable, lower, upper, given, tracer); ok && !definiteNamesPolylog(special.Value) {
+				return special, nil // the same value without polylogarithms
+			}
+		}
 		answer.trace(tracer, variable, report)
 		return report, nil
 	}
 	if declined == nil {
 		return direct, nil
+	}
+	if special, ok := definiteBySymmetry(parsed, variable, lower, upper, given, tracer); ok {
+		return special, nil // definite_symmetry.go
+	}
+	if report := definiteOverRoots(parsed, variable, lower, upper); report != nil {
+		tracer.AddStep("Residues at the roots of the denominator", "The denominator has no root on the interval, and each logarithm is continuous along it.", report.Value)
+		return report, nil
 	}
 	if why == "" || !found.ok {
 		err = fmt.Errorf("definite integration unsupported for this integrand: no antiderivative was found")
@@ -247,6 +278,10 @@ func definiteIntegrateOrdinary(expr, variable, lower, upper string, given []dfFa
 	}
 	tracer.AddStep("Outcome", err.Error(), "unsupported")
 	return nil, err
+}
+
+func definiteNamesPolylog(value string) bool {
+	return strings.Contains(value, "polylog(") || strings.Contains(value, "Li_2(")
 }
 
 // definiteBoundReadable reports whether a bound is an infinity or an expression that names none.

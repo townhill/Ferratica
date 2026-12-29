@@ -186,22 +186,14 @@ func TestSumDirectAddition(t *testing.T) {
 // Declined sums: each returns an error, never a result.
 func TestSumDeclined(t *testing.T) {
 	for _, tc := range []struct{ term, k, lo, hi, reason string }{
-		// No hypergeometric antidifference exists; no harmonic number is invented.
-		{"1/k", "k", "1", "n", "no closed form"},
-		{"1/k^2", "k", "1", "n", "no closed form"},
+		// No closed form is known here (sum_definite_test.go has the harmonic numbers and the definite sums).
 		{"1/(k*(k+a))", "k", "1", "n", "no closed form"},
 		{"factorial(k)", "k", "0", "n", "no closed form"},
-		{"binomial(n,k)", "k", "0", "n", "no closed form"},
-		// Convergent, but the value has no closed form here.
-		{"1/k^3", "k", "1", "oo", "converges, but no closed form"},
-		{"1/(k^2+1)", "k", "0", "oo", "converges, but no closed form"},
-		{"x^k/k^2", "k", "1", "oo", "convergence depends on the parameters"},
 		// Singular summands.
 		{"1/k^2", "k", "0", "oo", "singular at k = 0"},
 		{"1/((k-3)*(k-2))", "k", "1", "10", "no value at k = 2"},
 		{"1/k", "k", "0", "5", "no value at k = 0"},
 		// Not hypergeometric in k.
-		{"sin(k)", "k", "1", "n", "not a hypergeometric term"},
 		{"log(k)", "k", "1", "n", "not a hypergeometric term"},
 		{"1/sqrt(k)", "k", "1", "oo", "not a hypergeometric term"},
 		{"k^k", "k", "1", "n", "not a hypergeometric term"},

@@ -2,6 +2,7 @@ package polynomial
 
 import (
 	"errors"
+	"fmt"
 	"math/big"
 	"slices"
 	"strings"
@@ -14,7 +15,7 @@ import (
 var solveScales = []string{"10^(-400)", "10^(-30)", "10^(-12)", "10^12", "10^20", "10^90", "10^400"}
 
 // The reported equation: with u = x^5+x+1, sqrt(u)+sqrt(u+1) = 3 holds for u = 16/9 alone, so x is a root of
-// 9*x^5+9*x-7. One of them is real, and none has an expression in radicals.
+// 9*x^5+9*x-7. One of them is real, and none has an expression in radicals: they are written RootOf(P, k).
 func TestSolveScaledSquareRootsWithoutClosedForm(t *testing.T) {
 	const f = "sqrt(x^5+x+1)+sqrt(x^5+x+2)-3"
 	equations := []string{f, "10^20*sqrt(x^5+x+1)+10^20*sqrt(x^5+x+2)-3*10^20", "10^20*sqrt(x^5+x+1) = 3*10^20-10^20*sqrt(x^5+x+2)"}
@@ -23,8 +24,8 @@ func TestSolveScaledSquareRootsWithoutClosedForm(t *testing.T) {
 	}
 	for _, equation := range equations {
 		res, err := SolveEquationString(equation, "x")
-		if !errors.Is(err, ErrSolveDeclined) || !strings.Contains(err.Error(), "a root of 9*x^5 + 9*x - 7") {
-			t.Errorf("%s: %+v (%v), want a decline that names 9*x^5 + 9*x - 7", equation, res, err)
+		if err != nil || len(res.Solutions) != 5 || strings.ReplaceAll(res.Solutions[0], " ", "") != "RootOf(9*x^5+9*x-7,0)" {
+			t.Errorf("%s: %+v (%v), want the five roots of 9*x^5+9*x-7", equation, res, err)
 		}
 	}
 }
@@ -37,8 +38,8 @@ func TestSolveIsTheSameAtEveryScale(t *testing.T) {
 		// No root of the eliminated polynomial is a solution, and its roots have no closed form.
 		{"sqrt(x^5+x+1)+sqrt(x^5+x+2)+3", []string{}},
 		{"sqrt(x^5+x+1)-sqrt(x^5+x+2)-3", []string{}},
-		{"sqrt(x^5+x+1)-sqrt(x^5+x+2)+1/3", nil}, // x^5+x+1 = 16/9 again
-		{"sqrt(x^7-x+3)+sqrt(x^7-x+8)-5", nil},   // x^7-x+3 = 4
+		{"sqrt(x^5+x+1)-sqrt(x^5+x+2)+1/3", rootNumberTexts("9*x^5+9*x-7", 5)}, // x^5+x+1 = 16/9 again
+		{"sqrt(x^7-x+3)+sqrt(x^7-x+8)-5", rootNumberTexts("x^7-x-1", 7)},       // x^7-x+3 = 4
 		{"sqrt(x^7-x+3)+sqrt(x^7-x+8)+5", []string{}},
 		{"sqrt(x^5-x+1)+sqrt(x^5-x+2)+sqrt(x^5-x+5)+1", []string{}},
 		// Candidates with a closed form.
@@ -139,4 +140,12 @@ func TestNoRootVanishes(t *testing.T) {
 			t.Errorf("%s: %v, want %v", f, got, want)
 		}
 	}
+}
+
+func rootNumberTexts(polynomial string, degree int) []string {
+	out := make([]string, degree)
+	for k := range out {
+		out[k] = fmt.Sprintf("RootOf(%s, %d)", polynomial, k)
+	}
+	return out
 }

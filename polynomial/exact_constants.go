@@ -3,6 +3,7 @@ package polynomial
 import (
 	"fmt"
 	"math/big"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -87,7 +88,45 @@ func SimplifyExactWithin(expr string, limit time.Duration) (result string, stopp
 	return complexLiteralPublicNotation(best), true, nil
 }
 
+// factorOne is a factor 1 in front of a product, which the field simplifier leaves in arguments.
+var factorOne = regexp.MustCompile(`(^|[(,+\- ])1\*`)
+
+// simplifyExact is simplifyExactForms with the candidates of simplify_candidates.go after it.
 func simplifyExact(expr string, found func(string)) (string, error) {
+	result, err := simplifyExactForms(expr, found)
+	if err != nil {
+		return result, err
+	}
+	parsed, errParse := parseStandaloneExpr(result)
+	if errParse != nil {
+		return result, nil
+	}
+	if found != nil {
+		found(result)
+	}
+	if factorOne.MatchString(result) {
+		result = TidyDisplayString(result) // cos(1*x)
+	}
+	further := simplifyFurther(parsed)
+	if sameExprAST(further, parsed) {
+		// The roots of rationals in the input itself: sqrt(1/2) is sqrt(2)/2, not 1/sqrt(2).
+		if input, err := parseStandaloneExpr(expr); err == nil {
+			if folded, changed := foldExactConstants(input); changed {
+				if constant, ok := exactConstantText(folded); ok && len(constant) < len(result) {
+					return constant, nil
+				}
+			}
+		}
+		return result, nil
+	}
+	text := complexLiteralPublicNotation(TidyDisplayString(ast.Format(further)))
+	if constant, ok := exactConstantText(further); ok && len(constant) <= len(text) {
+		return constant, nil
+	}
+	return text, nil
+}
+
+func simplifyExactForms(expr string, found func(string)) (string, error) {
 	if parsed, ok := readCases(expr); ok {
 		return simplifyCases(parsed)
 	}
@@ -156,7 +195,10 @@ func foldExactConstants(e ast.Expr) (ast.Expr, bool) {
 // constant of the tables of definite_form_calls.go, as a rational multiple of pi.
 func exactInverseTrigValue(e ast.Expr) (ast.Expr, bool) {
 	call, ok := e.(*ast.CallExpr)
-	if !ok || call.Callee == nil || len(call.Args) != 1 || !exactInverses[dfCallNames[strings.ToLower(call.Callee.Name)]] {
+	if !ok || call.Callee == nil || len(call.Args) != 1 {
+		return nil, false
+	}
+	if name, _ := dfCallName(call.Callee.Name, 1); !exactInverses[name] {
 		return nil, false
 	}
 	v := newDfEnv()
@@ -380,13 +422,28 @@ func (r *DefiniteIntegralReport) foldExactConstants() {
 		return
 	}
 	folded, changed := foldExactConstants(parsed)
-	if !changed {
+	if without, dropped := dropZeroAmplitudes(folded); dropped {
+		folded, changed = without, true
+	}
+	named := false
+	folded = mapExprAST(folded, func(n ast.Expr) ast.Expr { // Ti_2(1) is Catalan's constant (NIST Handbook 25.11.40)
+		c, ok := n.(*ast.CallExpr)
+		if !ok || c.Callee == nil || c.Callee.Name != dfTi2 || len(c.Args) != 1 || ast.Format(c.Args[0]) != "1" {
+			return n
+		}
+		named = true
+		return ast.NewVariable(ast.CatalanName)
+	})
+	if !changed && !named {
 		return
 	}
 	text := ast.Format(folded)
 	v := newDfEnv()
 	if u, ok := v.readForm(text); ok && v.sameValues(u, text) {
-		text = v.format(u)
+		// A new name alone does not expand the products of the value.
+		if normal := v.format(u); changed || len(normal) <= len(text) {
+			text = normal
+		}
 	}
 	r.Value = text
 }

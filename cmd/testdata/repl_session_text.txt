@@ -1,0 +1,374 @@
+╔════════════════════════════════════════════════════════════╗
+║              Ferratica CAS - Interactive Mode              ║
+║                                                            ║
+║  Type 'help' for usage, 'quit' to exit                     ║
+║  Use ↑/↓ arrows for history, Tab for completion            ║
+╚════════════════════════════════════════════════════════════╝
+
+Settings: decimal places = 50
+
+Display mode: explicit
+
+Output syntax: text
+
+∫ sin(x) dx = -cos(x)
+
+∫ x^2+1 dx = (1/3)*x^3 + x
+
+∫ x^2 dx = (1/3)*x^3
+
+
+
+╔══════════════════════════════════════════════════════════════════════╗
+║               Risch Algorithm Trace (Symbolic Integration)           ║
+╚══════════════════════════════════════════════════════════════════════╝
+
+How to read this trace:
+  • Numbered sections [0], [1], ... are major algorithm phases.
+  • '→' lines show the key transformed formula/state after each step.
+  • The final section explains whether the result is elementary.
+
+Input:
+  f(x) := 1/x
+
+Goal:
+  Find g in an elementary differential field extension of K₀ = ℚ(x)
+  such that D(g) = f, or prove no elementary antiderivative exists.
+
+──────────────────────────────────────────────────────────────────────
+[0] Structured Pre-Exact Candidate
+    Method:
+      Detected an exact logarithmic derivative D(g)/g before constructing the full differential-field tower.
+    Candidate:
+      Accepted before exact-core integration as a direct elementary closed form.
+      → log(x)
+    Acceptance:
+      accepted: exact field certificate D(answer) = integrand (a radical-free tower); the route's own check was inconclusive
+  • Verification
+      Passed:
+        ✓ verified exactly: D(answer) = integrand in the differential field built from the raw parse trees of both, whose square roots are Kummer-independent (Lang, Algebra, Ch. VI §8), so the identity holds on every region of C and for every parameter value (exact field certificate, Ferratica-23vv)
+
+──────────────────────────────────────────────────────────────────────
+[Interpretation]
+  Classification:
+    Elementary antiderivative found.
+  Note:
+    Any two antiderivatives differ by an additive constant C.
+
+──────────────────────────────────────────────────────────────────────
+[Result]
+  ∫ 1/x dx = log(x) + C
+
+∫ 1/x dx = log(x)
+
+∫_{0}^{1} x^2 dx = 1/3
+
+
+PROBLEM    ∫ x*exp(x) dx. Decide whether it is elementary and, if so, find it.
+FRAME      Liouville (Bronstein Thm 5.5.1, p.142; Thm 5.5.3, p.145): if the integral is elementary,
+           it is v + Σ cᵢ·log(uᵢ) with v, uᵢ in the integrand's field and cᵢ algebraic constants.
+           The algorithm either finds v and the logarithms or proves that none exist.
+           This derivation follows the book's algorithms: the core's own shortcuts (a hyperbolic formula table,
+           trig pattern matches, a hard-coded ∫x/(x^4+1), the CRT pre-split of rational functions, the
+           Almkvist-Zeilberger hyperexponential solver) are off.
+TOWER      K₀ = ℚ(x), D = d/dx.
+           t1 = exp(x): hyperexponential monomial, D(t1) = t1
+           [tower.exp.t1] Is a new exponential a monomial? (Bronstein p.285)
+             Why: the integrand contains exp(b), and every generator must be a monomial with no new constants (§5.2, p.134)
+             Theorem: Corollary 9.3.1(ii), p.284, and Theorem 5.1.2, pp.130-131. Db is the logarithmic derivative of a K-radical iff (9.9) has a solution r_i in Q; when it has none, t = exp(b) is a monomial over K and Const(K(t)) = Const(K)
+             Input b = x
+             (9.9) unknowns = none: K = Q(x) has no generator yet
+             (9.9): Σ r_i·(those derivatives) = Db, with Db = 1
+             rational solutions = none
+             Output t1 = exp(x), a monomial
+REDUCTION  
+           [exp] IntegrateHyperexponential (Bronstein p.163)
+             Why: the top generator t1 is hyperexponential: Dt1/t1 = 1 ∈ k (δ(t1) = 1)
+             Theorem: Theorem 5.9.2, p.163 (proof p.163), with Theorem 5.9.1, pp.160-161. when the Risch differential equations over k can be solved and Dt/t is not the logarithmic derivative of a k-radical, the algorithm either proves f has no elementary integral over k(t) or returns g with f − Dg ∈ k
+             ✓ t is a monomial over k with no new constants (Theorem 5.1.2, pp.130-131): certified by the builder's structure-theorem step tower.exp.t1 (Corollary 9.3.1(ii), p.284)
+             ✓ Dt/t = η is not the logarithmic derivative of a k-radical: certified by the builder's structure-theorem step tower.exp.t1 (Corollary 9.3.1(ii), p.284)
+             Input f = x*t1
+             δ(t1) = 1
+             η = Dt1/t1 = λ(t1) = 1
+             Output ∫f dx = (x - 1)*t1
+             [exp.poly.i1] IntegrateHyperexponentialPolynomial (Bronstein p.162)
+               Why: for each power t^i of p with i != 0, the coefficient v_i of q solves the Risch differential equation Dv + i·(Dt/t)·v = a_i in k
+               Theorem: Theorem 5.9.1, pp.160-161. ∫a_i·t^i = v_i·t^i exactly when Dv_i + i·η·v_i = a_i has a solution v_i in k; when it has none, the integral is not elementary over k(t)
+               Input a_i = x
+               i·Dt/t = 1
+               Output v_i = x - 1
+               [rde] RischDE (Bronstein p.181)
+                 Why: solve Dy + f·y = g for y in k(t) by the five steps of p.181: normal denominator, special denominator, degree bound, SPDE, polynomial solutions
+                 Theorem: p.181, equation (6.1); Theorem 6.1.1 (pp.182-183), Theorem 6.1.2 (p.184), Lemma 6.3.1 (p.193), Theorem 6.4.1 (p.202), Lemma 6.5.1 (p.206). each step either proves that Dy + fy = g has no solution y in k(t) or reduces it to a polynomial equation of bounded degree whose solutions give all the solutions y
+                 Input f = 1
+                 Input g = x
+                 t = x, a primitive monomial with δ(t) = 0
+                 Output y = x - 1
+                 [rde.weak] WeakNormalizer (Bronstein p.183)
+                   Why: step 1 of p.181: the bound on the normal denominator needs f weakly normalized, so first remove the simple poles of f whose residue is a positive integer
+                   Theorem: Theorem 6.1.1, pp.182-183. one can compute q in k[t] such that f̄ = f - Dq/q is weakly normalized and Dy + fy = g holds exactly when Dz + f̄·z = q·g holds for z = q·y
+                   Input f = 1
+                   f is weakly normalized (q = 1)
+                 [rde.normal] RdeNormalDenominator (Bronstein p.185)
+                   Why: step 1 of p.181: bound the normal part of the denominator of y
+                   Theorem: Theorem 6.1.2, p.184 and Corollary 6.1.1, p.185. for weakly normalized f, y·h lies in k<t> with h = gcd(e_n, de_n/dt)/gcd(p, dp/dt), so q = y·h solves d_n·h·Dq + (d_n·h·f - d_n·Dh)·q = d_n·h²·g; and a solution in k(t) exists only if e_n divides d_n·h²
+                   ✓ f̄ is weakly normalized (Definition 6.1.1, p.181): f̄ = f - Dq/q from WeakNormalizer (Theorem 6.1.1)
+                   Input f̄ = 1
+                   Input ḡ = x
+                   d_n = 1
+                   d_s = 1
+                   e_n = 1
+                   e_s = 1
+                   p = gcd(d_n, e_n) = 1
+                   h = gcd(e_n, de_n/dt)/gcd(p, dp/dt) = 1
+                   Output a = d_n·h = 1
+                   Output b = d_n·h·f̄ - d_n·Dh = 1
+                   Output c = d_n·h²·ḡ = x
+                   Output h = 1
+                   If there were no solution: e_n not dividing d_n·h² would prove that Dy + fy = g has no solution in k(t) (Corollary 6.1.1(ii), p.185)
+                 [rde.special] RdeSpecialDenominator (Bronstein p.188)
+                   Why: step 2 of p.181: bound the order of a solution at the special polynomial p of the monomial
+                   Theorem: Lemma 6.2.1, p.187. for p = t (resp. t²+1) every solution q in k<t> of a·Dq + b·q = c has order at least n at p, so r = q·p^(-n) lies in k[t] and solves A·Dr + B·r = C
+                   Input a = 1
+                   Input b = 1
+                   Input c = x
+                   nothing to do: k<t> = k[t] (p.188)
+                   Output A = 1
+                   Output B = 1
+                   Output C = x
+                   Output h_s = 1
+                 [rde.bound] RdeBoundDegreeBase (Bronstein p.199)
+                   Why: step 3 of p.181: bound the degree of a polynomial solution q of a·Dq + b·q = c
+                   Theorem: Lemma 6.3.1, p.193; Corollary 6.3.1, p.199. every solution q in k[t] of a·Dq + b·q = c has degree at most n
+                   Input a = 1
+                   Input b = 1
+                   Input c = x
+                   d_a, d_b, d_c = 0, 0, 1
+                   n = max(0, d_c - max(d_b, d_a - 1)) = 1
+                   Output n = 1
+                 [rde.spde] SPDE (Bronstein p.203)
+                   Why: step 4 of p.181: reduce a·Dq + b·q = c to an equation Dh + b̄·h = c̄ with leading coefficient 1
+                   Theorem: Theorem 6.4.1, p.202. for gcd(a, b) = 1 and c = a·z + b·r with r = 0 or deg r < deg a, q solves a·Dq + b·q = c exactly when h = (q - r)/a solves a·Dh + (b + Da)·h = z - Dr, with the degree bound lowered to n - deg a
+                   Input a = 1
+                   Input b = 1
+                   Input c = x
+                   Input n = 1
+                   Output b̄ = 1
+                   Output c̄ = x
+                   Output m = 1
+                   Output α = 1
+                   Output β = 0
+                   If there were no solution: n < 0 with c not 0, or gcd(a, b) not dividing c, would prove that there is no solution (Theorem 6.4.1)
+                 [rde.poly] PolyRischDENoCancel1 (Bronstein p.208)
+                   Why: step 5 of p.181: solve Dq + b·q = c for q in k[t] with deg q <= n
+                   Theorem: Lemma 6.5.1(i), p.206 (D = d/dt). the box either returns a solution q of degree at most n or proves that there is none
+                   Input b = 1
+                   Input c = x
+                   Input n = 1
+                   m, p, q, n, c = m = 1; p = x; q = x; n = 0; c = -1
+                   m, p, q, n, c = m = 0; p = -1; q = x - 1; n = -1; c = 0
+                   Output q = x - 1
+                   If there were no solution: a failed degree test of the box would prove that there is no solution q of degree at most n
+BOXES      IntegrateHyperexponential: (g1, h, r) <- HermiteReduce(f, D); (g2, β) <- ResidueReduce(h, D); if β = 0 return (g1 + g2, 0); (q, β) <- IntegrateHyperexponentialPolynomial(h - Dg2 + r, D); return (g1 + g2 + q, β). (p.163)
+           IntegrateHyperexponentialPolynomial: q <- 0, β <- 1; for i from ν_t(p) to -ν_∞(p), i not 0: a <- coefficient(p, t^i); v <- RischDE(i·Dt/t, a); if there is no solution β <- 0 (the integral is not elementary), else q <- q + v·t^i. Then p - Dq lies in k. (p.162)
+           PolyRischDENoCancel1: While c is not 0: m <- deg c - deg b; if n < 0, m < 0 or m > n there is no solution; p <- (lc c/lc b)·t^m; q <- q + p; n <- m - 1; c <- c - Dp - b·p. (p.208)
+           RdeBoundDegreeBase: n <- max(0, d_c - max(d_b, d_a - 1)); if d_b = d_a - 1 and m = -lc(b)/lc(a) is an integer then n <- max(0, m, d_c - d_b). (p.199)
+           RdeNormalDenominator: (d_n, d_s) <- SplitFactor(denominator f); (e_n, e_s) <- SplitFactor(denominator g); p <- gcd(d_n, e_n); h <- gcd(e_n, de_n/dt)/gcd(p, dp/dt); if e_n does not divide d_n·h² there is no solution; else return (d_n·h, d_n·h·f - d_n·Dh, d_n·h²·g, h). (p.185)
+           RischDE: Dy + f·y = g with y in k(t), five steps: q <- WeakNormalizer(f), f̄ <- f - Dq/q, ḡ <- q·g; (a, b, c, h) <- RdeNormalDenominator(f̄, ḡ) (no solution if e_n does not divide d_n·h²); the special denominator (RdeSpecialDenomExp / RdeSpecialDenomTan, none for a primitive t); the degree bound n of RdeBoundDegreePrim / Base / Exp / NonLinear; (b̄, c̄, m, α, β) <- SPDE(a, b, c, n); then solve Dh + b̄·h = c̄ with deg h <= m. (p.181)
+           SPDE: If n < 0: return (0, 0, 0, 0, 0) if c = 0, else no solution. g <- gcd(a, b); if g does not divide c there is no solution; divide a, b, c by g. If deg a = 0 return (b/a, c/a, n, 1, 0). Else (r, z) <- ExtendedEuclidean(b, a, c) and (b̄, c̄, m, α, β) <- SPDE(a, b + Da, z - Dr, n - deg a); return (b̄, c̄, m, a·α, a·β + r). (p.203)
+           WeakNormalizer: (d_n, d_s) <- SplitFactor(denominator f); g <- gcd(d_n, d d_n/dt); d* <- d_n/g; d_1 <- d*/gcd(d*, g); (a, b) <- ExtendedEuclidean(denominator(f)/d_1, d_1, numerator f); n_1, ..., n_s <- the positive integer roots of resultant_t(a - z·Dd_1, d_1); return the product of gcd(a - n_i·Dd_1, d_1)^n_i. (p.183)
+ASSEMBLE   In the tower: (x - 1)*t1
+VERIFY     D(result) = integrand ✓
+TRANSLATE  With the generators substituted: (x - 1)*exp(x)
+RECONCILE  The printed answer equals the derivation's answer.
+           The printed answer was produced by the route service-heuristic / hyperexponential-risch, which ran before the algorithm above.
+VERDICT    Elementary; the antiderivative was verified in the tower.
+
+∫ x*exp(x) dx = (x - 1)*exp(x)
+
+2.00000000000000000000000000000000000000000000000000
+
+1024.00000000000000000000000000000000000000000000000000
+
+1.41421356237309504880168872420969807856967187537695
+
+1.00000000000000000000000000000000000000000000000000
+
+∫ if(x>0,1,2) dx = piecewise(2*x, x <= 0, x)
+
+Error: numeric evaluation does not support function factorial
+
+diff(x^3*sin(x), x) = ((-(x^3))*tan((1/2)*x)^2 + 6*x^2*tan((1/2)*x) + x^3)/(tan((1/2)*x)^2 + 1)
+
+diff(x^3, x) = 3*x^2
+
+
+
+╔══════════════════════════════════════════════════════════════════════╗
+║            Symbolic Differentiation Trace (Exact Derivative)         ║
+╚══════════════════════════════════════════════════════════════════════╝
+
+How to read this trace:
+  • Numbered sections [0], [1], ... are major differentiation phases.
+  • '→' lines show the internal form carried into the next phase.
+  • The final section shows the exact derivative returned to the REPL.
+
+Input:
+  f(x) := x^2
+
+Goal:
+  Compute D(f) exactly in the constructed differential field, then
+  translate the result back into user-facing CAS syntax.
+
+──────────────────────────────────────────────────────────────────────
+[0] Parse and Normalize
+    Expression:
+      → x^2
+    Normalized form:
+      Converted the standalone input into the internal AST used for field construction.
+      → x^2
+
+──────────────────────────────────────────────────────────────────────
+[1] Choose Differential Field Representation
+    Working field:
+      Base derivation uses D(x) = 1 and extends through any transcendental/algebraic generators.
+    Expression in field:
+      Exact rational-function representation used for differentiation.
+      → x^2
+
+──────────────────────────────────────────────────────────────────────
+[2] Differentiate in Working Field
+    Raw derivative:
+      Applied the field derivation, including quotient and chain rules induced by the extension tower.
+      → 2*x
+
+──────────────────────────────────────────────────────────────────────
+[3] Finalize Output
+    Final derivative:
+      Rewritten back into user-facing CAS syntax.
+      → 2*x
+
+──────────────────────────────────────────────────────────────────────
+[Result]
+  d/dx (x^2) = 2*x
+
+diff(x^2, x) = 2*x
+
+limit(sin(x)/x, x, 0) = 1
+
+limit(1/x, x, 0, +) = Infinity
+
+defint(x^2, x, 0, 3) = 9
+
+Error: solve: invalid polynomial list: expected [...] or {...} list, got "x^2-4"
+
+solve([x+y-3, x-y-1], [x,y]) = [{x = 2, y = 1}]
+
+dsolve(y'=y, y, x) = {
+  type = first_order_linear,
+  order = 1,
+  linear = true,
+  normal_form = y' + (-1)*y = 0,
+  integrating_factor = exp(-x),
+  general_solution = y = C1 / exp(-x),
+  certificate = integrating factor mu = exp(int(P dx))
+}
+
+Error: function list requires exactly 1 argument
+
+gradient(x*y, [x,y]) = [y, x]
+
+subs(x^2+a, x, 3, x) = a + 9
+
+expand((x+1)^3, x) = x^3 + 3*x^2 + 3*x + 1
+
+isprime(7) = true (deterministic; deterministic_miller_rabin_u64)
+
+gcd(x^2-1, x^2-x, x) = x - 1
+
+simplify(sin(x)^2+cos(x)^2) = 1
+
+simplify(1+1) = 2
+
+simplify((x^2-1)/(x-1)) = x + 1
+
+Error: function list requires exactly 1 argument
+
+Error: function list requires exactly 1 argument
+
+assumed x: real, positive
+
+assumptions = x: real, positive
+
+assumptions cleared
+
+∫ set decimal_places 20 dx = set*decimal_places*20*x
+
+0.33333333333333333333333333333333333333333333333333
+
+Error: parse error: a comparison (=) is read only as a condition of piecewise(value, condition, ..., otherwise) at 1:3
+
+Error: numeric evaluation does not support function f
+
+Error: parse error: unexpected token LBRACKET after expression at 1:4
+
+Error: parse error: expected RPAREN, got EOF at 1:5
+
+Error: invalid int syntax
+
+∫ end dx = end*x
+
+∫ do dx = do*x
+
+∫ while dx = while*x
+
+∫ for*x dx = for*(1/2)*x^2
+
+∫ then+x dx = (1/2)*x^2 + then*x
+
+Error: conversion error: unsupported function table
+
+latex(x^2/2) = \frac{x^{2}}{2}
+
+Output syntax set to latex
+
+$\int x^{2}\,dx = \frac{1}{3} \cdot x^{3}$
+
+diff(x^2, x) = $2 \cdot x$
+
+Output syntax set to text
+
+Error: invalid algebraic-log display mode "compact" (want: explicit, canonical, both)
+
+series(1/(1-x), x, 0, 3) = 1 + x + x^2 + x^3
+
+Error: function taylor requires exactly 1 argument
+
+laplace(exp(2*t), t, s) = 1 / (s - 2)
+
+
+╔═══════════════════════════════════════════════════════════════════════════╗
+║  diff — Symbolic differentiation                                          ║
+╠═══════════════════════════════════════════════════════════════════════════╣
+║                                                                           ║
+║  Computes the exact symbolic derivative using standard rules (power,      ║
+║  chain, product, quotient) and special function derivatives (sin, cos,    ║
+║  exp, log, etc.). Add trace as the third argument to show the             ║
+║  field-construction and differentiation phases used by the CAS.           ║
+║                                                                           ║
+║  Usage: diff(expr[, var[, trace]])                                         ║
+║                                                                           ║
+║  Example:                                                                 ║
+║    >>> diff(x^3*sin(x), x)                                                 ║
+║    3*x^2*sin(x) + x^3*cos(x)                                              ║
+║                                                                           ║
+║  The derivative of x³·sin(x) by the product rule: d/dx[f·g] = f'g +       ║
+║  fg'.                                                                     ║
+║                                                                           ║
+║  More: help calculus                                                       ║
+╚═══════════════════════════════════════════════════════════════════════════╝
+
+Error: conversion error: unsupported function foo
+
+Error: parse error: unexpected token ILLEGAL at 1:1
+

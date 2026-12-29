@@ -45,49 +45,63 @@ func fresnelOf(sine bool) digitsFunction {
 	}
 }
 
-// digitsFunctions are the functions by lower-case name, for each number of arguments.
+// digitsFunctions are the functions by their key in ast/functions.go, for each number of arguments.
 var digitsFunctions = [5]map[string]digitsFunction{
 	1: {
-		"sqrt": ofOne(ball.Ctx.Sqrt), "log": ofOne(ball.Ctx.Log), "ln": ofOne(ball.Ctx.Log),
-		"asin": ofOne(ball.Ctx.Asin), "arcsin": ofOne(ball.Ctx.Asin),
-		"acos": ofOne(ball.Ctx.Acos), "arccos": ofOne(ball.Ctx.Acos),
-		"atan": ofOne(ball.Ctx.Atan), "arctan": ofOne(ball.Ctx.Atan),
-		"acot": ofReciprocal(ball.Ctx.Atan), "arccot": ofReciprocal(ball.Ctx.Atan),
-		"asec": ofReciprocal(ball.Ctx.Acos), "arcsec": ofReciprocal(ball.Ctx.Acos),
-		"acsc": ofReciprocal(ball.Ctx.Asin), "arccsc": ofReciprocal(ball.Ctx.Asin),
-		"asinh": ofOne(ball.Ctx.Asinh), "arcsinh": ofOne(ball.Ctx.Asinh),
-		"acosh": ofOne(ball.Ctx.Acosh), "arccosh": ofOne(ball.Ctx.Acosh),
-		"atanh": ofOne(ball.Ctx.Atanh), "arctanh": ofOne(ball.Ctx.Atanh),
-		"acoth": ofReciprocal(ball.Ctx.Atanh), "arccoth": ofReciprocal(ball.Ctx.Atanh),
-		"asech": ofReciprocal(ball.Ctx.Acosh), "arcsech": ofReciprocal(ball.Ctx.Acosh), "arsech": ofReciprocal(ball.Ctx.Acosh),
-		"acsch": ofReciprocal(ball.Ctx.Asinh), "arccsch": ofReciprocal(ball.Ctx.Asinh), "arcsch": ofReciprocal(ball.Ctx.Asinh),
+		"sqrt": ofOne(ball.Ctx.Sqrt), "log": ofOne(ball.Ctx.Log),
+		"arcsin": ofOne(ball.Ctx.Asin), "arccos": ofOne(ball.Ctx.Acos), "arctan": ofOne(ball.Ctx.Atan),
+		"arccot": ofReciprocal(ball.Ctx.Atan), "arcsec": ofReciprocal(ball.Ctx.Acos), "arccsc": ofReciprocal(ball.Ctx.Asin),
+		"arcsinh": ofOne(ball.Ctx.Asinh), "arccosh": ofOne(ball.Ctx.Acosh), "arctanh": ofOne(ball.Ctx.Atanh),
+		"arccoth": ofReciprocal(ball.Ctx.Atanh), "arcsech": ofReciprocal(ball.Ctx.Acosh), "arccsch": ofReciprocal(ball.Ctx.Asinh),
 		"erf": ofOne(ball.Ctx.Erf), "erfc": ofOne(ball.Ctx.Erfc), "erfi": ofOne(ball.Ctx.Erfi),
 		"fresnels": fresnelOf(true), "fresnelc": fresnelOf(false),
 		"ei": ofOne(ball.Ctx.Ei), "li": ofOne(ball.Ctx.Li),
 		"si": ofOne(ball.Ctx.Si), "ci": ofOne(ball.Ctx.Ci), "shi": ofOne(ball.Ctx.Shi), "chi": ofOne(ball.Ctx.Chi),
-		"gamma": ofOne(ball.Ctx.Gamma), "lngamma": ofOne(ball.Ctx.LogGamma), "loggamma": ofOne(ball.Ctx.LogGamma),
-		"digamma": ofOne(ball.Ctx.Digamma), "psi": ofOne(ball.Ctx.Digamma),
+		"gamma": ofOne(ball.Ctx.Gamma), "loggamma": ofOne(ball.Ctx.LogGamma), "digamma": ofOne(ball.Ctx.Digamma),
 		"factorial": ofOne(func(c ball.Ctx, z ball.Complex) ball.Complex { return c.Gamma(c.Add(z, ball.FromInt(1))) }),
-		"zeta":      ofOne(ball.Ctx.Zeta),
-		"lambertw":  ofOne(ball.Ctx.LambertW), "lambert_w": ofOne(ball.Ctx.LambertW), "productlog": ofOne(ball.Ctx.LambertW),
-		"li2": ofOne(dilogBall), "li_2": ofOne(dilogBall), "dilog": ofOne(dilogBall), "dilogarithm": ofOne(dilogBall),
+		"zeta":      ofOne(ball.Ctx.Zeta), "lambertw": ofOne(ball.Ctx.LambertW), "dilog": ofOne(dilogBall),
+		"elliptick": func(c ball.Ctx, a []ball.Complex) ball.Complex {
+			return c.EllipticF(wholeElliptic(a[0], ball.FromInt(0)))
+		},
+		"completeelliptice": func(c ball.Ctx, a []ball.Complex) ball.Complex {
+			return c.EllipticE(wholeElliptic(a[0], ball.FromInt(0)))
+		},
+		"trigamma": ofOne(func(c ball.Ctx, z ball.Complex) ball.Complex { return c.Polygamma(1, z) }),
+		"clausen2": ofOne(ball.Ctx.Clausen2), "ti2": ofOne(ball.Ctx.ArctanIntegral), "harmonic": ofOne(ball.Ctx.Harmonic),
+		"erfinv": ofOne(ball.Ctx.ErfInv), "erfcinv": ofOne(ball.Ctx.ErfcInv),
+		"airyai": ofOne(ball.Ctx.AiryAi), "airybi": ofOne(ball.Ctx.AiryBi),
+		"airyaiprime": ofOne(ball.Ctx.AiryAiPrime), "airybiprime": ofOne(ball.Ctx.AiryBiPrime),
 	},
 	2: {
-		"polylog": ofTwo(ball.Ctx.Polylog), "polylogarithm": ofTwo(ball.Ctx.Polylog),
-		"ei": ofTwo(ball.Ctx.ExpIntegralE), "gammainc": ofTwo(ball.Ctx.GammaUpper),
-		"zeta": ofTwo(ball.Ctx.HurwitzZeta), "psi": polygammaBall, "polygamma": polygammaBall,
-		"besselj": ofTwo(ball.Ctx.BesselJ), "bessel_j": ofTwo(ball.Ctx.BesselJ),
-		"bessely": ofTwo(ball.Ctx.BesselY), "bessel_y": ofTwo(ball.Ctx.BesselY),
-		"besseli": ofTwo(ball.Ctx.BesselI), "bessel_i": ofTwo(ball.Ctx.BesselI),
-		"besselk": ofTwo(ball.Ctx.BesselK), "bessel_k": ofTwo(ball.Ctx.BesselK),
+		"polylog": ofTwo(ball.Ctx.Polylog), "expintegrale": ofTwo(ball.Ctx.ExpIntegralE), "gammainc": ofTwo(ball.Ctx.GammaUpper),
+		"hurwitzzeta": ofTwo(ball.Ctx.HurwitzZeta), "polygamma": polygammaBall,
+		"besselj": ofTwo(ball.Ctx.BesselJ), "bessely": ofTwo(ball.Ctx.BesselY),
+		"besseli": ofTwo(ball.Ctx.BesselI), "besselk": ofTwo(ball.Ctx.BesselK),
 		"besselj_zero": ofTwo(ball.Ctx.BesselJZero), "bessely_zero": ofTwo(ball.Ctx.BesselYZero), // of an order and an index
+		"completeellipticpi": func(c ball.Ctx, a []ball.Complex) ball.Complex { return c.EllipticPi(wholeElliptic(a[1], a[0])) },
+		"beta":               ofTwo(ball.Ctx.Beta), "lambertw": lambertBall, "struveh": ofTwo(ball.Ctx.StruveH),
+		"jacobisn": ofTwo(ball.Ctx.JacobiSN), "jacobicn": ofTwo(ball.Ctx.JacobiCN), "jacobidn": ofTwo(ball.Ctx.JacobiDN),
+		"legendrep": ofTwo(ball.Ctx.LegendreP), "hermiteh": ofTwo(ball.Ctx.HermiteH),
+		"chebyshevt": ofTwo(ball.Ctx.ChebyshevT), "chebyshevu": ofTwo(ball.Ctx.ChebyshevU),
+		"laguerrel":          func(c ball.Ctx, a []ball.Complex) ball.Complex { return c.LaguerreL(a[0], ball.FromInt(0), a[1]) },
+		"paraboliccylinderu": ofTwo(ball.Ctx.ParabolicU), "paraboliccylinderv": ofTwo(ball.Ctx.ParabolicV),
+		"paraboliccylinderd": ofTwo(ball.Ctx.ParabolicD),
 	},
 	3: {
-		"hypergeometric1f1": kummerBall, "hyp1f1": kummerBall, "kummerm": kummerBall,
+		"hypergeometric1f1": kummerBall,
+		"hypergeometricu":   func(c ball.Ctx, a []ball.Complex) ball.Complex { return c.HypergeometricU(a[0], a[1], a[2]) },
+		"laguerrel":         func(c ball.Ctx, a []ball.Complex) ball.Complex { return c.LaguerreL(a[0], a[1], a[2]) },
+		"gegenbauerc":       func(c ball.Ctx, a []ball.Complex) ball.Complex { return c.GegenbauerC(a[0], a[1], a[2]) },
 	},
 	4: {
-		"hypergeometric2f1": gaussBall, "hyp2f1": gaussBall,
+		"hypergeometric2f1": gaussBall,
+		"jacobip":           func(c ball.Ctx, a []ball.Complex) ball.Complex { return c.JacobiP(a[0], a[1], a[2], a[3]) },
 	},
+}
+
+// wholeElliptic are the arguments of a complete elliptic integral.
+func wholeElliptic(m, n ball.Complex) ball.EllipticArgs {
+	return ball.EllipticArgs{T: ball.FromInt(1), M: m, N: n}
 }
 
 func dilogBall(c ball.Ctx, z ball.Complex) ball.Complex { return c.Polylog(ball.FromInt(2), z) }
@@ -101,35 +115,49 @@ func gaussBall(c ball.Ctx, a []ball.Complex) ball.Complex {
 }
 
 func polygammaBall(c ball.Ctx, a []ball.Complex) ball.Complex {
-	if !a[0].IsReal() || !a[0].Re.Exact() {
-		if n, holds := a[0].Re.Nearest(); holds && n.IsInt64() && a[0].Im.HasZero() {
-			fail(ball.Precision, "whether the order of a polygamma function is an integer is not decided")
+	return c.Polygamma(integerBall(a[0], "order of a polygamma function", -1000, 100000), a[1])
+}
+
+func lambertBall(c ball.Ctx, a []ball.Complex) ball.Complex {
+	return c.LambertWn(integerBall(a[0], "branch of Lambert's function", -1<<30, 1<<30), a[1])
+}
+
+// integerBall is the integer a ball is, from least to largest. what names it in the reason of a failure.
+func integerBall(v ball.Complex, what string, least, largest int64) int {
+	if !v.IsReal() || !v.Re.Exact() {
+		if n, holds := v.Re.Nearest(); holds && n.IsInt64() && v.Im.HasZero() {
+			fail(ball.Precision, "whether the %s is an integer is not decided", what)
 		}
-		fail(ball.Unsupported, "a polygamma function whose order is not an integer")
+		fail(ball.Unsupported, "the %s is not an integer", what)
 	}
-	x := a[0].Re.Mid()
+	x := v.Re.Mid()
 	n, _ := x.Int64()
-	if !x.IsInt() || n > 100000 || n < -1000 {
-		fail(ball.Unsupported, "a polygamma function whose order is not an integer, or too large")
+	if !x.IsInt() || n > largest || n < least {
+		fail(ball.Unsupported, "the %s is not an integer, or too large", what)
 	}
-	return c.Polygamma(int(n), a[1])
+	return int(n)
 }
 
 // digitsEntire are the functions of one argument without a branch cut: a real argument gives a real value.
 var digitsEntire = map[string]bool{
 	"exp": true, "sin": true, "cos": true, "tan": true, "sec": true, "csc": true, "cot": true, "sinh": true, "cosh": true,
 	"tanh": true, "coth": true, "sech": true, "csch": true, "erf": true, "erfc": true, "erfi": true, "fresnels": true,
-	"fresnelc": true, "si": true, "shi": true, "gamma": true, "digamma": true, "factorial": true,
+	"fresnelc": true, "si": true, "shi": true, "gamma": true, "digamma": true, "factorial": true, "trigamma": true, "harmonic": true,
+	"airyai": true, "airybi": true, "airyaiprime": true, "airybiprime": true,
 }
+
+// digitsRealOnly are the functions for which safeCall answers for real values only: conjugation changes the branch of
+// lambertw(n, z), and the cuts of Cl_2 are lines Re z = 2*pi*k.
+var digitsRealOnly = map[string]bool{"clausen2": true, "erfinv": true, "erfcinv": true}
 
 // digitsImaginaryCuts are the functions with a branch cut on the imaginary axis.
 var digitsImaginaryCuts = map[string]bool{
-	"atan": true, "arctan": true, "acot": true, "arccot": true, "asinh": true, "arcsinh": true, "acsch": true, "arccsch": true, "arcsch": true,
+	"arctan": true, "arccot": true, "arcsinh": true, "arccsch": true, "ti2": true,
 }
 
 // call evaluates a function.
 func (d *digitsRun) call(n *digitsNode) (digitsNumber, bool) {
-	name := strings.ToLower(strings.TrimSpace(n.name))
+	name := ast.FunctionKey(n.name, len(n.kids))
 	if v, ok := d.stepCall(n, name); ok {
 		return v, safeOperands(n)
 	}
@@ -137,8 +165,8 @@ func (d *digitsRun) call(n *digitsNode) (digitsNumber, bool) {
 		return d.part(n), true // its keys hold on a cut: setKeys
 	}
 	switch name {
-	case "elliptic_f", "ellipticf", "elliptic_e", "elliptice", "elliptic_pi", "ellipticpi":
-		if v, ok := d.elliptic(n, strings.ReplaceAll(name, "_", "")); ok {
+	case "ellipticf", "elliptice", "ellipticpi", "elliptick", "completeelliptice", "completeellipticpi":
+		if v, ok := d.elliptic(n, name); ok {
 			return v, false
 		}
 	case "omega":
@@ -175,10 +203,15 @@ func (d *digitsRun) call(n *digitsNode) (digitsNumber, bool) {
 			fail(ball.Unsupported, "AppellF1(a, b, c, d, x, y) has a numeric value only for d = a + 1")
 		}
 		f = func(c ball.Ctx, a []ball.Complex) ball.Complex { return c.AppellF1(a[0], a[1], a[2], a[4], a[5]) }
-	case name == "gamma" && len(args) == 2 && isUpperGammaSpelling(n.name):
-		f = ofTwo(ball.Ctx.GammaUpper)
-	case name == "gamma" && len(args) == 2:
+	case name == "gammalower" && len(args) == 2:
 		fail(ball.Unsupported, "unsupported call shape: the incomplete gamma function is GammaInc(s, z)")
+	case name == "lambertw" && len(args) == 2:
+		if n1, ok := args[0].rat(); ok && n1.Cmp(big.NewRat(-1, 1)) == 0 && d.atLambertEdge(n.kids[1].e, args[1]) {
+			return d.integer(-1), true
+		}
+		f = lambertBall
+	case name == "clausen2" && len(args) == 1 && isMultipleOfPi(args[0]):
+		return d.integer(0), true
 	case name == "binomial" && len(args) == 2:
 		return d.binomial(n, args), false
 	case name == "atan2" && len(args) == 2:
@@ -187,8 +220,8 @@ func (d *digitsRun) call(n *digitsNode) (digitsNumber, bool) {
 		f = digitsFunctions[len(args)][name]
 	}
 	if f == nil {
-		for _, table := range digitsFunctions {
-			if table[name] != nil {
+		for count, table := range digitsFunctions {
+			if table[ast.FunctionKey(n.name, count)] != nil {
 				fail(ball.Unsupported, "unsupported call shape: %s with %d arguments", n.name, len(args))
 			}
 		}
@@ -207,12 +240,16 @@ func safeOperands(n *digitsNode) bool {
 // safeCall reports that f(conj z) = conj f(z) holds at the arguments: they are off the branch cuts.
 func (d *digitsRun) safeCall(n *digitsNode, name string, v ball.Complex) bool {
 	real, entire := true, digitsEntire[name] && len(n.kids) == 1 // GAMMA(s, z) has a cut
+	realOnly := digitsRealOnly[name] || name == "lambertw" && len(n.kids) == 2
 	for _, k := range n.kids {
 		if !k.safe {
 			return false
 		}
 		z := k.v.b
 		if !z.IsReal() {
+			if realOnly {
+				return false
+			}
 			real = false
 			if s, known := z.Im.Sign(); !entire && (!known || s == 0) {
 				return false
@@ -577,7 +614,7 @@ func (d *digitsRun) elementary(n *digitsNode, name string, args []digitsNumber) 
 		}
 		third := d.rational(big.NewRat(1, 3))
 		return inexact(d.apply(n.kids, args, func(c ball.Ctx, a []ball.Complex) ball.Complex { return c.Pow(a[0], third.b) })), true
-	case "log", "ln":
+	case "log":
 		if u.b.IsZero() || u.b.HasZero() && d.isZero(e) {
 			fail(ball.Undefined, "log at zero")
 		}
@@ -594,7 +631,7 @@ func (d *digitsRun) elementary(n *digitsNode, name string, args []digitsNumber) 
 			}
 			return d.exact(digitsLinear{gaussianInt(0, 0), turn}), true
 		}
-	case "asin", "arcsin", "acos", "arccos", "atan", "arctan":
+	case "arcsin", "arccos", "arctan":
 		if !isRat {
 			break
 		}
@@ -604,7 +641,7 @@ func (d *digitsRun) elementary(n *digitsNode, name string, args []digitsNumber) 
 			break
 		}
 		k := twice.Num().Int64()
-		if name == "atan" || name == "arctan" {
+		if name == "arctan" {
 			if k%2 == 0 && k >= -2 && k <= 2 {
 				return piTimes(big.NewRat(k, 8))
 			}
@@ -614,29 +651,40 @@ func (d *digitsRun) elementary(n *digitsNode, name string, args []digitsNumber) 
 		if !ok {
 			break
 		}
-		if name == "acos" || name == "arccos" {
+		if name == "arccos" {
 			angle = 3 - angle
 		}
 		return piTimes(big.NewRat(angle, 6))
-	case "gamma", "factorial", "lngamma", "loggamma", "digamma", "psi", "zeta":
+	case "loggamma", "zeta":
 		if name == "zeta" {
 			if q, ok := ball.ZetaRat(u.b); ok {
 				return d.rational(q), true
 			}
 		}
-		if name == "lngamma" || name == "loggamma" {
+		if name == "loggamma" {
 			if isRat && (z.Cmp(big.NewRat(1, 1)) == 0 || z.Cmp(big.NewRat(2, 1)) == 0) {
 				return d.integer(0), true
 			}
 		}
-	case "lambertw", "lambert_w", "productlog":
-		if edge := d.c.Add(d.c.Mul(u.b, ball.FromReal(d.c.E())), ball.FromInt(1)); e != nil && edge.HasZero() {
-			if d.isZero(ast.NewAdd(ast.NewMul(e, &ast.Symbol{Name: "e"}), ast.NewNumberLiteral(big.NewRat(1, 1)))) {
-				return d.integer(-1), true
-			}
+	case "lambertw":
+		if d.atLambertEdge(e, u) {
+			return d.integer(-1), true
 		}
 	}
 	return digitsNumber{}, false
+}
+
+// atLambertEdge reports that u, the value of e, is proved to be -1/e, where the branches 0 and -1 of Lambert's function
+// are both -1.
+func (d *digitsRun) atLambertEdge(e ast.Expr, u digitsNumber) bool {
+	edge := d.c.Add(d.c.Mul(u.b, ball.FromReal(d.c.E())), ball.FromInt(1))
+	return e != nil && edge.HasZero() &&
+		d.isZero(ast.NewAdd(ast.NewMul(e, &ast.Symbol{Name: "e"}), ast.NewNumberLiteral(big.NewRat(1, 1))))
+}
+
+// isMultipleOfPi reports a number that is known to be an integer times pi.
+func isMultipleOfPi(u digitsNumber) bool {
+	return u.lin != nil && u.lin.one.isZero() && u.lin.pi.im.Sign() == 0 && u.lin.pi.re.IsInt()
 }
 
 // ---- functions with steps ----
@@ -909,17 +957,34 @@ func (d *digitsRun) hypergeometric(n *digitsNode) (digitsNumber, bool) {
 // elliptic evaluates F(phi | m), E(phi | m) and Pi(n; phi | m). With the integer k for which phi - k*pi is in the strip
 // -pi/2 < Re <= pi/2, F(phi | m) = F(phi - k*pi | m) + 2*k*F(pi/2 | m) (NIST Handbook 19.2.10), and likewise for the others.
 func (d *digitsRun) elliptic(n *digitsNode, name string) (digitsNumber, bool) {
+	whole := map[string]string{"elliptick": "ellipticf", "completeelliptice": "elliptice", "completeellipticpi": "ellipticpi"}
+	incomplete, complete := whole[name]
+	if complete {
+		name = incomplete
+	}
 	third := name == "ellipticpi"
-	if third && len(n.kids) != 3 || !third && len(n.kids) != 2 {
+	count := 2 // the arguments of the incomplete integral
+	if third {
+		count = 3
+	}
+	if complete {
+		count--
+	}
+	if len(n.kids) != count {
 		return digitsNumber{}, false
 	}
-	phi, parameter := n.kids[len(n.kids)-2], n.kids[len(n.kids)-1]
+	parameter := n.kids[len(n.kids)-1]
 	args := ball.EllipticArgs{M: d.parameter(parameter), N: ball.FromInt(0)}
 	if third {
 		args.N = d.parameter(n.kids[0])
 	}
 	f := map[string]func(ball.Ctx, ball.EllipticArgs) ball.Complex{
 		"ellipticf": ball.Ctx.EllipticF, "elliptice": ball.Ctx.EllipticE, "ellipticpi": ball.Ctx.EllipticPi}[name]
+	if complete {
+		args.T = ball.FromInt(1)
+		return inexact(d.ellipticAt(f, args, nil, parameter)), true
+	}
+	phi := n.kids[len(n.kids)-2]
 	periods := d.amplitude(phi, &args)
 	v := d.ellipticAt(f, args, phi, parameter)
 	if periods.Sign() != 0 {

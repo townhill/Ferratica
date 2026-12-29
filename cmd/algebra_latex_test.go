@@ -149,6 +149,7 @@ var latexSubcommandCases = []struct {
 	{[]string{"diophantine", "3", "5", "1"}, `\left[2 + 5 \cdot k, -1 - 3 \cdot k\right]`},
 	{[]string{"discriminant", "x^2+b*x+c", "x"}, `b^{2} - 4 \cdot c`},
 	{[]string{"dsolve", "y' = t", "y", "t"}, `C_{1} + \frac{1}{2} \cdot t^{2}`},
+	{[]string{"matrixexp", "--matrix", "[[0,1],[-1,0]]"}, `\begin{bmatrix}\cos\left(t\right) & \sin\left(t\right) \\ -\sin\left(t\right) & \cos\left(t\right)\end{bmatrix}`},
 	{[]string{"eigenvalues", "--matrix", "[[2,0],[0,3]]"}, `\left[2, 3\right]`},
 	{[]string{"eigenvectors", "--matrix", "[[-3,2],[2,-3]]"}, `\left[\left[-5, 1, \left[\left[-1, 1\right]\right]\right], \left[-1, 1, \left[\left[1, 1\right]\right]\right]\right]`},
 	{[]string{"expand", "(a-1/2)^2*(b+1)"}, `a^{2} \cdot b + a^{2} - a \cdot b - a + \frac{1}{4} \cdot b + \frac{1}{4}`},
@@ -173,6 +174,7 @@ var latexSubcommandCases = []struct {
 	{[]string{"rref", "--matrix", "[[1,2,3],[4,5,6]]"}, `\begin{bmatrix}1 & 0 & -1 \\ 0 & 1 & 2\end{bmatrix}`},
 	{[]string{"series", "cos(x)", "x", "0", "6"}, `1 - \frac{1}{2} \cdot x^{2} + \frac{1}{24} \cdot x^{4} - \frac{1}{720} \cdot x^{6}`},
 	{[]string{"simplify", "(x^2-1)/(x-1)"}, `x + 1`},
+	{[]string{"rsolve", "a(n+2)=4*a(n+1)-4*a(n)", "a", "n"}, `2^{n} \cdot (C_{1} + C_{2} \cdot n)`},
 	{[]string{"solve", "x^2=1", "x"}, `\left[-1, 1\right]`},
 	{[]string{"subs", "x^2+a", "a=2*sin(b)"}, `x^{2} + 2 \cdot \sin\left(b\right)`},
 	{[]string{"sum", "k^2", "k", "1", "n"}, `\frac{1}{3} \cdot n^{3} + \frac{1}{2} \cdot n^{2} + \frac{1}{6} \cdot n`},
@@ -194,6 +196,7 @@ func TestAlgebraLaTeXEverySubcommand(t *testing.T) {
 		"evalf":      "decimal numbers, in an object of its own",
 		"integrate":  "has answer_latex",
 		"repl":       "interactive",
+		"run":        "a program: the LaTeX is that of its commands",
 		"demo":       "not an operation",
 		"completion": "not an operation",
 		"help":       "not an operation",
@@ -638,8 +641,8 @@ func TestAlgebraLaTeXJSONEscaping(t *testing.T) {
 // commands or the catalogue.
 func TestAlgebraLaTeXAbsent(t *testing.T) {
 	for _, args := range [][]string{
-		{"solve", "x^5-x+1=0", "x"},                // unsupported
-		{"diff", "lambertw(x)", "x"},               // unsupported
+		{"solve", "x^5-a*x+1=0", "x"},              // unsupported
+		{"diff", "lambertw(x,2)", "x"},             // unsupported
 		{"inverse", "--matrix", "[[1,2],[2,4]]"},   // unsupported: singular
 		{"diff", "x**", "x"},                       // error
 		{"limit", "sin(1/x)", "x", "0"},            // ok, undefined

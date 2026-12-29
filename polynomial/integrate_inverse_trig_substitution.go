@@ -1874,6 +1874,9 @@ func inverseTrigSubstitutionPiece(term, variable string, params []string) (strin
 // inverseTrigSubstitutionCheck accepts an answer by the complex-AD certificate (special functions) or
 // the both-sign complex Match against the original integrand; ver is nil for a Match.
 func inverseTrigSubstitutionCheck(expr, answer, variable string) (*VerificationResult, bool) {
+	if answerFailsBetweenRadicandZeros(expr, answer, variable) {
+		return nil, false // the final veto would withhold it, and no later route would see the integrand
+	}
 	if containsNamedSpecialFunction(answer) {
 		ver := verifyHypergeometricAnswerByComplexAD(expr, answer, variable)
 		return ver, ver.Certifies()

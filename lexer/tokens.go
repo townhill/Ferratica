@@ -38,6 +38,12 @@ const (
 	// Bang is the sign of the factorial, after its argument. It comes after the comparison signs, which
 	// IsComparison takes for a range.
 	Bang
+
+	// Signs of the language of the shell, which only a scanner of NewProgramScanner reads: := defines a name, ; ends a statement and
+	// % is the last result.
+	Assign
+	Semicolon
+	Percent
 )
 
 var typeNames = map[Type]string{
@@ -64,6 +70,10 @@ var typeNames = map[Type]string{
 	Equal:        "=",
 	NotEqual:     "!=",
 	Bang:         "!",
+
+	Assign:    ":=",
+	Semicolon: ";",
+	Percent:   "%",
 }
 
 // String returns a stable debug name for the token type.

@@ -100,7 +100,7 @@ func TestSumKnownSeries(t *testing.T) {
 }
 
 func TestSumSeriesThatStayDeclined(t *testing.T) {
-	for _, term := range []string{"1/k^3", "1/(k^2+1)", "1/((3*k+1)*(3*k+2))", "x^k/k^2", "1/(k*factorial(k))", "1/factorial(3*k)", "sin(k)"} {
+	for _, term := range []string{"1/(k*factorial(k))", "1/factorial(3*k)", "sin(k)"} {
 		if got, err := SumClosedFormString(term, "k", "1", "oo"); err == nil {
 			t.Errorf("%s: %q", term, got.Result)
 		}

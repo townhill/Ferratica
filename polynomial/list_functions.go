@@ -216,7 +216,7 @@ func (c *listCalculator) rank(args []listValue) (listValue, error) {
 	return numberValue(listInteger(int64(reduced.Rank))), nil
 }
 
-// listMaxDeterminant is the largest matrix whose determinant is expanded by minors.
+// listMaxDeterminant is the largest matrix whose determinant is expanded by minors here.
 const listMaxDeterminant = 10
 
 // det is the determinant as the command of that name gives it when the entries are rational functions of
@@ -228,7 +228,8 @@ func (c *listCalculator) det(args []listValue) (listValue, error) {
 	}
 	rows := args[0].rows
 	text := ast.Format(args[0].expr())
-	if _, err := exParseMatrix(newExCtx(), text); err == nil && (!c.plain || len(rows) > 4) {
+	_, err := exParseMatrix(newExCtx(), text)
+	if err == nil && (!c.plain || len(rows) > 4) || len(rows) > listMaxDeterminant {
 		det, err := MatrixDetString(text)
 		if err != nil {
 			return listValue{}, fmt.Errorf("the determinant of %s: %w", args[0].size(), err)
@@ -241,9 +242,6 @@ func (c *listCalculator) det(args []listValue) (listValue, error) {
 			return listValue{}, fmt.Errorf("the determinant %s could not be read back: %w", det, err)
 		}
 		return numberValue(value), nil
-	}
-	if len(rows) > listMaxDeterminant {
-		return listValue{}, fmt.Errorf("the determinant of %s with functions as entries is limited to %d rows", args[0].size(), listMaxDeterminant)
 	}
 	value, err := c.minor(rows, 0, uint(1)<<len(rows)-1, map[uint]ast.Expr{})
 	return numberValue(value), err

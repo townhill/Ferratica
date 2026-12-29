@@ -178,6 +178,10 @@ func dsolveExplicitString(ode, dependent, variable string, conditions []ODECondi
 	}
 	out, err := dsolveExplicitWhole(ode, dependent, variable, residual, depName, conditions)
 	if err != nil {
+		var first *DSolveFirstIntegral
+		if errors.As(err, &first) {
+			return nil, err
+		}
 		if withIntegrals, linear, unknownErr := dsolveUnknownFunctions(residual, depName, variable, conditions); linear {
 			return withIntegrals, unknownErr
 		}
@@ -195,13 +199,25 @@ func dsolveExplicitWhole(ode, dependent, variable string, residual ast.Expr, dep
 	if err != nil {
 		return nil, err
 	}
-	return dsolveExplicitFromFields(residual, depName, variable, dsolveReportFields(report), conditions)
+	fields := dsolveReportFields(report)
+	out, err := dsolveExplicitFromFields(residual, depName, variable, fields, conditions)
+	if err != nil && (fields["type"] == "unsupported" || fields["type"] == "first_order_nonlinear_unclassified") {
+		found, errNonlinear := dsolveNonlinear(residual, depName, variable, conditions)
+		if errNonlinear == nil {
+			return found, nil
+		}
+		if !errors.Is(errNonlinear, errNotNonlinear) {
+			return nil, errNonlinear
+		}
+	}
+	return out, err
 }
 
 // dsolveLinearFamily reports a class whose solutions are affine in their constants.
 func dsolveLinearFamily(class string) bool {
 	return class == "constant_coefficient_linear" || class == "first_order_linear" ||
-		class == "euler_cauchy_linear" || class == "bessel_linear" || class == "polynomial_solution_linear" || class == "reduction_of_order"
+		class == "euler_cauchy_linear" || class == "bessel_linear" || class == "polynomial_solution_linear" || class == "reduction_of_order" ||
+		class == "liouvillian_linear" || class == "confluent_hypergeometric"
 }
 
 // dsolveExplicitFromFields turns the fields of a solver report into explicit solutions: it reads
@@ -241,6 +257,10 @@ func dsolveExplicitFromFields(residual ast.Expr, depName, variable string, field
 	for _, branch := range general {
 		constants := dsolveConstantsOf(branch)
 		candidates := []string{branch}
+		if err := dsolveCheckIndependent(branch, variable, out.Order); err != nil {
+			lastErr = err
+			continue
+		}
 		byWronskian := false
 		if len(conditions) > 0 {
 			err = nil
@@ -261,7 +281,7 @@ func dsolveExplicitFromFields(residual ast.Expr, depName, variable string, field
 			case err != nil:
 			case byWronskian:
 				candidates = []string{fromWronskian}
-			case linearFamily && (len(constants) != 1 || len(conditions) != 1):
+			case (linearFamily || out.Type == "gauss_hypergeometric") && (len(constants) != 1 || len(conditions) != 1):
 				candidates, err = dsolveApplyLinearConditions(branch, constants, conditions, depName, variable)
 			case len(conditions) != len(constants):
 				err = fmt.Errorf("the general solution has %d arbitrary constant(s) and %d condition(s) were given", len(constants), len(conditions))
@@ -289,7 +309,8 @@ func dsolveExplicitFromFields(residual ast.Expr, depName, variable string, field
 			// The forms are produced in batches, and a later batch is computed only when no form
 			// of an earlier one passed: simplifying a solution of order six takes seconds.
 			batches := []func() []string{func() []string { return dsolveDisplayForms(candidate, variable) }}
-			if (out.Type == "euler_cauchy_linear" && len(conditions) == 0) || out.Type == "bessel_linear" ||
+			if ((out.Type == "euler_cauchy_linear" || out.Type == "liouvillian_linear") && len(conditions) == 0) ||
+				out.Type == "bessel_linear" || out.Type == "confluent_hypergeometric" ||
 				(out.Type == "polynomial_solution_linear" && (len(conditions) == 0 || byWronskian)) {
 				// The sum as the solver built it, one term per basis function.
 				written := candidate
@@ -838,7 +859,8 @@ func dsolveSubstituteSolution(e ast.Expr, depName, variable string, derivs *[]as
 			return nil, fmt.Errorf("derivative of order %d", order)
 		}
 		for len(*derivs) <= order {
-			next, err := differentiateStandaloneRealAST((*derivs)[len(*derivs)-1], variable)
+			// The general power rule is safe here: the check is numerical, and x^(1-c) has a derivative.
+			next, err := standaloneRealDiff{generalPower: true}.diff((*derivs)[len(*derivs)-1], variable)
 			if err != nil {
 				return nil, err
 			}
@@ -887,6 +909,9 @@ func dsolveSubstituteSolution(e ast.Expr, depName, variable string, derivs *[]as
 	return e, nil
 }
 
+// dsolveSamplePoints are the values of the variable at which solutions are checked.
+var dsolveSamplePoints = []complex128{0.3719, 1.1327, 2.4113, -0.8341, 3.7729, complex(0.6113, 0.4507)}
+
 // dsolveCheckSolution evaluates the equation's residual for the candidate at sample points, and
 // each condition at its point. Every symbol other than the variable gets a fixed generic value.
 func dsolveCheckSolution(residual ast.Expr, depName, variable, solution string, conditions []ODECondition) error {
@@ -913,25 +938,55 @@ func dsolveCheckSolution(residual ast.Expr, depName, variable, solution string, 
 		return dsolveNumericValue(text, variable, point)
 	}
 	const tolerance = 1e-9
+	// The functions that the digits evaluator knows better are evaluated by it, one derivative at a time, and the
+	// equation is evaluated in their values. (Never the residual itself: it is 0, which has no digits.)
+	valueOf := value
+	var slots []string
+	if dsolveWantsDigits(solution) {
+		valueOf = func(text string, point map[string]complex128) (complex128, bool) {
+			if v, ok := digitsComplexValue(text, variable, point, dsolveCheckDigits); ok {
+				re, _ := v.re.Float64()
+				im, _ := v.im.Float64()
+				return complex(re, im), true
+			}
+			return value(text, point)
+		}
+		used := residualText + " " + variable
+		symbols := make([]ast.Expr, len(derivs))
+		for k := range symbols {
+			name := dsolveFreshSymbol(used, fmt.Sprintf("yd%d", k))
+			used += " " + name
+			slots = append(slots, name)
+			symbols[k] = &ast.Symbol{Name: name}
+		}
+		inSlots, err := dsolveSubstituteSolution(residual, depName, variable, &symbols)
+		if err != nil {
+			return fmt.Errorf("the solution could not be checked: %v", err)
+		}
+		residualText = ast.Format(inSlots)
+	}
 
 	point := bindings(append([]string{residualText}, derivTexts...)...)
 	checked := 0
-	for _, x := range []complex128{0.3719, 1.1327, 2.4113, -0.8341, 3.7729, complex(0.6113, 0.4507)} {
+	for _, x := range dsolveSamplePoints {
 		point[variable] = x
-		r, ok := value(residualText, point)
-		if !ok {
-			continue
-		}
 		scale, all := 1.0, true
-		for _, text := range derivTexts {
-			d, ok := value(text, point)
+		for k, text := range derivTexts {
+			d, ok := valueOf(text, point)
 			if !ok {
 				all = false
 				break
 			}
 			scale += cmplx.Abs(d)
+			if slots != nil {
+				point[slots[k]] = d
+			}
 		}
 		if !all {
+			continue
+		}
+		r, ok := value(residualText, point)
+		if !ok {
 			continue
 		}
 		if cmplx.Abs(r) > tolerance*scale {
@@ -963,6 +1018,15 @@ func dsolveCheckSolution(residual ast.Expr, depName, variable, solution string, 
 		}
 	}
 	return nil
+}
+
+// dsolveCheckDigits is how many digits of a solution's value the check asks of the digits evaluator.
+const dsolveCheckDigits = 25
+
+// dsolveWantsDigits reports a solution with functions that the digits evaluator is much faster at (Hypergeometric2F1 on its
+// cut) or alone knows.
+func dsolveWantsDigits(solution string) bool {
+	return strings.Contains(solution, "Hypergeometric") || strings.Contains(solution, "ParabolicCylinder")
 }
 
 // dsolveGenericBindings gives every symbol of the texts other than the variable a fixed generic

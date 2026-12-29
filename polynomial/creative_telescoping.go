@@ -2,8 +2,10 @@ package polynomial
 
 import (
 	"fmt"
+	"math/big"
 	"strconv"
 	"strings"
+	"time"
 
 	"ferratica/ast"
 )
@@ -118,6 +120,12 @@ func creativeTelescopingSearch(FExpr ast.Expr, FText, nVar, kVar string, maxOrde
 	if err != nil {
 		return nil, fmt.Errorf("creative_telescoping: failed F(n,k+1)/F(n,k): %w", err)
 	}
+	if res := creativeTelescopingProper(FExpr, nVar, kVar, maxOrder); res != nil {
+		res.NShiftRatio, res.KShiftRatio = fnRatio, fkRatio
+		res.RelationString = creativeTelescopingRelationString(res.Coefficients, res.Certificate, FText, nVar, kVar)
+		res.RecurrenceString = creativeTelescopingRecurrenceString(res.ScaledCoefficients, nVar)
+		return res, nil
+	}
 	shiftProducts := []*RationalFunc{rationalOne}
 	current := rationalOne
 	for j := 1; j <= maxOrder; j++ {
@@ -144,6 +152,51 @@ func creativeTelescopingSearch(FExpr ast.Expr, FText, nVar, kVar string, maxOrde
 		}
 	}
 	return nil, nil
+}
+
+// creativeTelescopingProper is Zeilberger's algorithm for a proper hypergeometric term (hyper_telescope.go), whose relation is proved as an
+// identity of polynomials. nil leaves the summand to the rational ansatz.
+func creativeTelescopingProper(F ast.Expr, nVar, kVar string, maxOrder int) *creativeTelescopingResult {
+	z := newHyperReader(kVar, nVar)
+	terms, err := z.read(F)
+	if err != nil || len(terms) != 1 || len(z.opaque) > 0 {
+		return nil
+	}
+	f := terms[0]
+	found, err := f.telescope(1, maxOrder, time.Now().Add(sumDefiniteTimeLimit))
+	if err != nil || found == nil {
+		return nil
+	}
+	// G and F have the same factorials and powers, so their quotient is rational.
+	certificate := NewRationalConst(new(big.Rat).Quo(found.g.scale, f.scale)).
+		Mul(NewRationalFunc(found.g.num.polyMV(kVar, z.names), found.g.den.polyMV(z.names)))
+	certificate = certificate.Mul(NewRationalFunc(f.den.polyMV(z.names), f.num.polyMV(kVar, z.names)))
+	above, below := polyOne, polyOne
+	multiply := func(a hyperAffine, e int) {
+		p := a.poly().polyMV(kVar, z.names)
+		for ; e > 0; e-- {
+			above = above.Mul(p)
+		}
+		for ; e < 0; e++ {
+			below = below.Mul(p)
+		}
+	}
+	for a, e := range found.g.lin {
+		multiply(a, e-f.lin[a])
+	}
+	for a, e := range f.lin {
+		if _, both := found.g.lin[a]; !both {
+			multiply(a, -e)
+		}
+	}
+	res := &creativeTelescopingResult{Order: len(found.a) - 1, Certificate: certificate.Mul(NewRationalFunc(above, below)).Simplify(), Residual: rationalZero}
+	lead := found.a[len(found.a)-1].rational(z.names)
+	for _, a := range found.a {
+		res.Coefficients = append(res.Coefficients, a.rational(z.names).Div(lead).Simplify())
+		res.ScaledCoefficients = append(res.ScaledCoefficients, a.polyMV(z.names))
+	}
+	res.Certificate = res.Certificate.Div(lead).Simplify()
+	return res
 }
 
 func creativeTelescopingSolveOrder(shiftProducts []*RationalFunc, fkRatio *RationalFunc, kVar string) (*creativeTelescopingResult, bool, error) {

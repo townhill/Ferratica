@@ -276,8 +276,8 @@ func TestLaplaceTransformIntegralOperatorString(t *testing.T) {
 // tables, and exp(s^2) has none at all.
 func TestInverseLaplaceString_TranscendentalIsNotRational(t *testing.T) {
 	for _, expr := range []string{
-		"exp(-s^2)", "exp(s^2)", "exp(-s^3)", "exp(1/s)", "exp(-sqrt(s))", "exp(-s^2)/s",
-		"exp(-s)*exp(-s^2)", "sin(s)", "log(s)/s", "exp(-2*s)*sin(s)", "cosh(s)/(s^2+1)",
+		"exp(-s^2)", "exp(s^2)", "exp(-s^3)", "exp(1/s)", "exp(-s^2)/s",
+		"exp(-s)*exp(-s^2)", "sin(s)", "exp(-2*s)*sin(s)", "cosh(s)/(s^2+1)",
 	} {
 		got, err := InverseLaplaceString(expr, "s", "t")
 		if err == nil {

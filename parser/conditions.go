@@ -210,6 +210,9 @@ func (p *Parser) parseComparisonChain() ast.Expr {
 	if left == nil {
 		return nil
 	}
+	if p.program && !p.peek.Type.IsComparison() {
+		return left // a test, isprime(n), or a name that stands for a condition
+	}
 	if !p.peek.Type.IsComparison() {
 		p.addError(p.peek.Span, fmt.Sprintf("expected a comparison (<, <=, >, >=, = or !=) in a condition, got %s", p.peek.Type))
 		return nil

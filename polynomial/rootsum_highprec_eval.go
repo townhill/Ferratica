@@ -1000,6 +1000,8 @@ func (env *rsBigEnv) evalNode(e ast.Expr) (rsBigDual, bool) {
 			return rsBigDualConst(rsBigReal(rsBFloat().Set(rsKExp(rsWF().SetInt64(1))))), true
 		case "eulergamma":
 			return rsBigDualConst(rsBigReal(bigEulerGamma(rsBigPrec))), true
+		case "catalan":
+			return rsBigDualConst(rsBigReal(bigCatalan())), true
 		}
 		return rsBigDual{}, false
 	case *ast.UnaryExpr:
@@ -1052,6 +1054,13 @@ func (env *rsBigEnv) evalNode(e ast.Expr) (rsBigDual, bool) {
 
 // evalCallNode evaluates a call with the kernels of this evaluator; ok=false is a decline.
 func (env *rsBigEnv) evalCallNode(n *ast.CallExpr) (rsBigDual, bool) {
+	if ast.IsRootNumber(n) {
+		re, im, err := rootNumberValue(n, rsBigPrec)
+		if err != nil {
+			return rsBigDual{}, false
+		}
+		return rsBigDualConst(rsBigComplex{rsBFloat().Set(re), rsBFloat().Set(im)}), true
+	}
 	if env.valueKernels {
 		if out, handled, ok := env.evalValueKernel(n); handled {
 			return out, ok // special_function_value_kernels_big.go

@@ -488,6 +488,10 @@ func writeTidyCall(b *strings.Builder, n *ast.CallExpr) bool {
 	if n == nil || n.Callee == nil {
 		return false
 	}
+	if ast.IsRootNumber(n) {
+		b.WriteString(ast.Format(n)) // RootOf(x^5-x-1, 0), written in one way everywhere
+		return true
+	}
 	writeArgs := func(args []ast.Expr) bool {
 		for i, a := range args {
 			if i > 0 {

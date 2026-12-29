@@ -2,6 +2,7 @@ package polynomial
 
 import (
 	"fmt"
+	"math/cmplx"
 	"strings"
 	"testing"
 )
@@ -242,9 +243,7 @@ func TestSolveSystemDeclined(t *testing.T) {
 	}{
 		{"transcendental", []string{"sin(x) + y = 1", "x - y = 0"}, "x,y"},
 		{"exponential", []string{"exp(x) = y", "x + y = 1"}, "x,y"},
-		{"quintic without radical roots", []string{"x^5 - x - 1 = y", "y = 0"}, "x,y"},
-		{"degree 12", []string{"x^3 + y^3 = 1", "x^4 + y = 7"}, "x,y"},
-		{"quintic from a denominator", []string{"1/x + x^4 = 1", "x = y"}, "x,y"},
+		{"quintic with a symbol", []string{"x^5 - a*x - 1 = y", "y = 0"}, "x,y"},
 	} {
 		got, err := SolveSystemStrings(tc.equations, strings.Split(tc.vars, ","))
 		exTestDeclined(t, tc.name, err)
@@ -292,6 +291,45 @@ func TestSolveSystemSingleUnknownAgreesWithSolve(t *testing.T) {
 			if !found {
 				t.Errorf("%s: %s is missing from %v", eq, s, got.Solutions)
 			}
+		}
+	}
+}
+
+// Systems whose solutions are roots without radicals: each is put into the equations.
+func TestSolveSystemRootNumbers(t *testing.T) {
+	for _, tc := range []struct {
+		equations [2][2]string
+		count     int
+	}{
+		{[2][2]string{{"x^5 - x - 1", "y"}, {"y", "0"}}, 5},
+		{[2][2]string{{"x^3 + y^3", "1"}, {"x^4 + y", "7"}}, 12},
+		{[2][2]string{{"1/x + x^4", "1"}, {"x", "y"}}, 5},
+		{[2][2]string{{"1/x + x^4", "y"}, {"y", "1"}}, 5},
+	} {
+		var equations []string
+		for _, e := range tc.equations {
+			equations = append(equations, e[0]+" = "+e[1])
+		}
+		got, err := SolveSystemStrings(equations, []string{"x", "y"})
+		if err != nil || len(got.Solutions) != tc.count {
+			t.Errorf("%v: %+v, %v, want %d solutions", equations, got, err, tc.count)
+			continue
+		}
+		seen := map[complex128]bool{}
+		for _, s := range got.Solutions {
+			seen[answerValue(t, s[0])] = true
+			for _, e := range tc.equations {
+				residual, err := SubsExprString("("+e[0]+")-("+e[1]+")", map[string]string{"x": s[0], "y": s[1]})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if z := answerValue(t, residual); cmplx.Abs(z) > 1e-8 {
+					t.Errorf("%v: %v leaves %v in %v", equations, s, z, e)
+				}
+			}
+		}
+		if len(seen) != tc.count {
+			t.Errorf("%v: %d different solutions, want %d", equations, len(seen), tc.count)
 		}
 	}
 }

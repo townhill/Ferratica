@@ -33,6 +33,14 @@ vectors with *, [1,2]+1, a power of a vector, sin([0,1]). These functions take l
   transpose(A), inverse(A), det(A), trace(A), rank(A)
   ferratica simplify "dot([-1,4],[2,6])/dot([2,6],[2,6])*[2,6]"
   [11/10, 33/10]
+Lists are also made and taken apart; positions count from 1:
+  table(term,k,a,b[,step])   the values of term for k from a to b, at most 10000; table(term,k,list)
+  map(f,list)                f of every entry
+  select(isprime,list)       the entries for which the test holds: isprime, iseven, isodd
+  length(list), listsum(list), listproduct(list)
+  list[n]                    the n-th entry, a row for a matrix
+  ferratica simplify "table(k^2,k,1,5)[3]"
+  9
 "matrix" holds the entries of a matrix that was
 calculated, and "conditions" what it needs, such as "a*d - b*c != 0" for an inverse.`
 
@@ -61,7 +69,7 @@ func calculateListArgs(cmd *cobra.Command, args []string, out *algebraJSON) ([]s
 	if listArgsPlain[cmd.Name()] {
 		calculate = polynomial.CalculateListsPlainString
 	}
-	if cmd.Name() == "dsolve" || cmd.Name() == "ndsolve" {
+	if cmd.Name() == "dsolve" || cmd.Name() == "ndsolve" || cmd.Name() == "rsolve" {
 		// y' = dot([1,t],[t,1]): each side by itself, since an equation is no expression.
 		calculated := make([]string, len(args))
 		for i, arg := range args {

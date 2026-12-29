@@ -1,11 +1,8 @@
 package cmd
 
 import (
-	"bufio"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"sort"
 	"strings"
 	"time"
@@ -27,7 +24,8 @@ func registerCatalogue() {
 	if taken["call"] {
 		return
 	}
-	replCmd.Flags().String("output", "text", "Use json for one standalone call per input line")
+	replCmd.Flags().String("output", "text", "text, or json for one JSON object per input line")
+	replCmd.Flags().Bool("evaluate", false, "Simplify a bare expression and show its value; int(...) integrates")
 	c := newAlgebraCommand("call 'name(args...)'", "Run a standalone REPL command", "Use --list to list names, including aliases. Example: call 'gradient(x*y,[x,y])' --output json", 0, 1, callCatalogue)
 	c.Flags().Bool("list", false, "List standalone REPL commands")
 	for name := range replStandaloneCommands {
@@ -85,6 +83,8 @@ func evaluateCatalogue(input string, out *algebraJSON) error {
 		return catalogueDefint(args, out, trace)
 	case "iterated_integral", "double_integral", "triple_integral", "volume_integral":
 		return catalogueIterated(name, args, out)
+	case "laplace", "inverse_laplace", "ilaplace", "fourier", "inverse_fourier", "ifourier", "mellin", "inverse_mellin":
+		return catalogueTransform(name, args, out)
 	}
 	rendered, handled, err := dispatchStandalone(name, args, polynomial.OutputSyntaxText, trace)
 	if errors.As(err, new(errListDeclined)) || polynomial.IsDeclined(err) {
@@ -98,13 +98,7 @@ func evaluateCatalogue(input string, out *algebraJSON) error {
 	}
 	out.Text = rendered
 	out.Result = rendered
-	// Only unwrap an assignment following a complete call. Equations in
-	// arguments and equality signs in the result remain intact.
-	if open := strings.IndexByte(rendered, '('); open > 0 && replIdentifierPattern.MatchString(rendered[:open]) {
-		if end := matchingParenIndex(rendered, open); end > open && strings.HasPrefix(rendered[end+1:], " = ") {
-			out.Result = rendered[end+4:]
-		}
-	}
+	out.Result = assignedValue(rendered)
 	out.Value = catalogueValue(out.Result)
 	if name == "solve" || name == "dsolve" {
 		if solutions, ok := out.Value.([]any); ok {
@@ -151,37 +145,6 @@ func catalogueValue(s string) any {
 		}
 	}
 	return s
-}
-
-func streamCatalogue(c *cobra.Command) error {
-	r := bufio.NewReader(c.InOrStdin())
-	enc := json.NewEncoder(c.OutOrStdout())
-	enc.SetEscapeHTML(false)
-	for {
-		line, err := r.ReadString('\n')
-		if err != nil && err != io.EOF {
-			return err
-		}
-		line = strings.TrimSpace(line)
-		if line == "quit" || line == "exit" || line == "q" {
-			return nil
-		}
-		if line != "" {
-			out := algebraJSON{Input: line, Status: "ok", Version: buildVersion()}
-			start := time.Now()
-			if e := guardedAlgebraOp(func(_ *cobra.Command, _ []string, o *algebraJSON) error { return evaluateCatalogue(line, o) }, c, nil, &out); e != nil {
-				out.Status = "error"
-				out.Error = oneLine(e.Error())
-			}
-			out.ElapsedSeconds = time.Since(start).Seconds()
-			if e := enc.Encode(out); e != nil {
-				return e
-			}
-		}
-		if err == io.EOF {
-			return nil
-		}
-	}
 }
 
 func standaloneTracer(capture polynomial.Tracer, blank bool) polynomial.Tracer {

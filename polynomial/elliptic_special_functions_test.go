@@ -82,11 +82,11 @@ func TestEllipticSpecialFunctionDerivativeHooks(t *testing.T) {
 		expr string
 		want string
 	}{
-		{expr: "EllipticK(x)", want: "(EllipticE(x)-(1-x^2)*EllipticK(x))/(x*(1-x^2))"},
-		{expr: "EllipticF(x,k)", want: "1/sqrt(1-k^2*sin(x)^2)"},
+		{expr: "EllipticK(x)", want: "(EllipticE(x)-(1-x)*EllipticK(x))/(2*x*(1-x))"},
+		{expr: "EllipticF(x,k)", want: "1/sqrt(1-k*sin(x)^2)"},
 		{expr: "JacobiSN(x,k)", want: "JacobiCN(x,k)*JacobiDN(x,k)"},
 		{expr: "JacobiCN(x,k)", want: "(-JacobiSN(x,k)*JacobiDN(x,k))"},
-		{expr: "JacobiDN(x,k)", want: "(-k^2*JacobiSN(x,k)*JacobiCN(x,k))"},
+		{expr: "JacobiDN(x,k)", want: "(-k*JacobiSN(x,k)*JacobiCN(x,k))"},
 		{expr: "WeierstrassZeta(x,g2,g3)", want: "(-WeierstrassP(x,g2,g3))"},
 		{expr: "WeierstrassSigma(x,g2,g3)", want: "WeierstrassSigma(x,g2,g3)*WeierstrassZeta(x,g2,g3)"},
 	}

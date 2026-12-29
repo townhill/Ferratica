@@ -897,7 +897,25 @@ type InverseLaplaceResult struct {
 // times exponentials whose coefficients hold symbols, and the answer states what it needs of them:
 // a != b when it divides by a - b. What the assumptions in force settle is not stated.
 func InverseLaplaceWithConditions(expr, transformVar, timeVar string) (InverseLaplaceResult, error) {
-	res, err := InverseLaplaceString(expr, transformVar, timeVar)
+	res, err := inverseLaplaceOlderRoutes(expr, transformVar, timeVar)
+	if err == nil {
+		return res, nil
+	}
+	transformVar = normalizeStandaloneVariable(transformVar, "s")
+	timeVar, nameErr := transformOutputVariable("inverse_laplace", "time variable", timeVar, "t", transformVar, expr)
+	parsed, parseErr := parseStandaloneExpr(expr)
+	if nameErr != nil || parseErr != nil || exprRationalInVariable(parsed, transformVar) {
+		return InverseLaplaceResult{}, err
+	}
+	if byRules, ok := inverseLaplaceByRules(parsed, transformVar, timeVar); ok {
+		return byRules, nil
+	}
+	return InverseLaplaceResult{}, err
+}
+
+// inverseLaplaceOlderRoutes is the inverse by the tables of laplace_transform.go or by partial fractions with symbols.
+func inverseLaplaceOlderRoutes(expr, transformVar, timeVar string) (InverseLaplaceResult, error) {
+	res, err := inverseLaplaceTables(expr, transformVar, timeVar, "auto")
 	if err == nil {
 		return InverseLaplaceResult{Result: TidyDisplayString(res)}, nil
 	}

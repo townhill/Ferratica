@@ -27,9 +27,16 @@ func newREPLCompleter() *replCompleter {
 	// Built-in keywords that aren't in the standalone map.
 	for _, kw := range []string{
 		"help", "quit", "exit", "clear", "env", "latex", "text",
-		"int", "simplify", "simp", "expand",
+		"int", "simplify", "simp", "expand", "definitions", "load", "language",
+		"table", "map", "select", "length", "listsum", "listproduct",
 	} {
 		seen[kw] = true
+	}
+
+	for cmd := range algebraCommands {
+		if isShellOnlyCommand(cmd) {
+			seen[cmd] = true
+		}
 	}
 
 	cmds := make([]string, 0, len(seen))

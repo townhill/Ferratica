@@ -965,6 +965,9 @@ func (fb *FieldBuilder) buildCall(c *ast.CallExpr) (*RationalFunc, error) {
 		// A general algebraic generator (builder_rootof.go, Ferratica-mjcof).
 		return fb.buildRootOf(c)
 	default:
+		if ast.IsRootNumber(c) {
+			return nil, fmt.Errorf("the algebraic number %s is not supported in a differential field", ast.Format(c))
+		}
 		return nil, fmt.Errorf("unsupported function %s", c.Callee.Name)
 	}
 }

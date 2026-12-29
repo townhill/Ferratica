@@ -26,8 +26,10 @@
   - [Functions defined by cases: `piecewise`](#functions-defined-by-cases-piecewise)
 - [9. Calculus Tools](#9-calculus-tools)
 - [10. Polynomial Algebra](#10-polynomial-algebra)
+  - [The language of the shell: `repl` and `run`](#the-language-of-the-shell-repl-and-run)
 - [11. Number Theory](#11-number-theory)
 - [12. Transforms & Series](#12-transforms--series)
+  - [Recurrences from the command line: `rsolve`](#recurrences-from-the-command-line-rsolve)
   - [Z-transforms: `ztrans` and `iztrans` (command line)](#z-transforms-ztrans-and-iztrans-command-line)
   - [Hilbert transform: `hilbert`](#hilbert-transform-hilbert)
 - [Appendix A. Bronstein Chapter 1 — Worked Examples](#appendix-a-bronstein-chapter-1--worked-examples)
@@ -122,6 +124,46 @@ y(x) = C1*(3*x^2 - 1) + C2*((3*x^2 - 1)*log((x + 1)/(1 - x)) - 6*x)
 ```
 
 The JSON field `type` is `polynomial_solution_linear`, and `conditions` holds the interval on which a logarithm or a root in the second solution is real, here `x > -1` and `x < 1`. When the second integral has no closed form, the equation is `unsupported` and the reason names the polynomial.
+
+### 2.4c Equations of the Second Order with Solutions in Closed Form
+The first two cases of Kovacic's algorithm (J. Symbolic Computation 2 (1986)) find solutions $e^{\int w}$ with a rational $w$, and pairs with one square root more. The coefficients are quotients of polynomials in `x` with rational coefficients. The `type` is `liouvillian_linear`:
+
+```bash
+$ ferratica dsolve "x*y''+(2-x)*y'-y=0" y x
+y(x) = C1*exp(x)/x + C2*1/x
+```
+
+The third case of the algorithm is not searched, so that an equation without an answer may still have such solutions; the command never says that there are none.
+
+Kummer's equation $x y'' + (b-x) y' - a y = 0$, and the equations that become it by a shift, a scale and an exponential factor, have the `type` `confluent_hypergeometric`. `a` and `b` may be symbols. When `b` is an integer, `HypergeometricU` is the second solution:
+
+```bash
+$ ferratica dsolve "x*y''+(1/2-x)*y'-y/3=0" y x
+y(x) = C1*Hypergeometric1F1(1/3,1/2,x) + C2*sqrt(x)*Hypergeometric1F1(5/6,3/2,x)
+```
+
+### 2.4d Nonlinear Equations by Substitution
+| Equation | Method | `family` |
+|---|---|---|
+| $y' = f(ax+by+c)$ | $v = y + \frac{a}{b}x$ | `linear_substitution_first_order` |
+| $y' = f\left(\frac{a_1x+b_1y+c_1}{a_2x+b_2y+c_2}\right)$ | shift to the common point of the two lines | `linear_fractional_first_order` |
+| $y' = q_0 + q_1y + q_2y^2$ | a rational or constant solution, else $y = -u'/(q_2u)$ | `riccati_first_order` |
+| $y = xy' + g(y')$ | lines and their envelope | `clairaut` |
+| $F(x,y,y') = 0$, not of the first degree in $y'$ | each slope on its own | `first_order_higher_degree` |
+| $y'' = f(x,y')$ | $p = y'$ | `second_order_missing_function` |
+| $y'' = f(y,y')$ | $p(y) = y'$, $y'' = p\,dp/dy$ | `second_order_missing_variable` |
+
+Solutions that no value of the constants gives are in `singular_solutions`, which may contain a constant itself for an equation of the second order (all $y = C_1$):
+
+```bash
+$ ferratica dsolve "y'^2=4*y" y x
+y(x) = (C1+x)^2
+y(x) = 0
+```
+
+Through a point with $y = 0$ goes more than one solution of this equation: the parabolas join $y = 0$ smoothly. With `--ic "y(0)=0"` both are listed.
+
+A nonlinear equation of the second order takes $y(x_0)$ and $y'(x_0)$ at one place. When the second integration has no closed form, the status is `unsupported` and the JSON field `first_integral` has the relation that the first one gave, as `1/2*y'^2 - cos(y) = C1` for $y'' + \sin y = 0$. It is not a solution.
 
 ### 2.5 Euler-Cauchy Equations, Reduction of Order and Linear Systems
 **Euler-Cauchy equations** $a_n t^n y^{(n)} + \cdots + a_1 t y' + a_0 y = f(t)$ are solved at any order for $t > 0$. The roots $m$ of the auxiliary polynomial $\sum a_k\, m(m-1)\cdots(m-k+1)$ give $t^m \ln^j t$, and a complex pair $a \pm bi$ gives $t^a\cos(b\ln t)$ and $t^a\sin(b\ln t)$. A right-hand side that is a sum of powers of $t$ times powers of $\ln t$ is solved by undetermined coefficients.
@@ -407,6 +449,19 @@ Actual CAS output:
 ```
 
 For ordinary solving, repeated roots usually appear once in the solution set. If you need multiplicities, use a polynomial factorisation or root-multiplicity routine rather than relying on `solve` alone.
+
+#### Algebraic numbers: `RootOf(P, k)`
+`RootOf(P, k)` is the root number `k` of a polynomial `P` in one symbol with rational coefficients. The index starts at 0. The real roots come first, in increasing order; the others follow by real part and, for equal real parts, by imaginary part. A root of multiplicity m has m indices. The symbol of `P` is bound: `diff "x*RootOf(x^5-x-1, 0)" x` is the root.
+
+`solve` writes the roots of an irreducible factor of degree 5 or more this way, and so do `eigenvalues`, `eigenvectors`, `critical`, `minimize`, `maximize`, `defint` and the solutions of inequalities. `evalf` gives the digits. The number is reduced: `RootOf(x^2-2, 1)` is `sqrt(2)`, and a reducible `P` is replaced by the factor that has the root.
+
+```console
+$ ferratica solve "x^5-x-1=0" x
+$ ferratica solve "x^5-x-1>0" x
+$ ferratica simplify "RootOf(x^5-x-1,0)^5 - RootOf(x^5-x-1,0)"
+```
+
+A polynomial with symbols in its coefficients has no fixed order of its roots, so `x^5 + a*x + 1 = 0` stays `unsupported`. `RootOf(P, y)` with a symbol in the second place is the algebraic function of [integration](#algebraic-functions-rootof).
 
 #### Practical notes
 *   Write every equation as an expression equal to zero: use `LHS - RHS`.
@@ -819,6 +874,8 @@ the same `RootOf`, and it is certified by exact differentiation in that field be
 > diff(RootOf(y^5+y-x,y), x)
 diff(RootOf(y^5+y-x,y), x) = 1/(5*RootOf(y^5 + y - x, y)^4 + 1)
 ```
+
+With a nonnegative integer in the second place, `RootOf(P, k)` is a number: see [algebraic numbers](#algebraic-numbers-rootofp-k).
 
 `RootOf(P, y)` alone stands for one fixed regular branch. It does not say which one, and the
 answer holds on each of them. To name a branch, add a rational point `x0` and a rational interval
@@ -1242,6 +1299,15 @@ Simplify rational expressions by cancelling common factors.
 simplify((x^2 - 1)/(x - 1)) = x + 1
 ```
 
+On the command line, `simplify` also reduces constants with nested roots, logarithms, arctangents and circular functions of rational multiples of `pi`, uses the functional equations of `gamma`, `factorial` and `binomial`, and writes shorter trigonometric forms. Roots and logarithms are on their principal branches, and a result is printed only when it is proved equal to the input: `sqrt(x^2)` stays as it is.
+
+```console
+$ ferratica simplify "sqrt(5+2*sqrt(6))"
+$ ferratica simplify "4*arctan(1/5)-arctan(1/239)"
+$ ferratica simplify "gamma(n+3)/gamma(n)"
+$ ferratica simplify "(sin(x)+sin(3*x))/(cos(x)+cos(3*x))"
+```
+
 On the command line `--time-limit` stops a search that has not finished (20s unless given; `0` is no limit), for all entries of a list together. The result is then the shortest form found so far that is known to equal the input, or the input itself, and `--output json` has `"time_limit_reached": true`.
 
 ### Lists in expressions
@@ -1306,6 +1372,20 @@ x = -4, y = 9/2
 - In `solve`, the two sides must have the same size. More than one equation needs `--vars`.
 - `minimize`, `maximize` and `critical` take the functions whose value is a number, also in `--where` and `--interval`: `maximize "dot([1,2],[x,y])" --vars x,y --where "norm([x,y]) <= 1"`.
 - `solve`, `sum`, `critical`, `minimize` and `maximize` decline lists whose calculation needs a condition on the variable itself, as `x*det(inverse([[x]]))` needs `x != 0`.
+
+### Lists of values: `table`, `map`, `select`, `length` and `list[n]`
+
+These too are calculated in every command that takes a list, and in the shell.
+
+| Expression | Value |
+|---|---|
+| `table(k^2, k, 1, 5)` | `[1, 4, 9, 16, 25]`. A fifth argument is the step; `table(k^2, k, [1,3])` takes the values from a list |
+| `map(sin, [0, pi/2])` | `[0, 1]`. In the shell also with a function of your own |
+| `select(isprime, [1,2,3,4,5])` | `[2, 3, 5]`. The tests are `isprime`, `iseven` and `isodd` |
+| `[10,20,30][2]`, `[[1,2],[3,4]][2][1]` | `20`, `3`. Positions count from 1, and one that does not exist is an error |
+| `length(v)`, `listsum(v)`, `listproduct(v)` | The number of entries, their sum and their product |
+
+`table` makes at most 10,000 entries.
 
 ### Functions defined by cases: `piecewise`
 
@@ -1573,7 +1653,43 @@ $ ferratica sum "1/k^2" k 1 oo
 pi^2/6
 ```
 
-Convergence is decided from the ratio of consecutive terms, which is a rational function of `k` for every supported summand. A finite value is given only when convergence is established. A divergent series is never given the value a formula would have by analytic continuation: `sum "2^k" k 0 oo` is `oo`, not `-1`. When the ratio depends on a parameter, the value is returned with the condition `abs(r) < 1`. The even zeta values are known, so `1/k^2`, `1/k^4`, and so on have closed forms in `pi`.
+Convergence is decided from the ratio of consecutive terms, which is a rational function of `k` for every supported summand. A finite value is given only when convergence is established. A divergent series is never given the value a formula would have by analytic continuation: `sum "2^k" k 0 oo` is `oo`, not `-1`. When the ratio depends on a parameter, the value is returned with the condition `abs(r) < 1`. The zeta values are known: `1/k^2`, `1/k^4`, and so on have closed forms in `pi`, and `1/k^3` gives `zeta(3)`.
+
+**Rational terms.** A rational summand with rational poles, or with quadratic factors, is summed through the digamma function; the value is written with `pi`, logarithms, `coth` and `tanh` where such a form exists. Terms with `(-1)^k` are paired first.
+
+```console
+$ ferratica sum "1/(k^2+1)" k 1 oo
+$ ferratica sum "(-1)^k/(3*k+1)" k 0 oo
+$ ferratica sum "x^k/k^2" k 1 oo
+$ ferratica sum "1/k" k 1 n
+```
+
+The last one is the harmonic number. `harmonic(k)` is read in a summand, and written as `digamma(k+1) + EulerGamma` in a result.
+
+**Definite sums.** A summand made of binomial coefficients, factorials and powers may have a sum in closed form over a whole range although it has no antidifference. When the limits hold one symbol, Zeilberger's algorithm finds a recurrence for the sum, the terms at the ends of the range are added exactly, and the recurrence is solved.
+
+```console
+$ ferratica sum "binomial(n,k)" k 0 n
+$ ferratica sum "binomial(n,k)^2" k 0 n
+$ ferratica sum "(-1)^k*binomial(n,k)" k 0 n
+```
+
+Smaller indices at which the formula fails are listed after the result, and in the JSON field `exceptions` (`"n = 0: 1"`). When no closed form is found, the status is `unsupported` and JSON has the recurrence of the sum `F(n)`:
+
+| Field | Meaning |
+| --- | --- |
+| `recurrence`, `recurrence_latex` | The proved recurrence |
+| `recurrence_condition` | The `n` for which it holds |
+| `no_closed_form` | `true` when it is proved that no combination of hypergeometric terms is the sum |
+
+For `sum "binomial(n,k)^3" k 0 n` it is `(n+2)^2*F(n+2) = (7*n^2+21*n+16)*F(n+1)+8*(n+1)^2*F(n)`, with `"no_closed_form": true`.
+
+**Sines and cosines.** Sums of `sin` and `cos` of a multiple of the index, products of them, and their products with `c^k` are summed. So are the series of `cos(k*x)/k^(2*m)` and `sin(k*x)/k^(2*m+1)`, for `0 <= x <= 2*pi`.
+
+```console
+$ ferratica sum "cos(k*x)" k 0 n
+$ ferratica sum "cos(k*x)/k^2" k 1 oo
+```
 
 **Known power series.** The series of `exp`, `sinh`, `cosh`, `sin`, `cos`, `log(1-x)`, `arctanh` and `arctan` are recognised, and so are those with `binomial(2*k,k)` or its inverse, also times a polynomial in `k` or over linear factors of `k`. With a symbol, `conditions` gives the radius of convergence. Such a value is compared numerically with the terms before it is printed.
 
@@ -1593,16 +1709,37 @@ $ ferratica sum "factorial(k)^2/factorial(2*k)" k 1 oo
 
 **Declined sums.** `sum` answers `unsupported`, with the reason, in these cases:
 
-- The summand is not hypergeometric in the index: `sin(k)`, `log(k)`, `sqrt(k)`, `k^k`, `r^(k^2)`.
-- No hypergeometric closed form exists: `sum "1/k" k 1 n` and `sum "factorial(k)" k 0 n`. There is no harmonic-number function.
-- The series converges, but its value has no closed form here: `sum "1/k^3" k 1 oo`, `sum "1/factorial(3*k)" k 0 oo`.
+- The summand is not hypergeometric in the index, nor one of the classes above: `log(k)`, `sqrt(k)`, `k^k`, `r^(k^2)`.
+- No closed form of these classes exists: `sum "factorial(k)" k 0 n`.
+- The series converges, but its value has no closed form here: `sum "(-1)^k/(2*k+1)^2" k 0 oo` (Catalan's constant), `sum "1/factorial(3*k)" k 0 oo`.
 - Convergence cannot be established or stated: `sum "x^k/factorial(3*k)" k 0 oo`.
 - The summand has no value somewhere in the range: `sum "1/k^2" k 0 oo`.
 - The lower limit is infinite.
 
 With two integer limits and no closed form, up to 5000 terms are added one by one: `sum "1/k" k 1 10` is `7381/2520`. Terms that are not rational numbers are added the same way, up to 100 of them, whatever the summand is: `sum "sin(n*x)/n" n 1 3` is `sin(x) + sin(2*x)/2 + sin(3*x)/3`.
 
-**Limitations.** Binomial sums over the whole row, such as `sum "binomial(n,k)" k 0 n`, have no hypergeometric antidifference in `k`, so Gosper's algorithm does not sum them and `sum` declines; the REPL command `zeilberger` finds a recurrence for such a sum. For a rational summand, the old convention for an upper limit below the lower one still holds: `sum "k" k 5 3` is `-4`.
+**Limitations.** Definite sums need limits with one symbol only. For a rational summand, the old convention for an upper limit below the lower one still holds: `sum "k" k 5 3` is `-4`.
+
+### Recurrences from the command line: `rsolve`
+`rsolve` solves a linear recurrence with polynomial coefficients for a sequence.
+
+**Syntax:** `ferratica rsolve "equation" a n [--ic "a(0) = 1"]... [--output json]`
+
+```console
+$ ferratica rsolve "a(n+1) = 2*a(n) + 1" a n --ic "a(0) = 0"
+a(n) = 2^n-1
+Note: this holds for n >= 0.
+$ ferratica rsolve "a(n+2) = a(n+1) + a(n)" a n --ic "a(0) = 0" --ic "a(1) = 1"
+a(n) = (((1+sqrt(5))/2)^n-((1-sqrt(5))/2)^n)/sqrt(5)
+Note: this holds for n >= 0.
+$ ferratica rsolve "a(n+2) = 4*a(n+1) - 4*a(n)" a n
+a(n) = 2^n*(C1+C2*n)
+$ ferratica rsolve "a(n+1) = (n+1)*a(n)" a n --ic "a(0) = 1"
+a(n) = factorial(n)
+Note: this holds for n >= 0.
+```
+
+An equation of order J needs J values at consecutive indices; further ones are checked. Without `--ic` the result has the arbitrary constants `C1`, `C2`, ..., listed in `constants`. First-order equations are solved by a product and a sum, those with constant coefficients by the roots of the characteristic polynomial (written `RootOf(P, k)` from degree 3 on), and others by Petkovšek's algorithm. JSON has `order`, `conditions` (the `n` for which the solution is proved) and `exceptions`. Nonlinear equations, equations that leave a value open and those without a hypergeometric solution are `unsupported`. In the REPL: `rsolve(a(n+1) = 2*a(n) + 1, a, n, a(0) = 0)`.
 
 ### Radius of Convergence: `series_radius`
 
@@ -1913,7 +2050,7 @@ $ ferratica diff "x*sin(x)" x --output json
 | `value_latex`, `approached_latex` | `value`, `approached` | `minimize`, `maximize`, for an exact answer |
 | `point_latex`, `periodic_latex` | `point` and `periodic` in each entry of `points` | `minimize`, `maximize`, for an exact answer |
 
-The subcommands are `apart`, `charpoly`, `critical`, `defint`, `det`, `diff`, `diophantine`, `discriminant`, `dsolve`, `eigenvalues`, `eigenvectors`, `expand`, `factor`, `factorint`, `fit` (with `--exact`), `gcd`, `gradient`, `groebner`, `hessian`, `hilbert`, `ilaplace`, `inverse`, `iztrans`, `jacobian`, `jordan`, `laplace`, `limit`, `linsolve`, `maximize`, `minimize`, `multint`, `nullspace`, `orthogonalize`, `qr`, `resultant`, `rref`, `series`, `simplify`, `solve`, `subs`, `sum`, `trigsimp` and `ztrans`. The numeric subcommands (`nsolve`, `nintegrate`, `compile`, `evalf`) have no LaTeX fields: their results are decimal numbers. `integrate` has its own field, `answer_latex`, in the same notation.
+The subcommands are `apart`, `charpoly`, `critical`, `defint`, `det`, `diff`, `diophantine`, `discriminant`, `dsolve`, `eigenvalues`, `eigenvectors`, `expand`, `factor`, `factorint`, `fit` (with `--exact`), `gcd`, `gradient`, `groebner`, `hessian`, `hilbert`, `ilaplace`, `inverse`, `iztrans`, `jacobian`, `jordan`, `laplace`, `limit`, `linsolve`, `matrixexp`, `maximize`, `minimize`, `multint`, `nullspace`, `orthogonalize`, `qr`, `resultant`, `rref`, `series`, `simplify`, `solve`, `subs`, `sum`, `trigsimp` and `ztrans`. The numeric subcommands (`nsolve`, `nintegrate`, `compile`, `evalf`) have no LaTeX fields: their results are decimal numbers. `integrate` has its own field, `answer_latex`, in the same notation.
 
 **What the LaTeX contains.** The expression alone: no `$`, `$$`, `\(` or `\[` around it, no left-hand side such as `y(t) =`, and no words. The JSON encoder escapes it, so a backslash arrives as `\\` in the JSON text and as one backslash after decoding; decode it with a JSON parser and pass the string to the renderer in display or inline mode. It uses only commands that KaTeX reads (`\frac`, `\sqrt`, `\left`, `\right`, `\cdot`, `\operatorname`, `\binom`, `\sum`, `\infty`, `bmatrix`, Greek letters and the named functions), and every example in the test suite is rendered with KaTeX 0.19 in strict mode.
 
@@ -1948,6 +2085,75 @@ $ ferratica factor "12*k^3-5*k^2-6*k-1" --output json
 **Limits of the notation.** Products are written with `\cdot` throughout. Fractions are stacked wherever the text has a division, however deep. A name with several letters is printed upright as written, and a function the printer has no command for is set with `\operatorname`. `answer_latex` of `integrate` uses this notation too. It is never left out for an antiderivative: where a `_latex` field would be absent (a decimal number, a sum over roots inside a larger expression, a very long answer), `answer_latex` is typeset as it was before these fields existed, with names as written.
 
 **Changed notation in `answer_latex`.** Up to version 0.1.5, `answer_latex` printed `abs(x)` as `\operatorname{abs}\left(x\right)`, `cbrt(x)` as `\operatorname{cbrt}\left(x\right)`, `C1` and Greek names as written, the imaginary unit as `(0 + 1i)`, and the condition of a sum over roots as text. It now prints `\left|x\right|`, `\sqrt[3]{x}`, `C_{1}`, `\alpha`, `i`, and `\sum_{z \,:\, p(z) = 0}`. The mathematics is the same; a program that compared `answer_latex` with a stored string needs the new string. Two forms that KaTeX rejected are gone as well: `\sech` and `\csch` are now `\operatorname{sech}` and `\operatorname{csch}` (also in `--output latex`), and a power of `exp` is `(e^{x})^{2}`.
+
+### The language of the shell: `repl` and `run`
+
+`ferratica repl` remembers definitions, and has functions, lists, conditions and loops. `help language` in the shell is a summary.
+
+```console
+>>> a := 5
+a := 5
+>>> f(x) := x^2 + 1
+f(x) := x^2+1
+>>> f(3)
+10
+>>> diff(f(x), x)
+diff(x^2+1, x) = 2*x
+>>> solve(f(x) = a, x)
+solve(x^2+1 = 5, x) = [-2, 2]
+>>> map(f, [1,2,3])
+[2, 5, 10]
+>>> fact(n) := if(n <= 0, 1, n*fact(n-1))
+fact(n) := piecewise(1, n <= 0, n*fact(n-1))
+>>> fact(5)
+120
+```
+
+**Definitions.** `a := value` and `f(x, y) := value`. `:=` defines; `=` stays the sign of an equation. The right side is evaluated at once, for a function as well: after `b := 2`, `f(x) := b*x` is `2*x`, and stays so when `b` changes. `a := a + 1` takes the old `a`, and is an error without one. Two things wait until the function is called: the cases of an `if` whose condition depends on a parameter, and a body in `do ... end`. `%` is the last result, `definitions()` lists what is defined, `clear(a)` forgets `a` and `clear()` everything. The names of functions, constants and commands of the engine cannot be defined.
+
+**Names.** A definition is put in as a value and not as text: with `a := 1+2`, `a*x` is `3*x`. The parameter of a function, a `local` name and the variable of `int`, `sum`, `product`, `limit`, `table` and `for` hide a definition of the same name, so after `x := 3`, `int(x^2, x)` is still `(1/3)*x^3`. An argument is never caught by such a variable: with `s(t) := do sum(t*k, k, 1, 3) end`, `s(k)` is `6*k`.
+
+**All commands.** Every command of the shell takes defined names in its arguments. Subcommands of the command line that the shell did not have, such as `det`, `rank`, `charpoly`, `sum` and `matrixexp`, can be called as well: `charpoly(M, t)`. What the command line takes as flags follows the other arguments. `solve` takes equations, also a list of them: `solve([x+y=1, x-y=3], [x,y])`.
+
+**Conditions and loops.** Statements are separated by a new line or by `;`. A block goes on over several lines until `end`, and its value is that of its last statement. `#` starts a comment.
+
+```text
+if x > 0 then ... elif x = 0 then ... else ... end
+for k from 1 to 10 by 2 do ... end
+for k in [2, 3, 5] do ... end
+while a > 1 do ... end
+gcd2(a, b) := do
+  local t
+  while b != 0 do t := b; b := mod(a, b); a := t end
+  a
+end
+```
+
+These are the words of Maple, so that Maxima users can read them too. `if(condition, value, otherwise)` is the form inside an expression; when its condition is decided, only the chosen case is evaluated. A condition that cannot be decided is an error in `while` and in `if ... then`, and is never taken as false. The variable of a loop is local to it. A name that is given a value in a function without `local` is that of the session.
+
+**Limits.** A line stops with an error after 200,000 steps or 1,000 calls inside each other. Ctrl-C stops a line and keeps the definitions.
+
+**Bare lines.** A line that is only an expression is integrated with respect to `x`, as always. When it uses definitions and its value has no symbols, or is a list, the value is shown: `a + 1` is `6`, and `a*x` is integrated. `simplify(...)` shows any value. In a line with several statements, and in a file, an expression is its value. `repl --evaluate` makes that the rule for every line, and `int(...)` integrates.
+
+**Programs in a file.** `ferratica run FILE` runs the statements of a file and prints the result of each. `load("FILE")` does the same in the shell and in a file, without printing; the name is taken from the place of the file that loads. The run stops at its first error, with exit status 1 and the place:
+
+```console
+$ ferratica run squares.bl
+Error: squares.bl:4:3: there is no entry [7]: the list has 2 entries, and positions count from 1
+```
+
+`--time-limit 10s` bounds the run. A program can read other programs, and nothing else: no function writes a file, starts a program or uses the network.
+
+**JSON.** `repl --output json` reads every line that the shell reads, and prints one object per line, or one for all lines of a block. `run --output json` prints one per statement, with `file`, `line` and `column`. The fields besides those of the commands:
+
+| Field | Meaning |
+|---|---|
+| `definition` | For `a := 5` and `f(x) := ...`: `name`, `function` (true for a function), `parameters`, `value`, `value_latex`. A function with a body in `do ... end` has the value `do ... end` |
+| `definitions` | A list of the same, for `definitions()` and for a line that defines several names |
+| `file`, `line`, `column` | The place of the statement or of the error. In the shell only for an error behind the first line of a block |
+| `command` | `settings` for lines such as `output latex` and `help diff`, whose text is in `result` |
+
+`status` is `error` for a line that cannot be read and `unsupported` for one without an answer. The commands of `call --list` have `error` for both, as before.
 
 ---
 
@@ -2064,6 +2270,17 @@ The variables may be left out. `laplace(f)` reads `f` as a function of `t` and a
 ```text
 > laplace(s*t)
 laplace(s*t) = s/s1^2
+```
+
+**Mellin transform.** `mellin EXPR x s` is the integral of `x^(s-1)*f(x)` over `x > 0`. The strip of `s` where it converges is part of the answer and is in the JSON field `conditions`. `inverse_mellin` inverts quotients of gamma functions, on the strip it prints:
+
+```
+$ ferratica mellin "1/(1+x)" x s
+mellin(1/(1+x), x, s) = pi/sin(pi*s)
+Note: this holds for s > 0 and s < 1.
+$ ferratica inverse_mellin "gamma(s)" s x
+inverse_mellin(gamma(s), s, x) = exp(-x)
+Note: this holds for s > 0.
 ```
 
 A variable you name for the answer must not occur in the input: `laplace(s*t, t, s)` is an error that asks for another name. `fourier` (`w`), `inverse_fourier` (`t`), `hilbert` (`x`), `transfer_function` (`s`, and `t` for the step response), `laplace_transform_derivative` and `laplace_transform_integral` (`t`) name the variable of their answer in the same way.

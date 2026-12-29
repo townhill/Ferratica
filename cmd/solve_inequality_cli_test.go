@@ -33,8 +33,7 @@ func TestSolveInequalityCLI(t *testing.T) {
 		t.Errorf("x^2 < 0: %q", got.Result)
 	}
 	for _, args := range [][]string{
-		{"solve", "--output", "json", "a*x > 1", "x"},
-		{"solve", "--output", "json", "x > 1", "y > 1", "--vars", "x,y"},
+		{"solve", "--output", "json", "a*x^3 > 1", "x"}, // a*x > 1 is solved by cases (solve_inequality_cases_cli_test.go)
 		{"solve", "--output", "json", "x > 1", "x", "--assume", "x > 3"},
 	} {
 		requireUnsupported(t, args...)

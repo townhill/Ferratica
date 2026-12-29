@@ -258,6 +258,9 @@ func formatExprP(expr ast.Expr, minPrec int) string {
 	case *ast.BinaryExpr:
 		return formatBinaryExprP(e, minPrec)
 	case *ast.CallExpr:
+		if ast.IsRootNumber(e) {
+			e = ast.RootNumberCall(e)
+		}
 		args := make([]string, len(e.Args))
 		for i, arg := range e.Args {
 			// Function-call parens provide the grouping, so format args at lowest prec.

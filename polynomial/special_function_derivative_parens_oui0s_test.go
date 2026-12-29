@@ -312,15 +312,15 @@ func TestSpecialFunctionDerivativeRulesGroupCompoundArguments_oui0s(t *testing.T
 		{"ExpIntegralE(nu, x+1)", "ExpIntegralE(nu, x+1)", "-ExpIntegralE(nu-1,x+1)"},
 		{"ParabolicCylinderU(nu, 2*x)", "ParabolicCylinderU(nu, 2*x)", "2*(-(2*x)/2*ParabolicCylinderU(nu,2*x)-(nu+1/2)*ParabolicCylinderU(nu+1,2*x))"},
 
-		// Elliptic integrals and Jacobi functions: k is a base, a factor and a denominator.
-		{"EllipticK(x+1)", "EllipticK(x+1)", "(EllipticE(x+1)-(1-(x+1)^2)*EllipticK(x+1))/((x+1)*(1-(x+1)^2))"},
-		{"EllipticK(2*x)", "EllipticK(2*x)", "2*((EllipticE(2*x)-(1-(2*x)^2)*EllipticK(2*x))/((2*x)*(1-(2*x)^2)))"},
-		{"EllipticE(x+1)", "EllipticE(x+1)", "(EllipticE(x+1)-EllipticK(x+1))/(x+1)"},
-		{"EllipticE(x, p+q)", "EllipticE(x, p+q)", "sqrt(1-(p+q)^2*sin(x)^2)"},
-		{"EllipticF(x, p+q)", "EllipticF(x, p+q)", "1/sqrt(1-(p+q)^2*sin(x)^2)"},
-		{"EllipticPi(x, p+q, r-s)", "EllipticPi(x, p+q, r-s)", "1/((1-(p+q)^2*sin(x)^2)*sqrt(1-(r-s)^2*sin(x)^2))"},
-		{"JacobiDN(x, p+q)", "JacobiDN(x, p+q)", "-(p+q)^2*JacobiSN(x,p+q)*JacobiCN(x,p+q)"},
-		{"JacobiDN(x, -p)", "JacobiDN(x, -p)", "-(-p)^2*JacobiSN(x,-p)*JacobiCN(x,-p)"},
+		// Elliptic integrals and Jacobi functions: the parameter m is a factor and a denominator.
+		{"EllipticK(x+1)", "EllipticK(x+1)", "(EllipticE(x+1)-(1-(x+1))*EllipticK(x+1))/(2*(x+1)*(1-(x+1)))"},
+		{"EllipticK(2*x)", "EllipticK(2*x)", "2*((EllipticE(2*x)-(1-(2*x))*EllipticK(2*x))/(2*(2*x)*(1-(2*x))))"},
+		{"EllipticE(x+1)", "EllipticE(x+1)", "(EllipticE(x+1)-EllipticK(x+1))/(2*(x+1))"},
+		{"EllipticE(x, p+q)", "EllipticE(x, p+q)", "sqrt(1-(p+q)*sin(x)^2)"},
+		{"EllipticF(x, p+q)", "EllipticF(x, p+q)", "1/sqrt(1-(p+q)*sin(x)^2)"},
+		{"EllipticPi(p+q, x, r-s)", "EllipticPi(p+q, x, r-s)", "1/((1-(p+q)*sin(x)^2)*sqrt(1-(r-s)*sin(x)^2))"},
+		{"JacobiDN(x, p+q)", "JacobiDN(x, p+q)", "-(p+q)*JacobiSN(x,p+q)*JacobiCN(x,p+q)"},
+		{"JacobiDN(x, -p)", "JacobiDN(x, -p)", "-(-p)*JacobiSN(x,-p)*JacobiCN(x,-p)"},
 
 		// Orthogonal polynomials: x is a factor and a base in the Chebyshev U and Legendre rules.
 		{"ChebyshevU(n, x+1)", "ChebyshevU(n, x+1)", "((n+1)*ChebyshevT(n+1,x+1)-(x+1)*ChebyshevU(n,x+1))/((x+1)^2-1)"},

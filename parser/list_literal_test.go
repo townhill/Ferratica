@@ -36,3 +36,28 @@ func TestListLiteralParsesToListCall(t *testing.T) {
 		}
 	}
 }
+
+// list[n] follows a bracket at once, and binds like a call. A name with square brackets is no expression.
+func TestListEntry(t *testing.T) {
+	for src, want := range map[string]string{
+		"[10,20][2]":          "[10, 20][2]",
+		"[[1,2],[3,4]][2][1]": "[[1, 2], [3, 4]][2][1]",
+		"2*f(x)[1]^2":         "2*f(x)[1]^2",
+		"x*(a+b)[n+1]":        "x*(a+b)[n+1]",
+	} {
+		expr, errs := Parse(src)
+		if len(errs) > 0 || ast.Format(expr) != want {
+			t.Errorf("%s: %v, %v", src, expr, errs)
+			continue
+		}
+		again, errs := Parse(ast.Format(expr))
+		if len(errs) > 0 || ast.FormatS(again) != ast.FormatS(expr) {
+			t.Errorf("%s is not read back: %v", src, errs)
+		}
+	}
+	for _, src := range []string{"sin[x]", "[1][]", "[1][2", "2[1]", "[1][1,2]"} {
+		if expr, errs := Parse(src); len(errs) == 0 {
+			t.Errorf("%s was read as %s", src, ast.FormatS(expr))
+		}
+	}
+}

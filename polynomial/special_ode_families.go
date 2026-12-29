@@ -144,6 +144,17 @@ func dsolveTrySpecialSecondOrder(ctx dsolveContext, part dsolveLinearComponent, 
 
 	if al.Zero(ast.Format(a1)) {
 		if m, ok := specialODEMatchParabolic(al, a2, a0, v); ok {
+			// Where a or -a is an odd multiple of 1/2 (12.7.1-12.7.7) the solutions are elementary, with an error function.
+			if m.UV && !classifyOnly {
+				if out, _, _, ok := dsolveSolveLiouvillian(ctx, part, false); ok {
+					return out, true
+				}
+			}
+			if !m.UV {
+				if out, ok := dsolveSolveBessel(ctx, part, classifyOnly); ok { // y'' + k*x^2*y = 0
+					return out, true
+				}
+			}
 			return dsolveFormatParabolicCylinder(ctx, al, a2, a0, m, classifyOnly), true
 		}
 		if m, ok := specialODEMatchMathieu(al, a2, a0, v, true); ok {
@@ -321,9 +332,22 @@ func dsolveFormatGaussHypergeometric(ctx dsolveContext, al specialODEAlg, m *spe
 		)
 		return formatBlumFields(fields...)
 	}
+	basis := []string{first, second}
+	if c, ok := specialODERat(m.C); ok && c.IsInt() {
+		found, conditions, ok := gaussSolutionBasis(al, m.A, m.B, c, v, func(pair []string) bool { return dsolveVerifiedBasis(ctx, pair) })
+		if !ok {
+			return formatBlumFields(append(fields, "solution = unsupported",
+				"reason = c = "+m.C+" is an integer, and no second independent solution was confirmed")...)
+		}
+		basis = found
+		if len(conditions) > 0 {
+			fields = append(fields, "valid_where = "+strings.Join(conditions, " and "))
+		}
+	} else if !ok && specialODEHasSymbols(m.C) {
+		fields = append(fields, "valid_where = "+m.C+" is not an integer")
+	}
 	fields = append(fields,
-		"general_solution = "+ctx.DepName+" = "+dsolveConst+"*"+first+" + "+dsolveConstTwo+"*"+second,
-		"resonance_caveat = if c is an integer, the second local solution requires the logarithmic/limiting form from NIST 15.10(i)",
+		"general_solution = "+ctx.DepName+" = "+dsolveConst+"*"+basis[0]+" + "+dsolveConstTwo+"*"+basis[1],
 		"status = formal_special_function_solution",
 	)
 	return formatBlumFields(fields...)

@@ -12,7 +12,32 @@ import (
 // expr is a function of timeVar ("" means t). transformVar is the variable of the answer: ""
 // means s, or the first of s1, s2, ... when expr contains s as a parameter, and a name that is
 // given must not occur in expr (transformOutputVariable).
+//
+// An answer that the rules of laplace_rules.go find is returned when it needs nothing of the parameters;
+// LaplaceWithConditions gives the others too, and the region of every new answer.
 func LaplaceString(expr, timeVar, transformVar string) (string, error) {
+	out, err := laplaceTables(expr, timeVar, transformVar)
+	if err == nil {
+		return out, nil
+	}
+	res, rulesErr := LaplaceWithConditions(expr, timeVar, transformVar)
+	if rulesErr != nil {
+		return "", rulesErr
+	}
+	parsed, err := parseStandaloneExpr(expr)
+	if err != nil {
+		return "", err
+	}
+	for _, c := range res.Conditions {
+		if symbols, _, symErr := ExprSymbolsString(strings.NewReplacer("<", "+", ">", "+", "=", "+", "!", "+").Replace(c)); symErr != nil || len(symbols) != 1 || containsVariable(parsed, symbols[0]) {
+			return "", declineCommand("the transform is known for %s only", strings.Join(res.Conditions, " and "))
+		}
+	}
+	return res.Result, nil
+}
+
+// laplaceTables is the transform by the tables and rules of this file.
+func laplaceTables(expr, timeVar, transformVar string) (string, error) {
 	timeVar = normalizeStandaloneVariable(timeVar, "t")
 	transformVar, err := transformOutputVariable("laplace", "transform variable", transformVar, "s", timeVar, expr)
 	if err != nil {
@@ -60,7 +85,7 @@ func laplaceTermByTerm(e ast.Expr, timeVar, transformVar string) (string, bool) 
 		if minus, ok := term.(*ast.UnaryExpr); ok && minus.Op == ast.UnaryMinus {
 			signed[i].negative, term = true, minus.Expr
 		}
-		text, err := LaplaceString(ast.Format(term), timeVar, transformVar)
+		text, err := laplaceTables(ast.Format(term), timeVar, transformVar)
 		if err != nil {
 			return "", false
 		}
@@ -85,7 +110,29 @@ func InverseLaplaceString(expr, transformVar, timeVar string) (string, error) {
 // expr is a function of transformVar ("" means s). timeVar is the variable of the answer: ""
 // means t, or the first of t1, t2, ... when expr contains t as a parameter, and a name that is
 // given must not occur in expr (transformOutputVariable).
+//
+// An answer that the rules of laplace_inverse_rules.go find is returned when it needs no condition.
 func InverseLaplaceMethodString(expr, transformVar, timeVar, method string) (string, error) {
+	out, err := inverseLaplaceTables(expr, transformVar, timeVar, method)
+	if m := strings.ToLower(strings.TrimSpace(method)); err == nil || m != "" && m != "auto" {
+		return out, err
+	}
+	transformVar = normalizeStandaloneVariable(transformVar, "s")
+	timeVar, nameErr := transformOutputVariable("inverse_laplace", "time variable", timeVar, "t", transformVar, expr)
+	parsed, parseErr := parseStandaloneExpr(expr)
+	if nameErr != nil || parseErr != nil {
+		return "", err
+	}
+	if !exprRationalInVariable(parsed, transformVar) {
+		if res, ok := inverseLaplaceByRules(parsed, transformVar, timeVar); ok && len(res.Conditions) == 0 {
+			return res.Result, nil
+		}
+	}
+	return "", declineCommand("%s", err.Error())
+}
+
+// inverseLaplaceTables is the inverse by the tables and rules of this file.
+func inverseLaplaceTables(expr, transformVar, timeVar, method string) (string, error) {
 	transformVar = normalizeStandaloneVariable(transformVar, "s")
 	timeVar, err := transformOutputVariable("inverse_laplace", "time variable", timeVar, "t", transformVar, expr)
 	if err != nil {

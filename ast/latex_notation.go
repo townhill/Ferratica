@@ -92,6 +92,9 @@ func notationFuncName(name string, args int) string {
 		return name
 	}
 	out := latexFuncName(name)
+	if f, ok := LookupFunction(name, args); ok && f.LaTeX != "" {
+		return out
+	}
 	if strings.HasPrefix(out, `\operatorname{`) {
 		return `\operatorname{` + strings.NewReplacer("_", `\_`, "$", `\$`).Replace(name) + "}"
 	}
@@ -114,6 +117,9 @@ func (p latexPrinter) notationCall(n *CallExpr) (string, bool) {
 	args := make([]string, len(n.Args))
 	for i, a := range n.Args {
 		args[i] = p.format(a, precLowest, false)
+	}
+	if IsItemCall(n) {
+		return "{" + p.format(n.Args[0], precCall, true) + "}_{" + args[1] + "}", true
 	}
 	if n.Callee.Name == ListHead {
 		// The list [a, b, c] of the input syntax, as the text results print it.

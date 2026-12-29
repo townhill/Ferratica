@@ -59,6 +59,59 @@ type SolveResult struct {
 	Conditions []string
 	// members is parallel to Solutions: a value of the parameter that belongs to the solution.
 	members []int64
+	// real and realErr are those of a solver that works out the solutions for a real unknown on its own
+	// (solve_lambert.go): that list, or the reason why it was not found. isReal says that Solutions is that list.
+	real    *SolveResult
+	realErr error
+	isReal  bool
+}
+
+// UseRealSolutions puts the solutions for a real unknown in the place of all solutions, where the solver worked
+// them out on its own. It is an error when that solver could not separate them. Any other result stays as it is,
+// for Assume to judge its solutions one by one.
+func (r *SolveResult) UseRealSolutions() error {
+	if r.realErr != nil {
+		return r.realErr
+	}
+	if r.real != nil {
+		real := *r.real
+		real.isReal = true
+		*r = real
+	}
+	return nil
+}
+
+// assumptionWordsOfReals are the words about a symbol that make it a real number.
+var assumptionWordsOfReals = map[string]bool{
+	"real": true, "positive": true, "negative": true, "nonnegative": true, "nonpositive": true,
+	"integer": true,
+}
+
+// AssumesRealUnknown reports that the assumptions, as AssumeStatements returned them, make the unknown a real
+// number: a word such as "x real", or a comparison of order with the unknown in it.
+func AssumesRealUnknown(variable string, assumptions []string) bool {
+	variable = strings.TrimSpace(variable)
+	for _, statement := range assumptions {
+		sides, ops := splitComparisons(statement)
+		if len(ops) == 0 {
+			fields := strings.Fields(statement)
+			if len(fields) == 2 && fields[0] == variable && assumptionWordsOfReals[fields[1]] {
+				return true
+			}
+			continue
+		}
+		for i, op := range ops {
+			if !assumptionIsOrder(op) || i+1 >= len(sides) {
+				continue
+			}
+			for _, side := range sides[i : i+2] {
+				if e, err := parseStandaloneExpr(strings.TrimSpace(side)); err == nil && exprContainsSymbol(e, variable) {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }
 
 type eqSolver struct {
@@ -127,6 +180,14 @@ func solveOrBySteps(equation, variable string, symbolConditions bool) (*SolveRes
 			return bySteps, nil
 		case errors.As(stepsErr, &region):
 			return nil, stepsErr
+		}
+		// Lambert's function (solve_lambert.go), for an equation that no other method takes.
+		if errors.Is(err, ErrSolveDeclined) && !errors.Is(err, errSolveReducesToZero) {
+			if byLambert, lambertErr := solveLambertEquation(equation, variable); lambertErr == nil {
+				return byLambert, nil
+			} else if !errors.Is(lambertErr, errNotLambert) {
+				return nil, lambertErr
+			}
 		}
 	}
 	return res, err
@@ -198,8 +259,10 @@ func solveEquationWith(equation, variable string, guards []string, statesConditi
 	var unique []string
 	for _, c := range candidates {
 		if strings.Contains(c, "RootOf(") {
-			// A root with no expression in radicals is not a value the evaluator can read.
-			return nil, fmt.Errorf("%w: a solution has no closed form (%s)", ErrSolveDeclined, c)
+			// RootOf(P, k) is a number (root_number.go) for a polynomial with rational coefficients of a bounded degree.
+			if e, err := parseStandaloneExpr(c); err != nil || !readableRootNumbers(e) {
+				return nil, fmt.Errorf("%w: a solution has no closed form (%s)", ErrSolveDeclined, c)
+			}
 		}
 		if !seen[c] {
 			seen[c] = true

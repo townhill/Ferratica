@@ -576,6 +576,18 @@ func (t *exTower) rref(M [][]exElem) ([]int, error) {
 		return nil, nil
 	}
 	cols := len(M[0])
+	if Q, numbers := t.numbers(M); numbers {
+		R, pivots := ratRREF(Q)
+		if !ratIsReduction(Q, R, pivots) {
+			return nil, errors.New("the row reduction failed the check that its rows give the matrix back")
+		}
+		for i, row := range R {
+			for j, q := range row {
+				M[i][j] = t.pad(t.fromK(NewRationalConst(q)))
+			}
+		}
+		return pivots, nil
+	}
 	var pivots []int
 	r := 0
 	for c := 0; c < cols && r < rows; c++ {
@@ -625,6 +637,30 @@ func (t *exTower) rref(M [][]exElem) ([]int, error) {
 		r++
 	}
 	return pivots, nil
+}
+
+// numbers are the entries of M when all are rational numbers.
+func (t *exTower) numbers(M [][]exElem) ([][]*big.Rat, bool) {
+	Q := make([][]*big.Rat, len(M))
+	for i, row := range M {
+		Q[i] = make([]*big.Rat, len(row))
+		for j, a := range row {
+			for k, r := range a {
+				if k > 0 && r != nil && !r.IsZero() {
+					return nil, false
+				}
+			}
+			q := new(big.Rat)
+			if len(a) > 0 {
+				var ok bool
+				if q, ok = ratConstant(a[0]); !ok {
+					return nil, false
+				}
+			}
+			Q[i][j] = q
+		}
+	}
+	return Q, true
 }
 
 // nullspaceFromRREF returns the basis of the null space read off a reduced matrix over its first
@@ -949,6 +985,21 @@ func exFaddeev(A [][]*RationalFunc) (coef []*RationalFunc, last [][]*RationalFun
 	return coef, M
 }
 
+// exCharpolyCoefficients are the coefficients of det(x*I - A), lowest degree first.
+func exCharpolyCoefficients(A [][]*RationalFunc) []*RationalFunc {
+	Q, numbers := ratConstants(A)
+	if !numbers {
+		coef, _ := exFaddeev(A)
+		return coef
+	}
+	numeric := ratCharpoly(Q)
+	coef := make([]*RationalFunc, len(numeric))
+	for k, q := range numeric {
+		coef[k] = NewRationalConst(q)
+	}
+	return coef
+}
+
 func exMatMul(A, B [][]*RationalFunc) [][]*RationalFunc {
 	out := make([][]*RationalFunc, len(A))
 	for i := range A {
@@ -1016,6 +1067,9 @@ func MatrixInverseExact(matrixRaw string) (*ExactInverse, error) {
 		return nil, err
 	}
 	n := len(A)
+	if Q, numbers := ratConstants(A); numbers {
+		return c.numericInverse(Q)
+	}
 	coef, M := exFaddeev(A)
 	det := coef[0]
 	if n%2 == 1 {
@@ -1045,6 +1099,33 @@ func MatrixInverseExact(matrixRaw string) (*ExactInverse, error) {
 	}
 	res := &ExactInverse{Matrix: c.formatMatrix(inv), Determinant: c.format(det)}
 	res.Conditions = c.conditions()
+	return res, nil
+}
+
+// numericInverse is the inverse of a matrix of numbers (exact_integer_linalg.go), checked by A*inverse = I.
+func (c *exCtx) numericInverse(Q [][]*big.Rat) (*ExactInverse, error) {
+	inverse, det, ok := ratInverse(Q)
+	if !ok {
+		return nil, ErrExactSingular
+	}
+	identity := make([][]*big.Rat, len(Q))
+	for i := range identity {
+		identity[i] = make([]*big.Rat, len(Q))
+		for j := range identity[i] {
+			identity[i][j] = new(big.Rat)
+		}
+		identity[i][i].SetInt64(1)
+	}
+	if !ratProductIs(Q, inverse, identity) {
+		return nil, fmt.Errorf("the inverse failed the check A*inverse = I")
+	}
+	res := &ExactInverse{Matrix: make([][]string, len(Q)), Determinant: c.format(NewRationalConst(det)), Conditions: c.conditions()}
+	for i, row := range inverse {
+		res.Matrix[i] = make([]string, len(row))
+		for j, q := range row {
+			res.Matrix[i][j] = c.format(NewRationalConst(q))
+		}
+	}
 	return res, nil
 }
 
@@ -1184,7 +1265,7 @@ func MatrixCharpolyExact(matrixRaw, variable string) (*ExactCharpoly, error) {
 	if _, clash := c.g.index[variable]; clash {
 		return nil, exInputErr("the matrix already contains the symbol %s: choose another name with --var", variable)
 	}
-	coef, _ := exFaddeev(A)
+	coef := exCharpolyCoefficients(A)
 	res := &ExactCharpoly{Variable: variable, Coefficients: make([]string, len(coef))}
 	x, err := c.parse(variable)
 	if err != nil {

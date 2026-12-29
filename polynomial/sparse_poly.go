@@ -500,6 +500,13 @@ func spFromAST(e ast.Expr, g *spGens, kernels bool) (*spPoly, error) {
 		if !kernels {
 			return nil, fmt.Errorf("%s is not a polynomial", ast.Format(e))
 		}
+		if ast.IsRootNumber(n) {
+			i, err := g.intern(ast.Format(n), false, true)
+			if err != nil {
+				return nil, err
+			}
+			return spGen(i), nil
+		}
 		args := make([]string, len(n.Args))
 		for j, a := range n.Args {
 			s, err := spExpandedTextIn(a, g.reduceRoots)

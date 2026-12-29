@@ -5,7 +5,6 @@ import (
 	"math"
 	"math/big"
 	"math/cmplx"
-	"sort"
 	"strconv"
 	"strings"
 
@@ -31,25 +30,19 @@ func realLineSamples(factors []ast.Expr, variable string, binding map[string]com
 	for _, factor := range factors {
 		roots = append(roots, realRootsOf(factor, variable, binding)...)
 	}
-	if len(roots) == 0 {
-		return nil
-	}
-	sort.Float64s(roots)
-	first, last := roots[0], roots[len(roots)-1]
-	below, above := 1+math.Abs(first), 1+math.Abs(last)
-	samples := [][]float64{{first - 0.13*below, first - 0.71*below, first - 2.3*below}}
-	for i := 1; i < len(roots); i++ {
-		if width := roots[i] - roots[i-1]; width > realRootSeparation*(1+math.Abs(roots[i])) {
-			samples = append(samples, []float64{roots[i-1] + 0.21*width, roots[i-1] + 0.52*width, roots[i-1] + 0.83*width})
-		}
-	}
-	return append(samples, []float64{last + 0.13*above, last + 0.71*above, last + 2.3*above})
+	return samplesBetween(roots, realRootSeparation)
 }
 
 // realRootsOf approximates the real zeros and poles of the rational function e of the variable at which a factor of it
 // changes its sign, the parameters at binding, nil when e is not one or has non-real coefficients. The factors of a spelled
 // product are read one by one and without their integer exponents, since rounding loses the roots of an expanded high power.
-func realRootsOf(e ast.Expr, variable string, binding map[string]complex128) (roots []float64) {
+func realRootsOf(e ast.Expr, variable string, binding map[string]complex128) []float64 {
+	return realRootsUpToDegree(e, variable, binding, math.MaxInt)
+}
+
+// realRootsUpToDegree is realRootsOf without the zeros of the polynomials above maxDegree: the search takes time cubic in
+// the degree.
+func realRootsUpToDegree(e ast.Expr, variable string, binding map[string]complex128, maxDegree int) (roots []float64) {
 	if e == nil {
 		return nil
 	}
@@ -57,17 +50,17 @@ func realRootsOf(e ast.Expr, variable string, binding map[string]complex128) (ro
 	for _, leaf := range leaves {
 		if power, ok := leaf.expr.(*ast.BinaryExpr); ok && power.Op == ast.BinaryPow {
 			if _, isInteger := afIntegerExponent(power.Right); isInteger {
-				roots = append(roots, realRootsOf(power.Left, variable, binding)...)
+				roots = append(roots, realRootsUpToDegree(power.Left, variable, binding, maxDegree)...)
 				continue
 			}
 		}
-		roots = append(roots, signChangesOf(leaf.expr, variable, binding)...)
+		roots = append(roots, signChangesOf(leaf.expr, variable, binding, maxDegree)...)
 	}
 	return roots
 }
 
-// signChangesOf is realRootsOf for an expression that is no product and no power.
-func signChangesOf(e ast.Expr, variable string, binding map[string]complex128) (roots []float64) {
+// signChangesOf is realRootsUpToDegree for an expression that is no product and no power.
+func signChangesOf(e ast.Expr, variable string, binding map[string]complex128, maxDegree int) (roots []float64) {
 	defer func() {
 		if r := recover(); r != nil { // the builder panics on some inputs it cannot represent
 			roots = nil
@@ -94,7 +87,7 @@ func signChangesOf(e ast.Expr, variable string, binding map[string]complex128) (
 	}
 	for _, part := range []*PolyMV{built.Num, built.Den} {
 		polynomial, err := polyMVToPolyOverFieldInVar(part, variable)
-		if err != nil || polynomial == nil || polynomial.Degree() < 1 {
+		if err != nil || polynomial == nil || polynomial.Degree() < 1 || polynomial.Degree() > maxDegree {
 			continue
 		}
 		coefficients := make([]float64, polynomial.Degree()+1) // the constant one first
@@ -127,17 +120,11 @@ func realSignChanges(coefficients []float64) []float64 {
 	if degree < 1 {
 		return nil
 	}
-	bound := 0.0 // Cauchy: every root is at most 1 + max |c_i/c_n| in size
 	derivative := make([]float64, degree)
-	for i, c := range coefficients {
-		if i < degree {
-			bound = math.Max(bound, math.Abs(c/coefficients[degree]))
-		}
-		if i > 0 {
-			derivative[i-1] = float64(i) * c
-		}
+	for i := 1; i <= degree; i++ {
+		derivative[i-1] = float64(i) * coefficients[i]
 	}
-	bound++
+	bound := rootSizeBound(coefficients)
 	if math.IsNaN(bound) || math.IsInf(bound, 0) {
 		return nil
 	}
@@ -148,9 +135,21 @@ func realSignChanges(coefficients []float64) []float64 {
 		}
 		return value < 0
 	}
-	var roots []float64
-	low := -bound
-	for _, high := range append(realSignChanges(derivative), bound) {
+	return signChangesBetween(negative, append(realSignChanges(derivative), bound), -bound)
+}
+
+// rootSizeBound is a bound for the size of every root: 1 + max |c_i/c_n|, the constant coefficient first.
+func rootSizeBound(coefficients []float64) float64 {
+	bound, leading := 0.0, coefficients[len(coefficients)-1]
+	for _, c := range coefficients[:len(coefficients)-1] {
+		bound = math.Max(bound, math.Abs(c/leading))
+	}
+	return bound + 1
+}
+
+// signChangesBetween finds the points at which negative changes, one at most between two neighbouring numbers of low, points.
+func signChangesBetween(negative func(float64) bool, points []float64, low float64) (roots []float64) {
+	for _, high := range points {
 		if high > low && negative(low) != negative(high) {
 			roots = append(roots, bisectSignChange(negative, low, high))
 		}
@@ -208,7 +207,8 @@ func shortestRationalInside(interval []float64) (*big.Rat, bool) {
 
 // signBlindOnTheRealLine is refutedBetweenRealRoots for an integrand that contains a radical of c*Q^q with numeric radicals
 // in Q, and the roots of those Q. The fixed samples of the other real-axis checks end near 10, and Q may change its sign
-// beyond.
+// beyond. The other radicands with a repeated factor are left to the refuter that every gate and the final veto ask
+// (radicand_kink_refuter.go): a refuted answer can still be repaired there, and a guard would only withhold it.
 func signBlindOnTheRealLine(answer, integrand string, parsed ast.Expr, variable string, params []string) string {
 	if !containsNumericRadical(parsed) {
 		return ""

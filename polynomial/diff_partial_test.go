@@ -128,7 +128,7 @@ func TestDiffPartialOneVariableUnchanged(t *testing.T) {
 func TestDiffPartialDeclines(t *testing.T) {
 	for _, tc := range [][2]string{
 		{"floor(sgn(x))", "floor"}, {"x(x+1)", "both a symbol and a function"},
-		{"2*[x, 1]", "a list inside an expression"}, {"gamma(x, y)", "gamma"}, {"f(x)*lambertw(x)", "lambertw"},
+		{"2*[x, 1]", "a list inside an expression"}, {"gamma(x, y)", "gamma"}, {"f(x)*lambertw(x,2)", "lambertw"},
 	} {
 		res, err := DiffPartialString(tc[0], []string{"x"})
 		if err == nil || !strings.Contains(err.Error(), tc[1]) {

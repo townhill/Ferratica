@@ -993,7 +993,7 @@ func radicalTransportParams(variable string, exprs ...ast.Expr) []string {
 // only (Ferratica-2j83o).
 func isEvaluatorConstantName(name string) bool {
 	switch strings.ToLower(name) {
-	case "pi", "e", "i", "eulergamma":
+	case "pi", "e", "i", "eulergamma", "catalan":
 		return true
 	}
 	return false

@@ -440,6 +440,11 @@ func criticalSign(text string) (sign int, ok bool) {
 	if q, ok := rationalConstant(parsed); ok {
 		return q.Sign(), true
 	}
+	if holdsRootNumber(parsed) {
+		if sign, isReal, ok := algebraicConstantSign(parsed); ok && isReal {
+			return sign, true
+		}
+	}
 	if standaloneExprHasFreeSymbols(parsed) {
 		if anyAssumptionInForce() {
 			for sign, op := range map[int]string{1: ">", -1: "<", 0: "="} {
@@ -482,6 +487,11 @@ func criticalIsReal(text string) (bool, error) {
 	}
 	if criticalPlainlyReal(parsed) {
 		return true, nil
+	}
+	if holdsRootNumber(parsed) {
+		if _, isReal, ok := algebraicConstantSign(parsed); ok {
+			return isReal, nil
+		}
 	}
 	undecided := fmt.Errorf("not decided")
 	if standaloneExprHasFreeSymbols(parsed) {
@@ -532,6 +542,10 @@ func criticalPlainlyReal(e ast.Expr) bool {
 		}
 		return criticalPlainlyReal(n.Left) && criticalPlainlyReal(n.Right)
 	case *ast.CallExpr:
+		if ast.IsRootNumber(n) {
+			r, err := readRootNumber(n)
+			return err == nil && r.isReal()
+		}
 		if n.Callee.Name == "sqrt" && len(n.Args) == 1 {
 			q, ok := rationalConstant(n.Args[0])
 			return ok && q.Sign() >= 0

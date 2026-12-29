@@ -84,6 +84,19 @@ number: arg(z) is in (-pi, pi], and arg(0) has no value. floor(z) and ceil(z) ar
 part: floor(1.9+5*i) is 1. sign, heaviside, round, trunc, frac, mod, max and min of several numbers, and
 the conditions < and <= have no value where a number is not real.
 
+Further special functions, each on its principal branch, and under every spelling of its name
+(airy_ai and AiryAi, elliptic_f and EllipticF):
+  Catalan (Catalan's constant; catalan(n) with an argument is the Catalan number, which evalf does not read),
+  Cl_2(x) and Ti_2(x), the functions of Clausen and the integral of arctan(t)/t, harmonic(x), beta(a,b),
+  lambertw(n,z), the branch n, with lambertw(z) = lambertw(0,z),
+  erfinv(x) and inverfc(x) for real x in the range of erf and erfc,
+  airy_ai, airy_bi, airy_ai_prime and airy_bi_prime, struve_h(nu,x),
+  legendre_p(n,x), hermite_h(n,x), chebyshev_t(n,x), chebyshev_u(n,x), laguerre_l(n,x), laguerre_l(n,a,x),
+  gegenbauer_c(n,a,x) and jacobi_p(n,a,b,x), for any degree n.
+The elliptic integrals and functions take the parameter m = k^2, not the modulus k: EllipticK(m), EllipticE(m),
+EllipticF(phi,m), EllipticE(phi,m), EllipticPi(n,m), EllipticPi(n,phi,m), jacobi_sn(u,m), jacobi_cn(u,m), jacobi_dn(u,m).
+diff takes the same parameter. Only the formula sheet elliptic_integral_data is written in the modulus.
+
 ` + exprFileHelp + `
   ferratica subs @tree.txt "a=2*sin(b)" > result.txt
   ferratica evalf @result.txt --eval-points points.json`,

@@ -260,6 +260,16 @@ func evalNumericCall(call *ast.CallExpr, prec uint, eps *big.Float) (*big.Float,
 		}
 		return new(big.Float).SetPrec(prec).SetFloat64(value), nil
 	}
+	if ast.IsRootNumber(call) {
+		re, im, err := rootNumberValue(call, prec)
+		if err != nil {
+			return nil, err
+		}
+		if im.Sign() != 0 {
+			return nil, fmt.Errorf("%s is not real", ast.Format(call))
+		}
+		return new(big.Float).SetPrec(prec).Set(re), nil
+	}
 	name := strings.ToLower(strings.TrimSpace(call.Callee.Name))
 	if name == "rootof" {
 		// RootOf names an algebraic function of the integration variable, not a number

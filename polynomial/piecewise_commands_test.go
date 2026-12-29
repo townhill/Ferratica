@@ -187,9 +187,12 @@ func TestCasesNSolveCloseRoots(t *testing.T) {
 			}
 		}
 	}
-	// A condition that holds up to the root itself is not decided.
-	if got, err := NSolveString("piecewise(x^5-x-1, x^5-x-1<=0, 1)", "x", NSolveOptions{}); err == nil {
-		t.Errorf("a condition was decided by rounding: %+v", got)
+	// A condition that holds up to the root itself is decided exactly, at RootOf(x^5-x-1, 0).
+	for condition, holds := range map[string]bool{"x^5-x-1<=0": true, "x^5-x-1>=0": true, "x^5-x-1<0": false, "x^5-x-1>0": false} {
+		got, err := NSolveString("piecewise(x^5-x-1, "+condition+", 1)", "x", NSolveOptions{})
+		if holds != (err == nil && len(got.Roots) == 1 && math.Abs(got.Roots[0].Re-1.1673039782614187) < 5e-16) {
+			t.Errorf("%s: %+v, %v, want a root: %v", condition, got, err, holds)
+		}
 	}
 }
 

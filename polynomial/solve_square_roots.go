@@ -363,7 +363,13 @@ func (s *eqSolver) rootsOfEliminated(p *spPoly, eq *squareRootEquation, f ast.Ex
 			out = append(out, roots...)
 			continue
 		}
-		if !noRootSolves(factor.poly, eq, f, x) {
+		// Numbers RootOf(P, k) are given only when it is not proved that none of them solves the equation.
+		none := noRootSolves(factor.poly, eq, f, x)
+		if !none && err == nil {
+			out = append(out, roots...)
+			continue
+		}
+		if !none {
 			text, _ := factor.poly.format(eq.g)
 			return nil, fmt.Errorf("%w: a solution has no closed form (a root of %s)", ErrSolveDeclined, text)
 		}

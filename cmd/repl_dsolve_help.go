@@ -12,6 +12,15 @@ func init() {
 			Topic:       "calculus",
 		},
 		{
+			Name:        "rsolve",
+			Usage:       "rsolve(equation, a, n[, a(0) = c, ...])",
+			Description: "Solve a linear recurrence with polynomial coefficients",
+			Theory:      "First-order equations by a product and a sum, constant coefficients by the characteristic polynomial, whose roots of degree three or more are RootOf numbers, and higher orders with polynomial coefficients by Petkovsek's algorithm Hyper. Without initial values the solution has the constants C1, C2, ....",
+			Example:     "rsolve(a(n+1) = 2*a(n) + 1, a, n, a(0) = 0)",
+			Output:      "2^n-1",
+			Topic:       "calculus",
+		},
+		{
 			Name:        "ode_classify",
 			Usage:       "ode_classify(ode, y, x)",
 			Description: "Classify supported symbolic ODE families without solving",

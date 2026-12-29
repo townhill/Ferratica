@@ -306,12 +306,77 @@ func TestDefintOddRootOverNegativeRangeIsPrincipal(t *testing.T) {
 	}
 }
 
-// A result the evaluator cannot evaluate keeps its exact form and has no value field: Ti_2 has no
-// evaluation.
-func TestDefintValueAbsentWhenNotEvaluable(t *testing.T) {
-	out := runDefint(t, "x*Ti_2(1)", "x", "0", "2")
-	if out.Status != "ok" || out.Value != nil || !strings.Contains(out.Result, "Ti_2(1)") {
-		t.Errorf("x*Ti_2(1) on [0, 2]: %+v", out)
+// Ti_2(1) is Catalan's constant, and is printed as one.
+func TestDefintCatalan(t *testing.T) {
+	const catalan = 0.915965594177219015
+	for _, tc := range []struct {
+		f, a, b, want string
+		value         float64
+	}{
+		{"x*Ti_2(1)", "0", "2", "2*Catalan", 2 * catalan},
+		{"x*Ti_2(1)", "0", "1", "(1/2)*Catalan", catalan / 2},
+		{"x^2+Ti_2(1)", "0", "1", "Catalan + 1/3", catalan + 1.0/3},
+		{"arctan(x)/x", "0", "1", "Catalan", catalan},
+		{"x*Ti_2(1)*cos(x)", "0", "2", "(-2*tan(1)^2 + 4*tan(1))*Catalan/(tan(1)^2 + 1)", (2*math.Sin(2) + math.Cos(2) - 1) * catalan},
+	} {
+		out := runDefint(t, tc.f, "x", tc.a, tc.b)
+		if out.Status != "ok" || cmplx.Abs(defintValue(t, out)-complex(tc.value, 0)) > 1e-14 || out.Result != tc.want {
+			t.Errorf("%s on [%s, %s]: %+v, want %s", tc.f, tc.a, tc.b, out, tc.want)
+		}
+	}
+}
+
+// Improper and special values: polylogarithms at infinity, residues, logarithms of sines, elliptic integrals
+// and Catalan's constant. The result must read back in evalf with the value of the closed form.
+func TestDefintSpecialValues(t *testing.T) {
+	for _, tc := range []struct {
+		args []string
+		want string // a closed form
+	}{
+		{[]string{"x/(exp(x)-1)", "x", "0", "oo"}, "pi^2/6"},
+		{[]string{"x^2/(exp(x)-1)", "x", "0", "oo"}, "2*zeta(3)"},
+		{[]string{"x^3/(exp(x)-1)", "x", "0", "oo"}, "pi^4/15"},
+		{[]string{"log(x)^2/(1+x^2)", "x", "0", "oo"}, "pi^3/8"},
+		{[]string{"cos(x)/(1+x^2)", "x", "--", "-oo", "oo"}, "pi*exp(-1)"},
+		{[]string{"cos(x)/(1+x^4)", "x", "0", "oo"}, "pi*sqrt(2)/4*exp(-1/sqrt(2))*(cos(1/sqrt(2))+sin(1/sqrt(2)))"},
+		{[]string{"exp(-x)*sin(x)/x", "x", "0", "oo"}, "pi/4"},
+		{[]string{"log(sin(x))", "x", "0", "pi"}, "-pi*log(2)"},
+		{[]string{"x*sin(x)/(1+cos(x)^2)", "x", "0", "pi"}, "pi^2/4"},
+		{[]string{"exp(-x^2)*cos(x)", "x", "0", "oo"}, "sqrt(pi)*exp(-1/4)/2"},
+		{[]string{"1/sqrt(1-x^4)", "x", "0", "1"}, "gamma(1/4)^2/(4*sqrt(2*pi))"},
+		{[]string{"1/sqrt((1-x^2)*(1-x^2/4))", "x", "0", "1"}, "EllipticF(pi/2,1/4)"},
+	} {
+		out := runDefint(t, tc.args...)
+		if out.Status != "ok" || out.Value == nil {
+			t.Errorf("defint %q: %+v", tc.args, out)
+			continue
+		}
+		want := algebraValue(t, tc.want, nil)
+		for _, got := range []complex128{defintValue(t, out), algebraValue(t, out.Result, nil)} {
+			if cmplx.Abs(got-want) > 1e-12*(1+cmplx.Abs(want)) {
+				t.Errorf("defint %q: %s = %v, want %v", tc.args, out.Result, got, want)
+			}
+		}
+	}
+	for _, tc := range []struct{ f, a, b, want string }{
+		{"log(x)/(1+x^2)", "0", "1", "-Catalan"},
+		{"arctan(x)/x", "0", "1", "Catalan"},
+		{"sqrt(1-sin(x)^2/4)", "0", "pi/2", "EllipticE(pi/2, 1/4)"},
+		{"1/sqrt(1-sin(x)^2/4)", "0", "pi/2", "EllipticF(pi/2, 1/4)"},
+	} {
+		out := runDefint(t, tc.f, "x", tc.a, tc.b)
+		spelled := strings.NewReplacer(" ", "", "(1/2)*pi", "pi/2", "elliptic_e", "EllipticE", "elliptic_f", "EllipticF")
+		if out.Status != "ok" || spelled.Replace(out.Result) != spelled.Replace(tc.want) {
+			t.Errorf("defint %s on [%s, %s]: %+v, want %s", tc.f, tc.a, tc.b, out, tc.want)
+		}
+	}
+	out := runDefint(t, "cos(a*x)/(1+x^2)", "x", "0", "oo", "--assume", "a>0")
+	if out.Status != "ok" || out.Method != "residues" || len(out.Conditions) != 0 {
+		t.Fatalf("cos(a*x)/(1+x^2): %+v", out)
+	}
+	at := map[string]complex128{"a": 1.3}
+	if got, want := algebraValue(t, out.Result, at), algebraValue(t, "pi*exp(-a)/2", at); cmplx.Abs(got-want) > 1e-12 {
+		t.Errorf("cos(a*x)/(1+x^2) = %s", out.Result)
 	}
 }
 

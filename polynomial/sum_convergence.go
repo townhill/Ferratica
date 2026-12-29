@@ -307,6 +307,9 @@ func (p *sumProblem) infinite(allSummed bool) (*SumReport, error) {
 			if known, knownErr := p.knownSeries(); knownErr == nil {
 				return known, nil
 			}
+			if digamma, digammaErr := p.digammaSeries(); digammaErr == nil {
+				return digamma, nil
+			}
 		}
 		return rep, err
 	}

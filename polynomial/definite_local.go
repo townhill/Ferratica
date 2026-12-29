@@ -637,7 +637,7 @@ func (d *dsEnv) log(s *dsSeries) *dsSeries {
 	if lead.m.Sign() != 0 || d.oscillates(lead.q) {
 		v.fail("a logarithm at a singular point could not be expanded")
 	}
-	c := v.log(lead.c)
+	c := v.logOfConstant(lead.c)
 	if !small.real && d.negativeAxis(lead.c) && d.below(lead, small) {
 		c = v.sub(v.log(v.neg(lead.c)), v.mul2(dfImagUnit, dfPiForm))
 	}
@@ -769,7 +769,7 @@ func dfTrigCoefficient(k int64, parity int64) *dfForm {
 
 func (d *dsEnv) call(a *dfAtom) *dsSeries {
 	last := a.args[len(a.args)-1]
-	if a.name == "elliptic_e" || a.name == "elliptic_f" {
+	if dfIsEllipticFE(a.name) {
 		last = a.args[0]
 	}
 	for _, u := range a.args {
@@ -780,18 +780,23 @@ func (d *dsEnv) call(a *dfAtom) *dsSeries {
 	return d.callAt(a, last, d.expand(last))
 }
 
-// realOrImaginary writes an expansion that tends to infinity along the real or the imaginary axis
-// as w or i*w with real w.
+// realOrImaginary writes an expansion that tends to infinity as i*w, where the leading coefficient of w
+// is real, when its own leading coefficient is imaginary, and as itself otherwise.
 func (d *dsEnv) realOrImaginary(s *dsSeries) (w *dsSeries, imaginary bool) {
 	if s.real {
 		return s, false
 	}
+	d.requireLeading(s)
+	if re, _, ok := d.v.parts(s.terms[0].c); ok && !re.isZero() && !d.oscillates(s.terms[0].q) {
+		return s, false // a fixed shift such as x - i, or a ray off the axes
+	}
 	turned := d.scaled(s, d.v.neg(dfImagUnit))
 	turned.real = true
-	for _, t := range turned.terms {
-		if !d.v.isReal(t.c) || d.oscillates(t.q) {
+	for i, t := range turned.terms {
+		if d.oscillates(t.q) || i == 0 && !d.v.isReal(t.c) {
 			d.v.fail("a special function of a complex argument stands at a singular point")
 		}
+		turned.real = turned.real && d.v.isReal(t.c)
 	}
 	return turned, true
 }
@@ -799,6 +804,16 @@ func (d *dsEnv) realOrImaginary(s *dsSeries) (w *dsSeries, imaginary bool) {
 func (d *dsEnv) leadSign(s *dsSeries) int64 {
 	d.requireLeading(s)
 	return int64(d.v.chooseSign(s.terms[0].c))
+}
+
+// realPartSign is the sign of the real part of the leading coefficient.
+func (d *dsEnv) realPartSign(s *dsSeries) int64 {
+	d.requireLeading(s)
+	re, _, ok := d.v.parts(s.terms[0].c)
+	if !ok {
+		d.v.fail("a special function of a complex argument stands at a singular point")
+	}
+	return int64(d.v.chooseSign(re))
 }
 
 // boundedBy is an expansion that holds only an error of the size of the largest term of s.
@@ -816,7 +831,7 @@ func (d *dsEnv) negated(s *dsSeries) *dsSeries { return d.scaled(s, dfIntForm(-1
 // callAt expands name(..., u) where u has the expansion s. The expansions at infinity are those of
 // the NIST Handbook: 7.12.1 (erf), 6.12.1 and 6.12.3-6.12.4 (Ei, Si, Ci), 8.11.2 and 8.7.3 (GammaInc),
 // 7.5.3-7.5.4 with 7.12.2-7.12.3 (Fresnel), 13.2.23 and 13.7.2 (1F1), and the inversion of the
-// polylogarithm, 25.12.4 with its derivatives; at 0, 6.6.1-6.6.6.
+// polylogarithm in definite_local_complex.go; at 0, 6.6.1-6.6.6.
 func (d *dsEnv) callAt(a *dfAtom, u *dfForm, s *dsSeries) *dsSeries {
 	v := d.v
 	one := d.constant(dfOneForm)
@@ -882,6 +897,13 @@ func (d *dsEnv) callAt(a *dfAtom, u *dfForm, s *dsSeries) *dsSeries {
 	if !finite {
 		return d.callAtInfinity(a, s)
 	}
+	if !small.real && len(small.terms)+len(small.err) > 0 && d.onCut(a, at) {
+		// The value beside the cut depends on the side, and the principal value belongs to one side only.
+		if a.name != "polylog" {
+			v.fail(a.name + " reaches its branch cut from a complex direction")
+		}
+		return d.polylogAtInfinity(a, s) // the inversion formula holds here too, and dsEnv.log finds the side
+	}
 	if special := d.callAtSpecial(a, s, at, small); special != nil {
 		return special
 	}
@@ -891,7 +913,7 @@ func (d *dsEnv) callAt(a *dfAtom, u *dfForm, s *dsSeries) *dsSeries {
 	}
 	args := append([]*dfForm(nil), a.args...)
 	place := len(args) - 1
-	if a.name == "elliptic_e" || a.name == "elliptic_f" {
+	if dfIsEllipticFE(a.name) {
 		place = 0
 	}
 	args[place] = at
@@ -917,6 +939,39 @@ func (d *dsEnv) callAt(a *dfAtom, u *dfForm, s *dsSeries) *dsSeries {
 		factorial = new(big.Rat).Quo(factorial, big.NewRat(k, 1))
 		return v.scale(v.substitute(derivative, dfLocalName, at), factorial)
 	})
+}
+
+// onCut reports whether the finite argument at lies inside a branch cut on the real axis of a function that
+// callAt expands by Taylor's series: u > 1 for a polylogarithm, u < 0 for the exponential integrals, the
+// incomplete gamma function and a Bessel function that is not entire, abs(u) > 1 for arcsin and arccos, and
+// u < 1 for arccosh. The logarithm, and what is written with it, takes its side from dsEnv.log.
+func (d *dsEnv) onCut(a *dfAtom, at *dfForm) bool {
+	v := d.v
+	var inside []*dfForm // the cut is where one of them is positive
+	switch a.name {
+	case "polylog":
+		inside = []*dfForm{v.sub(at, dfOneForm)}
+	case "Ei", "Ci", "Chi", "GammaInc":
+		inside = []*dfForm{v.neg(at)}
+	case "arcsin", "arccos":
+		inside = []*dfForm{v.sub(at, dfOneForm), v.sub(dfIntForm(-1), at)}
+	case "arccosh":
+		inside = []*dfForm{v.sub(dfOneForm, at)}
+	default:
+		if dfBesselKind(a.name) == 0 || dfBesselEntire(a.name, a.args[0]) {
+			return false
+		}
+		inside = []*dfForm{v.neg(at)}
+	}
+	if !v.isReal(at) {
+		return false
+	}
+	for _, u := range inside {
+		if !u.isZero() && v.chooseSign(u) > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 // callAtSpecial expands a function at a finite point where Taylor's series with the tabulated
@@ -1099,15 +1154,19 @@ func (d *dsEnv) callAtInfinity(a *dfAtom, s *dsSeries) *dsSeries {
 		tail = d.times(tail, d.sum(d.constant(dfOneForm), d.scaled(w2, dfRatForm(sign)), d.boundedBy(d.times(w2, w2))))
 		out := tail
 		if name == "erf" {
-			out = d.sum(d.constant(dfIntForm(d.leadSign(w))), d.negated(tail))
+			// 7.12.1 holds for abs(ph w) < 3*pi/4 and erf is odd: both half-planes are covered.
+			out = d.sum(d.constant(dfIntForm(d.realPartSign(w))), d.negated(tail))
 		}
 		if imaginary {
 			out = d.scaled(out, dfImagUnit)
 		}
 		return out
 	}
+	if a.name == "polylog" {
+		return d.polylogAtInfinity(a, s)
+	}
 	if !s.real {
-		return fail()
+		return d.complexIntegralsAtInfinity(a, s) // definite_local_complex.go
 	}
 	if dfBesselKind(a.name) != 0 {
 		return d.besselAtInfinity(a, s)
@@ -1196,24 +1255,6 @@ func (d *dsEnv) callAtInfinity(a *dfAtom, s *dsSeries) *dsSeries {
 			power = d.times(power, square)
 		}
 		return d.exp(d.sum(append(exponent, d.boundedBy(power))...))
-	case "polylog":
-		n, ok := a.args[0].rat()
-		if !ok || !n.IsInt() || sign > 0 {
-			return fail()
-		}
-		log := d.log(size)
-		power := func(k int) *dsSeries { return d.power(log, big.NewRat(int64(k), 1)) }
-		mirrored := d.callAt(&dfAtom{kind: dfCall, name: "polylog", args: []*dfForm{a.args[0], dfZeroForm}}, nil, inverse(s))
-		pi2 := v.powInt(dfPiForm, 2)
-		switch n.Num().Int64() {
-		case 2: // -pi^2/6 - log(-u)^2/2 - Li2(1/u)
-			return d.sum(d.constant(v.scale(pi2, big.NewRat(-1, 6))), d.scaled(power(2), dfRatForm(big.NewRat(-1, 2))), d.negated(mirrored))
-		case 3: // -pi^2/6*log(-u) - log(-u)^3/6 + Li3(1/u)
-			return d.sum(d.scaled(log, v.scale(pi2, big.NewRat(-1, 6))), d.scaled(power(3), dfRatForm(big.NewRat(-1, 6))), mirrored)
-		case 4: // -7*pi^4/360 - pi^2/12*log(-u)^2 - log(-u)^4/24 - Li4(1/u)
-			return d.sum(d.constant(v.scale(v.powInt(dfPiForm, 4), big.NewRat(-7, 360))), d.scaled(power(2), v.scale(pi2, big.NewRat(-1, 12))),
-				d.scaled(power(4), dfRatForm(big.NewRat(-1, 24))), d.negated(mirrored))
-		}
 	}
 	return fail()
 }
@@ -1251,7 +1292,7 @@ func (v *dfEnv) factorDerivative(f dfFactor, name string) *dfForm {
 		inner = v.derivative(value, name)
 	default:
 		place := len(f.a.args) - 1
-		if f.a.name == "elliptic_e" || f.a.name == "elliptic_f" {
+		if dfIsEllipticFE(f.a.name) {
 			place = 0
 		}
 		for i, u := range f.a.args {

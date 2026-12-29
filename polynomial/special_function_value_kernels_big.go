@@ -70,6 +70,16 @@ const (
 // eulerGamma100Digits is Euler's constant to 100 decimals (NIST Handbook 5.2.3), 332 bits.
 const eulerGamma100Digits = "0.5772156649015328606065120900824024310421593359399235988057672348848677267776646709369470632917467495"
 
+// catalan100Digits is Catalan's constant to 100 decimals (NIST Handbook 25.11.40).
+const catalan100Digits = "0.9159655941772190150546035149323841107741493742816721342664981196217630197762547694793565129261151062"
+
+const catalanConstant = 0.91596559417721901505460351
+
+func bigCatalan() *big.Float {
+	g, _, _ := big.ParseFloat(catalan100Digits, 10, 340, big.ToNearestEven)
+	return g
+}
+
 func bigEulerGamma(prec uint) *big.Float {
 	g, _, _ := big.ParseFloat(eulerGamma100Digits, 10, 340, big.ToNearestEven)
 	return new(big.Float).SetPrec(prec).Set(g)

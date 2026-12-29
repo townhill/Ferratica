@@ -78,6 +78,13 @@ Beside the common fields, --output json has:
                                         integrals the other methods decline. The derivative of F
                                         and the value are compared with the integrand numerically,
                                         at sample values of the symbols, which can only reject them.
+                    residues            a rational function times sines and cosines over the whole line,
+                                        or half of it for an even integrand, by the residues at the
+                                        poles. The integrand must be bounded on the line.
+                    log_sine            logarithms of sines and cosines of a linear argument, by
+                                        Clausen's function.
+                    reflection          half of the integral of f(x) + f(a+b-x), for an f that is
+                                        continuous between the bounds.
                     cases               the sum over the parts of the interval on which one case of
                                         a function by cases holds, each by one of the methods above.
                                         The bounds must be comparable with the points where the

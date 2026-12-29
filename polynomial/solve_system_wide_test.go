@@ -286,7 +286,7 @@ func TestSolveSystemWideDeclined(t *testing.T) {
 		{[]string{"abs(x) = 1", "y = 1"}, "x,y", "the function abs"},
 		{[]string{"x^y = 2", "y = 1"}, "x,y", "an exponent that is not a rational number"},
 		{[]string{"(sin(1)^2+cos(1)^2-1)*x + y = 1", "x*y = 2"}, "x,y", "(1)"},
-		{[]string{"1/x + x^4 = y", "y = 1"}, "x,y", "no exact expression"},
+		{[]string{"1/x + a*x^4 = y", "y = 1"}, "x,y", "no exact expression"},
 	} {
 		got, err := SolveSystemStrings(tc.equations, strings.Split(tc.vars, ","))
 		exTestDeclined(t, strings.Join(tc.equations, ", "), err)

@@ -430,8 +430,12 @@ func TestSolveEquation(t *testing.T) {
 	if res, err := SolveEquationString("sin(x) = n", "x"); err != nil || len(res.Parameters) != 1 || res.Parameters[0] != "k" {
 		t.Errorf("sin(x) = n: %+v %v", res, err)
 	}
+	// By Lambert's function (solve_lambert.go).
+	if res, err := SolveEquationString("x^x = 2", "x"); err != nil || strings.Join(res.Solutions, "; ") != "exp(lambertw(2*i*n*pi + log(2)))" {
+		t.Errorf("x^x = 2: %+v %v", res, err)
+	}
 	// Declined, not answered with an empty list.
-	for _, eq := range []string{"x + sin(x) = 1", "x = x", "x^5 - x - 1", "sin(x) = 2*cos(2*x+1)", "a = b", "x^x = 2",
+	for _, eq := range []string{"x + sin(x) = 1", "x = x", "x^5 - a*x - 1", "sin(x) = 2*cos(2*x+1)", "a = b",
 		// Nested periodic functions need two independent integers (and k != 0 in the first case).
 		"exp(exp(x)) = 1", "sin(exp(x)) = 0", "cos(sin(x)) = 1/2", "tan(exp(2*x)) = 1", "exp(sin(x)) = 2",
 		"sin(sin(x)) + cos(sin(x)) = 1", "exp(2*exp(x)) - 3*exp(exp(x)) + 2 = 0", "x*log(x) = 0"} {

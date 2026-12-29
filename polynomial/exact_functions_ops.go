@@ -6,6 +6,9 @@ import (
 	"math/big"
 	"slices"
 	"strings"
+
+	"ferratica/ast"
+	"ferratica/internal/ball"
 )
 
 // The operations of exact_linalg.go and exact_eigen.go on matrices with functions as entries
@@ -709,11 +712,26 @@ func (f *exFunctions) checkVector(A [][]exElem, root string, v, previous []strin
 		}
 		names := map[string]bool{}
 		collectSymbolNames(e, names)
+		if isPlainConstant(e) && vanishesToManyBits(e) {
+			continue
+		}
 		if nonzero, ok := exNonzeroAt(text, exSamplePoint(names, 0)); ok && nonzero {
 			return fmt.Errorf("an eigenvector for the eigenvalue %s failed the numeric check of its printed form", root)
 		}
 	}
 	return nil
+}
+
+// vanishesToManyBits reports a constant whose ball holds 0 and is smaller than 2^-128. For checkVector, which looks for a value that is
+// certainly not 0, that settles it: exNonzeroAt would go on to prove the 0, which the arithmetic in the field has done.
+func vanishesToManyBits(e ast.Expr) bool {
+	small := false
+	limit := new(big.Float).SetMantExp(big.NewFloat(1), -128)
+	err := ball.Catch(func() {
+		z := constantValueBall(ball.NewCtx(320, digitsWork), e)
+		small = z.HasZero() && z.Re.Radius().Cmp(limit) < 0 && z.Im.Radius().Cmp(limit) < 0
+	})
+	return err == nil && small
 }
 
 func (f *exFunctions) eigenvectors(A [][]exElem) (*ExactEigen, error) {

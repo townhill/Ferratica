@@ -170,7 +170,7 @@ func typesettable(e ast.Expr) bool {
 		}
 		return false
 	case *ast.CallExpr:
-		if n == nil || n.Callee == nil || !safeLaTeXName(n.Callee.Name) && !ast.IsCondition(n) {
+		if n == nil || n.Callee == nil || !safeLaTeXName(n.Callee.Name) && !ast.IsCondition(n) && !ast.IsRootNumber(n) {
 			return false
 		}
 		for _, a := range n.Args {

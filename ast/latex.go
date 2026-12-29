@@ -44,8 +44,9 @@ func formatRatLaTeX(r *big.Rat) string {
 // well, so only pi needs one. Other names, Greek or multi-letter, are ordinary symbols and print as
 // written.
 var latexConstantSymbols = map[string]string{
-	"pi": `\pi`,
-	"π":  `\pi`,
+	"pi":        `\pi`,
+	"π":         `\pi`,
+	CatalanName: `\mathrm{Catalan}`,
 }
 
 // LaTeXSymbolName returns the LaTeX for a symbol name: the command of a named constant (pi and π
@@ -61,6 +62,9 @@ func LaTeXSymbolName(name string) string {
 }
 
 func latexFuncName(name string) string {
+	if f, ok := LookupFunction(name, AnyArgs); ok && f.LaTeX != "" {
+		return f.LaTeX
+	}
 	switch strings.ToLower(name) {
 	case "sin", "cos", "tan", "sec", "csc", "cot":
 		return "\\" + strings.ToLower(name)
@@ -229,6 +233,9 @@ func (p latexPrinter) format(e Expr, parentPrec int, isRightChild bool) string {
 		}
 		if IsCondition(n) {
 			return p.condition(n)
+		}
+		if IsRootNumber(n) {
+			n = RootNumberCall(n)
 		}
 		name := strings.ToLower(n.Callee.Name)
 		if p.notation {

@@ -4,7 +4,6 @@ import (
 	"math"
 	"math/big"
 	"math/cmplx"
-	"strings"
 
 	"ferratica/ast"
 )
@@ -63,7 +62,7 @@ func dfSettlePieces(e ast.Expr, variable string, point map[string]float64) (ast.
 			}
 			args[i], same = u, same && u == a
 		}
-		name := dfCallNames[strings.ToLower(n.Callee.Name)]
+		name, _ := dfCallName(n.Callee.Name, len(n.Args))
 		if len(args) != 1 || name != "abs" && name != "sign" && name != "floor" {
 			if same {
 				return e, true

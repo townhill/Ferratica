@@ -49,12 +49,17 @@ type Parser struct {
 	// inCondition: a condition is being read (conditions.go), where the words and and or join its
 	// parts and are not symbols.
 	inCondition bool
+	// program: an expression of the shell's language is being read (program.go).
+	program bool
 }
 
 // New creates a parser for the provided source text.
 func New(src string) *Parser {
-	scan := lexer.NewScanner(src)
-	p := &Parser{scan: scan}
+	return start(&Parser{scan: lexer.NewScanner(src)})
+}
+
+func start(p *Parser) *Parser {
+	scan := p.scan
 	p.peek = scan.Next()
 	p.nextToken()
 	return p
@@ -62,8 +67,14 @@ func New(src string) *Parser {
 
 // Parse consumes the entire input and returns the resulting expression and any errors.
 func Parse(src string) (ast.Expr, []ParseError) {
-	p := New(src)
-	expr := p.parseExpr(precLowest)
+	return New(src).parseAll((*Parser).parseLowest)
+}
+
+func (p *Parser) parseLowest() ast.Expr { return p.parseExpr(precLowest) }
+
+// parseAll reads the entire input.
+func (p *Parser) parseAll(read func(*Parser) ast.Expr) (ast.Expr, []ParseError) {
+	expr := read(p)
 	if expr == nil {
 		return nil, p.errs
 	}
@@ -96,6 +107,14 @@ func (p *Parser) parseExpr(precedence int) ast.Expr {
 				return nil
 			}
 			left = ast.NewCall("factorial", left)
+			continue
+		}
+
+		// list[n] is an entry of a list. The brackets follow a list, a call or parentheses.
+		if p.peek.Type == lexer.LBracket && p.mayHaveEntries(left) {
+			if left = p.parseEntry(left); left == nil {
+				return nil
+			}
 			continue
 		}
 
@@ -167,6 +186,12 @@ func (p *Parser) parsePrefix() ast.Expr {
 		return p.parseGroupedExpression()
 	case lexer.LBracket:
 		return p.parseListLiteral()
+	case lexer.Percent:
+		if p.peek.Type == lexer.Ident || p.peek.Type == lexer.Number {
+			p.addError(p.peek.Span, "% stands for the last result: write % * "+p.peek.Lexeme+" for a product")
+			return nil
+		}
+		return &ast.Symbol{Name: LastResult}
 	default:
 		p.addError(p.cur.Span, fmt.Sprintf("unexpected token %s", p.cur.Type))
 		return nil
@@ -279,6 +304,26 @@ func (p *Parser) parseGroupedExpression() ast.Expr {
 	return expr
 }
 
+// mayHaveEntries reports whether [n] after left is an entry of it: left ends with a bracket. A name with square brackets, sin[x],
+// stays an error.
+func (p *Parser) mayHaveEntries(left ast.Expr) bool {
+	if _, name := left.(*ast.Symbol); name && p.program {
+		return true // the name of a list
+	}
+	return p.cur.Type == lexer.RBracket || p.cur.Type == lexer.RParen
+}
+
+// parseEntry reads [n] after a list.
+func (p *Parser) parseEntry(list ast.Expr) ast.Expr {
+	p.nextToken()
+	p.nextToken()
+	index := p.parseExpr(precLowest)
+	if index == nil || !p.expectPeek(lexer.RBracket) {
+		return nil
+	}
+	return ast.NewCall(ast.ItemHead, list, index)
+}
+
 // parseListLiteral reads [a, b, ...] as the call List(a, b, ...) (ast.ListHead): the parameter lists of
 // HypergeometricPFQ([a...], [b...], z). An empty list is List().
 func (p *Parser) parseListLiteral() ast.Expr {
@@ -310,7 +355,7 @@ func (p *Parser) parseCallExpression(callee *ast.Symbol) ast.Expr {
 	if strings.EqualFold(callee.Name, ast.PiecewiseHead) {
 		return p.parsePiecewise()
 	}
-	if strings.EqualFold(callee.Name, "if") && p.firstArgumentCompares() {
+	if strings.EqualFold(callee.Name, "if") && (p.program || p.firstArgumentCompares()) {
 		return p.parseIf()
 	}
 	if p.peek.Type == lexer.RParen {
@@ -320,7 +365,7 @@ func (p *Parser) parseCallExpression(callee *ast.Symbol) ast.Expr {
 
 	args := []ast.Expr{}
 	p.nextToken()
-	arg := p.parseExpr(precLowest)
+	arg := p.parseArgument()
 	if arg == nil {
 		return nil
 	}
@@ -329,7 +374,7 @@ func (p *Parser) parseCallExpression(callee *ast.Symbol) ast.Expr {
 	for p.peek.Type == lexer.Comma {
 		p.nextToken()
 		p.nextToken()
-		arg := p.parseExpr(precLowest)
+		arg := p.parseArgument()
 		if arg == nil {
 			return nil
 		}
@@ -340,7 +385,11 @@ func (p *Parser) parseCallExpression(callee *ast.Symbol) ast.Expr {
 		return nil
 	}
 
-	return &ast.CallExpr{Callee: callee, Args: args}
+	call := &ast.CallExpr{Callee: callee, Args: args}
+	if number, ok := ast.ReadRootNumber(call); ok {
+		return number // RootOf(x^5-x-1, 0): the symbol of the polynomial is bound
+	}
+	return call
 }
 
 // parseDerivativeChain reads (f)(u) after Derivative(n), and (f)(u1, ..., uk) after

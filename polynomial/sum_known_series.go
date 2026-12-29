@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math/big"
 	"math/cmplx"
+	"slices"
 	"strings"
 
 	"ferratica/ast"
@@ -29,7 +30,7 @@ import (
 // (the others, as 2F1 with b(j+1)/b(j) for its ratio). For c = -s^2 the circular functions take the place of
 // the hyperbolic ones and the other way round. For c = 1 the poles 1/(j+b) have values of the digamma function
 // at integers and halves (5.4.14, 5.4.15), whose constants cancel because the series converges, and even powers of
-// them have the even zeta values.
+// them have the even zeta values. Higher poles give zeta(m), its multiples, and polylog(m, c) for every other c.
 //
 // The polynomial is reduced first. With b(j+1)/b(j) = u(j)/v(j), the term q(j)*v(j-1)*b(j)*c^j has the
 // difference (c*u(j)*q(j+1) - v(j-1)*q(j))*b(j)*c^j, so every power of j from max(deg u, deg v) on is a
@@ -411,7 +412,7 @@ func (p *sumProblem) knownSeries() (*SumReport, error) {
 	if p.loInt == nil || *p.loInt > sumMaxPole || *p.loInt < -sumMaxPole {
 		return nil, errSumNotKnown
 	}
-	p.absBelowOne, p.nonzero, p.upperBound = nil, nil, nil
+	p.absBelowOne, p.nonzero, p.upperBound, p.onEdge = nil, nil, nil, nil
 	fixed := rationalZero
 	var parts []string
 	var zeros []*RationalFunc // the bases by which the value divides
@@ -573,8 +574,13 @@ func (w *sumValue) poles(poles []sumPole, lo int64) error {
 	one := w.c.Sub(rationalOne).Simplify().IsZero()
 	minusOne := w.c.Add(rationalOne).Simplify().IsZero()
 	if !one && !minusOne {
-		if err := w.within(big.NewRat(1, 1), false); err != nil {
+		// Terms of size c^k/k^2 or less add up on the whole closed disc.
+		edge := !slices.ContainsFunc(poles, func(pole sumPole) bool { return pole.power < 2 })
+		if err := w.within(big.NewRat(1, 1), edge); err != nil {
 			return err
+		}
+		if edge && w.p.hasParameters(w.c) {
+			w.p.onEdge = append(w.p.onEdge, w.c)
 		}
 	}
 	residues := rationalZero
@@ -608,12 +614,9 @@ func (w *sumValue) poles(poles []sumPole, lo int64) error {
 				j := new(big.Rat).Sub(x, big.NewRat(1, 2)).Num().Int64()
 				return w.power(j).Mul(NewRationalConst(new(big.Rat).Inv(new(big.Rat).Add(x, x))))
 			}, scale)
-		case pole.power%2 == 0 && pole.power <= 40 && (one || minusOne && whole):
+		case pole.power <= 40 && (one || minusOne && whole):
 			// zeta(m), (2^m - 1)*zeta(m) from 1/2 on, and for c = -1 the sum of (-1)^j/j^m
-			zeta, err := ZetaEvenValueString(fmt.Sprint(pole.power))
-			if err != nil {
-				return errSumNotKnown
-			}
+			zeta := zetaText(pole.power)
 			at, factor, scale := big.NewRat(1, 1), big.NewRat(1, 1), pole.coeff
 			term := func(x *big.Rat) *RationalFunc {
 				return rationalFuncPow(NewRationalConst(x), -pole.power)
@@ -631,6 +634,12 @@ func (w *sumValue) poles(poles []sumPole, lo int64) error {
 			}
 			w.add(scale.Mul(NewRationalConst(factor)), zeta)
 			w.between(at, first, term, scale)
+		case whole && pole.power <= 40: // c^(-beta) times the sum of c^j/j^m, polylog(m, c)
+			scale := pole.coeff.Mul(w.power(-pole.beta.Num().Int64()))
+			w.add(scale, fmt.Sprintf("polylog(%d, %s)", pole.power, w.root.c))
+			w.between(big.NewRat(1, 1), first, func(x *big.Rat) *RationalFunc {
+				return w.power(x.Num().Int64()).Mul(rationalFuncPow(NewRationalConst(x), -pole.power))
+			}, scale)
 		default:
 			return errSumNotKnown
 		}
@@ -735,7 +744,17 @@ func (p *sumProblem) verifyKnown(value string) error {
 		}
 		got, ok := systemValue(value, point)
 		if !ok {
-			continue
+			at := parsed
+			for name, v := range env {
+				at = substituteSymbolAST(at, name, ast.NewNumberLiteral(v))
+			}
+			re, im, known := constantDigits(at)
+			if !known {
+				continue
+			}
+			x, _ := re.Float64()
+			y, _ := im.Float64()
+			got = complex(x, y)
 		}
 		if cmplx.Abs(got-complex(want, 0)) > sumLevinWanted*(1+cmplx.Abs(got)) {
 			return fmt.Errorf("internal check failed: the terms do not add up to %s", value)

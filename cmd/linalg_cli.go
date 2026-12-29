@@ -210,6 +210,9 @@ up, the last being 1.
 		})
 	charpolyCmd.Flags().String("var", "lambda", "The variable of the polynomial")
 
+	matrixExpCmd := matrixCommand("matrixexp --matrix MATRIX [--var t]", "Exponential of a square matrix times a variable", matrixExpHelp, matrixExpOp) // matrix_cli.go
+	matrixExpCmd.Flags().String("var", "t", "The variable t of exp(t*M)")
+
 	matrixCommand("eigenvectors --matrix MATRIX", "Eigenvalues and eigenspaces of a square matrix",
 		`"eigenspaces" lists every distinct eigenvalue with its "multiplicity" (algebraic: as a root of
 the characteristic polynomial), its "geometric_multiplicity" (the dimension of its eigenspace)

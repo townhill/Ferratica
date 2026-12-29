@@ -139,6 +139,11 @@ func solveProvedZero(text string) bool {
 
 // solveDecideZero decides whether a constant is zero, and fails when neither is established.
 func solveDecideZero(text string) (bool, error) {
+	if e, err := parseStandaloneExpr(text); err == nil && holdsRootNumber(e) {
+		if _, v, err := algebraicConstantField(e); err == nil {
+			return len(v) == 0, nil
+		}
+	}
 	if solveProvedNonzero(text) {
 		return false, nil
 	}

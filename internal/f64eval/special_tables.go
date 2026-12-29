@@ -36,6 +36,7 @@ func (a dd) value() float64 { return a.hi + a.lo }
 // polynomial.eulerGammaDigits; TestEulerGammaDigits computes it again from (5.11.2).
 const (
 	eulerGamma = 0.57721566490153286060651209
+	catalan    = 0.91596559417721901505460351 // NIST Handbook 25.11.40
 	piHi       = 0x1.921fb54442d18p+1
 	eHi        = 0x1.5bf0a8b145769p+1
 	gammaHi    = 0x1.2788cfc6fb619p-1

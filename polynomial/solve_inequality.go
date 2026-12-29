@@ -58,7 +58,19 @@ type inequalityRoot struct {
 
 // SolveInequalitiesString solves conditions on one unknown, all of which have to hold. The solution is a list of intervals and
 // points in increasing order, such as "9/11 < s < 10/11"; it is empty when there is none, and "s real" when all numbers solve it.
+//
+// Conditions with exp, log, roots, abs or circular functions go to solve_inequality_real.go; a periodic solution is
+// then written with an integer n, which SolveRealInequalities names.
 func SolveInequalitiesString(conditions []string, variable string) ([]string, error) {
+	found, err := SolveRealInequalities(conditions, variable)
+	if err != nil {
+		return nil, err
+	}
+	return found.Solutions, nil
+}
+
+// solveRationalInequalities solves conditions between quotients of polynomials with rational coefficients.
+func solveRationalInequalities(conditions []string, variable string) ([]string, error) {
 	var parsed []ast.Expr
 	comparisons := map[*ast.CallExpr]*inequalityComparison{}
 	for _, text := range conditions {
@@ -384,6 +396,10 @@ func inequalityRootText(r inequalityRoot, variable string) (string, error) {
 	}
 	ordered, err := signHigherDegreeOrderedRootsAST(polyOverFieldFromRatCoeffs(r.factor, variable), variable)
 	if err != nil || r.index >= len(ordered) {
+		// The real roots come first in the order of RootOf, and r.index counts them from the smallest one.
+		if len(r.factor)-1 <= rootOrderMaxDegree {
+			return rootNumberText(r.factor, r.index), nil
+		}
 		return "", declineCommand("a bound of the solution is a zero of %s, which was not written with roots", dsolvePolyText(dsRPPrimitive(r.factor), variable))
 	}
 	if q := ordered[r.index].rationalRoot; q != nil {
@@ -407,19 +423,40 @@ func threeRealCubicRoot(r inequalityRoot) (string, bool) {
 	if discriminant.Sub(discriminant, new(big.Rat).Mul(big.NewRat(27, 1), new(big.Rat).Mul(q, q))).Sign() <= 0 {
 		return "", false
 	}
-	square := new(big.Rat).Mul(p, big.NewRat(-1, 3))                  // s^2
-	argument, _ := dsSqrtRat(new(big.Rat).Quo(new(big.Rat).Mul(q, q), // |q|/(2*s^3)
-		new(big.Rat).Mul(big.NewRat(4, 1), new(big.Rat).Mul(square, new(big.Rat).Mul(square, square)))))
+	square := new(big.Rat).Mul(p, big.NewRat(-1, 3))    // s^2
+	cosine2 := new(big.Rat).Quo(new(big.Rat).Mul(q, q), // (q/(2*s^3))^2
+		new(big.Rat).Mul(big.NewRat(4, 1), new(big.Rat).Mul(square, new(big.Rat).Mul(square, square))))
+	argument, _ := dsSqrtRat(cosine2)
 	if q.Sign() > 0 {
 		argument = "-" + argument
 	}
 	size, _ := dsSqrtRat(new(big.Rat).Mul(big.NewRat(4, 1), square)) // 2*s
 	text := size + "*cos(arccos(" + argument + ")/3" + [3]string{" - 4*pi/3", " - 2*pi/3", ""}[r.index] + ")"
+	if angle, ok := arccosOfSquareRoot(cosine2, q.Sign() > 0); ok {
+		// 3*u is a rational multiple of pi: the angle u - 2*pi*k/3, with cos(-v) = cos(v).
+		angle.Quo(angle, big.NewRat(3, 1)).Add(angle, big.NewRat(int64(2*r.index-4), 3)).Abs(angle)
+		text = size + "*cos(" + TidyDisplayString("("+formatRat(angle)+")*pi") + ")"
+	}
 	text = strings.TrimPrefix(text, "1*")
 	if c.Sign() != 0 {
 		text = formatRat(c) + " + " + text
 	}
 	return text, true
+}
+
+// arccosOfSquareRoot is arccos(±sqrt(square))/pi where that is rational: the square of the cosine of a rational multiple of pi is rational
+// only for 0, 1/4, 1/2, 3/4 and 1 (Niven's theorem, for cos(2*u) = 2*cos(u)^2 - 1).
+func arccosOfSquareRoot(square *big.Rat, negative bool) (*big.Rat, bool) {
+	for quarters, turn := range []*big.Rat{big.NewRat(1, 2), big.NewRat(1, 3), big.NewRat(1, 4), big.NewRat(1, 6), new(big.Rat)} {
+		if square.Cmp(big.NewRat(int64(quarters), 4)) != 0 {
+			continue
+		}
+		if negative {
+			return turn.Sub(big.NewRat(1, 1), turn), true
+		}
+		return turn, true
+	}
+	return nil, false
 }
 
 // CheckInequality reports a condition that cannot be read.

@@ -37,7 +37,7 @@ func TestDefiniteZeros(t *testing.T) {
 		{"x^4+1", "", "", ""},
 		{"x^3-2", "0", "2", "2^(1/3)"},
 		{"x^3+x+1", "0", "1", ""},
-		{"x^3+x+1", "-1", "0", declined}, // there is one, and it has no short closed form
+		{"x^3+x+1", "-1", "0", "RootOf(x^3+x+1, 0)"},
 		{"cos(x)", "0", "2*pi", "(1/2)*pi, (3/2)*pi"},
 		{"1+cos(x)", "0", "3*pi", "pi"},
 		{"sin(x)-cos(x)", "0", "2*pi", "(1/4)*pi, (5/4)*pi"},

@@ -47,7 +47,6 @@ func TestSolveSeveralSquareRoots(t *testing.T) {
 	for equation, reason := range map[string]string{
 		"sqrt(1+x)+sqrt(2+x)+sqrt(3+x)+sqrt(4+x) = 9": "at most 3",
 		"sqrt(x)*sqrt(x+1) = sqrt(x^2+x)":             "is false at", // true for x >= 0 and not for x < -1
-		"sqrt(x^2-1)+sqrt(x^3+2) = x^2+7":             "no closed form",
 		"sqrt(x)+sqrt(x+x^30) = 7+x^20":               "above degree",
 		"x*sqrt(a^2+x^2) = sqrt(x^4+b^2)":             "some signs",
 	} {
@@ -166,6 +165,21 @@ func TestSolveSquareRootConditions(t *testing.T) {
 		}
 		if seen[1] == 0 {
 			t.Errorf("%s: %q if %q was not tried", equation, res.Solutions, res.Conditions)
+		}
+	}
+	// Roots of a polynomial of degree 8, of which those that squaring added are left out.
+	const octic = "sqrt(x^2-1)+sqrt(x^3+2)"
+	res, err := SolveEquationString(octic+" = x^2+7", "x")
+	if err != nil || len(res.Solutions) == 0 {
+		t.Fatalf("%s: %+v (%v)", octic, res, err)
+	}
+	for _, s := range res.Solutions {
+		residual, err := SubsExprString(octic+"-x^2-7", map[string]string{"x": s})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if z := answerValue(t, residual); !strings.HasPrefix(s, "RootOf(") || cmplx.Abs(z) > 1e-9 {
+			t.Errorf("%s: %s leaves %v", octic, s, z)
 		}
 	}
 }

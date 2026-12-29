@@ -128,9 +128,9 @@ func TestChbdeHasTopLevelBinaryAddSub(t *testing.T) {
 func TestChbdeProductRuleBodyDeclinesOnUnknownDerivative(t *testing.T) {
 	argDeriv := chbdeParse(t, "1")
 	unknown := []string{
-		"LambertW(x)", "f(x)", "g(x)^2", "x*h(x)", "x^2*h(x)",
+		"f(x)", "g(x)^2", "x*h(x)", "x^2*h(x)",
 		// a locally constant factor does not make an unknown factor known.
-		"sgn(x)*f(x)", "round(x)*LambertW(x)", "floor(x)*h(x)^2", "heaviside(x)*x*g(x)",
+		"sgn(x)*f(x)", "round(x)*f(x)", "floor(x)*h(x)^2", "heaviside(x)*x*g(x)",
 	}
 	for _, q := range unknown {
 		q := q
@@ -143,6 +143,11 @@ func TestChbdeProductRuleBodyDeclinesOnUnknownDerivative(t *testing.T) {
 				t.Fatalf("hyperexpProductRuleBody(%q) = %s, want nil (unknown derivative)", q, formatExpr(body))
 			}
 		})
+	}
+
+	// The derivative of LambertW is known (derivative_table.go).
+	if body := hyperexpProductRuleBody(chbdeParse(t, "LambertW(x)"), argDeriv, "x"); body == nil {
+		t.Errorf("hyperexpProductRuleBody(LambertW(x), 1) = nil, want Dq + q*Dg")
 	}
 
 	// A derivative that is really zero (constant q) still builds q*Dg, and a known derivative

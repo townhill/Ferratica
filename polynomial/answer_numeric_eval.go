@@ -43,6 +43,7 @@ import (
 	"strings"
 
 	"ferratica/ast"
+	"ferratica/internal/ball"
 	"ferratica/parser"
 )
 
@@ -328,7 +329,7 @@ func (ev *AnswerEvaluator) unboundSymbol(point map[string]complex128) string {
 			return true
 		}
 		switch lower {
-		case "pi", "e", "eulergamma":
+		case "pi", "e", "eulergamma", "catalan":
 			return true
 		}
 		return false
@@ -373,6 +374,23 @@ func (ev *AnswerEvaluator) unboundSymbol(point map[string]complex128) string {
 // so no symbol of an answer can clash with it.
 func answerLiftSymbol(i int) string { return "\x00lift" + strconv.Itoa(i) }
 
+// ballCallValue is the value to 256 bits of a function that only evalf's digits evaluate, such as airy_ai and
+// lambertw(n, z), at arguments that are numbers.
+func ballCallValue(n *ast.CallExpr, args []ball.Complex) (rsBigDual, bool) {
+	if len(args) != len(n.Args) || len(args) >= len(digitsFunctions) {
+		return rsBigDual{}, false
+	}
+	f := digitsFunctions[len(args)][ast.FunctionKey(n.Callee.Name, len(args))]
+	if f == nil {
+		return rsBigDual{}, false
+	}
+	v, _, reason := ballValue(digitsWork, func(c ball.Ctx) ball.Complex { return f(c, args) })
+	if reason != "" {
+		return rsBigDual{}, false
+	}
+	return rsBigDualConst(rsBigFromBigC(v)), true
+}
+
 // liftCall evaluates a call the 256-bit evaluator has no kernel for (FresnelS, LambertW, HypergeometricPFQ,
 // the gamma family, ...) with the float64 evaluator cdEval: each argument is evaluated at 256 bits and
 // handed over as the nearest complex128, and the value is widened back. It is reached only under
@@ -398,6 +416,7 @@ func (env *rsBigEnv) liftCall(n *ast.CallExpr) (rsBigDual, bool) {
 		cdEnv[cdRealAxisKey] = 0
 	}
 	args := make([]ast.Expr, len(n.Args))
+	var balls []ball.Complex // the arguments at 256 bits, where all are numbers
 	for i, arg := range n.Args {
 		args[i] = arg
 		if call, isCall := arg.(*ast.CallExpr); isCall && ast.IsListCall(call) {
@@ -414,6 +433,9 @@ func (env *rsBigEnv) liftCall(n *ast.CallExpr) (rsBigDual, bool) {
 		if !ok {
 			return rsBigDual{}, false
 		}
+		if at := bigCFromRSBig(v.v); !at.re.IsInf() && !at.im.IsInf() {
+			balls = append(balls, ballComplex(at))
+		}
 		name := answerLiftSymbol(i)
 		cdEnv[name] = c
 		args[i] = &ast.Symbol{Name: name}
@@ -421,6 +443,9 @@ func (env *rsBigEnv) liftCall(n *ast.CallExpr) (rsBigDual, bool) {
 	lifted := &ast.CallExpr{Callee: n.Callee, Args: args}
 	out, err := cdEval(lifted, "", cdEnv)
 	if err != nil {
+		if v, ok := ballCallValue(n, balls); ok {
+			return v, true
+		}
 		limit, ok := answerCutLimit(lifted, cdEnv)
 		if !ok {
 			if env.liftErr == "" {

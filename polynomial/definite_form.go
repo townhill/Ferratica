@@ -88,6 +88,9 @@ type dfEnv struct {
 	// (assumption_rewrite.go). Otherwise every symbol is real, as in a definite integral.
 	complexSymbols bool
 	realNames      map[string]bool
+	// readLiterals: a complex literal such as i is read, as an antiderivative holds it. Elsewhere it ends the reading:
+	// the integrator would otherwise get (-1)^(1/5) for exp(i*pi/5), which its fields do not invert.
+	readLiterals bool
 	// integerNames holds the symbols that stand for an integer (definite_integers.go).
 	integerNames map[string]bool
 	// keepAbs: abs(c) of a constant with an undecided sign stays, where an integral states a condition.
@@ -1194,7 +1197,11 @@ func (v *dfEnv) fromAST(e ast.Expr) *dfForm {
 			return dfRatForm(n.Value)
 		}
 	case *ast.ComplexLiteral:
-		if v.complexSymbols && n != nil && n.Real != nil && n.Imag != nil && n.Real.IsInt() && n.Imag.IsInt() {
+		// The parts are floating-point numbers: a whole one below 2^53 is the number that was written.
+		whole := func(x *big.Float) bool {
+			return x != nil && x.IsInt() && (v.complexSymbols || v.readLiterals && x.MantExp(nil) <= 53)
+		}
+		if n != nil && whole(n.Real) && whole(n.Imag) {
 			re, _ := n.Real.Rat(nil)
 			im, _ := n.Imag.Rat(nil)
 			return v.add(dfRatForm(re), v.scale(dfImagUnit, im))
@@ -1215,6 +1222,9 @@ func (v *dfEnv) fromAST(e ast.Expr) *dfForm {
 			return v.exp(dfOneForm)
 		case "i", "I":
 			return dfImagUnit
+		}
+		if ast.IsCatalanName(n.Name) {
+			return v.call(dfTi2, []*dfForm{dfOneForm})
 		}
 		if isInfiniteBound(n.Name) {
 			v.fail("an infinite value stands inside an expression")
@@ -1251,6 +1261,9 @@ func (v *dfEnv) fromAST(e ast.Expr) *dfForm {
 	case *ast.CallExpr:
 		if n == nil || n.Callee == nil {
 			break
+		}
+		if ast.IsRootNumber(n) {
+			return v.rootNumberForm(n)
 		}
 		args := make([]*dfForm, len(n.Args))
 		for i, a := range n.Args {

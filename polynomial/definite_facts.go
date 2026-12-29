@@ -833,6 +833,11 @@ func (v *dfEnv) computeConstantSign(u *dfForm) int {
 		return dfSome
 	}
 	e := v.enclosableAST(u)
+	if u.holdsRootNumber() {
+		if sign, isReal, ok := algebraicConstantSign(e); ok && isReal {
+			return map[int]int{-1: dfNeg, 0: dfNil, 1: dfPos}[sign]
+		}
+	}
 	for _, prec := range constantEnclosurePrecisions {
 		iv, ok := constantEnclosure(e, nil, prec)
 		if !ok {
@@ -878,6 +883,9 @@ func (v *dfEnv) isRealShape(u *dfForm) bool {
 			if f.a.kind == dfMinusOne || f.a.kind == dfSymbol && !v.realSymbol(f.a.name) {
 				return false
 			}
+			if f.a.isRootNumber() && !f.a.isRealRootNumber() {
+				return false
+			}
 			for _, a := range f.a.args {
 				if !v.isRealShape(a) {
 					return false
@@ -921,6 +929,9 @@ func (v *dfEnv) isRealFactor(f dfFactor) bool {
 	case dfBase:
 		return v.isReal(f.a.args[0]) && (f.e.IsInt() || v.signSet(f.a.args[0])&dfNeg == 0)
 	}
+	if f.a.isRootNumber() {
+		return f.a.isRealRootNumber() && (f.e.IsInt() || v.callSign(f.a)&dfNeg == 0)
+	}
 	if v.complexSymbols && f.a.name == "abs" {
 		return true // the absolute value of any complex number
 	}
@@ -954,7 +965,7 @@ func (v *dfEnv) isRealFactor(f dfFactor) bool {
 			ok = atLeast(v.sub(u, dfOneForm))
 		case "polylog":
 			ok = atLeast(v.sub(dfOneForm, u))
-		case "elliptic_e", "elliptic_f":
+		case dfEllipticE, dfEllipticF:
 			ok = atLeast(v.sub(dfOneForm, u))
 		}
 		if !ok {

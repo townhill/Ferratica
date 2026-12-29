@@ -130,9 +130,9 @@ func TestSumCLIDeclined(t *testing.T) {
 		args   []string
 		reason string
 	}{
-		{[]string{"1/k", "k", "1", "n"}, "no closed form"},
-		{[]string{"1/k^3", "k", "1", "oo"}, "converges, but no closed form"},
-		{[]string{"sin(k)", "k", "1", "n"}, "not a hypergeometric term"},
+		{[]string{"factorial(k)", "k", "1", "n"}, "no closed form"},
+		{[]string{"1/factorial(3*k)", "k", "1", "oo"}, "converges, but no closed form"},
+		{[]string{"log(k)", "k", "1", "n"}, "not a hypergeometric term"},
 		{[]string{"1/k^2", "k", "0", "oo"}, "singular"},
 		{[]string{"x^k/factorial(3*k)", "k", "0", "oo"}, "convergence is not established"},
 		{[]string{"x^k/factorial(k)", "k", "0", "150"}, "at most 100 terms"},

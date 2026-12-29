@@ -208,7 +208,7 @@ func MatrixEigenvectorsExact(matrixRaw string) (*ExactEigen, error) {
 	}
 	n := len(A)
 	unknown := c.freshName("eigenvalueUnknown")
-	coef, _ := exFaddeev(A)
+	coef := exCharpolyCoefficients(A)
 	diagonal := make([]*RationalFunc, len(A))
 	for i := range A {
 		diagonal[i] = A[i][i]

@@ -1,6 +1,7 @@
 package polynomial
 
 import (
+	"errors"
 	"math/big"
 	"strings"
 
@@ -19,11 +20,19 @@ import (
 //
 //   - tan, cot, sec, csc through sin and cos; sin u, cos u through E = exp(i*u);
 //     sinh, cosh, tanh, coth, sech, csch through exp(u);
+//
 //   - exp(a + b) = exp(a)*exp(b) and exp(p*m/q) = exp(m/q)^p for integers p, q (exp is
 //     single-valued); exp(p*log(v)) = v^p;
+//
 //   - sqrt(u) = u^(1/2), and u^(p/q) = (u^(1/q))^p with the relation (u^(1/q))^q = u, both of
 //     which follow from u^w = exp(w*log(u)) on the principal branch;
+//
 //   - i^2 = -1.
+//
+//   - the parity of odd functions, arccos(u) = pi/2 - arcsin(u), erfc(u) = 1 - erf(u), and the functional equations of
+//     the gamma function (simplify_certificate_functions.go);
+//
+//   - the relations between constants (simplify_certificate_constants.go).
 //
 // Every other function call or power is an opaque kernel. The two expressions are certified
 // equal when their difference vanishes as a rational function of the kernels modulo the
@@ -41,6 +50,21 @@ type simplifyCertifier struct {
 	// occurs in arguments of exp, over both expressions: exp(x/2) and exp(x) then share the
 	// kernel exp(x/2). It is filled by a first pass over the expressions.
 	expDen map[string]*big.Int
+
+	// The number field of the constants, nil for none, with its generator (simplify_certificate_constants.go).
+	field     *constantField
+	fieldGen  int
+	constants *algebraicConstants
+	logBasis  []constantLog
+	logKnown  map[string]*spFraction
+
+	// For candidates (simplify_candidates.go), not for a certificate: circular and hyperbolic functions stay kernels, and with factorials
+	// the gamma kernels are written as factorials.
+	plain, factorials bool
+}
+
+func newSimplifyCertifier() *simplifyCertifier {
+	return &simplifyCertifier{g: newSpGens(), radicals: map[int]simplifyRadical{}, logs: map[int]*spFraction{}, expDen: map[string]*big.Int{}}
 }
 
 type simplifyRadical struct {
@@ -54,6 +78,9 @@ func simplifyOne() *spPoly { return spConst(big.NewRat(1, 1)) }
 func (c *simplifyCertifier) fold(f *spFraction) *spFraction {
 	if gi, ok := c.g.index["i"]; ok {
 		f.num, f.den = f.num.reduceImaginaryUnit(gi), f.den.reduceImaginaryUnit(gi)
+	}
+	if c.field != nil {
+		f = c.foldField(f)
 	}
 	if len(f.den.terms) == 1 && f.den.terms[""] != nil {
 		num := f.num.clone()
@@ -104,7 +131,7 @@ func (c *simplifyCertifier) pow(f *spFraction, n int) (*spFraction, error) {
 	num, den := f.num, f.den
 	if n < 0 {
 		if num.isZero() {
-			return nil, errSimplifyNoCertificate
+			return nil, errZeroDenominator
 		}
 		num, den, n = den, num, -n
 	}
@@ -133,12 +160,15 @@ func (c *simplifyCertifier) rational(r *big.Rat) *spFraction {
 
 // exp returns exp(arg) as a product of powers of kernels exp(m/q), one per monomial of arg.
 func (c *simplifyCertifier) exp(arg *spFraction) (*spFraction, error) {
-	arg = c.fold(arg)
+	arg, turn, err := c.takeTurn(c.fold(arg))
+	if err != nil {
+		return nil, err
+	}
 	if !(len(arg.den.terms) == 1 && arg.den.terms[""] != nil) {
 		f, _, err := c.generator("exp(" + c.text(arg) + ")")
 		return f, err
 	}
-	out := c.rational(big.NewRat(1, 1))
+	out := turn
 	for key, numerator := range arg.num.terms {
 		coeff := new(big.Rat).SetFrac(numerator, arg.num.den)
 		p, q := coeff.Num(), coeff.Denom()
@@ -192,11 +222,13 @@ func firstOr(list []int, fallback int) int {
 
 // circular returns sin(u) and cos(u) through E = exp(i*u).
 func (c *simplifyCertifier) circular(u *spFraction) (sin, cos *spFraction, err error) {
-	gi, err := c.g.intern("i", false, true)
+	if c.plain {
+		return c.plainPair("sin", "cos", u)
+	}
+	i, err := c.imaginary()
 	if err != nil {
 		return nil, nil, err
 	}
-	i := &spFraction{spGen(gi), simplifyOne()}
 	iu, err := c.mul(i, u)
 	if err != nil {
 		return nil, nil, err
@@ -246,6 +278,9 @@ func (c *simplifyCertifier) radical(u *spFraction, p, q int) (*spFraction, error
 }
 
 func (c *simplifyCertifier) fraction(e ast.Expr) (*spFraction, error) {
+	if f, ok, err := c.constantLeaf(e); ok {
+		return f, err
+	}
 	switch n := e.(type) {
 	case *ast.NumberLiteral, *ast.ComplexLiteral:
 		p, err := spFromAST(e, c.g, true)
@@ -347,11 +382,16 @@ func (c *simplifyCertifier) call(n *ast.CallExpr) (*spFraction, error) {
 	one := c.rational(big.NewRat(1, 1))
 	if len(args) == 1 {
 		u := args[0]
+		if f, ok, err := c.inverseConstant(certificateName(n), n.Args[0], u); ok {
+			return f, err
+		}
 		switch n.Callee.Name {
 		case "exp":
 			return c.exp(u)
 		case "sqrt":
 			return c.radical(u, 1, 2)
+		case "cbrt":
+			return c.radical(u, 1, 3) // the principal root
 		case "sin", "cos", "tan", "cot", "sec", "csc":
 			sin, cos, err := c.circular(u)
 			if err != nil {
@@ -359,7 +399,13 @@ func (c *simplifyCertifier) call(n *ast.CallExpr) (*spFraction, error) {
 			}
 			return simplifyRatio(c, n.Callee.Name[:3], sin, cos, one)
 		case "sinh", "cosh", "tanh", "coth", "sech", "csch":
-			sinh, cosh, err := c.halves(u, one)
+			var sinh, cosh *spFraction
+			var err error
+			if c.plain {
+				sinh, cosh, err = c.plainPair("sinh", "cosh", u)
+			} else {
+				sinh, cosh, err = c.halves(u, one)
+			}
 			if err != nil {
 				return nil, err
 			}
@@ -372,6 +418,13 @@ func (c *simplifyCertifier) call(n *ast.CallExpr) (*spFraction, error) {
 			c.logs[gi] = u
 			return f, nil
 		}
+	}
+	if f, ok, err := c.functionRule(certificateName(n), args); ok {
+		return f, err
+	}
+	if ast.IsRootNumber(n) {
+		f, _, err := c.generator(ast.Format(n))
+		return f, err
 	}
 	f, _, err := c.generator(n.Callee.Name + "(" + strings.Join(texts, ", ") + ")")
 	return f, err
@@ -423,6 +476,9 @@ func (c *simplifyCertifier) reduce(d *spPoly) (*spPoly, bool) {
 		if gi, ok := c.g.index["i"]; ok {
 			d = d.reduceImaginaryUnit(gi)
 		}
+		if c.field != nil {
+			d = c.reduceField(d)
+		}
 		changed := false
 		for gi, rad := range c.radicals {
 			coeffs, deg := spCoefficientsIn(d, gi)
@@ -467,35 +523,45 @@ func (c *simplifyCertifier) reduce(d *spPoly) (*spPoly, bool) {
 // simplifyCertified reports whether the two expressions are certified to be the same function,
 // in the sense described on simplifyCertifier. false means "not certified", never "different".
 func simplifyCertified(a, b ast.Expr) bool {
-	c := &simplifyCertifier{g: newSpGens(), radicals: map[int]simplifyRadical{}, logs: map[int]*spFraction{},
-		expDen: map[string]*big.Int{}}
+	if equal, decided := equalOverConstants(a, b); decided {
+		return equal
+	}
+	equal, err := newSimplifyCertifier().equal(a, b)
+	return err == nil && equal
+}
+
+// errZeroDenominator is the error for an expression whose denominator is 0 modulo the relations of the certificate: a 0/0 form
+// certifies nothing (Ferratica-3cyz1).
+var errZeroDenominator = errors.New("simplify: a denominator is 0")
+
+func (c *simplifyCertifier) equal(a, b ast.Expr) (bool, error) {
 	// First pass: only to collect the common denominators of the exp arguments (expDen). The
 	// generators it interns keep their indices, so the keys of expDen stay valid.
 	if _, err := c.fraction(a); err != nil {
-		return false
+		return false, err
 	}
 	if _, err := c.fraction(b); err != nil {
-		return false
+		return false, err
 	}
 	fa, err := c.fraction(a)
 	if err != nil {
-		return false
+		return false, err
 	}
 	fb, err := c.fraction(b)
 	if err != nil {
-		return false
+		return false, err
 	}
 	if !c.denominatorNotZero(fa) || !c.denominatorNotZero(fb) {
-		return false // a 0/0 form certifies nothing (Ferratica-3cyz1)
+		return false, errZeroDenominator
 	}
 	l, err := fa.num.mul(fb.den)
 	if err != nil {
-		return false
+		return false, err
 	}
 	r, err := fb.num.mul(fa.den)
 	if err != nil {
-		return false
+		return false, err
 	}
 	d, ok := c.reduce(l.add(r, -1))
-	return ok && d.isZero()
+	return ok && d.isZero(), nil
 }

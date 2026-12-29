@@ -107,6 +107,8 @@ func (d *digitsRun) shape(e ast.Expr, root string) *digitsNode {
 			return &digitsNode{op: digitsE}
 		case "eulergamma":
 			return &digitsNode{op: digitsGamma}
+		case "catalan":
+			return &digitsNode{op: digitsCatalan}
 		case "i":
 			return number(gaussianInt(0, 1))
 		}
@@ -132,6 +134,16 @@ func (d *digitsRun) shape(e ast.Expr, root string) *digitsNode {
 		}
 		if x.Callee == nil {
 			break
+		}
+		if ast.IsRootNumber(x) {
+			number, err := readRootNumber(x)
+			if err != nil {
+				fail(ball.Unsupported, "%s: %s", shortText(x), err)
+			}
+			if q, ok := number.rational(); ok {
+				return &digitsNode{op: digitsNumberOp, value: digitsLinear{gaussianRat{q, new(big.Rat)}, gaussianInt(0, 0)}}
+			}
+			return &digitsNode{op: digitsRootNumber, number: number}
 		}
 		if x.Callee.Name == rootSumCall && len(x.Args) == 1 {
 			if at, ok := omegaIntegerLiteral(x.Args[0]); ok && at >= 0 && int(at) < len(d.blocks) {
@@ -264,6 +276,13 @@ func (n *digitsNode) key(kind int) digitsSigned {
 				base.minus = false
 			}
 			return digitsSigned{hashKey("power", base.bytes(), exponent.bytes()), negative}
+		case digitsRootNumber:
+			index := n.number.index
+			if kind != keySelf {
+				index = n.number.conj
+			}
+			h := sha256.Sum256([]byte(rootNumber{poly: n.number.poly, index: index}.key()))
+			return digitsSigned{hashKey("root number", h[:]), false}
 		case digitsRoot:
 			return digitsSigned{hashKey("root"), false} // read as real: see rootSum
 		case digitsRootSum:
@@ -283,7 +302,7 @@ func (n *digitsNode) key(kind int) digitsSigned {
 	}
 	if kind == keyConj {
 		switch {
-		case n.op == digitsPi, n.op == digitsE, n.op == digitsGamma, n.realCall():
+		case n.op == digitsPi, n.op == digitsE, n.op == digitsGamma, n.op == digitsCatalan, n.realCall():
 			return n.self
 		case n.op == digitsPower && !n.integerPower(), n.op == digitsRoot, n.op == digitsRootSum, n.op == digitsCall, n.op == digitsList:
 			return digitsSigned{hashKey("conj", n.self.bytes()), false}
@@ -333,8 +352,12 @@ func (d *digitsRun) compute(n *digitsNode) (v digitsNumber, safe bool) {
 		return inexact(ball.FromReal(d.c.E())), true
 	case digitsGamma:
 		return inexact(ball.FromReal(d.c.EulerGamma())), true
+	case digitsCatalan:
+		return inexact(ball.FromReal(d.c.Catalan())), true
 	case digitsRoot:
 		return d.rootValue, true
+	case digitsRootNumber:
+		return inexact(n.number.at(d.c)), true
 	case digitsRootSum:
 		return d.rootSum(d.blocks[n.block])
 	case digitsList:

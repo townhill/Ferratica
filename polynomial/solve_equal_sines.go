@@ -29,7 +29,10 @@ func (s *eqSolver) reduceOrEqualSines(f ast.Expr, x string, hasX bool, num *spPo
 	before.known, before.settled, before.also = maps.Clone(s.known), maps.Clone(s.settled), slices.Clone(s.also)
 	solutions, err := s.reduce(f, x, hasX, ks, kernels, depth)
 	unchecked := err == nil && s.symbolic && s.needsVerify && !before.needsVerify
-	if hasX || !unchecked && !errors.Is(err, ErrSolveDeclined) {
+	// Angles that are a rational part of a turn have a tangent of any degree: a root RootOf(P, k) of its polynomial is correct, but
+	// says less than the family of the angle itself.
+	numbered := err == nil && slices.ContainsFunc(solutions, func(c string) bool { return strings.Contains(c, ast.RootOfHead+"(") })
+	if hasX || !unchecked && !numbered && !errors.Is(err, ErrSolveDeclined) {
 		return solutions, err
 	}
 	u, v, coefficient, ok := equalSines(num, g, ks, kernels, x)

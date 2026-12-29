@@ -176,13 +176,17 @@ func buildCubicRoots(coeffs map[int]*big.Rat) ExactRootExpressionResult {
 		u = realCbrtOfRatPlusSqrtText(minusQHalf, 1, delta)
 		v = realCbrtOfRatPlusSqrtText(minusQHalf, -1, delta)
 	}
+	minus := "" // " - a/3", nothing for a = 0
 	shift := ratExpr(new(big.Rat).Quo(new(big.Rat).Set(a), big.NewRat(3, 1)))
+	if a.Sign() != 0 {
+		minus = " - " + shift
+	}
 	omega := "(-1 + sqrt(-3))/2"
 	omega2 := "(-1 - sqrt(-3))/2"
 
-	r0 := fmt.Sprintf("%s + %s - %s", u, v, shift)
-	r1 := fmt.Sprintf("(%s)*(%s) + (%s)*(%s) - %s", omega, u, omega2, v, shift)
-	r2 := fmt.Sprintf("(%s)*(%s) + (%s)*(%s) - %s", omega2, u, omega, v, shift)
+	r0 := fmt.Sprintf("%s + %s%s", u, v, minus)
+	r1 := fmt.Sprintf("(%s)*(%s) + (%s)*(%s)%s", omega, u, omega2, v, minus)
+	r2 := fmt.Sprintf("(%s)*(%s) + (%s)*(%s)%s", omega2, u, omega, v, minus)
 	roots := []ExactRootExpression{
 		{Expr: r0, Branch: "branch_0"},
 		{Expr: r1, Branch: "branch_1"},
@@ -192,7 +196,10 @@ func buildCubicRoots(coeffs map[int]*big.Rat) ExactRootExpressionResult {
 		// One real root. Both cbrt arguments are real, so u and v are the REAL cube roots and
 		// u·v = cbrt(q²/4 - Δ) = -p/3 as Cardano requires. With ω = (-1 + i√3)/2:
 		// r1 = -(u+v)/2 - a/3 + i·√3(u-v)/2 and r2 = conj(r1); u > v because sqrt(Δ) > 0.
-		re := fmt.Sprintf("-(%s + %s)/2 - (%s)", u, v, shift)
+		re := fmt.Sprintf("-(%s + %s)/2", u, v)
+		if a.Sign() != 0 {
+			re += " - (" + shift + ")"
+		}
 		im := fmt.Sprintf("sqrt(3)*(%s - %s)/2", u, v)
 		roots[0].RealPart, roots[0].ImagPart = r0, "0"
 		roots[1].RealPart, roots[1].ImagPart = re, im
@@ -282,25 +289,36 @@ func buildQuarticRootsFerrari(coeffs map[int]*big.Rat) ExactRootExpressionResult
 	//   - t = cbrt(-Q) when P = 0, where Cardano's U can be 0 and -P/(3U) would divide by it;
 	//   - Cardano's formula.
 	var yExpr string
+	yP := "-(5/6)*(" + pExpr + ") + "
+	if p.Sign() == 0 {
+		yP = ""
+	}
 	if t0, ok := cubicRationalRoot(P, Q); ok {
 		yExpr = ratExpr(rootRatAdd(rootRatNeg(rootRatQuo(rootRatMul(big.NewRat(5, 1), p), big.NewRat(6, 1))), t0))
 	} else if P.Sign() == 0 {
-		yExpr = fmt.Sprintf("-(5/6)*(%s) + cbrt(%s)", pExpr, ratExpr(rootRatNeg(Q)))
+		yExpr = fmt.Sprintf("%scbrt(%s)", yP, ratExpr(rootRatNeg(Q)))
 	} else {
 		RExpr := fmt.Sprintf("-(%s)/2 + sqrt((%s)^2/4 + (%s)^3/27)", QExpr, QExpr, PExpr)
 		UExpr := fmt.Sprintf("cbrt(%s)", RExpr)
-		yExpr = fmt.Sprintf("-(5/6)*(%s) + (%s) - (%s)/(3*(%s))", pExpr, UExpr, PExpr, UExpr)
+		yExpr = fmt.Sprintf("%s(%s) - (%s)/(3*(%s))", yP, UExpr, PExpr, UExpr)
 	}
-	WExpr := fmt.Sprintf("sqrt((%s) + 2*(%s))", pExpr, yExpr)
+	wP, sP := "("+pExpr+") + ", "3*("+pExpr+") + " // nothing for p = 0
+	if p.Sign() == 0 {
+		wP, sP = "", ""
+	}
+	WExpr := fmt.Sprintf("sqrt(%s2*(%s))", wP, yExpr)
 
-	sPlusExpr := fmt.Sprintf("-(3*(%s) + 2*(%s) + 2*(%s)/(%s))", pExpr, yExpr, qExpr, WExpr)
-	sMinusExpr := fmt.Sprintf("-(3*(%s) + 2*(%s) - 2*(%s)/(%s))", pExpr, yExpr, qExpr, WExpr)
-	shiftExpr := fmt.Sprintf("-(%s)", aOver4Expr)
+	sPlusExpr := fmt.Sprintf("-(%s2*(%s) + 2*(%s)/(%s))", sP, yExpr, qExpr, WExpr)
+	sMinusExpr := fmt.Sprintf("-(%s2*(%s) - 2*(%s)/(%s))", sP, yExpr, qExpr, WExpr)
+	shiftExpr := fmt.Sprintf("-(%s) + ", aOver4Expr)
+	if a.Sign() == 0 {
+		shiftExpr = ""
+	}
 
-	r0 := fmt.Sprintf("%s + ((%s) + sqrt(%s))/2", shiftExpr, WExpr, sPlusExpr)
-	r1 := fmt.Sprintf("%s + ((%s) - sqrt(%s))/2", shiftExpr, WExpr, sPlusExpr)
-	r2 := fmt.Sprintf("%s + (-(%s) + sqrt(%s))/2", shiftExpr, WExpr, sMinusExpr)
-	r3 := fmt.Sprintf("%s + (-(%s) - sqrt(%s))/2", shiftExpr, WExpr, sMinusExpr)
+	r0 := fmt.Sprintf("%s((%s) + sqrt(%s))/2", shiftExpr, WExpr, sPlusExpr)
+	r1 := fmt.Sprintf("%s((%s) - sqrt(%s))/2", shiftExpr, WExpr, sPlusExpr)
+	r2 := fmt.Sprintf("%s(-(%s) + sqrt(%s))/2", shiftExpr, WExpr, sMinusExpr)
+	r3 := fmt.Sprintf("%s(-(%s) - sqrt(%s))/2", shiftExpr, WExpr, sMinusExpr)
 
 	return ExactRootExpressionResult{
 		Supported: true,

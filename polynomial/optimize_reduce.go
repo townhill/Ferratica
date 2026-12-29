@@ -243,7 +243,7 @@ func (t *optimizeTask) outermost() (peel, bool) {
 			break
 		}
 		p := peel{inner: n.Args[0], outer: func(u ast.Expr) ast.Expr { return &ast.CallExpr{Callee: n.Callee, Args: []ast.Expr{u}} }}
-		switch dfCallNames[lowerName(n.Callee.Name)] {
+		switch name, _ := dfCallName(n.Callee.Name, 1); name {
 		case "exp", "arctan", "sinh", "tanh", "arcsinh":
 			return p, true
 		case "log":

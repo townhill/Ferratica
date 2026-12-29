@@ -356,6 +356,8 @@ func (env *rsEnv) rsEval(e ast.Expr) (rsDual, bool) {
 			return rsConst(complex(math.E, 0)), true
 		case "eulergamma":
 			return rsConst(complex(eulerGammaDigits, 0)), true
+		case "catalan":
+			return rsConst(complex(catalanConstant, 0)), true
 		}
 		return rsDual{}, false
 	case *ast.UnaryExpr:

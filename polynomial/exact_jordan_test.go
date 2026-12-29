@@ -51,8 +51,14 @@ func TestMatrixJordanExact(t *testing.T) {
 		}
 		checkJordan(t, c.in, res)
 	}
-	if _, err := MatrixJordanExact("[[0,1,0,0,0],[0,0,1,0,0],[0,0,0,1,0],[0,0,0,0,1],[1,1,0,0,0]]"); err == nil || !strings.Contains(err.Error(), "x^5 - x - 1") {
-		t.Errorf("a quintic without closed form: %v", err)
+	// Eigenvalues without radicals are algebraic numbers RootOf(P, k).
+	const companion = "[[0,1,0,0,0],[0,0,1,0,0],[0,0,0,1,0],[0,0,0,0,1],[1,1,0,0,0]]"
+	res, err := MatrixJordanExact(companion)
+	if err != nil {
+		t.Fatalf("a quintic without closed form: %v", err)
+	}
+	if got := jordanBlocksText(res); strings.Count(got, "RootOf(") != 5 {
+		t.Errorf("the blocks of the companion matrix of x^5 - x - 1: %s", got)
 	}
 }
 

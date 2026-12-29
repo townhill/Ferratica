@@ -56,6 +56,8 @@ type algebraJSON struct {
 	// For sum, defint and multint it lists what the result needs ("r != 1", "abs(r) < 1"), and is
 	// absent for none.
 	Conditions any `json:"conditions,omitempty"`
+	// Note is that of a transform: the sense in which it holds when the integral does not converge absolutely.
+	Note string `json:"note,omitempty"`
 	// Excluded is that of diff: the points, as equations ("x = 3"), where a function by cases has a
 	// value and the result says nothing about its derivative. For critical --interval it holds the points
 	// where the function has a value and no derivative.
@@ -63,7 +65,7 @@ type algebraJSON struct {
 	Constants any      `json:"constants,omitempty"`
 	Family    string   `json:"family,omitempty"`
 	Basis     any      `json:"basis,omitempty"`
-	// Order and SingularSolutions are those of dsolve: the order of the equation, and solutions
+	// Order and SingularSolutions are those of dsolve, and Order that of rsolve: the order of the equation, and solutions
 	// outside the family in Solutions (y = 0 of a Bernoulli equation). For dsolve, Conditions
 	// lists what the solution needs ("t != 0").
 	Order             *int     `json:"order,omitempty"`
@@ -71,6 +73,9 @@ type algebraJSON struct {
 	// Implicit is that of dsolve: an equation in the function and its variable, given when it could
 	// not be solved for the function. Result is then the same equation, and Solutions is empty.
 	Implicit string `json:"implicit,omitempty"`
+	// FirstIntegral is that of dsolve, beside the status "unsupported": a relation between the function, its derivative
+	// and the variable with the constant C1, which every solution satisfies. It is not a solution.
+	FirstIntegral string `json:"first_integral,omitempty"`
 	// Matrix to Variables are those of the matrix commands and of solve --vars (linalg_cli.go);
 	// there Conditions is a list of conditions on the symbols under which the whole result holds.
 	Matrix      [][]string `json:"matrix,omitempty"`
@@ -116,6 +121,7 @@ type algebraJSON struct {
 	// The fields of ndsolve (ndsolve_cli.go). Its steps, order, method and error estimate, by component,
 	// are in the fields above, and its values, a list for each component, in Values.
 	*ndsolveJSON
+	*recurrenceJSON // sum_cli.go: the fields of sum and rsolve
 	// TimeLimitReached is true when --time-limit ended the search of simplify, whose Result is then the best form
 	// found so far, or the numeric search of minimize and maximize.
 	TimeLimitReached bool `json:"time_limit_reached,omitempty"`
@@ -123,6 +129,10 @@ type algebraJSON struct {
 	// unsupported because the limit depends on them.
 	Cases         []limitCaseJSON `json:"cases,omitempty"`
 	CasesComplete *bool           `json:"cases_complete,omitempty"`
+	// SolutionCases are those of solve for one inequality with symbols in its coefficients (solve_inequality_cli.go): the
+	// solution under each condition on the symbols. The cases cover every value of the symbols and exclude each other.
+	// Solutions is then absent, unless the assumptions leave one case without a condition.
+	SolutionCases []solutionCaseJSON `json:"solution_cases,omitempty"`
 	// Ramification is that of series: q > 1 when the exponents are integers divided by q. For a list it is the least common
 	// multiple of those of its entries.
 	Ramification int `json:"ramification,omitempty"`
@@ -133,8 +143,15 @@ type algebraJSON struct {
 	Values         any      `json:"values,omitempty"`
 	CompileSeconds *float64 `json:"compile_seconds,omitempty"`
 	EvalSeconds    *float64 `json:"eval_seconds,omitempty"`
-	ElapsedSeconds float64  `json:"elapsed_seconds"`
-	Version        string   `json:"version"`
+	// Definition is the name that a line of the shell defined, Definitions what definitions() lists, or the names of a line that
+	// defined several. Line and Column are the place of a statement or an error in a file (shell_json.go).
+	Definition     *definitionJSON  `json:"definition,omitempty"`
+	Definitions    []definitionJSON `json:"definitions,omitempty"`
+	File           string           `json:"file,omitempty"`
+	Line           int              `json:"line,omitempty"`
+	Column         int              `json:"column,omitempty"`
+	ElapsedSeconds float64          `json:"elapsed_seconds"`
+	Version        string           `json:"version"`
 	// Text, when set, is what text output prints for status "ok" in place of Result; it is not in
 	// the JSON object.
 	Text string `json:"-"`
@@ -192,8 +209,18 @@ An expression that starts with a minus sign goes after "--"; flags may still fol
 	}
 	c.Flags().String("output", "text", "Output syntax: text|json")
 	rootCmd.AddCommand(c)
+	algebraCommands[c.Name()] = algebraCommand{c, minArgs, maxArgs, op}
 	return c
 }
+
+// algebraCommand is a registered subcommand, for the shell (shell_commands.go).
+type algebraCommand struct {
+	*cobra.Command
+	minArgs, maxArgs int
+	op               algebraOp
+}
+
+var algebraCommands = map[string]algebraCommand{}
 
 var algebraFlagLike = regexp.MustCompile(`^--[a-z]`)
 
@@ -248,42 +275,11 @@ func runAlgebraCommand(cmd *cobra.Command, args []string, minArgs, maxArgs int, 
 	}
 	started := time.Now()
 	if runErr == nil {
-		args, runErr = calculateListArgs(cmd, args, &out) // list_args.go
-	}
-	if runErr == nil && cmd.Flags().Changed("assume") {
-		defer polynomial.ClearAssumptions()
-		if out.Assumptions, runErr = readAssumptions(cmd); runErr == nil {
-			args = assumingArgs(cmd, args)
-		}
-	}
-	if runErr == nil {
-		runErr = declineCases(cmd, args)
-	}
-	if runErr == nil {
-		if runErr = guardedAlgebraOp(op, cmd, args, &out); runErr == nil && len(out.Assumptions) > 0 {
-			before := out.Result
-			resultsAssuming(cmd, &out)
-			if steps, ok := out.Steps.([]*polynomial.DiffStep); ok && out.Result != before {
-				simplified := polynomial.DiffSimplifyStep(before, out.Result)
-				simplified.Variable = steps[len(steps)-1].Variable
-				out.Steps = append(steps, simplified)
-			}
-		}
-	}
-	if runErr == nil {
-		reportCalculatedLists(cmd, &out)
+		runErr = answerAlgebra(cmd, args, op, &out)
 	}
 	out.ElapsedSeconds = time.Since(started).Seconds()
 
-	var inputErr errAlgebraInput
-	switch {
-	case runErr == nil:
-		out.Status = "ok"
-	case errors.As(runErr, &inputErr):
-		out.Status, out.Error, out.Result = "error", oneLine(runErr.Error()), ""
-	default:
-		out.Status, out.Error, out.Result = "unsupported", oneLine(runErr.Error()), ""
-	}
+	out.conclude(runErr)
 	if jsonOutput {
 		attachLaTeX(cmd.Name(), &out) // algebra_latex.go
 		if err := newStdoutJSONEncoder().Encode(out); err != nil {
@@ -310,6 +306,50 @@ func runAlgebraCommand(cmd *cobra.Command, args []string, minArgs, maxArgs int, 
 	if out.Status == "error" {
 		return runErr // exit status 1; the message is already printed
 	}
+	return nil
+}
+
+// conclude sets the status of an answer from the error of its operation.
+func (out *algebraJSON) conclude(err error) {
+	switch {
+	case err == nil:
+		out.Status = "ok"
+	case errors.As(err, new(errAlgebraInput)):
+		out.Status, out.Error, out.Result = "error", oneLine(err.Error()), ""
+	default:
+		out.Status, out.Error, out.Result = "unsupported", oneLine(err.Error()), ""
+	}
+}
+
+// answerAlgebra runs an operation on its arguments with what surrounds each: lists, assumptions and functions by cases.
+func answerAlgebra(cmd *cobra.Command, args []string, op algebraOp, out *algebraJSON) error {
+	args, err := calculateListArgs(cmd, args, out) // list_args.go
+	if err != nil {
+		return err
+	}
+	if cmd.Flags().Changed("assume") {
+		defer polynomial.ClearAssumptions()
+		if out.Assumptions, err = readAssumptions(cmd); err != nil {
+			return err
+		}
+		args = assumingArgs(cmd, args)
+	}
+	if err := declineCases(cmd, args); err != nil {
+		return err
+	}
+	if err := guardedAlgebraOp(op, cmd, args, out); err != nil {
+		return err
+	}
+	if len(out.Assumptions) > 0 {
+		before := out.Result
+		resultsAssuming(cmd, out)
+		if steps, ok := out.Steps.([]*polynomial.DiffStep); ok && out.Result != before {
+			simplified := polynomial.DiffSimplifyStep(before, out.Result)
+			simplified.Variable = steps[len(steps)-1].Variable
+			out.Steps = append(steps, simplified)
+		}
+	}
+	reportCalculatedLists(cmd, out)
 	return nil
 }
 
@@ -520,7 +560,7 @@ simplified under them is returned as it is.`, commandAssumptions{})
 				return err
 			}
 			out.Result, err = overListEntries(args[0], overCases(func(entry string) (string, error) {
-				return polynomial.TrigSimplifyString(entry, variable)
+				return polynomial.TrigSimplifyShortString(entry, variable)
 			}))
 			return err
 		})
@@ -547,12 +587,40 @@ Members that are not real are left out the same way, "sqrt(4*n*pi + pi)/2 (n >= 
   ferratica solve "tan(x^2) = 1" x
 A solution that is not real for any value of the parameter, or that is written with i, is listed
 as a complex solution: exp(x) = 1 gives 2*i*n*pi.
+Equations of the form (a*x + b)^q*exp(c*x) = d, q = 1 or 2, and those with x and log(x) or x^x that come to it, are
+solved by Lambert's function: lambertw(n, z) is its branch n, lambertw(z) the principal one. All branches are
+listed, or those whose logarithm is the principal one:
+  ferratica solve "x*exp(x) = 3" x                 [lambertw(n, 3)]
+  ferratica solve "2^x = 3*x" x                    [-lambertw(n, -log(2)/3)/log(2)]
+  ferratica solve "x*log(x) = 2" x                 [exp(lambertw(2))]
+With a real unknown the real solutions are those of the branches 0 and -1:
+  ferratica solve "2^x = x^2" x --assume "x real"  [-2*lambertw(log(2)/2)/log(2), 2, 4]
+A sum of exponentials and a multiple of x whose derivative has one sign has at most one real zero. For a real
+unknown a rational number that satisfies the equation exactly is then the solution; without the assumption the
+equation has complex solutions too and stays "unsupported":
+  ferratica solve "2^x+3^x = 13" x --assume "x real"                     [2]
 An expression without "=" is solved as expression = 0.
 Inequalities (<, <=, >, >=, !=) between polynomials or quotients of them in one real unknown, with rational
 coefficients, are solved exactly. Several mean "and"; one may hold "and", "or" and a chain as 0 < x < 1:
   ferratica solve "s-11*s^2/10 > 0" "(9-11*s)*s/(10*(s-1)) > 0" s        9/11 < s < 10/11
   ferratica solve "x^2 >= 2" x                     x <= -sqrt(2) or x >= sqrt(2)
 "solutions" lists the intervals and points, and is empty when there is no solution; "x real" is every number.
+With exp, log, roots, abs or sin, cos and tan of the unknown, the real zeros and the ends of the domain split the
+line, and every sign is proved at a point of each piece. A periodic solution has the integer n of "parameters":
+  ferratica solve "log(x) < 1" x                   0 < x < e
+  ferratica solve "exp(x) > x+2" x                 x < -2 - lambertw(-exp(-2)) or x > -2 - lambertw(-1, -exp(-2))
+  ferratica solve "sin(x) > 1/2" x                 pi/6 + 2*n*pi < x < 5*pi/6 + 2*n*pi
+An inequality whose real zeros are not all found is "unsupported".
+One inequality of degree up to 2 in the unknown, with real symbols in its coefficients, is solved by cases on
+their signs. "solution_cases" lists the cases, each with "condition", "solutions" (empty for no solution) and
+"result"; they cover every value of the symbols. --assume leaves out the cases that it excludes, and with one case
+left "solutions" has it:
+  ferratica solve "a*x > 1" x                      x > 1/a if a > 0; x < 1/a if a < 0; no solution if a = 0
+  ferratica solve "x^2+b*x+c > 0" x --assume "b^2 < 4*c"                 x real
+Two or three real unknowns in --vars are bounded one after the other, each by functions of those before it
+(cylindrical algebraic decomposition; conditions with "=" may stand beside the inequalities):
+  ferratica solve "x^2+y^2 < 1" "x+y > 1" --vars x,y
+  0 < x < 1 and 1 - x < y < sqrt(1 - x^2)
 Write "x != 6" with a space: "x!=6" alone is the equation x! = 6.
 An equation between two lists or matrices of the same size is one equation for each entry, and more
 than one of them is a system, with the unknowns in --vars:
@@ -582,8 +650,22 @@ then "unsupported", which is not a verdict.
 				return err
 			}
 			limit, _ := cmd.Flags().GetDuration("time-limit")
+			// A real unknown: the real solutions that the solver worked out on its own (Lambert's function), and the
+			// equations that are solved for a real unknown only (solve_monotone.go).
+			realUnknown := polynomial.AssumesRealUnknown(args[1], out.Assumptions)
 			res, err := withinTimeLimit(limit, func() (*polynomial.SolveResult, error) {
-				return polynomial.SolveEquationString(args[0], args[1])
+				res, err := polynomial.SolveEquationString(args[0], args[1])
+				if err != nil && realUnknown && errors.Is(err, polynomial.ErrSolveDeclined) {
+					if real, realErr := polynomial.SolveRealEquationString(args[0], args[1]); realErr == nil {
+						return real, nil
+					} else if !errors.Is(realErr, polynomial.ErrNoRealMethod) {
+						return nil, realErr
+					}
+				}
+				if err == nil && realUnknown {
+					err = res.UseRealSolutions()
+				}
+				return res, err
 			})
 			if err != nil {
 				return err
@@ -654,7 +736,8 @@ dirac is the unit impulse; delta and impulse are read as well. One at t = 0 coun
 			if err := transformVariablesInput(args[0], args[1], args[2], "function", "transform variable"); err != nil {
 				return err
 			}
-			out.Result, err = polynomial.LaplaceString(args[0], args[1], args[2])
+			res, err := polynomial.LaplaceWithConditions(args[0], args[1], args[2])
+			reportTransform(res, out)
 			return err
 		})
 
@@ -677,11 +760,7 @@ and is declined when the sign of a is not known.`,
 				return err
 			}
 			res, err := polynomial.InverseLaplaceWithConditions(args[0], args[1], args[2])
-			out.Result = res.Result
-			if len(res.Conditions) > 0 {
-				out.Conditions = res.Conditions
-				out.Text = res.Result + definiteNote(res.Result, res.Conditions, "")
-			}
+			reportTransform(polynomial.TransformResult{Result: res.Result, Conditions: res.Conditions}, out)
 			return err
 		})
 
@@ -804,6 +883,19 @@ is periodic. A separable or exact equation is solved for y from its implicit sol
 fails, "implicit" and "result" are the equation in y and t, and "solutions" is empty:
   ferratica dsolve "y' = t^2/(1+y^4)" y t
   1/5*y^5 + y = 1/3*t^3 + C1
+Other nonlinear equations of the first order are solved by a substitution: y' = f(a*t + b*y + c), a
+function of a quotient of two linear forms, Riccati's equation, Clairaut's, and equations that are solved
+for y' first. "singular_solutions" lists the solutions that no value of C1 gives:
+  ferratica dsolve "y = t*y' + y'^2" y t
+  y(t) = C1*t+C1^2
+  y(t) = -1/4*t^2
+A nonlinear equation y'' = f(t, y') or y'' = f(y, y') takes two integrations. Initial values are those of y and y' at
+one place. When only the first integration has a closed form, the status is "unsupported" and "first_integral" has
+its result, a relation between y, y' and t that is not a solution:
+  ferratica dsolve "y'' + sin(y) = 0" y t --output json
+  "first_integral":"1/2*y'^2 - cos(y) = C1"
+Second-order linear equations with quotients of polynomials as coefficients are tried by the first two cases of
+Kovacic's algorithm, and as Kummer's equation.
 A linear first-order equation may have functions that are only named; its solution then has
 integrals that are not evaluated:
   ferratica dsolve "y' + p(t)*y = q(t)" y t
@@ -862,6 +954,10 @@ numerically at several points.`,
 				res, err = polynomial.DSolveWithKnownSolutionString(args[0], dependent, variable, known, conditions)
 			} else {
 				res, err = polynomial.DSolveExplicitString(args[0], dependent, variable, conditions)
+			}
+			var first *polynomial.DSolveFirstIntegral
+			if errors.As(err, &first) {
+				out.FirstIntegral, out.Family, out.Order = first.Integral, first.Class, &first.Order
 			}
 			if err != nil {
 				return err
@@ -1175,26 +1271,27 @@ index are not used.`, commandAssumptions{bound: argumentAt(1), inputs: inputAt(0
 
 	eigenCmd := newAlgebraCommand("eigenvalues --matrix MATRIX", "Eigenvalues of a symbolic matrix",
 		`"solutions" lists the distinct eigenvalues, the roots of the characteristic polynomial.
-  ferratica eigenvalues --matrix "[[a,b],[c,x]]"`,
+  ferratica eigenvalues --matrix "[[a,b],[c,x]]"
+`+numericEigenvaluesHelp,
 		0, 0, func(cmd *cobra.Command, args []string, out *algebraJSON) error {
 			matrix, err := matrixFlag(cmd, out)
 			if err != nil {
 				return err
 			}
-			const unknown = "eigenvalueUnknown"
-			charpoly, err := polynomial.MatrixCharpolyString(matrix, unknown)
+			if numeric, _ := cmd.Flags().GetBool("numeric"); numeric {
+				return numericEigenvalues(cmd, matrix, out) // matrix_cli.go
+			}
+			solutions, err := polynomial.MatrixEigenvaluesExact(matrix)
 			if err != nil {
 				return err
 			}
-			res, err := polynomial.SolveEquationString(charpoly, unknown)
-			if err != nil {
-				return err
-			}
-			out.Solutions = res.Solutions
-			out.Result = "[" + strings.Join(res.Solutions, ", ") + "]"
+			out.Solutions = solutions
+			out.Result = "[" + strings.Join(solutions, ", ") + "]"
 			return nil
 		})
 	eigenCmd.Flags().String("matrix", "", `The matrix, as rows: "[[a,b],[c,d]]"`)
+	eigenCmd.Flags().Bool("numeric", false, "Decimal eigenvalues of a matrix of numbers")
+	eigenCmd.Flags().Int("digits", 15, "Significant digits of the values with --numeric")
 
 	detCmd := newAlgebraCommand("det --matrix MATRIX", "Determinant of a symbolic matrix",
 		`  ferratica det --matrix "[[a,b],[c,x]]"`,
@@ -1230,10 +1327,10 @@ and compile the expression, once, and "eval_seconds" that of the calls alone. "r
 list of values, which text output prints.
 The arithmetic is IEEE double, operation by operation in the order the expression is written: the
 value of a plain double-precision evaluation of the tree, not the certain digits of evalf. The
-functions are those of evalf, with its conventions, other than binomial, atan2 and zeta(s), and
+functions are these of evalf, with its conventions, and
 round, trunc, frac and mod:
   `+strings.Join(append(f64eval.Functions(), f64eval.FurtherNames()...), ", ")+`
-The constants are pi, e and EulerGamma. Each function takes its principal value, as in evalf; a point
+The constants are pi, e, EulerGamma and Catalan. Each function takes its principal value, as in evalf; a point
 where some value is not real on that branch (sqrt or log of a negative number, cbrt of a negative
 number, which is the principal z^(1/3), a negative number to a non-integer power, arcsin(2),
 bessely(n,x) and besselk(n,x) for x < 0, and besselj(n,x) and besseli(n,x) there unless n is an integer,

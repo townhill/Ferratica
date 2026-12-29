@@ -68,8 +68,8 @@ var latexCommands = func() map[string]bool {
 	names := map[string]bool{}
 	for _, n := range strings.Fields(`apart charpoly critical defint det diff diophantine discriminant dsolve eigenvalues
 		eigenvectors expand factor factorint fit gcd gradient groebner hessian hilbert ilaplace inverse iztrans jacobian
-		jordan laplace limit linsolve maximize minimize
-		multint nullspace orthogonalize qr resultant rref series simplify solve subs sum trigsimp ztrans`) {
+		jordan laplace limit linsolve matrixexp maximize minimize
+		multint nullspace orthogonalize qr resultant rref rsolve series simplify solve subs sum trigsimp ztrans`) {
 		names[n] = true
 	}
 	return names

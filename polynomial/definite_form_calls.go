@@ -3,7 +3,6 @@ package polynomial
 import (
 	"math/big"
 	"sort"
-	"strings"
 
 	"ferratica/ast"
 )
@@ -11,29 +10,85 @@ import (
 // The named functions of the normal form (definite_form.go): their exact values, parity and
 // derivatives, and the printed form.
 
-// dfCallNames maps the spellings the engine prints and reads to one name per function.
+// dfCallNames are the names of the functions in the normal form, by their key in ast/functions.go.
 var dfCallNames = map[string]string{
-	"log": "log", "ln": "log", "exp": "exp", "sqrt": "sqrt", "cbrt": "cbrt",
+	"log": "log", "exp": "exp", "sqrt": "sqrt", "cbrt": "cbrt",
 	"sin": "sin", "cos": "cos", "tan": "tan", "cot": "cot", "sec": "sec", "csc": "csc",
-	"arcsin": "arcsin", "asin": "arcsin", "arccos": "arccos", "acos": "arccos",
-	"arctan": "arctan", "atan": "arctan", "arccot": "arccot", "acot": "arccot",
-	"arcsec": "arcsec", "asec": "arcsec", "arccsc": "arccsc", "acsc": "arccsc",
+	"arcsin": "arcsin", "arccos": "arccos", "arctan": "arctan", "arccot": "arccot", "arcsec": "arcsec", "arccsc": "arccsc",
 	"sinh": "sinh", "cosh": "cosh", "tanh": "tanh", "coth": "coth", "sech": "sech", "csch": "csch",
-	"arcsinh": "arcsinh", "asinh": "arcsinh", "arsinh": "arcsinh",
-	"arccosh": "arccosh", "acosh": "arccosh", "arcosh": "arccosh",
-	"arctanh": "arctanh", "atanh": "arctanh", "artanh": "arctanh",
-	"arccoth": "arccoth", "acoth": "arccoth", "arcoth": "arccoth",
+	"arcsinh": "arcsinh", "arccosh": "arccosh", "arctanh": "arctanh", "arccoth": "arccoth",
 	"abs": "abs", "sign": "sign", "sgn": "sign", "floor": "floor",
 	"erf": "erf", "erfc": "erfc", "erfi": "erfi", "fresnels": "FresnelS", "fresnelc": "FresnelC",
 	"si": "Si", "ci": "Ci", "shi": "Shi", "chi": "Chi", "ei": "Ei", "li": "li",
-	"lambertw": "LambertW", "lambert_w": "LambertW", "productlog": "LambertW",
-	"gamma": "Gamma", "digamma": "Digamma", "gammainc": "GammaInc", "polylog": "polylog", "dilog": "dilog", "li2": "dilog", "li_2": "dilog",
-	"ti_2": "Ti_2", "elliptic_e": "elliptic_e", "elliptic_f": "elliptic_f", "elliptic_pi": "elliptic_pi",
-	"hypergeometric1f1": "Hypergeometric1F1", "zeta": "zeta",
+	"lambertw": "LambertW", "gamma": "Gamma", "digamma": "Digamma", "polygamma": "PolyGamma", "loggamma": "loggamma",
+	"gammainc": "GammaInc", "beta": "Beta", "polylog": "polylog", "dilog": "dilog", "ti2": dfTi2, "clausen2": dfClausen2,
+	"elliptice": dfEllipticE, "ellipticf": dfEllipticF, "ellipticpi": dfEllipticPi,
+	"completeelliptice": dfEllipticE, "elliptick": dfEllipticF,
+	"hypergeometric1f1": "Hypergeometric1F1", "zeta": "zeta", "hurwitzzeta": "zeta",
 	"besselj": "besselj", "bessely": "bessely", "besseli": "besseli", "besselk": "besselk", // bessel_definite.go
-	"bessel_j": "besselj", "bessel_y": "bessely", "bessel_i": "besseli", "bessel_k": "besselk",
 	dfParityName: dfParityName,
 }
+
+// The names of the elliptic integrals in the normal form.
+const (
+	dfEllipticF  = "elliptic_f"
+	dfEllipticE  = "elliptic_e"
+	dfEllipticPi = "elliptic_pi"
+)
+
+// Ti_2 and Clausen's function Cl_2. Ti_2(1) = Cl_2(pi/2) is Catalan's constant, which the normal form keeps as Ti_2(1) and
+// prints as the symbol ast.CatalanName (dfIsCatalan).
+const (
+	dfTi2      = "Ti_2"
+	dfClausen2 = "Cl_2"
+)
+
+func dfIsCatalan(a *dfAtom) bool { return a.kind == dfCall && a.name == dfTi2 && a.args[0].isOne() }
+
+// clausen2 takes the whole periods out of Cl_2(u), which is odd with the period 2*pi (NIST Handbook 25.12.7), and gives
+// its values at the multiples of pi/2.
+func (v *dfEnv) clausen2(u *dfForm) *dfForm {
+	atom := func(u *dfForm) *dfForm { return dfAtomForm(newDfAtom(dfCall, dfClausen2, nil, u), dfOneRat) }
+	if rest, _, ok := v.takeWholeTurns(u, dfOneForm, 2); ok {
+		return v.clausen2(rest)
+	}
+	r, ok := v.div(u, dfPiForm).rat()
+	if !ok {
+		if dfNegativeLeading(u) {
+			return v.neg(atom(v.neg(u)))
+		}
+		return atom(u)
+	}
+	// r in (-1, 1]
+	turns := new(big.Rat).Quo(new(big.Rat).Sub(dfOneRat, r), big.NewRat(2, 1))
+	whole := new(big.Int).Div(turns.Num(), turns.Denom())
+	r = new(big.Rat).Add(r, new(big.Rat).SetInt(whole.Lsh(whole, 1)))
+	size := new(big.Rat).Abs(r)
+	var value *dfForm
+	switch {
+	case size.IsInt():
+		return dfZeroForm
+	case size.Cmp(dfHalfRat) == 0:
+		value = v.call(dfTi2, []*dfForm{dfOneForm})
+	case size.Cmp(big.NewRat(2, 3)) == 0: // the duplication formula at pi/3
+		value = v.scale(atom(v.scale(dfPiForm, big.NewRat(1, 3))), big.NewRat(2, 3))
+	default:
+		value = atom(v.scale(dfPiForm, size))
+	}
+	if r.Sign() < 0 {
+		value = v.neg(value)
+	}
+	return value
+}
+
+// dfCallName is the name in the normal form of a function with a number of arguments.
+func dfCallName(name string, args int) (string, bool) {
+	canonical, ok := dfCallNames[ast.FunctionKey(name, args)]
+	return canonical, ok
+}
+
+// dfIsEllipticFE reports the incomplete integrals of the first and second kind.
+func dfIsEllipticFE(name string) bool { return name == dfEllipticF || name == dfEllipticE }
 
 // dfOddFunctions are the odd entire functions and odd inverse functions, zero at 0.
 var dfOddFunctions = map[string]bool{
@@ -45,7 +100,7 @@ var dfOddFunctions = map[string]bool{
 // dfTurnedInverse gives, for f, the function g with f(i*w) = i*g(w).
 var dfTurnedInverse = map[string]string{
 	"arctan": "arctanh", "arctanh": "arctan", "arcsin": "arcsinh", "arcsinh": "arcsin",
-	"erf": "erfi", "erfi": "erf", "sinh": "sin", "tanh": "tan",
+	"erf": "erfi", "erfi": "erf", "sinh": "sin", "tanh": "tan", "Si": "Shi", "Shi": "Si",
 }
 
 var dfEvenFunctions = map[string]bool{"cos": true, "sec": true, "cosh": true, "sech": true, "abs": true}
@@ -79,7 +134,7 @@ func init() {
 // call builds name(args) with its exact values and its parity taken out.
 func (v *dfEnv) call(name string, args []*dfForm) *dfForm {
 	v.tick(2)
-	canonical, known := dfCallNames[strings.ToLower(strings.TrimSpace(name))]
+	canonical, known := dfCallName(name, len(args))
 	if !known {
 		return dfAtomForm(newDfAtom(dfCall, name, nil, args...), dfOneRat)
 	}
@@ -99,7 +154,7 @@ func (v *dfEnv) call(name string, args []*dfForm) *dfForm {
 			return v.polylog(args[0], args[1])
 		case "besselj", "bessely", "besseli", "besselk":
 			return v.bessel(name, args[0], args[1])
-		case "elliptic_e", "elliptic_f":
+		case dfEllipticE, dfEllipticF:
 			if args[0].isZero() {
 				return dfZeroForm
 			}
@@ -109,12 +164,15 @@ func (v *dfEnv) call(name string, args []*dfForm) *dfForm {
 			if dfNegativeLeading(args[0]) {
 				return v.neg(v.call(name, []*dfForm{v.neg(args[0]), args[1]}))
 			}
+			if u, ok := v.reciprocalModulus(name, args[0], args[1]); ok {
+				return u
+			}
 			return plain()
 		}
 		return plain()
 	}
 	if len(args) == 3 {
-		if name == "elliptic_pi" && args[1].isZero() {
+		if name == dfEllipticPi && args[1].isZero() {
 			return dfZeroForm
 		}
 		if name == "Hypergeometric1F1" && args[2].isZero() {
@@ -127,6 +185,10 @@ func (v *dfEnv) call(name string, args []*dfForm) *dfForm {
 	}
 	u := args[0]
 	switch name {
+	case dfClausen2:
+		return v.clausen2(u)
+	case dfEllipticF, dfEllipticE: // K(m) = F(pi/2 | m), E(m) = E(pi/2 | m) (NIST Handbook 19.2.8)
+		return v.call(name, []*dfForm{v.scale(dfPiForm, dfHalfRat), u})
 	case "LambertW":
 		if u.isZero() {
 			return u
@@ -187,6 +249,11 @@ func (v *dfEnv) call(name string, args []*dfForm) *dfForm {
 		}
 		if n, ok := v.floorOnRange(u); ok {
 			return dfRatForm(new(big.Rat).SetInt(n))
+		}
+	case "Ci": // Ci(+-i*w) = Chi(w) +- i*pi/2 for w > 0 (NIST Handbook 6.2.11, 6.2.16)
+		if w := v.mul2(u, v.neg(dfImagUnit)); !v.isReal(u) && v.isReal(w) && v.sign(w) != 0 {
+			s := int64(v.sign(w))
+			return v.add(v.call("Chi", []*dfForm{v.scale(w, big.NewRat(s, 1))}), v.scale(v.mul2(dfImagUnit, dfPiForm), big.NewRat(s, 2)))
 		}
 	case "Gamma":
 		if w, ok := v.gammaValue(u); ok {
@@ -497,9 +564,9 @@ func (v *dfEnv) callDerivative(name string, args []*dfForm) (*dfForm, bool) {
 			return v.call(name, []*dfForm{v.add(args[0], one), args[1]}), true
 		case "besselj", "bessely", "besseli", "besselk":
 			return v.besselDerivative(name, args[0], args[1]), true
-		case "elliptic_f", "elliptic_e":
-			radicand := v.sub(one, v.mul2(args[1], v.powInt(v.trig("sin", args[0]), 2)))
-			if name == "elliptic_f" {
+		case dfEllipticF, dfEllipticE:
+			radicand := v.sub(one, v.mul2(args[1], v.powInt(v.sineOfAmplitude(args[0]), 2)))
+			if name == dfEllipticF {
 				return v.pow(radicand, big.NewRat(-1, 2)), true
 			}
 			return v.pow(radicand, dfHalfRat), true
@@ -582,8 +649,12 @@ func (v *dfEnv) callDerivative(name string, args []*dfForm) (*dfForm, bool) {
 		return v.div(v.exp(u), u), true
 	case "li":
 		return v.inv(v.log(u)), true
-	case "Ti_2":
+	case dfTi2:
 		return v.div(f("arctan"), u), true
+	case dfClausen2: // -log|2*sin(u/2)| at a real u
+		return v.neg(v.log(v.call("abs", []*dfForm{v.scale(v.trig("sin", v.scale(u, dfHalfRat)), big.NewRat(2, 1))}))), true
+	case "loggamma":
+		return f("Digamma"), true
 	case "LambertW": // W*exp(W) = u
 		return v.inv(v.mul2(v.exp(f("LambertW")), v.add(one, f("LambertW")))), true
 	case "Gamma":
@@ -988,6 +1059,9 @@ func (v *dfEnv) baseAST(a *dfAtom) ast.Expr {
 		return ast.NewVariable(a.name)
 	case dfBase:
 		return v.sumAST(a.args[0])
+	}
+	if dfIsCatalan(a) {
+		return ast.NewVariable(ast.CatalanName)
 	}
 	args := make([]ast.Expr, len(a.args))
 	for i, u := range a.args {

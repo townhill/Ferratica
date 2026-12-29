@@ -37,23 +37,123 @@ func (c Ctx) LambertW(z Complex) Complex {
 	if real {
 		v.Im = Int(0)
 	}
-	e := w.Exp(v)
-	f := w.Sub(w.Mul(v, e), z)
-	slope := w.Mul(e, w.addInt(v, 1))
-	if slope.HasZero() {
-		stop(Precision, "an argument cannot be told from the branch point -1/e")
-	}
-	step := w.Div(f, slope)
-	b := v.widenLike(step.upper().mul(pow2(2)).add(pow2(int(v.log2())-int(w.Prec))), real)
-	next := w.Sub(v, w.Div(f, w.Mul(w.Exp(b), w.addInt(b, 1))))
-	if !inside(next.Re, b.Re) || !real && !inside(next.Im, b.Im) {
-		stop(Precision, "Lambert's function is not separated from its other branches")
-	}
+	next := w.lambertRoot(z, v, real)
 	if !w.lambertPrincipal(next, onCut) {
 		stop(Precision, "the branch of Lambert's function is not decided")
 	}
 	return c.roundC(next)
 }
+
+// lambertRoot is a ball that holds exactly one root of w*e^w = z, near the approximation v (see LambertW).
+func (c Ctx) lambertRoot(z, v Complex, real bool) Complex {
+	e := c.Exp(v)
+	f := c.Sub(c.Mul(v, e), z)
+	slope := c.Mul(e, c.addInt(v, 1))
+	if slope.HasZero() {
+		stop(Precision, "an argument cannot be told from the branch point -1/e")
+	}
+	step := c.Div(f, slope)
+	b := v.widenLike(step.upper().mul(pow2(2)).add(pow2(int(v.log2())-int(c.Prec))), real)
+	next := c.Sub(v, c.Div(f, c.Mul(c.Exp(b), c.addInt(b, 1))))
+	if !inside(next.Re, b.Re) || !real && !inside(next.Im, b.Im) {
+		stop(Precision, "Lambert's function is not separated from its other branches")
+	}
+	return next
+}
+
+// LambertWn is the branch W_n(z), with the cuts of Corless, Gonnet, Hare, Jeffrey and Knuth (NIST 4.13): (-inf, -1/e] for
+// n = 0 and (-inf, 0] for the others, each continuous from above in arg z = pi.
+//
+// For w != 0 with w*e^w = z the number (w + Log w - Log z)/(2*pi*i) is an integer, as its exponential is 1. It is the
+// index n of the branch w lies on, except on W_(-1) for -1/e <= z < 0, where w <= -1 is real and the number is 0
+// (Jeffrey, Hare and Corless, "Unwinding the branches of the Lambert W function"). So a root is proved to be there by
+// lambertRoot, and its branch by that integer.
+func (c Ctx) LambertWn(n int, z Complex) Complex {
+	if n == 0 {
+		return c.LambertW(z)
+	}
+	if z.IsZero() {
+		stop(Undefined, "a branch of Lambert's function at its singularity 0")
+	}
+	if z.HasZero() {
+		stop(Precision, "an argument cannot be told from 0")
+	}
+	w := c.more(32 + math.Log2(math.Abs(float64(n))+1))
+	real := false
+	edge := w.addInt(w.scale(z, w.exp(Int(1))), 1) // e*z + 1
+	if n == -1 && z.IsReal() {
+		if left, known := z.Re.sign(); known && left < 0 {
+			sign, known := edge.Re.sign()
+			if !known {
+				stop(Precision, "an argument cannot be told from the branch point -1/e")
+			}
+			if sign == 0 {
+				return FromInt(-1)
+			}
+			real = sign > 0
+		}
+	}
+	v := w.lambertNewton(Complex{Real{mid: z.Re.mid}, Real{mid: z.Im.mid}}, w.lambertStart(n, z, edge, real))
+	if real {
+		v.Im = Int(0)
+	}
+	next := w.lambertRoot(z, v, real)
+	if real {
+		if sign, known := w.add(next.Re, Int(1)).sign(); !known || sign > 0 {
+			stop(Precision, "the branch of Lambert's function is not decided")
+		}
+		return c.roundC(next)
+	}
+	low := Ctx{64 + uint(bitsOf(max(n, -n))), c.work}
+	turns := low.div(low.sub(low.add(next.Im, low.arg(next)), low.arg(z)), shift(low.pi(), 1))
+	if low.sub(turns, Int(int64(n))).upper().cmp(pow2(-2)) > 0 {
+		stop(Precision, "the branch of Lambert's function is not decided")
+	}
+	return c.roundC(next)
+}
+
+// lambertStart is an approximation of W_n(z), n != 0, without a bound: the root of v + Log v = Log z + 2*pi*i*n, or the
+// series at -1/e where that is near.
+func (c Ctx) lambertStart(n int, z, edge Complex, real bool) Complex {
+	low := Ctx{64, c.work}
+	point := func(v complex128) Complex { return Complex{Float(realPart(v)), Float(imag(v))} }
+	side, known := z.Im.sign()
+	if !known {
+		stop(Precision, "the side of a branch cut is not decided")
+	}
+	beside := n == -1 && side >= 0 || n == 1 && side < 0 // the branches that meet W_0 at -1/e
+	if beside && edge.log2() < -2 {
+		if edge.HasZero() {
+			stop(Precision, "an argument cannot be told from the branch point -1/e")
+		}
+		q := c.Sqrt(shiftC(Complex{Real{mid: edge.Re.mid}, Real{mid: edge.Im.mid}}, 1)).Neg()
+		return c.Sub(c.addInt(q, -1), c.divReal(c.Mul(q, q), Int(3)))
+	}
+	l := low.Log(z).approx() + complex(0, 2*math.Pi*float64(n))
+	v := l - cmplx.Log(l)
+	if real {
+		x := realPart(l) // log(-z) <= -1: v + log(-v) = x
+		v = complex(x-math.Log(-x), 0)
+		l = complex(x, 0)
+	}
+	for range 60 {
+		log := cmplx.Log(v)
+		if real {
+			log = complex(math.Log(-realPart(v)), 0)
+		}
+		d := (v + log - l) * v / (v + 1)
+		if cmplx.IsNaN(d) || cmplx.IsInf(d) {
+			break
+		}
+		v -= d
+		if cmplx.Abs(d) < 1e-15*cmplx.Abs(v) {
+			break
+		}
+	}
+	return point(v)
+}
+
+func realPart(v complex128) float64 { return real(v) }
 
 // inside reports that the ball a lies inside b.
 func inside(a, b Real) bool {

@@ -3,6 +3,7 @@ package polynomial
 import (
 	"errors"
 	"fmt"
+	"math/big"
 	"sort"
 	"strings"
 )
@@ -259,6 +260,16 @@ func solveExtractRoots(p *PolyOverField) ([]solveRoot, error) {
 			continue
 		}
 
+		if texts, ok := threeRealCubicRoots(factor); ok {
+			for _, text := range texts {
+				if !seen[text] {
+					seen[text] = true
+					roots = append(roots, solveRoot{display: text})
+				}
+			}
+			continue
+		}
+
 		exact := BuildExactRootExpressions(factor)
 		if exact.Supported && len(exact.Roots) > 0 {
 			for _, r := range exact.Roots {
@@ -272,8 +283,12 @@ func solveExtractRoots(p *PolyOverField) ([]solveRoot, error) {
 			continue
 		}
 
+		coefficients, rational := ratCoefficientsOf(factor)
 		for i := 0; i < factor.Degree(); i++ {
 			disp := fmt.Sprintf("RootOf(%s, %d)", factor.String(), i)
+			if rational {
+				disp = rootNumberText(coefficients, i)
+			}
 			if seen[disp] {
 				continue
 			}
@@ -282,10 +297,45 @@ func solveExtractRoots(p *PolyOverField) ([]solveRoot, error) {
 		}
 	}
 
-	sort.Slice(roots, func(i, j int) bool {
-		return roots[i].display < roots[j].display
+	// Roots without radicals come last, in the order of their indices.
+	sort.SliceStable(roots, func(i, j int) bool {
+		a, b := roots[i].display, roots[j].display
+		if x, y := strings.HasPrefix(a, "RootOf("), strings.HasPrefix(b, "RootOf("); x || y {
+			return !x && y
+		}
+		return a < b
 	})
 	return roots, nil
+}
+
+// ratCoefficientsOf reads a polynomial with rational coefficients, the constant one first.
+func ratCoefficientsOf(p *PolyOverField) ([]*big.Rat, bool) {
+	coefficients, degree, ok, _ := monicConstantCoefficients(p)
+	if !ok {
+		return nil, false
+	}
+	out := make([]*big.Rat, degree+1)
+	for i := range out {
+		out[i] = coeffOrZero(coefficients, i)
+	}
+	out[degree] = big.NewRat(1, 1)
+	return out, true
+}
+
+// threeRealCubicRoots writes the roots of an irreducible cubic with three real roots by cosines (threeRealCubicRoot). Cardano's formula
+// needs cube roots of complex numbers for them.
+func threeRealCubicRoots(p *PolyOverField) ([]string, bool) {
+	coefficients, ok := ratCoefficientsOf(p)
+	if !ok || len(coefficients) != 4 {
+		return nil, false
+	}
+	out := make([]string, 3)
+	for i := range out {
+		if out[i], ok = threeRealCubicRoot(inequalityRoot{factor: coefficients, index: i}); !ok {
+			return nil, false
+		}
+	}
+	return out, true
 }
 
 func solveVerifyOriginalSystem(original []*PolyMV, substitutions map[string]*RationalFunc) (bool, error) {

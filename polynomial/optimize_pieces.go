@@ -315,7 +315,7 @@ func (o *lineSearch) signOn(p linePiece, g *dfForm) int {
 // whose continuity on it, is not on this list.
 func (o *lineSearch) lineGuards(name string, args []*dfForm) (guards []lineGuard, known bool) {
 	v := o.v
-	canonical, ok := dfCallNames[lowerName(name)]
+	canonical, ok := dfCallName(name, len(args))
 	if !ok || len(args) != 1 {
 		return nil, false
 	}
@@ -779,7 +779,8 @@ func (o *lineSearch) at(e ast.Expr, x *dfForm) *dfForm {
 				return nil
 			}
 		}
-		if value, ok := v.trigOfInverse(dfCallNames[lowerName(n.Callee.Name)], args[0]); ok {
+		inverse, _ := dfCallName(n.Callee.Name, len(args))
+		if value, ok := v.trigOfInverse(inverse, args[0]); ok {
 			return value
 		}
 		return v.call(n.Callee.Name, args)

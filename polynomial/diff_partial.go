@@ -57,13 +57,22 @@ var diffProgramFunctions = func() map[string]bool {
 	for _, n := range f64eval.Functions() {
 		names[n] = true
 	}
+	for _, f := range ast.FunctionTable() {
+		known := derivativeRules[f.Key] != nil
+		for _, functions := range digitsFunctions {
+			known = known || functions[f.Key] != nil
+		}
+		for _, n := range f.Spellings {
+			names[n] = names[n] || known
+		}
+	}
 	return names
 }()
 
 // diffUndefinedFunction reports a name that no function of this program has, so that f(x) is a
 // function without a definition.
 func diffUndefinedFunction(name string) bool {
-	return !diffProgramFunctions[strings.ToLower(name)] && !diffConstantName(name) &&
+	return !strings.HasPrefix(name, ast.RootOfHead+":") && !diffProgramFunctions[strings.ToLower(name)] && !diffConstantName(name) &&
 		!isReservedREPLCommandCall(strings.ToLower(name))
 }
 

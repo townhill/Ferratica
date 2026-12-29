@@ -14,7 +14,8 @@ const sumEvalMaxIndex = 20000
 
 // sumEvalExact is the value of e as an exact rational number, with the symbols bound by env.
 // It knows the four operations, integer powers (0^0 = 1), factorial of an integer n >= 0 and
-// binomial(x, j) for an integer j >= 0, read as the polynomial x(x-1)...(x-j+1)/j! in x. Anything
+// binomial(x, j) for an integer j >= 0, read as the polynomial x(x-1)...(x-j+1)/j! in x, and 0 for a
+// negative j unless x is a negative integer. Anything
 // else, a division by zero included, is an error: the sum command uses the evaluator to check a
 // closed form against the terms added one by one, and a point it cannot evaluate checks nothing.
 func sumEvalExact(e ast.Expr, env map[string]*big.Rat) (*big.Rat, error) {
@@ -89,6 +90,9 @@ func sumEvalExact(e ast.Expr, env map[string]*big.Rat) (*big.Rat, error) {
 			return new(big.Rat).SetInt(factorialBigInt(m)), nil
 		case (name == "binomial" || name == "binom" || name == "choose") && len(args) == 2:
 			j, ok := sumSmallInt(args[1], sumEvalMaxIndex)
+			if ok && j < 0 && (!args[0].IsInt() || args[0].Sign() >= 0) {
+				return new(big.Rat), nil // the limit of x!/(j!*(x-j)!): 1/j! vanishes
+			}
 			if !ok || j < 0 {
 				return nil, fmt.Errorf("binomial with the lower index %s is not defined", args[1].RatString())
 			}

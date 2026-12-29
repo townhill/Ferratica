@@ -759,12 +759,12 @@ func QREigenvaluesString(matrixRaw string, decimalPlaces int, optArgs ...string)
 	if err != nil {
 		return "", err
 	}
-	if !isSymmetricNumericMatrix(A, 1e-12) {
-		return "", fmt.Errorf("qr_eigenvalues requires a symmetric matrix")
-	}
 	tol, maxIter, err := parseNumericMethodOptions(decimalPlaces, optArgs...)
 	if err != nil {
 		return "", err
+	}
+	if !isSymmetricNumericMatrix(A, 1e-12) {
+		return generalEigenvaluesText(A, decimalPlaces)
 	}
 	res, err := qrEigenvaluesSymmetric(A, tol, maxIter)
 	if err != nil {

@@ -25,9 +25,10 @@ func (k *constant) at(c Ctx) Real {
 }
 
 var (
-	piConstant    = constant{compute: computePi}
-	log2Constant  = constant{compute: computeLog2}
-	gammaConstant = constant{compute: computeEulerGamma}
+	piConstant      = constant{compute: computePi}
+	log2Constant    = constant{compute: computeLog2}
+	gammaConstant   = constant{compute: computeEulerGamma}
+	catalanConstant = constant{compute: computeCatalan}
 )
 
 func (c Ctx) pi() Real   { return piConstant.at(c) }
@@ -41,6 +42,28 @@ func (c Ctx) E() Real { return c.exp(Int(1)) }
 
 // EulerGamma is Euler's constant, -psi(1) (NIST 5.4.12).
 func (c Ctx) EulerGamma() Real { return gammaConstant.at(c) }
+
+// Catalan is Catalan's constant, sum_k (-1)^k/(2k+1)^2 (NIST 25.11.40).
+func (c Ctx) Catalan() Real { return catalanConstant.at(c) }
+
+// computeCatalan is pi/8*log(2+sqrt 3) + 3/8*sum_k 1/((2k+1)^2*binomial(2k,k)), the sum in fixed point. binomial(2k+2,k+1) is
+// binomial(2k,k)*2*(2k+1)/(k+1), so each term is at most half the one before, and the terms left out sum to less than the
+// last one taken.
+func computeCatalan(prec uint) Real {
+	bits := prec + 32
+	c := Ctx{Prec: bits + 8}
+	sum, units := new(big.Int), int64(0)
+	central := new(big.Int).Lsh(big.NewInt(1), bits) // 2^bits/binomial(2k,k), short by less than 2 units
+	for k := int64(0); central.Sign() != 0; k++ {
+		sum.Add(sum, new(big.Int).Quo(central, big.NewInt((2*k+1)*(2*k+1))))
+		units += 3
+		central.Mul(central, big.NewInt(k+1)).Quo(central, big.NewInt(2*(2*k+1)))
+	}
+	units += 4 // the terms after the last one
+	v := c.finish(new(big.Float).SetPrec(bits+8).SetInt(sum), Mag{}).widen(magFloat(float64(units)))
+	rest := c.mul(c.pi(), c.log(c.add(Int(2), c.sqrt(Int(3)))))
+	return shift(c.add(shift(c.mulInt(v, 3), -int(bits)), rest), -3)
+}
 
 // computePi sums the series of the Chudnovsky brothers by binary splitting. The terms alternate and fall by
 // more than 2^47 each, so the first one left out bounds the error.

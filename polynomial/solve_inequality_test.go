@@ -109,9 +109,7 @@ func TestSolveInequalitiesOnAGrid(t *testing.T) {
 func TestSolveInequalitiesDeclines(t *testing.T) {
 	for _, c := range []struct{ condition, why string }{
 		{"a*x > 1", "also has a"},
-		{"sin(x) > 0", "quotients of polynomials"},
-		{"sqrt(2)*x > 1", "quotients of polynomials"},
-		{"x^5-x-1 > 0", "not written with roots"},
+		{"gamma(x) > 0", "gamma of the unknown"}, // sin(x) > 0 and sqrt(2)*x > 1 are solved by solve_inequality_real.go
 		{"x^99 > 1", "a degree above"},
 	} {
 		if got, err := SolveInequalitiesString([]string{c.condition}, "x"); !IsDeclined(err) || !strings.Contains(err.Error(), c.why) {

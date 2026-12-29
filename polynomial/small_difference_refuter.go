@@ -17,6 +17,8 @@ package polynomial
 // Ei(1,z) with an error of 1e-12. The difference is confirmed at a second point beside the first, because a cut may lie at
 // one.
 //
+// An integrand with a root of a repeated factor is compared at more points first (radicand_kink_refuter.go).
+//
 // The points are on both sides of 0 on the real line, where cuts are read from above, and off it, unless the answer is one
 // for real x only. Agreement certifies nothing.
 
@@ -103,6 +105,11 @@ func (s smallDifferenceSearch) run() preExactRefuterReport {
 		var ok bool
 		if roots[i], ok = rsRecoverBindingRoots(s.blocks, binding, s.variable); !ok {
 			return preExactRefuterReport{}
+		}
+	}
+	for i, binding := range bindings {
+		if x, rel, wrong := s.refutedBetweenRadicandZeros(binding, roots[i]); wrong {
+			return preExactRefuterReport{refuted: true, detail: s.witness(complex(x, 0), rel, binding)}
 		}
 	}
 	for k, b := range s.blocks {

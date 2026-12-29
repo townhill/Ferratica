@@ -162,6 +162,7 @@ func (p *dfIntegral) solve() (*dfAnswer, string) {
 // had to choose.
 func (p *dfIntegral) attempt(orient bool, seed []dfFact, script []int) (answer *dfAnswer, asked int, why string) {
 	v := newDfEnv()
+	v.readLiterals = true
 	v.signs = p.signs
 	v.knowAssumedIntegers()
 	v.facts.set(append([]dfFact(nil), p.given...))
@@ -781,6 +782,7 @@ func (w *dfWalk) visit(r dfRange, f, F *dfForm) {
 func definiteByPieces(parsed ast.Expr, variable, lower, upper, primitive string, verified bool, given []dfFact) (*dfAnswer, string) {
 	p := &dfIntegral{variable: variable, fExpr: parsed, sign: 1, given: given, verified: true}
 	reader := newDfEnv()
+	reader.readLiterals = true
 	reader.knowAssumedIntegers()
 	p.signs = reader.signs
 	reader.facts.set(append([]dfFact(nil), given...))

@@ -23,7 +23,7 @@ import (
 //   - Gamma(u): u > 0 is required;
 //   - exp, sin, cos, sinh, cosh, tanh, sech, arctan, arcsinh, erf, erfc, erfi, FresnelS, FresnelC, Si,
 //     Shi, Ti_2 and Hypergeometric1F1(a, b, u): none, and elliptic_e(u, m), elliptic_f(u, m): none for a
-//     constant m < 1;
+//     m < 1, and 1 - m*sin(u)^2 = 0, continuous, for a constant m > 1;
 //   - arccot, arccoth, arcsec and arccsc as the inverse functions of 1/u (dfEnv.call).
 //
 // Everything else, and a call of these with a complex argument it cannot split into real and
@@ -307,12 +307,18 @@ func (c *dfCriticalList) visitCall(a *dfAtom) {
 			v.fail("the order of a polylogarithm depends on the variable")
 		}
 		c.addCut(v.sub(one, u), false)
-	case "elliptic_e", "elliptic_f":
+	case dfEllipticE, dfEllipticF:
 		if a.args[1].hasSymbol(dfVariableName) || !c.realShape(a.args[0]) {
 			v.fail(a.name + " with a modulus that depends on the variable is not analysed")
 		}
 		if !v.isReal(a.args[1]) {
 			v.fail(a.name + " with a complex modulus is not analysed")
+		}
+		if gap := v.sub(one, a.args[1]); gap.isConstant() && v.sign(gap) < 0 {
+			// Real where m*sin(phi)^2 <= 1, and continuous there: the integrand of the first kind has an
+			// inverse square root at the end.
+			c.add(v.sub(one, v.mul2(a.args[1], v.powInt(v.sineOfAmplitude(a.args[0]), 2))), false, true)
+			return
 		}
 		v.requirePositive(v.sub(one, a.args[1]))
 	default:
@@ -377,7 +383,7 @@ func (v *dfEnv) regularAt(a *dfAtom, at *dfForm) bool {
 	}
 	args := append([]*dfForm(nil), a.args...)
 	place := len(args) - 1
-	if a.name == "elliptic_e" || a.name == "elliptic_f" {
+	if dfIsEllipticFE(a.name) {
 		place = 0
 	}
 	args[place] = dfSymbolForm(dfVariableName)
@@ -533,7 +539,7 @@ func (v *dfEnv) atomZeros(a *dfAtom, r dfRange) []*dfForm {
 // solveCall solves a = c for a function atom and a real constant c.
 func (v *dfEnv) solveCall(a *dfAtom, c *dfForm, r dfRange) []*dfForm {
 	u := a.args[len(a.args)-1]
-	if a.name == "elliptic_e" || a.name == "elliptic_f" {
+	if dfIsEllipticFE(a.name) {
 		u = a.args[0]
 	}
 	at := func(w *dfForm) []*dfForm { return v.zeros(v.sub(u, w), r) }
@@ -616,7 +622,7 @@ func (v *dfEnv) solveCall(a *dfAtom, c *dfForm, r dfRange) []*dfForm {
 	}
 	if c.isZero() {
 		switch a.name {
-		case "arcsin", "erf", "erfi", "Si", "Shi", "Ti_2", "FresnelS", "FresnelC", "sign", "elliptic_e", "elliptic_f":
+		case "arcsin", "erf", "erfi", "Si", "Shi", "Ti_2", "FresnelS", "FresnelC", "sign", dfEllipticE, dfEllipticF:
 			return at(dfZeroForm)
 		case "arccos", "arccosh":
 			return at(dfOneForm)
@@ -801,8 +807,8 @@ func (v *dfEnv) rationalCoefficients(f *PolyOverField) ([]*big.Rat, bool) {
 }
 
 // irreducibleZeros finds the zeros of a factor over Q: by radicals up to degree 2 and for a
-// polynomial of that kind in a power of x, and otherwise only the absence of zeros, by Sturm's
-// theorem.
+// polynomial of that kind in a power of x, and otherwise their absence by Sturm's theorem, or the real
+// ones as algebraic numbers RootOf(P, k).
 func (v *dfEnv) irreducibleZeros(p []*big.Rat, r dfRange) []*dfForm {
 	forms := make([]*dfForm, len(p))
 	step := 0
@@ -822,6 +828,9 @@ func (v *dfEnv) irreducibleZeros(p []*big.Rat, r dfRange) []*dfForm {
 		if n, err := dfCountRoots(p, a, b); err == nil && n == 0 {
 			return nil
 		}
+	}
+	if zeros, ok := v.rootNumberZeros(p); ok {
+		return zeros
 	}
 	var text *dfForm
 	for i, c := range p {

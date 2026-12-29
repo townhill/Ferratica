@@ -309,6 +309,15 @@ func symbolicDet(A [][]string) (string, error) {
 	if n == 1 {
 		return simplifyMultivariateExpr(A[0][0])
 	}
+	if text, ok := numericDet(A); ok {
+		return text, nil
+	}
+	if n > symbolicDetPlain {
+		if text, ok, err := exactDet(A); ok || err != nil {
+			return text, err
+		}
+		return minorDet(A)
+	}
 	if n == 2 {
 		ad, err := symbolicMul(A[0][0], A[1][1])
 		if err != nil {

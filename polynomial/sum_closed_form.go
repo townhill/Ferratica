@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"slices"
 	"sort"
 	"strings"
 
@@ -48,6 +49,8 @@ type SumReport struct {
 	// Convergence is set for an infinite upper limit only: SumConvergent, SumDivergent (to oo or
 	// -oo) or SumOscillating.
 	Convergence string
+	// Exceptions lists the values of the sum at integers that the conditions leave out, "n = 0: 1".
+	Exceptions []string
 }
 
 // sumDirectMaxTerms bounds the number of terms added one by one for numeric limits when there
@@ -76,6 +79,7 @@ type sumProblem struct {
 	groups           []*sumGroup
 	nonzero          []sumFactor     // factors of the parameters that must not vanish
 	absBelowOne      []*RationalFunc // bases whose absolute value must be below 1
+	onEdge           []*RationalFunc // bases for which the absolute value 1 is allowed too
 	upperBound       *int64          // the upper limit must stay below this
 	upperBoundReason string
 }
@@ -163,7 +167,44 @@ func sumClosedForm(term, k, lo, hi string) (*SumReport, error) {
 			return p.rationalFinite(rf)
 		}
 	}
-	return p.hypergeometric()
+	report, err := p.hypergeometric()
+	if err != nil {
+		q := &sumProblem{k: k, term: p.term, lo: p.lo, hi: p.hi, loInt: p.loInt, hiInt: p.hiInt, hiInf: p.hiInf, loText: p.loText, hiText: p.hiText}
+		if p.hiInt == nil {
+			if waves, wavesErr := q.trigonometric(); wavesErr == nil {
+				return waves, nil
+			}
+			if harmonic, harmonicErr := q.harmonicNumbers(); harmonicErr == nil {
+				return harmonic, nil
+			}
+		}
+	}
+	if p.hiInf || p.hiInt != nil || !p.limitInTerm() {
+		return report, err
+	}
+	var singular *sumSingularError
+	if err != nil && !errors.As(err, &singular) {
+		definite, definiteErr := (&sumProblem{k: k, term: p.term, lo: p.lo, hi: p.hi}).definite(sumDefiniteMaxOrder)
+		var declined *SumDeclinedError
+		if definiteErr == nil || errors.As(definiteErr, &declined) {
+			return definite, definiteErr
+		}
+		return report, err
+	}
+	if err == nil && (strings.Contains(report.Result, "binomial(") || strings.Contains(report.Result, "factorial(")) {
+		// The value at an end can vanish for every integer: binomial(n, n+1).
+		definite, definiteErr := (&sumProblem{k: k, term: p.term, lo: p.lo, hi: p.hi}).definite(0)
+		if definiteErr == nil && len(definite.Result) < len(report.Result) {
+			return definite, nil
+		}
+	}
+	return report, err
+}
+
+// limitInTerm reports whether the summand holds a symbol of the limits. If not, the recurrence of the sum is S(n+1) = S(n) + f(n+1), which says
+// no more than Gosper's algorithm does.
+func (p *sumProblem) limitInTerm() bool {
+	return slices.ContainsFunc(sumSortedSymbols(p.k, p.lo, p.hi), func(name string) bool { return containsSymbolName(p.term, name) })
 }
 
 // rationalFinite is the sum of a rational summand with a finite upper limit: the path and the
@@ -178,6 +219,11 @@ func (p *sumProblem) rationalFinite(rf *RationalFunc) (*SumReport, error) {
 		value, err := p.directNumeric(p.term)
 		if err == nil {
 			return &SumReport{Result: value}, nil
+		}
+		if report, digammaErr := p.finiteDigamma(rf); digammaErr == nil {
+			return report, nil
+		} else if errors.As(digammaErr, new(*sumSingularError)) {
+			return nil, digammaErr
 		}
 		return nil, sumSingularOr(err, errSumNoClosedForm)
 	}
@@ -268,7 +314,13 @@ func (p *sumProblem) finalConditions(hi ast.Expr) []string {
 		}
 	}
 	for _, c := range p.absBelowOne {
-		add("abs(" + sumConditionText(c) + ") < 1")
+		relation := " < 1"
+		for _, e := range p.onEdge {
+			if e.Sub(c).Simplify().IsZero() && len(p.groups) == 1 {
+				relation = " <= 1"
+			}
+		}
+		add("abs(" + sumConditionText(c) + ")" + relation)
 	}
 	if p.upperBound != nil && hi != nil {
 		add(fmt.Sprintf("%s < %d", sumConditionOperand(hi), *p.upperBound))

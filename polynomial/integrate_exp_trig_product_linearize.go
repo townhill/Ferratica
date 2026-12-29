@@ -342,7 +342,7 @@ func collectFreeParams(e ast.Expr, variable string) []string {
 		case *ast.Symbol:
 			name := v.Name
 			switch strings.ToLower(name) {
-			case strings.ToLower(variable), "pi", "e", "i", "eulergamma":
+			case strings.ToLower(variable), "pi", "e", "i", "eulergamma", "catalan":
 				return
 			}
 			if !seen[name] {

@@ -12,6 +12,8 @@ type Scanner struct {
 	offset int
 	line   int
 	column int
+	// program: the signs of the shell's language are read, and are no illegal characters.
+	program bool
 }
 
 // NewScanner returns a scanner positioned at the beginning of src.
@@ -21,6 +23,13 @@ func NewScanner(src string) *Scanner {
 		line:   1,
 		column: 1,
 	}
+}
+
+// NewProgramScanner is NewScanner for a program of the shell, which also has the signs :=, ; and %.
+func NewProgramScanner(src string) *Scanner {
+	s := NewScanner(src)
+	s.program = true
+	return s
 }
 
 // Next returns the next token from the input, producing EOF when exhausted.
@@ -63,6 +72,19 @@ func (s *Scanner) Next() Token {
 	}
 
 	s.advance(r, size)
+
+	if s.program {
+		if next, n, ok := s.peek(); r == ':' && ok && next == '=' {
+			s.advance(next, n)
+			return s.emit(Assign, startPos, startOffset)
+		}
+		switch r {
+		case ';':
+			return s.emit(Semicolon, startPos, startOffset)
+		case '%':
+			return s.emit(Percent, startPos, startOffset)
+		}
+	}
 
 	switch r {
 	case '+':
